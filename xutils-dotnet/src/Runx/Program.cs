@@ -90,14 +90,17 @@ public static class Program
                 return usage.ExitCode;
             }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
-            foreach (ParseError error in parseResult.Errors)
-            {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
-            }
             if (parseResult.GetResult(globals.Json) is not { Implicit: false })
             {
                 string help = parseResult.CommandResult.Command.Name == "show" ? "runx show --help" : "runx --help";
-                Console.Error.WriteLine($"请运行 {help} 查看可用选项和示例。");
+                string hint = parseResult.CommandResult.Command.Name == "show"
+                    ? "在 show 后指定记录目录，例如 runx show runx-out。"
+                    : "把程序和它的参数放在 -- 后，例如 runx -- runx --version。";
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} 参数有误。{hint}请运行 {help} 查看可用选项和示例。");
+            }
+            foreach (ParseError error in parseResult.Errors)
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
             return ExitCodes.Usage;
         }

@@ -134,7 +134,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.8.1\n", r.StdOut);
+        Assert.Equal("kvx 0.8.2\n", r.StdOut);
     }
 
     [Theory]
@@ -150,6 +150,9 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx", r.StdOut);
         Assert.Contains("示例:", r.StdOut);
+        string[] firstLines = r.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+        Assert.Contains("示例:", firstLines);
+        Assert.Contains("kvx inspect app.env", firstLines);
         Assert.Contains(expectedExample, r.StdOut);
     }
 
@@ -302,7 +305,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.8.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.2", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -725,7 +728,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.8.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.2", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -816,7 +819,7 @@ public class CliTests
         CliResult json = Run("--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.8.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.2", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());

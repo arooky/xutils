@@ -1,11 +1,15 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.2 参数错误提示 · 技术栈：C#/.NET · 版本目标：0.7.2 · 修订：2026-12-12
+> 状态：v0.7.3 参数错误提示 · 技术栈：C#/.NET · 版本目标：0.7.3 · 修订：2026-12-12
 
 [日常用法与示例](../user/tools/whichx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 追踪、指定环境和只读文件版本探测已实现。
+
+## v0.7.3 日常帮助
+
+前置命令查询示例，参数错误时先给中文纠正建议。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
 
 ## v0.7.2 参数错误提示
 
@@ -565,7 +569,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -585,7 +589,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -600,7 +604,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "resolve",
   "ok": false,
   "result": null,

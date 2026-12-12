@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.2')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.3')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。

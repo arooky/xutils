@@ -12,6 +12,26 @@ internal static class HelpText
           runx --completion <bash|zsh|pwsh>
           runx --man
 
+        示例:
+          先确认 runx 在 PATH 中。第一条会启动一次 runx 查询版本。
+          runx -- runx --version
+          以下执行示例需要 dotnet，启动前请确认命令安全。
+          runx -- dotnet --version
+          runx --json -- dotnet --version
+          runx --tee -- dotnet --version
+          --env 会显示环境变量，可能包含密钥。
+          runx --env --json -- dotnet --version
+          runx --tail-bytes 256 --json -- dotnet --version
+          runx --tail-bytes 256 -- dotnet --version
+          保存记录会覆盖同名文件，请使用新目录。show 和 output 只读取这次记录。
+          runx --out runx-out -- dotnet --version
+          runx show runx-out --json
+          runx output runx-out --stream stdout --offset 0 --limit 4 --json
+          runx output runx-out --stream stderr -q
+          下列重定向会创建或覆盖文件。
+          runx --completion bash > runx-completion.bash
+          runx --man > runx.1
+
         执行选项:
           --out <dir>        保存 stdout、stderr 和 run.json，覆盖同名文件
           --timeout <时长>   到期停止命令，如500ms、5s、1m30s
@@ -25,20 +45,6 @@ internal static class HelpText
           --no-color         禁用颜色
           -h, --help         查看用法和示例
           -V, --version      查看版本
-
-        示例:
-          runx -- dotnet --version
-          runx --json -- dotnet --version
-          runx --tee -- dotnet --version
-          runx --env --json -- dotnet --version
-          runx --tail-bytes 256 --json -- dotnet --version
-          runx --tail-bytes 256 -- dotnet --version
-          runx --out runx-out -- dotnet --version
-          runx show runx-out --json
-          runx output runx-out --stream stdout --offset 0 --limit 4 --json
-          runx output runx-out --stream stderr -q
-          runx --completion bash > runx-completion.bash
-          runx --man > runx.1
 
         执行成功返回0，子进程失败或取消返回1，超时返回124；不透传子进程退出码。
         -- 后的命令不经 shell 解释。用 --out 保存原始字节。

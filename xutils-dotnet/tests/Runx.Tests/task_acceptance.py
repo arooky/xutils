@@ -7,13 +7,20 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.4' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.5' and not r.stderr)
 for cmd in [[],['show'],['output']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
 for args in [['--man','--json'],['--man','show','absent'],['output','absent','--man'],['--completion','bash','--','bad'],['--man=false'],['runx','--dry-run','--','bad'],['--raw'],['--tee=show','absent'],['show'],['output']]:run('无效组合-'+str(args),args,2)
 (root/'cycle.rsp').write_text('@cycle.rsp');run('循环响应',['@cycle.rsp'],2,lambda r:'循环' in r.stderr.decode())
 (root/'args.rsp').write_text('--dry-run\n--json\n',encoding='utf-16');run('BOM响应',['@args.rsp','--','不存在 中文😀','--json','@literal'],check=lambda r:j(r)['result']['argv']==['不存在 中文😀','--json','@literal'])
+# 用实际被测程序演示 PATH 中的自查询。
+old_path=env['PATH']
+try:
+ env['PATH']=str(exe.parent)+os.pathsep+old_path
+ run('根帮助自查询',['--','runx','--version'],check=lambda r:bool(r.stdout) and not r.stderr)
+finally:
+ env['PATH']=old_path
 # 以安装的dotnet执行根帮助中的实际示例，环境不包含宿主秘密。
 for label,options in [('普通',[]),('json',['--json']),('tee',['--tee']),('env',['--env','--json']),('tail-json',['--tail-bytes','256','--json']),('tail',['--tail-bytes','256'])]:
  run('帮助执行例-'+label,[*options,'--','dotnet','--version'],check=lambda r:bool(r.stdout))
@@ -63,5 +70,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.4')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.5')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

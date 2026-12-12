@@ -29,7 +29,8 @@ public class CliTests
         Assert.Empty(machine.StdOut);
         Assert.Contains("--xutils-unknown-option", machine.StdErr);
         Assert.DoesNotContain("请运行", machine.StdErr);
-        Assert.Equal(machine.StdErr + $"请运行 {help} 查看可用选项和示例。\n", human.StdErr);
+        string hint = args.Length == 1 ? "查询时请写命令名称，例如 whichx git。名称以减号开头时先加 --。" : "用 whichx path --missing 查缺失目录，或用 --duplicates 查重复目录。";
+        Assert.Equal($"whichx: 参数有误。{hint}请运行 {help} 查看可用选项和示例。\n" + machine.StdErr, human.StdErr);
     }
 
     [Theory]
@@ -39,7 +40,7 @@ public class CliTests
     {
         CliResult r = Run(null, null, null, flag);
         Assert.Equal(0, r.Exit);
-        Assert.Equal("whichx 0.7.2\n", r.StdOut);
+        Assert.Equal("whichx 0.7.3\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -54,6 +55,12 @@ public class CliTests
         CliResult r = Run(null, null, null, args);
         Assert.Equal(0, r.Exit);
         Assert.Contains("示例:", r.StdOut);
+        if (args.Length == 1)
+        {
+            string[] firstLines = r.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+            Assert.Contains("示例:", firstLines);
+            Assert.Contains("whichx git", firstLines);
+        }
         Assert.Contains(expectedExample, r.StdOut);
         Assert.Contains("退出码:", r.StdOut);
         Assert.Contains("whichx man", r.StdOut);
@@ -100,7 +107,7 @@ public class CliTests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "git", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.7.2","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.7.3","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -126,7 +133,7 @@ public class CliTests
             "resolve", "nosuchtool", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.7.2","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
+            """{"tool":"whichx","version":"0.7.3","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
             r.StdOut);
     }
 
@@ -139,7 +146,7 @@ public class CliTests
             "resolve", "bin/dotnet", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.7.2","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
+            """{"tool":"whichx","version":"0.7.3","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -319,7 +326,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.7.2","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.7.3","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -368,7 +375,7 @@ public class CliTests
         Assert.Equal(0, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.7.2","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.7.3","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
             r.StdOut);
         Assert.Contains("PATH 未设置或为空", r.StdErr);
     }

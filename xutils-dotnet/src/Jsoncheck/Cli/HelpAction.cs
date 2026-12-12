@@ -26,6 +26,8 @@ internal sealed class JsoncheckHelpAction : SynchronousCommandLineAction
         Console.WriteLine("  jsoncheck [options] [file...]");
         Console.WriteLine("  jsoncheck --completion <bash|zsh|pwsh>");
         Console.WriteLine("  jsoncheck --man");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.Extra);
         Console.WriteLine("\n选项:");
         var rows = command.Options.Where(option => !option.Hidden).Select(option =>
         {
@@ -38,8 +40,6 @@ internal sealed class JsoncheckHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-        Console.WriteLine();
-        Console.WriteLine(HelpText.Extra);
         return ExitCodes.Ok;
     }
 }

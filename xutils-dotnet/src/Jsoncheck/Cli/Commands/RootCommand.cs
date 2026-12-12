@@ -14,12 +14,16 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：jsoncheck [options] [file...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          准备 config.json，例如 {"name":"小明"}。其他文件名可换成自己的路径。
           jsoncheck config.json
           jsoncheck a.json b.json
+          使用 - 时通过管道传入一份 JSON。
           jsoncheck --json -
           jsoncheck --pretty --sort-keys config.json
           jsoncheck --get /name config.json
+          events.jsonl 每行一份 JSON，例如 {"ok":true}。
           jsoncheck --input-format jsonl --get /ok events.jsonl
+          下列重定向会创建或覆盖文件。
           jsoncheck --completion bash > jsoncheck-completion.bash
           jsoncheck --man > jsoncheck.1
         """;

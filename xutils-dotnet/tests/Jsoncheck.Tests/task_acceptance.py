@@ -66,7 +66,7 @@ call('示例-Pointer取值', ['--get', '/name', 'config.json'], validate=lambda 
 call('示例-JSONL逐条取值', ['--input-format', 'jsonl', '--get', '/ok', 'events.jsonl'], validate=lambda out, err: out == 'true\nfalse\n' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.8.1' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.8.2' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

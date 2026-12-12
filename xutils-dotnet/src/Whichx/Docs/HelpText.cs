@@ -20,18 +20,21 @@ public static class HelpText
     /// <summary>root 命令的示例段。</summary>
     public const string RootExamples = """
         示例:
-          whichx git                   # 找到当前 PATH 中的 git
+          需要 Git 在 PATH 中，也可将 git 换成已安装的命令。这里只查 PATH，不启动程序。
+          whichx git
           whichx -a git                # 查看全部 git 路径
           whichx -- path               # 查询名为 path 的命令
         """;
 
-    public const string RootHelp = """
+    public const string RootHelp = $"""
         whichx — 查找命令的完整路径，检查 PATH 中缺失或重复的目录。
 
         用法:
           whichx [选项] <名称>...
           whichx resolve <名称>... [选项]
           whichx path [--missing] [--duplicates]
+
+        {RootExamples}
 
         常用选项:
           -a, --all       列出全部命中，默认只给选中路径
@@ -97,11 +100,11 @@ public static class HelpText
             "path" => PathExamples,
             "completion" => CompletionExamples,
             "man" => ManExamples,
-            _ => RootExamples,
+            _ => "",
         };
         string exit = commandName is "completion" or "man"
             ? "退出码: 0 成功；2 参数错误。"
             : "退出码: 0 成功；1 未命中或检查发现问题；2 参数错误。";
-        return $"{examples}\n\n{exit}\n完整选项、输入错误和退出码说明：whichx man";
+        return (examples.Length == 0 ? "" : $"{examples}\n\n") + $"{exit}\n完整选项、输入错误和退出码说明：whichx man";
     }
 }

@@ -43,16 +43,23 @@ public static class Program
         {
             // 解析错误路径同样尊重 --no-color（颜色顺序：--no-color > NO_COLOR > 非 TTY，与运行期异常路径一致）
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
-            foreach (ParseError error in parseResult.Errors)
-            {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
-            }
             if (parseResult.GetResult(globals.Json) is not { Implicit: false })
             {
                 string help = directQuery || parseResult.CommandResult.Command == root
                     ? "whichx --help"
                     : $"whichx {parseResult.CommandResult.Command.Name} --help";
-                Console.Error.WriteLine($"请运行 {help} 查看可用选项和示例。");
+                string hint = help switch
+                {
+                    "whichx path --help" => "用 whichx path --missing 查缺失目录，或用 --duplicates 查重复目录。",
+                    "whichx completion --help" => "请选择 bash、zsh 或 pwsh，例如 whichx completion bash。",
+                    "whichx man --help" => "请单独运行 whichx man。",
+                    _ => "查询时请写命令名称，例如 whichx git。名称以减号开头时先加 --。",
+                };
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} 参数有误。{hint}请运行 {help} 查看可用选项和示例。");
+            }
+            foreach (ParseError error in parseResult.Errors)
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
             return ExitCodes.Usage;
         }

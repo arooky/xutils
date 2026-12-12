@@ -62,7 +62,8 @@ public class CliTests
         Assert.Empty(machine.StdOut);
         Assert.Contains("--xutils-unknown-option", machine.StdErr);
         Assert.DoesNotContain("请运行", machine.StdErr);
-        Assert.Equal(machine.StdErr + $"请运行 {help} 查看可用选项和示例。\n", human.StdErr);
+        string hint = args.Length == 1 ? "把程序和它的参数放在 -- 后，例如 runx -- runx --version。" : "在 show 后指定记录目录，例如 runx show runx-out。";
+        Assert.Equal($"runx: 参数有误。{hint}请运行 {help} 查看可用选项和示例。\n" + machine.StdErr, human.StdErr);
     }
 
     [Theory]
@@ -72,7 +73,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("runx 0.7.4\n", r.StdOut);
+        Assert.Equal("runx 0.7.5\n", r.StdOut);
     }
 
     [Theory]
@@ -90,6 +91,9 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("runx", r.StdOut);
         Assert.Contains("示例:", r.StdOut);
+        string[] firstLines = r.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+        Assert.Contains("示例:", firstLines);
+        Assert.Contains("runx -- runx --version", firstLines);
         Assert.Contains(expectedExample, r.StdOut);
     }
 
@@ -135,7 +139,7 @@ public class CliTests
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
         Assert.Equal("runx", o.GetProperty("tool").GetString());
-        Assert.Equal("0.7.4", o.GetProperty("version").GetString());
+        Assert.Equal("0.7.5", o.GetProperty("version").GetString());
         Assert.Equal("runx", o.GetProperty("command").GetString());
         Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
         JsonElement result = o.GetProperty("result");
@@ -206,7 +210,7 @@ public class CliTests
         Assert.Equal(3, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("runx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.4", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.5", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
         Assert.False(string.IsNullOrEmpty(env.GetProperty("error").GetProperty("message").GetString()));
@@ -351,7 +355,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.7.4", o.GetProperty("version").GetString());
+        Assert.Equal("0.7.5", o.GetProperty("version").GetString());
         Assert.True(o.GetProperty("result").GetProperty("stdout_bytes").GetInt64() > 0);
         Assert.False(o.GetProperty("result").TryGetProperty("tee", out _));
         Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
@@ -435,7 +439,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.7.4", o.GetProperty("version").GetString());
+        Assert.Equal("0.7.5", o.GetProperty("version").GetString());
         JsonElement env = o.GetProperty("result").GetProperty("env");
         Assert.Equal(JsonValueKind.Object, env.ValueKind);
         Assert.True(HasPathLikeKey(env));

@@ -33,6 +33,8 @@ internal sealed class KvxHelpAction : SynchronousCommandLineAction
         });
         if (root)
         {
+            Console.WriteLine();
+            Console.WriteLine(HelpText.RootExamples);
             Console.WriteLine("\n命令:");
             foreach (Command child in command.Subcommands) Console.WriteLine($"  {child.Name.PadRight(12)} {child.Description}");
         }
@@ -52,8 +54,11 @@ internal sealed class KvxHelpAction : SynchronousCommandLineAction
             int width = rows.Max(row => row.label.Length);
             foreach (var row in rows) Console.WriteLine($"  {row.label.PadRight(width)}  {row.description}");
         }
-        Console.WriteLine();
-        Console.WriteLine(HelpText.ExtraFor(command.Name));
+        if (!root)
+        {
+            Console.WriteLine();
+            Console.WriteLine(HelpText.ExtraFor(command.Name));
+        }
         return ExitCodes.Ok;
     }
 }

@@ -18,6 +18,8 @@ jsoncheck --get /name config.json
 
 ## 使用提示
 
+调用时省略文件会等待标准输入。只验证一份文档时，直接写出文件路径。
+
 定位错误时区分 JSON 语法错误与节点不存在。逐行独立的 JSON 数据应明确选择 JSONL 输入。
 
 [完整参数、结果与退出码](../../tools/jsoncheck.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

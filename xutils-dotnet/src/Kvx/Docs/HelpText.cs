@@ -9,8 +9,10 @@ internal static class HelpText
     /// <summary>根命令示例（示例即契约，每条有对应测试）。</summary>
     internal const string RootExamples = """
         示例:
+          新建 app.env，写入 DB_HOST=localhost。先检查配置，再取出主机名。
           kvx inspect app.env
           kvx get app.env DB_HOST
+          其余读取示例需要对应格式的文件，app.ini 中请在 [database] 下设置 host。
           kvx get app.ini database.host
           kvx inspect --format toml app.toml
           kvx inspect --format auto app.toml
