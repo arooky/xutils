@@ -49,8 +49,8 @@ bool is_digits(const char* s) {
     return true;
 }
 
-std::string read_comm(std::uint32_t pid) {
-    std::ifstream in("/proc/" + std::to_string(pid) + "/comm");
+std::string read_comm(std::uint32_t pid, const std::string& proc_root = "/proc") {
+    std::ifstream in(proc_root + "/" + std::to_string(pid) + "/comm");
     if (!in) {
         return {};
     }
@@ -706,8 +706,22 @@ Snapshot take_snapshot(std::uint16_t port) {
 }
 
 FileSnapshot take_file_snapshot(std::string_view path) {
-    FileSnapshot s;
 #if defined(__linux__)
+    return take_file_snapshot_at(path, "/proc");
+#else
+    (void)path;
+    FileSnapshot s;
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+#if defined(__linux__)
+FileSnapshot take_file_snapshot_at(std::string_view path, const std::string& proc_root) {
+    FileSnapshot s;
     s.platform = "linux";
     s.path = std::string(path);
     if (s.path.empty()) {
@@ -731,7 +745,7 @@ FileSnapshot take_file_snapshot(std::string_view path) {
         return s;
     }
 
-    DIR* proc = opendir("/proc");
+    DIR* proc = opendir(proc_root.c_str());
     if (proc == nullptr) {
         s.error_code = "permission_denied";
         s.error_message = "无法读取 /proc";
@@ -739,35 +753,59 @@ FileSnapshot take_file_snapshot(std::string_view path) {
         return s;
     }
 
-    while (dirent* ent = readdir(proc)) {
-        if (!is_digits(ent->d_name)) {
-            continue;
+    bool checked = false;
+    bool denied = false;
+    auto note_gap = [&](int err) {
+        // 进程退出或 fd 已关闭属于快照变化，不等同于权限或读取失败。
+        if (err == ENOENT || err == ESRCH) return false;
+        s.visibility_limited = true;
+        denied = denied || err == EACCES || err == EPERM;
+        return true;
+    };
+    int root_error = 0;
+    for (;;) {
+        errno = 0;
+        dirent* ent = readdir(proc);
+        if (!ent) {
+            root_error = errno;
+            break;
         }
+        if (!is_digits(ent->d_name)) continue;
         const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
-        const std::string fd_dir = "/proc/" + std::string(ent->d_name) + "/fd";
+        const std::string fd_dir = proc_root + "/" + ent->d_name + "/fd";
         DIR* fds = opendir(fd_dir.c_str());
-        if (fds == nullptr) {
+        if (!fds) {
+            note_gap(errno);
             continue;
         }
         bool matched = false;
-        while (dirent* fdent = readdir(fds)) {
-            if (fdent->d_name[0] == '.') {
-                continue;
+        bool complete = true;
+        for (;;) {
+            errno = 0;
+            dirent* fdent = readdir(fds);
+            if (!fdent) {
+                if (errno != 0) {
+                    note_gap(errno);
+                    complete = false;
+                }
+                break;
             }
+            if (!is_digits(fdent->d_name)) continue;
             const std::string linkpath = fd_dir + "/" + fdent->d_name;
             char target_buf[4096]{};
             const ssize_t n = readlink(linkpath.c_str(), target_buf, sizeof(target_buf) - 1);
             if (n <= 0) {
+                if (note_gap(n < 0 ? errno : EIO)) complete = false;
                 continue;
             }
-            target_buf[n] = '\0';
-            const std::string_view tgt{target_buf};
+            const std::string_view tgt{target_buf, static_cast<std::size_t>(n)};
             if (tgt.rfind("socket:", 0) == 0 || tgt.rfind("pipe:", 0) == 0 ||
                 tgt.rfind("anon_inode:", 0) == 0) {
                 continue;
             }
             struct stat st {};
             if (stat(linkpath.c_str(), &st) != 0) {
+                if (note_gap(errno)) complete = false;
                 continue;
             }
             if (st.st_dev == target.st_dev && st.st_ino == target.st_ino) {
@@ -776,26 +814,28 @@ FileSnapshot take_file_snapshot(std::string_view path) {
             }
         }
         closedir(fds);
+        checked = checked || matched || complete;
         if (matched) {
             HolderRecord h;
             h.pid = pid;
-            h.name = read_comm(pid);
+            h.name = read_comm(pid, proc_root);
             s.holders.push_back(std::move(h));
         }
     }
     closedir(proc);
+    if (root_error != 0 || (!checked && s.visibility_limited)) {
+        const bool permission = root_error != 0 ? (root_error == EPERM || root_error == EACCES) : denied;
+        s.holders.clear();
+        s.error_code = permission ? "permission_denied" : "io_error";
+        s.error_message = permission ? "没有权限读取进程文件描述符" : "读取进程文件描述符失败";
+        s.exit_code = permission ? kExitPermission : kExitNo;
+        return s;
+    }
     sort_and_unique_holders(s.holders);
     s.ok = true;
     return s;
-#else
-    (void)path;
-    s.platform = "unknown";
-    s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
-    s.exit_code = kExitInvalid;
-    return s;
-#endif
 }
+#endif
 
 DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view basename) {
     DllSnapshot s;

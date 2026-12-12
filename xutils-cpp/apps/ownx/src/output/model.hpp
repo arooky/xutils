@@ -24,6 +24,7 @@ struct QueryResult {
     std::uint16_t port = 0;
     int listener_count = 0;
     std::vector<core::ListenerRecord> listeners;
+    bool visibility_limited = false;
     std::string path;
     std::string module;
     std::uint32_t pid = 0;

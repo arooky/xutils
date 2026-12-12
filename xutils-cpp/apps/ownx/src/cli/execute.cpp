@@ -84,11 +84,14 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
         return report;
     }
 
+    report.visibility_limited = snap.visibility_limited;
     report.holders = snap.holders;
     report.holder_count = static_cast<int>(report.holders.size());
     if (report.holders.empty()) {
         report.exit_code = core::kExitNo;
-        report.error = output::ErrorInfo{"no_holder", "没有进程占用该文件"};
+        std::string message = report.platform == "linux" ? "可见范围内未发现持有者" : "没有进程占用该文件";
+        if (report.visibility_limited) message += "，部分进程读取受限，无法排除其他占用";
+        report.error = output::ErrorInfo{"no_holder", message};
         return report;
     }
 

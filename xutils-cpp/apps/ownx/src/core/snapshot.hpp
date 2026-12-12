@@ -20,6 +20,7 @@ struct Snapshot {
 };
 
 struct FileSnapshot {
+    bool visibility_limited = false;
     bool ok = false;
     std::string platform;
     std::string path;
@@ -106,6 +107,7 @@ struct MapsSnapshot {
 MapsSnapshot take_maps_snapshot(std::uint32_t pid);
 #if defined(__linux__)
 // 可控 proc 读取缝；生产入口始终使用 /proc，不能由 CLI 或环境变量覆盖。
+FileSnapshot take_file_snapshot_at(std::string_view path, const std::string& proc_root);
 MapsSnapshot take_maps_snapshot_at(std::uint32_t pid, const std::string& proc_root);
 #endif
 

@@ -278,11 +278,11 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         err << '\n';
     }
     if (opts.json) {
-        if (report.exit_code != 0 && !keep_empty_model) {
-            dump(out, envelope(cmd, false, nullptr, report.error));
-            return;
-        }
-        dump(out, envelope(cmd, report.exit_code == 0, result_json(report), report.error));
+        const bool include_result = report.exit_code == 0 || keep_empty_model;
+        auto body = envelope(cmd, report.exit_code == 0,
+                             include_result ? result_json(report) : nlohmann::json(nullptr), report.error);
+        if (report.visibility_limited) body["visibility"] = "limited";
+        dump(out, body);
         return;
     }
 
@@ -293,6 +293,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         return;
     }
 
+    if (report.visibility_limited && !opts.quiet) {
+        err << "ownx: 部分进程读取受限，仅列出已确认的持有者\n";
+    }
     if (report.kind != QueryKind::Maps && !opts.quiet && opts.verbose > 1) {
         if (report.kind == QueryKind::File || report.kind == QueryKind::Dll ||
             report.kind == QueryKind::Udp) {

@@ -1,6 +1,6 @@
 # ownx — 只读查询本机资源的持有者与进程资源
 
-> 状态：v0.10.2 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.2 · 日期：2026-11-30
+> 状态：v0.10.3 文件查询可见性修正 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.3 · 日期：2026-12-12
 
 [日常用法与示例](../user/tools/ownx.md) · 当前交付版本
 
@@ -26,7 +26,7 @@ ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指�
 
 历史阶段判断（2026-11-08）：v0.9.0 在 v0.8.0 基线上增加 `ownx files <pid>`，只读列出该进程当前打开的文件和目录。这是「完整资源查询」里的一步，不是释放、不是杀进程。合入 master 并以本地附注标签 `ownx-v0.9.0` 标记后即完成本版；此处不代表重新验证远端 Release。只读查询与未来可能的释放操作须分别设计、分别授权，不能从长期愿景推导出杀进程、关句柄或启停服务的权限。
 
-当前版本为 v0.10.2：兼容补丁整理帮助层次和有效查询示例，保留 v0.10.1 输出失败修复；maps 能力保持 v0.10.0 契约。v0.10.0：在既有查询上新增 `maps <pid>`，完整命令、模型、错误与平台边界见 §11。下述 v0.9.0 分期记录保留为历史；本版不改变旧命令的定义。
+当前版本为 v0.10.3。CLI11 解析出错时，人类轨在 stderr 说明参数错误并引导查看 `ownx --help`，保留原始错因。JSON 轨沿用原消息和 usage_error。Windows 正常退出（包括解析失败）在刷新输出后恢复本次切换的控制台代码页。Linux 文件查询只报告可见范围内的结论，规则见 §2.3。v0.10.2：兼容补丁整理帮助层次和有效查询示例，保留 v0.10.1 输出失败修复；maps 能力保持 v0.10.0 契约。v0.10.0：在既有查询上新增 `maps <pid>`，完整命令、模型、错误与平台边界见 §11。下述 v0.9.0 分期记录保留为历史；本版不改变旧命令的定义。
 
 当前版本边界：
 
@@ -71,7 +71,8 @@ ownx service <name> [options]
 | v0.9.0（已发布） | `files <pid>` | 列出该进程当前打开的文件和目录（路径 + `file`/`directory`）。Linux 另带 `fd`，Windows 另带十六进制 `handle`。不加过滤 flag。envelope `version` 为 `0.9.0` |
 | v0.10.0（已发布） | `maps <pid>` | 独立查询文件映射路径、虚拟地址区间与区域字节数；原文件句柄关闭后仍可见；完整契约见 §11，envelope `version` 为 `0.10.0` |
 | v0.10.1（已发布） | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
-| **v0.10.2（本版）** | 帮助与有效查询示例 | 按资源/进程分组，详细契约就近到已有子命令，根帮助提供自建监听与当前进程成功示例；命令与结果契约不变 |
+| **v0.10.3（本版）** | Linux 文件查询 | 保留已确认的持有者，标注读取受限及尚不能确认的占用 |
+| v0.10.2 | 帮助与有效查询示例 | 按资源/进程分组，详细契约就近到已有子命令，根帮助提供自建监听与当前进程成功示例；命令与结果契约不变 |
 | 后续候选（未批准） | explain / release、macOS 真实现 | 见 §10；其中 maps 已由 §11 升格交付 |
 
 v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除当时 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
@@ -94,7 +95,7 @@ v0.9.0 兼容：既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` /
 | `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号；`socket` 查询为 `proto<TAB>local`；`files` 与 `maps` 查询每区域/记录一行一个路径，`maps` 允许重复。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：TCP 端口与 UDP 查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。`socket` 查询在默认行尾加 `family`（见 §2.11）。`files` 查询在默认行尾加 `fd` 或 `handle`（见 §2.12）。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>`（file / dll / udp）、`pid=<n> platform=<...>`（service）、`socket` 的 `pid=<n> platform=<...> socket_count=<n>`，或 `files` 的 `pid=<n> platform=<...> file_count=<n>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀默认/`-v` 行的 `name`，`pid` / `socket` 查询的 `proto`，或 `files` 查询的 `kind`，无色时仍打印该字段，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.10.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.10.3` |
 
 `maps` 的 `-v/-vv` 仅向 stderr 追加诊断，quiet 优先；人类轨可为地址区间点缀颜色，且新路径文本安全转义。其余命令沿用上表口径。
 
@@ -128,12 +129,22 @@ v0.9.0 兼容：既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` /
 
 - 缺少路径或多余位置参数 → 退出码 **2**（`usage_error`）。
 - 路径所指文件/目录不存在 → 退出码 **4**（`not_found`），发生在枚举占用者之前。
-- 路径存在但无人占用 → 退出码 **1**（`no_holder`）。**禁止**复用 `no_listener`。
+- 路径存在，在可见范围内未找到持有者 → 退出码 **1**（`no_holder`）。**禁止**复用 `no_listener`。
 - 至少一占用者（已解析到 pid） → **0**。
 - 无法 stat/读占用信息（权限） → **5**（`permission_denied`）。
 - 只读：不杀进程、不 `RmShutdown`、不关闭句柄、不发送信号。
 - 不扫 DLL 映射、服务、PID 反向资源列表。目录若存在则按该路径本身查询占用（不递归「为何删不掉」；那是 `explain`，§10）。
 - JSON `command` 为 `file`。
+
+#### Linux 文件查询的可见范围
+
+只检查当前进程命名空间和权限下可见的 [proc 文件描述符](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html)。快照不是原子操作，进程可能退出、关闭文件，系统也可能隐藏整个进程。未找到可见持有者不能证明文件可安全删除。
+
+- 逐个进程读取 fd 目录、目录项、链接或文件身份时，遇到权限不足或其他读取失败，继续查其余可读项。已消失的进程或 fd（ENOENT、ESRCH）按快照变化跳过。已确认占用的 PID 保留，即使名称取不到也不伪造名称。
+- 能确认持有者时保持成功 0。已探测到读取限制时，人类轨向 stderr 提示结果可能不全，`-q` 保持只输出 PID。未命中仍为 1/no_holder，消息说明可见范围，检测到限制时明确说明其余占用未知。
+- 这两种受限结果的 JSON 顶层都附加 `"visibility": "limited"`，原 result、error 和退出码形状保持。其余结果不加该字段。字段缺席只表示此次未检测到上述限制，不能据此推断看到了系统全部进程。
+- 目标路径及 /proc 根目录为关键数据。目标缺失 4，权限不足或无法打开 /proc 为 5，根目录遍历中断为 1/io_error（权限失败为 5）。若没有任何可检查的进程且遍历受限，按权限或 I/O 失败，不给 no_holder。Windows 保留原查询语义。
+- 验收覆盖合成 proc、普通用户无法查看的自建持有进程、可见和不可见持有者共存、目标权限失败、quiet 与 JSON，以及双平台完整 C++ 门禁。不扩展到文件映射、进程控制或其他命令。
 
 ### 2.4 模块查询：`ownx dll <name>`
 
@@ -475,7 +486,7 @@ ownx --json files 0
 | 退出码 | 含义 | ownx 触发场景 |
 |--------|------|----------------|
 | 0 | 成功 | 至少一个已解析到 pid 的 TCP 监听者、UDP 占用者、文件占用者、模块加载者，或该 PID 至少一条 TCP LISTEN 行，或该 PID 至少一条可见 TCP/UDP 记录，或该 PID 至少一条可列出的打开文件/目录，或该服务有宿主 PID |
-| 1 | 一般性失败 / 结果为否 | 该 TCP 端口无 LISTEN 行（`no_listener`）；或该 UDP 端口无人占用 / 该文件无人占用 / 该模块无人加载（`no_holder`）；或该 PID 在快照中但零 TCP LISTEN（`no_listener`）；或该 PID 完整查询后无可见端点（`no_socket`）；或该 PID 存在但没有可列出的文件（`no_file`）；或 socket / files 必要读取或解析失败（`io_error`）；或该服务存在但未运行 / 无 PID（`not_running`）；或 Linux 服务查询失败且不能归入未运行、不存在、权限或平台（`io_error`，不得写成 `not_running`） |
+| 1 | 一般性失败 / 结果为否 | 该 TCP 端口无 LISTEN 行（`no_listener`）；或该 UDP 端口无人占用 / 未查到可见的文件持有者 / 该模块无人加载（`no_holder`）；或该 PID 在快照中但零 TCP LISTEN（`no_listener`）；或该 PID 完整查询后无可见端点（`no_socket`）；或该 PID 存在但没有可列出的文件（`no_file`）；或 socket / files 必要读取或解析失败（`io_error`）；或该服务存在但未运行 / 无 PID（`not_running`）；或 Linux 服务查询失败且不能归入未运行、不存在、权限或平台（`io_error`，不得写成 `not_running`） |
 | 2 | 用法错误 | 未知 flag、缺少端口/路径/模块名/PID/服务名、多余参数。已识别 `socket` 后的 JSON 用法错误 `command=socket`；已识别 `files` 后的 JSON 用法错误 `command=files` |
 | 3 | 输入无效 | 端口非法（非数字、0、越界、范围，含 `ownx udp`）；模块名为空；PID 非法（非数字、0、溢出，含 `ownx socket` 与 `ownx files`）；服务名为空；Linux 非法 systemd 单元名（`invalid_input`）；macOS 等非目标平台；Linux 未检测到 systemd、`systemctl` 不可执行或总线不可用（`unsupported_platform`） |
 | 4 | 资源不存在 | `ownx file` 路径不存在（`not_found`）；`ownx pid` / `ownx socket` / `ownx files` 的 PID 不在进程快照或查询中确认消失（`not_found`）；Windows SCM 或 Linux systemd `LoadState=not-found`（`not_found`）。TCP 端口查询、UDP 查询与 dll 查询不出现此码 |
@@ -550,16 +561,17 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 }
 ```
 
-出错示例 — 无人占用（退出码 1）：
+出错示例 — Linux 遍历受限且可见范围内未命中（退出码 1）：
 
 ```json
 {
   "tool": "ownx",
-  "version": "0.9.0",
+  "version": "0.10.3",
   "command": "file",
+  "visibility": "limited",
   "ok": false,
   "result": null,
-  "error": { "code": "no_holder", "message": "没有进程占用该文件" }
+  "error": { "code": "no_holder", "message": "可见范围内未发现持有者，部分进程读取受限，无法排除其他占用" }
 }
 ```
 
@@ -992,10 +1004,10 @@ JSON **不**包含 `file_count`。`-vv` 的 `file_count` 等于 `files` 长度�
 | `invalid_input` | 3 | 端口非法（含 `ownx udp`）；模块名为空；PID 非法（非数字、0、溢出）；服务名为空；Linux 非法 systemd 单元名 |
 | `unsupported_platform` | 3 | 非 Windows/Linux（含 macOS 上的全部查询，以及 macOS 的 `ownx service`）；Linux 未检测到 systemd、`systemctl` 不可执行或总线不可用 |
 | `no_listener` | 1 | 该 TCP 端口无 LISTEN 行（端口查询）；或该 PID 在快照中但零 TCP LISTEN（pid 查询）。pid 查询不得写成 `no_holder`。`ownx udp` **不得**写成此码 |
-| `no_holder` | 1 | 该文件无人占用（文件查询）、该模块无人加载（dll 查询）、或该 UDP 端口无人占用（`ownx udp`，**写死**）。不得写成 `no_listener`。service / socket / files 查询不得写成此码 |
+| `no_holder` | 1 | 未查到可见的文件持有者（文件查询）、该模块无人加载（dll 查询）、或该 UDP 端口无人占用（`ownx udp`，**写死**）。不得写成 `no_listener`。service / socket / files 查询不得写成此码 |
 | `no_socket` | 1 | 仅 `ownx socket`：进程存在且必要读取成功，但没有可见 TCP/UDP 记录。`result` 保留空模型（`socket_count=0`、`sockets=[]`）。不得写成 `no_listener` / `no_holder` |
 | `no_file` | 1 | 仅 `ownx files`：进程存在且枚举成功，但没有可列出的文件或目录。`result` 保留空模型（`files=[]`）。不得写成 `no_holder` / `no_socket` / `no_listener` |
-| `io_error` | 1 | `ownx socket`：必要表读取、枚举或解析失败，且不是权限拒绝或目标消失。`ownx files`：必要枚举失败，且不是权限拒绝或目标消失。`result=null`。不得伪装成 `no_socket` / `no_file` 或部分结果。Linux `ownx service`：`systemctl` 超时、输出超限、非零退出且不是权限/总线、缺字段或 `MainPID` 非法。不得写成 `not_running` |
+| `io_error` | 1 | Linux file 查询的进程目录遍历失败或无法检查任何进程（权限失败另归 5）。`ownx socket`：必要表读取、枚举或解析失败，且不是权限拒绝或目标消失。`ownx files`：必要枚举失败，且不是权限拒绝或目标消失。`result=null`。不得伪装成 `no_socket` / `no_file` 或部分结果。Linux `ownx service`：`systemctl` 超时、输出超限、非零退出且不是权限/总线、缺字段或 `MainPID` 非法。不得写成 `not_running` |
 | `not_running` | 1 | 仅 `ownx service`：服务存在但未运行，或 Windows `dwProcessId==0`，或 Linux `ActiveState` 不是 `active` / `MainPID=0`。**写死**此码。查询失败不得借用此码 |
 | `not_found` | 4 | `ownx file` 路径不存在；`ownx pid` / `ownx socket` / `ownx files` 的 PID 不在进程快照或查询中确认消失；Windows SCM 服务不存在；Linux systemd `LoadState=not-found` |
 | `permission_denied` | 5 | 无法读取 TCP/UDP 表、文件占用信息、进程模块表、进程快照、该进程的文件句柄或 fd 目录、或 SCM，或全部 pid 无法解析；或 systemd D-Bus 拒绝访问；或无法访问 `/run/systemd/system`。`files` 不返回部分结果 |

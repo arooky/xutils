@@ -1,4 +1,5 @@
 #include "cli/help.hpp"
+#include "core/snapshot.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -742,6 +743,23 @@ TEST_CASE("-V 输出版本") {
 TEST_CASE("未知 flag 退出 2") {
     const auto r = run_ownx({"--not-a-real-flag"});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("未知选项给中文用法指引，JSON 保留解析器原始原因") {
+    const auto human = run_ownx({"--xutils-unknown-option"});
+    REQUIRE(human.exit_code == 2);
+    CHECK(human.out.empty());
+    CHECK(human.err.find("参数错误") != std::string::npos);
+    CHECK(human.err.find("ownx --help") != std::string::npos);
+    const auto machine = run_ownx({"--json", "--xutils-unknown-option"});
+    REQUIRE(machine.exit_code == 2);
+    CHECK(machine.err.empty());
+    const auto body = nlohmann::json::parse(machine.out);
+    CHECK(body["error"]["code"] == "usage_error");
+    const auto cause = body["error"]["message"].get<std::string>();
+    CHECK(cause.find("--xutils-unknown-option") != std::string::npos);
+    CHECK(cause.find("ownx --help") == std::string::npos);
+    CHECK(human.err.find(cause) != std::string::npos);
 }
 
 TEST_CASE("无端口退出 2") {
@@ -1515,6 +1533,62 @@ TEST_CASE("ownx port 非法端口退出 3") {
     CHECK(run_ownx({"port", "0"}).exit_code == 3);
 }
 
+#if defined(__linux__)
+TEST_CASE("file 只对可见范围下结论，拒绝权限不能抹掉可信持有者") {
+    namespace fs = std::filesystem;
+    const auto root = fs::temp_directory_path() / ("ownx-fd-" + std::to_string(getpid()));
+    REQUIRE(fs::create_directory(root));
+    const auto file = root / "被查询文件";
+    const auto fd = root / "123/fd";
+    const auto denied = root / "456/fd";
+    { std::ofstream out(file); out << "data"; }
+    fs::create_directories(fd);
+    fs::create_symlink(root / "gone", fd / "9");  // 已关闭，不算读取受限。
+    auto query = [&] { return ownx::core::take_file_snapshot_at(file.string(), root.string()); };
+    auto s = query();
+    REQUIRE(s.ok);
+    CHECK_FALSE(s.visibility_limited);
+    CHECK(s.holders.empty());
+
+    fs::create_directories(denied);
+    REQUIRE(::chmod(denied.c_str(), 0000) == 0);
+    s = query();
+    CHECK(s.ok);
+    CHECK(s.visibility_limited);
+    CHECK(s.holders.empty());
+
+    { std::ofstream out(root / "123/comm"); out << "已确认\n"; }
+    fs::create_symlink(file, fd / "3");
+    fs::create_symlink(file, fd / "4");
+    s = query();
+    CHECK(s.ok);
+    CHECK(s.visibility_limited);
+    REQUIRE(s.holders.size() == 1);
+    CHECK(s.holders.front().pid == 123);
+    CHECK(s.holders.front().name == "已确认");
+
+    REQUIRE(::chmod(fd.c_str(), 0000) == 0);
+    s = query();
+    CHECK_FALSE(s.ok);
+    CHECK(s.exit_code == 5);
+    CHECK(s.error_code == "permission_denied");
+    REQUIRE(::chmod(fd.c_str(), 0700) == 0);
+    REQUIRE(::chmod(denied.c_str(), 0700) == 0);
+    { std::ofstream out(denied / "1"); out << "不是链接"; }
+    s = query();
+    CHECK(s.ok);
+    CHECK(s.visibility_limited);
+    CHECK(s.holders.size() == 1);
+    fs::remove(denied / "1");
+    fs::create_symlink("1", denied / "1");  // stat 遇到链接循环，保留另一 PID。
+    s = query();
+    CHECK(s.ok);
+    CHECK(s.visibility_limited);
+    CHECK(s.holders.size() == 1);
+    fs::remove_all(root);
+}
+#endif
+
 TEST_CASE("临时文件无人占用退出 1 no_holder") {
     const auto path = std::filesystem::temp_directory_path() /
                       ("ownx-free-" + std::to_string(current_pid()) + ".tmp");
@@ -1533,6 +1607,16 @@ TEST_CASE("临时文件无人占用退出 1 no_holder") {
     CHECK(j["error"]["code"] == "no_holder");
     CHECK(j["error"]["code"] != "no_listener");
     CHECK(j["result"].is_null());
+#if defined(__linux__)
+    if (j.contains("visibility")) {
+        CHECK(j["visibility"] == "limited");
+        CHECK(j["error"]["message"] == "可见范围内未发现持有者，部分进程读取受限，无法排除其他占用");
+    } else {
+        CHECK(j["error"]["message"] == "可见范围内未发现持有者");
+    }
+#else
+    CHECK_FALSE(j.contains("visibility"));
+#endif
 }
 
 TEST_CASE("打开临时文件后找到占用者退出 0") {
@@ -1596,11 +1680,23 @@ TEST_CASE("file与files帮助的自建文件示例两轨均命中本进程") {
     std::filesystem::remove(path, ec);
     for (const auto* result : {&file_human, &file_json, &files_human, &files_json}) {
         REQUIRE(result->exit_code == 0);
-        CHECK(result->err.empty());
         CHECK_FALSE(result->out.empty());
+        if (result != &file_human) CHECK(result->err.empty());
     }
+    const auto file_envelope = nlohmann::json::parse(file_json.out);
+#if defined(__linux__)
+    if (file_envelope.contains("visibility")) {
+        CHECK(file_envelope["visibility"] == "limited");
+        CHECK(file_human.err == "ownx: 部分进程读取受限，仅列出已确认的持有者\n");
+    } else {
+        CHECK(file_human.err.empty());
+    }
+#else
+    CHECK_FALSE(file_envelope.contains("visibility"));
+    CHECK(file_human.err.empty());
+#endif
     CHECK(file_human.out.find(std::to_string(current_pid()) + "\t") != std::string::npos);
-    const auto holder = nlohmann::json::parse(file_json.out);
+    const auto& holder = file_envelope;
     bool has_holder = false;
     for (const auto& row : holder["result"]["holders"]) {
         if (row["pid"] == current_pid()) has_holder = true;

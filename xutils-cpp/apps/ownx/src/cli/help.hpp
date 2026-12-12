@@ -50,7 +50,9 @@ inline constexpr std::string_view kUdpHelp = R"(
 
 inline constexpr std::string_view kFileHelp = R"(
 file <path> 找谁占用此路径；files <pid> 列进程打开的文件和目录。
-默认 pid<TAB>name；-q 只印 PID。路径不存在：4/not_found；无人占用：1/no_holder。
+默认 pid<TAB>name；-q 只印 PID。路径不存在返回 4，未发现持有者返回 1（no_holder）。
+Linux 只检查可见的文件描述符。读取受限时仍列出已确认的持有者，
+JSON 附加 visibility="limited"。未发现持有者不能排除其他占用。
 示例（PowerShell：自建临时文件，保持打开后查询）：
   $path = [System.IO.Path]::GetTempFileName()
   $stream = [System.IO.File]::Open($path, 'Open', 'ReadWrite', 'ReadWrite')
