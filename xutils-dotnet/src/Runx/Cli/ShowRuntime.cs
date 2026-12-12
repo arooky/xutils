@@ -26,7 +26,7 @@ internal static class ShowRuntime
 
             if (ExecutionOptionSpecified(parseResult, globals, tools))
             {
-                throw RunxException.Usage("show 是只读查看，不接受 --timeout、--tee、--env、--out、--dry-run");
+                throw RunxException.Usage("show 是只读查看，不接受 --timeout、--tee、--env、--context、--out、--dry-run");
             }
 
             int? tailBytes = TailBytes.Read(parseResult, tools.TailBytes);
@@ -51,6 +51,7 @@ internal static class ShowRuntime
         => Specified(parseResult, tools.Timeout)
            || Specified(parseResult, tools.OutDir)
            || Specified(parseResult, tools.Tee)
+           || Specified(parseResult, tools.Context)
            || Specified(parseResult, tools.Env)
            || Specified(parseResult, globals.DryRun);
 

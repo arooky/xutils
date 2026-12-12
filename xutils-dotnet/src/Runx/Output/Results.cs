@@ -19,6 +19,9 @@ internal sealed record RunReport(
     bool Cancelled,
     bool DryRun)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ExecutionDetails? Context { get; init; }
+
     // 仅保存和核验记录时使用，不进入终端报告。
     internal CaptureDigests? Digests { get; init; }
     internal int RecordVersion => Digests is null ? 1 : RunRecord.FormatVersion;
@@ -54,6 +57,13 @@ internal sealed record RunReport(
             if (OutDir is not null)
             {
                 sb.Append($"{Label("out", color)} {OutDir}\n");
+            }
+
+            if (Context is { } context)
+            {
+                sb.Append($"{Label("platform", color)} {context.Platform}\n");
+                sb.Append($"{Label("cwd", color)} {context.WorkingDirectory ?? "未知"}\n");
+                sb.Append($"{Label("image", color)} {context.ExecutablePath ?? "未知"}（{context.PathSource}）\n");
             }
 
             if (Env is not null)

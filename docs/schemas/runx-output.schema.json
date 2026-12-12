@@ -158,6 +158,68 @@
         },
         "stderr_tail": {
           "$ref": "#/$defs/tail"
+        },
+        "context": {
+          "type": "object",
+          "required": [
+            "working_directory",
+            "platform",
+            "executable_path",
+            "path_source"
+          ],
+          "properties": {
+            "working_directory": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "platform": {
+              "enum": [
+                "windows",
+                "linux",
+                "macos",
+                "other"
+              ]
+            },
+            "executable_path": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1
+            },
+            "path_source": {
+              "enum": [
+                "process_image",
+                "explicit_path",
+                "unavailable"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "path_source": {
+                "const": "unavailable"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "executable_path": {
+                "type": "null"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "executable_path": {
+                "type": "string"
+              }
+            }
+          }
         }
       },
       "dependentRequired": {
@@ -378,6 +440,53 @@
         },
         "stderr": {
           "$ref": "#/$defs/stream_diff"
+        },
+        "context": {
+          "type": "object",
+          "required": [
+            "before_source",
+            "after_source",
+            "working_directory_changed",
+            "platform_changed",
+            "executable_path_changed"
+          ],
+          "properties": {
+            "before_source": {
+              "enum": [
+                "process_image",
+                "explicit_path",
+                "unavailable",
+                null
+              ]
+            },
+            "after_source": {
+              "enum": [
+                "process_image",
+                "explicit_path",
+                "unavailable",
+                null
+              ]
+            },
+            "working_directory_changed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "platform_changed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "executable_path_changed": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

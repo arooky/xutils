@@ -26,6 +26,8 @@ internal static class HelpText
           runx --tail-bytes 256 -- dotnet --version
           保存记录会覆盖同名文件，请使用新目录。show 和 output 只读取这次记录。
           runx --out runx-out -- dotnet --version
+          以下示例另存工作目录、平台和映像路径，路径可能敏感。
+          runx --context --out before -- dotnet --version
           runx show runx-out --json
           runx output runx-out --stream stdout --offset 0 --limit 4 --json
           runx output runx-out --stream stderr -q
@@ -36,6 +38,7 @@ internal static class HelpText
         执行选项:
           --out <dir>        保存 stdout、stderr 和 run.json，覆盖同名文件
           --timeout <时长>   到期停止命令，如500ms、5s、1m30s
+          --context          用 -v 或 --json 查看启动目录、平台、路径和依据，随记录保存
           --tee              实时把两路输出作为UTF8文本显示到stderr
           --env              显式把继承环境加入JSON报告，可能含秘密
           --tail-bytes <N>    报告每一路最后N字节，1..1048576；可能含秘密
@@ -70,6 +73,7 @@ internal static class HelpText
           -h, --help         查看用法和示例
 
         一致返回 0，差异返回 1。耗时变化仅作参考。v1 仅验长度，v2 校验两路完整内容。
+        有上下文时只报告变化和路径来源，未知不视作相同，上下文不影响结论。
         用法错误 2，记录无效或未发布 3，记录不存在 4，权限不足 5，比较读写失败 10。
         """ + "\n\n" + CompareCommand.Examples;
 
@@ -91,6 +95,7 @@ internal static class HelpText
           runx show runx-out --json
           runx show runx-out --tail-bytes 256
 
+        -v 或 --json 可查看已有上下文。process_image 为观察到的映像，explicit_path 仅按参数推断。
         只读记录，不启动命令。记录即使显示失败或超时，读取成功仍返回0。
         """;
 

@@ -47,7 +47,7 @@ VERSION_UPDATES = {
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.7.1", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
-    "runx": ("0.7.1", "0.8.0", 8),
+    "runx": ("0.7.1", "0.9.0", 8),
     "sizex": ("0.8.1", "0.9.2", 3),
     "timex": ("0.6.0", "0.7.0", 2),
     "urlx": ("0.9.3", "0.10.0", 4),
@@ -749,11 +749,18 @@ def verify_structure(original, run):
             old = "$file.record_version -eq 1"
             assert expected_chunk.count(old) == 1
             expected_chunk = expected_chunk.replace(old, "$file.record_version -eq 2 -and $file.stdout_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.stderr_sha256 -cmatch '^[a-f0-9]{64}$'").replace(mkdir, "")
+            capture = "@('--json', '--out', $runxRecord"
+            result = "-not $fileHasEnv -and $file.result.exit_code"
+            assert expected_chunk.count(capture) == expected_chunk.count(result) == 1
+            expected_chunk = expected_chunk.replace(capture, "@('--json', '--context', '--out', $runxRecord")
+            expected_chunk = expected_chunk.replace(result,
+                "-not $fileHasEnv -and $file.result.context.platform -eq $o.result.context.platform -and\n"
+                "                    $o.result.context.path_source -in @('process_image','unavailable') -and $file.result.exit_code")
             extra = r"""        Invoke-Case -Name 'compare 同一记录' -Exe $Runx -Expect 0 `
             -CliArgs @('compare', $runxRecord, $runxRecord, '--text-diff', '--json') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and
+                $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and $o.result.context.platform_changed -eq $false -and
                     $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
             }
 

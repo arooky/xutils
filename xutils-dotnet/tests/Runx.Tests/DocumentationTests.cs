@@ -25,6 +25,7 @@ public class DocumentationTests
     public void Completion_IsStandalone(string shell, string marker)
     {
         var result = Run("--completion", shell);
+        Assert.Contains("--context", result.Out);
         Assert.Contains("compare", result.Out); Assert.Contains("--text-diff", result.Out);
         Assert.Equal(0, result.Exit); Assert.Contains(marker, result.Out); Assert.Empty(result.Err);
     }

@@ -83,7 +83,7 @@ def check_permission(record, *, legacy):
 
 def suite(root):
     start = time.perf_counter()
-    assert run("--version").stdout.strip() == b"runx 0.8.0"
+    assert run("--version").stdout.strip() == b"runx 0.9.0"
     elapsed = (time.perf_counter() - start) * 1000
     print(f"首次 --version（含进程启动） {elapsed:.1f} ms，二进制 {BIN.stat().st_size} 字节", flush=True)
     for args in [("--help",), ("output", "--help")]:
@@ -154,9 +154,16 @@ def suite(root):
     for status in ["cancelled", "timed_out"]:
         result[status] = True
         metadata.write_text(json.dumps(original),encoding="utf8")
+        assert envelope("output", record, code=3) == "invalid_record"
+        assert run("output", record, "--raw", code=3).stdout == b""
+        result.update(exit_code=None, timeout_ms=100 if status == "timed_out" else None)
+        original["error"]["code"] = "timeout" if status == "timed_out" else "cancelled"
+        metadata.write_text(json.dumps(original),encoding="utf8")
         assert envelope("output",record,"--stream","stderr")["bytes"] == 0
         assert run("output",record,"--limit","2","-v").returncode == 0
         result[status] = False
+        result.update(exit_code=7, timeout_ms=None)
+        original["error"]["code"] = "nonzero_exit"
     metadata.write_text("{", encoding="utf8")
     assert envelope("output", record, code=3) == "invalid_record"
     original["record_version"] = 3

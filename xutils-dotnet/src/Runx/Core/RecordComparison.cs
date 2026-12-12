@@ -12,16 +12,25 @@ internal static class RecordComparison
                 new Comparison(left.Command != right.Command, !left.Argv.SequenceEqual(right.Argv, StringComparer.Ordinal),
                     Outcome.From(left), Outcome.From(right),
                     right.DurationMs - left.DurationMs is double delta ? Math.Round(delta, 3) : null,
-                    CompareStream(leftOut, rightOut, textDiff), CompareStream(leftErr, rightErr, textDiff))));
+                    CompareStream(leftOut, rightOut, textDiff, left.Digests?.Stdout, right.Digests?.Stdout),
+                    CompareStream(leftErr, rightErr, textDiff, left.Digests?.Stderr, right.Digests?.Stderr))
+                {
+                    Context = ContextDifference.Between(left.Context, right.Context),
+                }));
 
-    internal static StreamDifference CompareStream(Stream left, Stream right, bool textDiff)
+    internal static StreamDifference CompareStream(Stream left, Stream right, bool textDiff,
+        string? verifiedLeft = null, string? verifiedRight = null)
     {
         long before = left.Length, after = right.Length;
-        byte[] a = new byte[Window], b = new byte[Window];
+        // 走到这里两侧已完整校验。不同摘要足以证明字节不同，相同摘要仍逐字节确认。
+        bool distinct = verifiedLeft is not null && verifiedRight is not null && verifiedLeft != verifiedRight;
+        if (!textDiff && distinct) return new(before, after, true, null);
+        bool changed = before != after || distinct;
         int na = (int)Math.Min(Window, before), nb = (int)Math.Min(Window, after);
+        byte[] a = new byte[na], b = new byte[nb];
         left.ReadExactly(a, 0, na);
         right.ReadExactly(b, 0, nb);
-        bool changed = before != after || !a.AsSpan(0, na).SequenceEqual(b.AsSpan(0, nb));
+        changed |= !a.AsSpan().SequenceEqual(b);
         TextDifference? summary = textDiff
             ? Summarize(a.AsSpan(0, na), b.AsSpan(0, nb), before > na, after > nb) : null;
 

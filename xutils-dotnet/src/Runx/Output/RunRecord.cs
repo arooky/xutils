@@ -29,7 +29,7 @@ internal sealed class RunRecordFileDto
     [JsonPropertyName("stderr_sha256")] public JsonElement StderrSha256 { get; set; }
     public JsonElement Ok { get; set; }
     public RunRecordResultDto? Result { get; set; }
-    public JsonElement Error { get; set; }
+    public required ErrorDto? Error { get; set; }
 }
 
 /// <summary>
@@ -48,6 +48,7 @@ internal sealed class RunRecordResultDto
     public JsonElement TimedOut { get; set; }
     public JsonElement Cancelled { get; set; }
     public JsonElement DryRun { get; set; }
+    public ExecutionDetails? Context { get; set; }
     public JsonElement Env { get; set; }
     public JsonElement TailBytes { get; set; }
     public JsonElement StdoutTail { get; set; }
@@ -122,7 +123,7 @@ internal static class RunRecord
             throw RunxException.InvalidRecord(InvalidMessage);
         }
 
-        if (!IsErrorShape(dto.Error) || dto.Result is not RunRecordResultDto result)
+        if (dto.Result is not RunRecordResultDto result || result.Context is { IsValid: false })
         {
             throw RunxException.InvalidRecord(InvalidMessage);
         }
@@ -150,10 +151,17 @@ internal static class RunRecord
             || !TryReadBool(result.TimedOut, out bool timedOut)
             || !TryReadBool(result.Cancelled, out bool cancelled)
             || !TryReadBool(result.DryRun, out bool dryRun)
-            || dryRun)
+            || dryRun || timedOut && cancelled
+            || (timedOut || cancelled) != (exitCode is null)
+            || timedOut && timeoutMs is null)
         {
             throw RunxException.InvalidRecord(InvalidMessage);
         }
+
+        string? expected = timedOut ? "timeout" : cancelled ? "cancelled" : exitCode != 0 ? "nonzero_exit" : null;
+        if (dto.Ok.GetBoolean() != (expected is null)
+            || (expected is null ? dto.Error is not null : dto.Error?.Code != expected || dto.Error.Message is null))
+            throw RunxException.InvalidRecord(InvalidMessage);
 
         return new RunReport(
             command,
@@ -166,7 +174,7 @@ internal static class RunRecord
             timeoutMs,
             timedOut,
             cancelled,
-            DryRun: false) { Digests = digests };
+            DryRun: false) { Digests = digests, Context = result.Context };
     }
 
     private static bool IsString(JsonElement element, string expected)
@@ -183,24 +191,6 @@ internal static class RunRecord
 
     private static bool IsPresent(JsonElement element)
         => element.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);
-
-    private static bool IsErrorShape(JsonElement error)
-    {
-        if (error.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
-        {
-            return true;
-        }
-
-        if (error.ValueKind != JsonValueKind.Object)
-        {
-            return false;
-        }
-
-        return error.TryGetProperty("code", out JsonElement code)
-               && code.ValueKind == JsonValueKind.String
-               && error.TryGetProperty("message", out JsonElement message)
-               && message.ValueKind == JsonValueKind.String;
-    }
 
     private static bool TryReadArgv(JsonElement element, out string[] argv)
     {
@@ -262,7 +252,7 @@ internal static class RunRecord
             return true;
         }
 
-        if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out double parsed) || !double.IsFinite(parsed))
+        if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out double parsed) || !double.IsFinite(parsed) || parsed < 0)
         {
             return false;
         }

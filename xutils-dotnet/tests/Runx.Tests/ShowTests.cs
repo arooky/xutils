@@ -100,7 +100,7 @@ public partial class ShowTests
             JsonElement o = Envelope(shown.StdOut);
             Assert.True(o.GetProperty("ok").GetBoolean());
             Assert.Equal("show", o.GetProperty("command").GetString());
-            Assert.Equal("0.8.0", o.GetProperty("version").GetString());
+            Assert.Equal("0.9.0", o.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
             Assert.False(o.TryGetProperty("record_version", out _));
             Assert.Equal(0, o.GetProperty("result").GetProperty("exit_code").GetInt32());

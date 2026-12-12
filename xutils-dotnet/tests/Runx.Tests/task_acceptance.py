@@ -7,7 +7,7 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.8.0' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.9.0' and not r.stderr)
 for cmd in [[],['show'],['output'],['compare']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
@@ -98,5 +98,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.8.0')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.9.0')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

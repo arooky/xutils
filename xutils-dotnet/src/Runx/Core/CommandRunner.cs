@@ -51,12 +51,13 @@ internal static class CommandRunner
         bool snapshotEnv = false,
         int? tailBytes = null,
         OutputDirectory? outputDirectory = null,
-        Func<string, Stream>? captureFactory = null)
+        Func<string, Stream>? captureFactory = null,
+        bool context = false)
     {
         try
         {
             return await ExecuteCoreAsync(argv, outDir, stdoutFile, stderrFile, timeout, ct,
-                tee, snapshotEnv, tailBytes, outputDirectory, captureFactory);
+                tee, snapshotEnv, tailBytes, outputDirectory, captureFactory, context);
         }
         catch (ArgumentOutOfRangeException e) when (e.ParamName == "value")
         {
@@ -68,7 +69,7 @@ internal static class CommandRunner
     private static async Task<RunReport> ExecuteCoreAsync(
         string[] argv, string? outDir, string stdoutFile, string stderrFile,
         TimeSpan? timeout, CancellationToken ct, bool tee, bool snapshotEnv,
-        int? tailBytes, OutputDirectory? outputDirectory, Func<string, Stream>? captureFactory)
+        int? tailBytes, OutputDirectory? outputDirectory, Func<string, Stream>? captureFactory, bool context)
     {
         string fileName = argv[0];
         string[] args = argv.Length > 1 ? argv[1..] : [];
@@ -99,6 +100,7 @@ internal static class CommandRunner
         await using Stream stdout = OpenCapture(stdoutFile, tee, liveLock, outputDirectory, captureFactory);
         await using Stream stderr = OpenCapture(stderrFile, tee, liveLock, outputDirectory, captureFactory);
 
+        var details = context ? ExecutionDetails.Prepare(fileName) : null;
         var stopwatch = Stopwatch.StartNew();
         try
         {
@@ -132,6 +134,7 @@ internal static class CommandRunner
 
         try
         {
+            details = details?.Observe(process);
             // 报告必须等待两路捕获；父先退出、后代仍持管道时也受用户timeout/cancel约束。
             Task exited = process.WaitForExitAsync(effective);
             var pending = new List<Task> { exited, copyOut, copyErr };
@@ -199,6 +202,7 @@ internal static class CommandRunner
             {
                 Digests = outputDirectory is null ? null : new CaptureDigests(
                     CaptureDigests.Compute(stdout), CaptureDigests.Compute(stderr)),
+                Context = details,
                 Env = env,
                 TailBytes = tailBytes,
                 StdoutTail = stdoutTail,
@@ -245,7 +249,8 @@ internal static class CommandRunner
         string? outDir,
         TimeSpan? timeout,
         bool snapshotEnv = false,
-        int? tailBytes = null)
+        int? tailBytes = null,
+        bool context = false)
     {
         double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
         return new RunReport(
@@ -261,6 +266,7 @@ internal static class CommandRunner
             Cancelled: false,
             DryRun: true)
         {
+            Context = context ? ExecutionDetails.Prepare(argv[0]) : null,
             Env = snapshotEnv ? EnvironmentSnapshot.Capture() : null,
             TailBytes = tailBytes,
         };

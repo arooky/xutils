@@ -37,6 +37,9 @@ internal static class CommandRuntime
             TimeSpan? timeout = timeoutText is null ? null : DurationParser.Parse(timeoutText);
             string? outDir = parseResult.GetValue(tools.OutDir);
             bool tee = parseResult.GetValue(tools.Tee);
+            if (timeout?.TotalMilliseconds >= uint.MaxValue)
+                throw RunxException.InvalidDuration(timeoutText!);
+            bool context = parseResult.GetValue(tools.Context);
             bool snapshotEnv = parseResult.GetValue(tools.Env);
             string? stdoutFile = null;
             string? stderrFile = null;
@@ -49,7 +52,7 @@ internal static class CommandRuntime
                     ValidateOutPath(outDir);
                 }
 
-                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv, tailBytes));
+                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv, tailBytes, context));
             }
 
             using OutputDirectory? outputDirectory = outDir is null ? null : PrepareOutDirectory(outDir);
@@ -84,7 +87,7 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes, outputDirectory);
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes, outputDirectory, context: context);
                 if (persistOut)
                 {
                     // 捕获文件已在 CommandRunner 内刷盘并关闭。记录写失败改为 5 或 3，不再沿用本次运行的退出码。

@@ -4,12 +4,13 @@ using System.CommandLine.Parsing;
 
 namespace Runx;
 
-/// <summary>工具选项（--timeout / --out / --tee / --env / --tail-bytes）。</summary>
+/// <summary>工具选项（--timeout / --out / --tee / --env / --context / --tail-bytes）。</summary>
 internal sealed record ToolOptions(
     Option<string?> Timeout,
     Option<string?> OutDir,
     Option<bool> Tee,
     Option<bool> Env,
+    Option<bool> Context,
     Option<string?> TailBytes);
 
 /// <summary>
@@ -82,12 +83,17 @@ internal static class RootCommand
             Arity = ArgumentArity.ExactlyOne,
             Recursive = true,
         };
+        var contextOption = new Option<bool>("--context")
+        {
+            Description = "附带启动目录、平台、映像路径及其依据，路径可能敏感",
+        };
+        root.Options.Add(contextOption);
         root.Options.Add(timeoutOption);
         root.Options.Add(outOption);
         root.Options.Add(teeOption);
         root.Options.Add(envOption);
         root.Options.Add(tailOption);
-        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, tailOption);
+        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, contextOption, tailOption);
         tools = attachedTools;
         var completion = new Option<string?>("--completion") { Description = "生成shell补全脚本", HelpName = "bash|zsh|pwsh" };
         completion.AcceptOnlyFromAmong("bash", "zsh", "pwsh");

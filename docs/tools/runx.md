@@ -1,10 +1,22 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
+> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
 [日常用法与示例](../user/tools/runx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.9.0 执行上下文与记录校验
+
+定位是解释两次执行的结果为何可能不同。沿用 §2 的命令与退出码，新增执行选项 `--context`。默认不采集。示例 `runx --context --out before -- dotnet --version` 会启动程序、覆盖记录，需预先确认目录可用。`show`、`output`、`compare` 均拒绝执行选项，绝不执行记录或访问其中声明的路径。
+
+- `--context` 在 `result.context` 增加如 `{"working_directory":"/work","platform":"linux","executable_path":"/usr/bin/dotnet","path_source":"process_image"}`，`--out` 原样写入 v2。`show --json` 回读，执行和查看的人类轨用 `-v` 显示。路径可能敏感。保持 `--env` 单独显式请求且只输出到本次报告，记录不含环境快照、PATH 列表或尾段。
+- `working_directory` 为启动前工作目录，无法取得为 null。`platform` 为 windows、linux、macos 或 other。参考 `System.Diagnostics.Process.MainModule.FileName` 读取已启动子进程的映像路径（`process_image`），可能为脚本解释器、启动器或已切换的映像，无文件身份认证。进程已退出、受限或 `--dry-run` 时仅把 argv[0] 显式给出的路径按启动目录作词法推断（`explicit_path`），不搜索 PATH、不检查文件存在性。无法确认时用 `unavailable` 和 null。采集失败不改变命令退出状态。
+- 比较只要一侧有上下文，增加 `result.context`，如 `{"before_source":"process_image","after_source":null,"working_directory_changed":null,"platform_changed":null,"executable_path_changed":null}`。来源 null 表示该侧未采集。三项变化按原字符串 Ordinal 比较，缺值为 null，路径来源不同时也不判断映像路径变化。人类轨提供同一诊断。比较两轨均不显示路径原值。诊断不计入 `equal` 或退出码。两侧均无上下文时沿用旧输出。
+- `show`、`output`、`compare` 在输出数据前统一检查 v1/v2。拒绝已知字段的重复定义（包括转义等价键）、非有限或负时长和超时时间、损坏上下文、状态冲突，均为 `invalid_record` / 3，不回显字段值。保留未知耗时 null 和历史舍入为 0 的毫秒数。执行参数的毫秒数达到 4294967295 时已超出定时器上限，启动前返回 3 和 `invalid_duration`。正常退出必须有整数退出码，0 对应 `ok=true` 与 `error=null`，非零对应 `ok=false` 与 `nonzero_exit`。超时与取消互斥，均要求退出码 null、`ok=false` 和对应的 `timeout` 或 `cancelled`，超时还要求 `timeout_ms` 有值。只认执行记录，不承诺能从显示串反推 argv。仍按 v2 整流验证两路 SHA-256，先验证前一目录，再验证后一目录，未发布、权限和缺失分类不变。
+- 采用 .NET 10 的源生成 JSON 和系统进程接口，无新增依赖。不重放、补写旧记录或采集进程环境。Windows/Linux x64 回归覆盖历史合法状态、重名和矛盾记录、短进程降级、上下文脱敏、完整捕获校验、帮助和实际示例。完整机器字段见[输出 Schema](../schemas/runx-output.schema.json)。
+
+Windows x64、.NET 10.0.15 Release 下，`VerifiedStreamTests` 对末字节不同的两份 4 MiB MemoryStream 做 8 轮比较。完整核验后的额外读取从 67,108,864 字节降至 0，实测该步骤从 5.594 ms 降至 0.005 ms。仅对已核验且摘要不同的两路跳过重复比对，`--text-diff` 仍读所需前缀。相同摘要仍逐字节比较。数字不含哈希校验、磁盘和进程启动，不外推为整条命令提速。
 
 ## v0.8.0 记录一致性与离线比较
 
@@ -168,6 +180,7 @@ runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
 | v0.7.2（历史版本） | 修复重定向和合流时标准文本写入覆盖 | 保留原有 UTF-8 及断管语义 |
 | v0.7.3 | 按最终 UTF-8 字节判定记录能否发布 | 见 §2.5。超过 1 MiB 返回 3，保留旧记录 |
 | v0.7.5 | 帮助先列日常任务 | 人类轨先给中文纠正建议 |
+| **v0.9.0** | 可选执行上下文、状态一致性检查、只读比较诊断 | 仍写 v2，见文首 |
 | **v0.8.0** | 同目录发布保护、v2 内容校验、compare 离线比较 | 写入 v2，兼容 v1，见文首 |
 | v0.7.4 | 解析失败追加中文帮助入口 | 保留原始原因、错误码和机器轨 |
 | 后续（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源、日志归档、按记录重跑、历史索引 | 见 §6 |
@@ -182,7 +195,7 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.8.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.9.0`） |
 | `--dry-run` | 不 spawn、不写 `--out`（因此也不写 `run.json`）；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
@@ -344,14 +357,14 @@ runx show runx-out --json
 2. 子进程已经启动（`command_not_found` / 启动期 `permission_denied` 不写）；
 3. runx 进入报告阶段，包括子进程退出码 0、非 0、`--timeout` 导致的 124、以及取消。
 
-写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.8.0`）。
+写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.9.0`）。
 
 文件内容是与本次 `--json` **同一模型**的 envelope，并增加记录格式版本：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `tool` | string | 恒为 `runx` |
-| `version` | string | 写入时的工具版本（本版 `0.8.0`） |
+| `version` | string | 写入时的工具版本（本版 `0.9.0`） |
 | `command` | string | 恒为 `runx`（这是执行记录，不是 show 的输出） |
 | `record_version` | int | 记录格式版本，写入 **2**，兼容读取 **1** |
 | `stdout_sha256` / `stderr_sha256` | string | v2 必填，各为 64 位小写十六进制摘要 |
@@ -422,7 +435,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -447,7 +460,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -476,7 +489,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "runx",
   "ok": false,
   "result": {
@@ -504,7 +517,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -520,7 +533,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -680,7 +693,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.9.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 
