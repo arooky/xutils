@@ -372,7 +372,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(strip_cr(r.out) == canonical);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -455,7 +455,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -510,7 +510,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.6.0");
+        CHECK(ij["version"] == "0.6.1");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -527,7 +527,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.6.0");
+        CHECK(tj["version"] == "0.6.1");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -567,7 +567,24 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.6.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.6.1") != std::string::npos);
+}
+
+TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
+    const auto human = run_proctree({"--xutils-unknown-option"});
+    REQUIRE(human.exit_code == 2);
+    CHECK(human.out.empty());
+    CHECK(human.err.find("参数错误") != std::string::npos);
+    CHECK(human.err.find("proctree --help") != std::string::npos);
+    const auto machine = run_proctree({"--json", "--xutils-unknown-option"});
+    REQUIRE(machine.exit_code == 2);
+    CHECK(machine.err.empty());
+    const auto body = nlohmann::json::parse(machine.out);
+    CHECK(body["error"]["code"] == "usage_error");
+    const auto cause = body["error"]["message"].get<std::string>();
+    CHECK_FALSE(cause.empty());
+    CHECK(cause.find("proctree --help") == std::string::npos);
+    CHECK(human.err.find(cause) != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -787,10 +804,18 @@ TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
         ~CommGuard() { prctl(PR_SET_NAME, original); }
     } guard;
     const auto self = static_cast<std::uint32_t>(getpid());
-    for (const std::string name : {std::string("ptcr123\r"), std::string("ptlf123\n"),
-                                  std::string("ptrepeat\n\n"), std::string("ptmix\r\n"),
-                                  std::string("pt123456789012\r"), std::string("pt123456789012\n"),
-                                  std::string("进程pt1234567")}) {
+    // 多份 CTest 会同时运行同一夹具，按 PID 隔离，仍精确断言名称和唯一命中。
+    const auto prefix = "pt" + std::to_string(self);
+    REQUIRE(prefix.size() <= 9);
+    auto boundary = prefix;
+    boundary.resize(14, 'x');
+    auto unicode = "进程" + prefix;
+    unicode.resize(15, 'x');
+    REQUIRE(boundary.size() + 1 == 15);
+    REQUIRE(unicode.size() == 15);
+    for (const auto& name : {prefix + "c\r", prefix + "l\n",
+                             prefix + "r\n\n", prefix + "m\r\n",
+                             boundary + "\r", boundary + "\n", unicode}) {
         CAPTURE(name);
         REQUIRE(name.size() <= 15);
         REQUIRE(prctl(PR_SET_NAME, name.c_str()) == 0);

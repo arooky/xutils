@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
 #include "help.hpp"
@@ -37,13 +38,6 @@
 
 namespace hashx::cli {
 namespace {
-
-void configure_stdio_utf8() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
-}
 
 output::RenderOptions render_opts(const GlobalOptions& opts) {
     output::RenderOptions r;
@@ -108,7 +102,7 @@ std::string usage_message(const CLI::ParseError& error) {
 }  // namespace
 
 int run(int argc, char** argv) {
-    configure_stdio_utf8();
+    const xutils::ScopedConsoleUtf8 console;
 #ifdef _WIN32
     (void)argc;
     (void)argv;
@@ -124,8 +118,12 @@ int run(int argc, char** argv) {
         argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
     }
 #endif
-    return run_arguments(std::move(argv_u8), std::cout, std::cerr,
-                         output::stderr_is_tty(), output::stderr_columns());
+    const int result = run_arguments(std::move(argv_u8), std::cout, std::cerr,
+                                     output::stderr_is_tty(), output::stderr_columns());
+    // 控制台仍使用 UTF-8 时完成最后一次写出。
+    std::cout.flush();
+    std::cerr.flush();
+    return result;
 }
 
 int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std::ostream& err,

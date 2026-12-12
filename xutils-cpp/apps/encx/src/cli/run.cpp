@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
 #include "default_command.hpp"
@@ -34,13 +35,6 @@
 
 namespace encx::cli {
 namespace {
-
-void configure_stdio_utf8() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
-}
 
 output::RenderOptions render_opts(const GlobalOptions& opts) {
     output::RenderOptions r;
@@ -102,7 +96,6 @@ void write_artifact_stdout(std::string_view bytes) {
 }  // namespace
 
 static int run_impl(int argc, char** argv) {
-    configure_stdio_utf8();
 
     GlobalOptions opts;
     int exit_code = core::kExitOk;
@@ -301,13 +294,15 @@ static int run_impl(int argc, char** argv) {
         const bool artifact =
             selected_artifact || (!selected_data && is_artifact_name(first_command_token(argv_u8)));
         if (artifact) {
-            std::cerr << "encx: " << e.what() << '\n';
+            std::cerr << "encx: 生成参数有误。请用 encx --help 查看操作与选项。\n"
+                      << e.what() << '\n';
             return core::kExitUsage;
         }
         if (opts.json) {
             output::write_error_envelope(std::cout, command.empty() ? "encx" : command, "usage_error", e.what());
         } else {
-            std::cerr << "encx: " << e.what() << '\n';
+            std::cerr << "encx: 参数有误。只读检查请用 encx <文件>，其他用法见 encx --help。\n"
+                      << e.what() << '\n';
         }
         return core::kExitUsage;
     }
@@ -317,6 +312,7 @@ static int run_impl(int argc, char** argv) {
 
 // 覆盖帮助、版本、业务结果、原始转换字节和 C stdio 工件输出。
 int run(int argc, char** argv) {
+    const xutils::ScopedConsoleUtf8 console;
     const int result = run_impl(argc, argv);
     std::cout.flush();
     const bool stdout_failed = !std::cout || std::fflush(stdout) == EOF || std::ferror(stdout) != 0;

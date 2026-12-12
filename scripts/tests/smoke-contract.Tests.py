@@ -26,25 +26,30 @@ WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长�
 """
 # 冻结入口之后已发布的版本断言。只允许指定版本和出现次数，其他字节仍逐字核对。
 VERSION_UPDATES = {
+    "proctree": (r"0\.6\.0", r"0\.6\.1", 1),
     "diffline": ("0.6.0", "0.6.1", 13),
     "dnsx": ("0.12.0", "0.12.1", 14),
     "driftx": ("0.7.0", "0.8.0", 7),
+    "encx": ("0.12.0", "0.12.1", 3),
     "envx": ("0.6.0", "0.6.1", 2),
     "gitrecent": ("0.7.0", "0.7.1", 5),
     "gitwhy": ("0.6.0", "0.6.1", 6),
+    "hashx": (r"0\.13\.0", r"0\.13\.1", 2),
+    "headx": (r"0\.14\.2", r"0\.14\.3", 1),
     "jsoncheck": ("0.8.0", "0.8.1", 5),
     "kvx": ("0.8.0", "0.8.1", 5),
     "linex": ("0.6.0", "0.6.1", 4),
     "newerx": ("0.5.0", "0.5.1", 3),
     "ownx": (r"0\.10\.2", r"0\.10\.3", 1),
     "pathx": ("0.8.3", "0.8.4", 1),
+    "pidofx": (r"0\.6\.3", r"0\.6\.4", 1),
     "retryx": ("0.4.0", "0.4.1", 2),
     "runx": ("0.7.1", "0.7.4", 8),
     "sizex": ("0.8.1", "0.8.2", 3),
     "timex": ("0.6.0", "0.6.1", 2),
     "urlx": ("0.9.3", "0.9.4", 4),
     "waitx": ("0.10.1", "0.10.2", 1),
-    "watchfile": (r"0\.8\.1", r"0\.8\.2", 1),
+    "watchfile": (r"0\.8\.1", r"0\.8\.3", 1),
     "whichx": ("0.7.0", "0.7.2", 1),
 }
 REPORT_SCENARIOS = {
@@ -83,6 +88,14 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "encx":
+            # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
+            assert expected_chunk.count(r"0\.12\.0") == 2
+            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.1")
+        if name == "headx":
+            # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
+            assert expected_chunk.count("0.14.2") == 1
+            expected_chunk = expected_chunk.replace("0.14.2", "0.14.3")
         if name == "watchfile":
             # 唯一允许的夹具修正：精确替换这一条写入，其他字节仍逐字严格比较。
             assert chunk.count(WATCHFILE_OLD_WRITE) == 1

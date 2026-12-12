@@ -1,6 +1,8 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.6.0 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-11-28
+> 状态：v0.6.1 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-12
+
+本次兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `proctree --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
 [日常用法与示例](../user/tools/proctree.md) · 当前交付版本
 
@@ -60,7 +62,8 @@ JSON envelope 的 `command` 字段恒为工具名 `proctree`（对齐 sizex / ti
 | v0.5（已发布） | `--watch`：按 `--interval` 轮询同一套枚举；`--once` / `--timeout`；TTY 清屏；非 TTY 每拍完整输出；`--json` 为 JSONL | 已实现、合入 master 并以 `proctree-v0.5.0` 打标签发布（本版不覆盖） |
 | v0.5.1（已发布） | 无新 flag | `rss_pages_to_bytes`：驻留页 × 页大小超过 `uint64_t` 返回空；`parse_duration` 超出 `chrono::milliseconds` 的 `ms` / `s` / `m` 为 `invalid_input` / 退出码 3；envelope `version` 升为 `0.5.1` |
 | v0.5.2（已交付） | 无新 flag | Linux comm只去除内核追加的一个LF，保留名称自身CR/LF；精确匹配与两轨名字不丢字节 |
-| **v0.6.0（本版）** | 任务帮助、静态补全、roff 手册与输出/时间/深树可靠性修复 | 查询和 JSON 模型兼容 |
+| **v0.6.1（本版）** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
+| v0.6.0 | 任务帮助、静态补全、roff 手册与输出/时间/深树可靠性修复 | 查询和 JSON 模型兼容 |
 | 后续候选（仅记录） | macOS `sysctl`/`libproc` | 见 §10 |
 
 v0.5 兼容：不加 `--watch` 时，人类轨与 v0.4 相同（树或 `--format dot`；含 `--show` / `-v`）。JSON envelope `version` 当时升为 `0.5.0`；`query.watch` / `query.once` / `query.interval` 为加性字段（未传 `--watch` 时分别为 `false` / `false` / `null`）。保留 v0.1 / v0.2 / v0.3 / v0.4 测试。
@@ -79,7 +82,7 @@ v0.5.1 兼容：命令面、退出码表与 JSON 字段形状与 v0.5.0 相同�
 | `-q, --quiet` | 只输出结果本身：人类轨打印展示树内每个 PID，一行一个（深度优先）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨在树行右侧追加本平台路径字段（Windows `exe_path` / Linux `exe`；无路径则省略该后缀）。可叠加 `-vv`：stderr 追加 `process_count=<n> platform=<...>`。stdout 结果轨的树结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀过滤目标的 `name`，无色时仍打印 `name [pid]`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.6.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.6.1` |
 
 **不提供 `--dry-run`**：proctree 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -287,7 +290,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "proctree",
   "ok": true,
   "result": {
@@ -324,7 +327,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -337,7 +340,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -511,7 +514,7 @@ xutils-cpp/
 - §2.5 八条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。示例 6 断言 stdout 含 `digraph`。示例 7 `--watch --once` 能结束。示例 8 `--json --watch --once` 为一行 JSON 且非数组。
 - `--help` 文本含这八条示例字符串。
 - `--help` 含 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `proctree 0.6.0`。
+- `-V` → `proctree 0.6.1`。
 - 未知 flag → 2；`--pid`+`--name` → 2；单独 `--ancestors` → 2；非法 `--depth` → 2；非法 `--show` 列名 → 2；未知 `--format` → 2；`--once` 或 `--interval` 无 `--watch` → 2；`--timeout` 无 `--once` → 2。
 - `--name` 空 → 3；非法 `--interval` / 非正 interval → 3。超出 `chrono::milliseconds` 的 `--interval` / `--timeout`（`ms` / `s` / `m`）→ 3，`--json` envelope 为 `invalid_input` 且 `result` 为 null。`--timeout 0` / `0ms` 仍为 124。
 - `--pid` 极大且不存在（如 `4294967294`）→ 4。
@@ -524,14 +527,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.6.0`，保留全部既有用例。CI `release-cpp.yml` 的 `proctree-v*` 已覆盖，不改。smoke 禁止因非 TTY 挂死。
+`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.6.1`，保留全部既有用例。CI `release-cpp.yml` 的 `proctree-v*` 已覆盖，不改。smoke 禁止因非 TTY 挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`proctree.exe` / `proctree`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `proctree 0.6.0`。独立附注标签 `proctree-v0.6.0`。不覆盖既有产品标签。
+- `-V/--version` 输出 `proctree 0.6.1`。独立附注标签 `proctree-v0.6.1`。不覆盖既有产品标签。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

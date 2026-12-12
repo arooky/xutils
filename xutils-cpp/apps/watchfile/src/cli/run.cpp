@@ -18,25 +18,10 @@
 #include <string>
 #include <vector>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
+#include "../../../../libs/scoped_console_utf8.hpp"
 
 namespace watchfile::cli {
 namespace {
-
-void configure_stdio_utf8() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
-}
 
 output::RenderOptions render_opts(const GlobalOptions& opts) {
     output::RenderOptions r;
@@ -66,8 +51,6 @@ void fail_invalid(bool json, std::string_view message) {
 }  // namespace
 
 int run_impl(int argc, char** argv) {
-    configure_stdio_utf8();
-
     GlobalOptions opts;
 
 #ifdef _WIN32
@@ -161,7 +144,11 @@ int run_impl(int argc, char** argv) {
         std::cout << "watchfile " << watchfile::kToolVersion << '\n';
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
-        fail_usage(json_early || opts.json, e.what());
+        const bool json = json_early || opts.json;
+        fail_usage(json, e.what());
+        if (!json) {
+            std::cerr << "请核对监视路径和选项，运行 watchfile --help 查看用法。\n";
+        }
         return core::kExitUsage;
     }
 
@@ -237,6 +224,7 @@ int run_impl(int argc, char** argv) {
 }
 
 int run(int argc, char** argv) {
+    const xutils::ScopedConsoleUtf8 console;
     const int result = run_impl(argc, argv);
     if (output::flush_standard_streams()) {
         return result;

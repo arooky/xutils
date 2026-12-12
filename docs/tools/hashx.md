@@ -1,10 +1,14 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.13.0 本地验收完成，集成状态见交付基线 · 技术栈：C++（CMake + vcpkg）· 日期：2026-11-24
+> 状态：v0.13.1 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.13.1 · 日期：2026-12-12
 
 [日常用法与示例](../user/tools/hashx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.13.1 Windows 控制台
+
+在正常返回前刷新结果与诊断，恢复本次调用切换的控制台输入和输出代码页。帮助、版本与用法错误也遵循此规则。重定向字节和命令接口保持不变。强制终止和其他进程同时修改共享控制台的情况不保证隔离。见本次记录。
 > 当前能力：直接计算文件摘要，比较内容，生成和核验清单，查重复文件及目录差异。本版默认入口、资源边界和验收见v0.13.0章节；旧版演进移至文末。
 > CMake 根与 vcpkg.json 已落地（§7.1 / §9.3）；`scripts/smoke.ps1` 已纳入 hashx。`.github/workflows/release-cpp.yml` 以 `hashx-v*` 触发 win-x64 编译与 `--version`/`--help` 冒烟。六个数据子命令 `hash` / `compare` / `manifest` / `verify` / `duplicates` / `diff`，加上静态工件 `completion` / `man`，共八个子命令。
 

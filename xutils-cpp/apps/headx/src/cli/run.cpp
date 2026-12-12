@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
 #include "help.hpp"
@@ -52,13 +53,6 @@ std::string hex_count_error(std::string& input) {
         return "--hex 的 N 必须是 1–4096 的十进制整数";
     }
     return {};
-}
-
-void configure_stdio_utf8() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
 }
 
 bool is_help_or_version(const std::string& arg) {
@@ -199,7 +193,6 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
 }  // namespace
 
 static int run_impl(int argc, char** argv) {
-    configure_stdio_utf8();
 
     GlobalOptions opts;
 
@@ -307,6 +300,7 @@ static int run_impl(int argc, char** argv) {
 
 // 在最外层统一检查所有命令的输出，包括帮助、版本和C stdio工件写入。
 int run(int argc, char** argv) {
+    const xutils::ScopedConsoleUtf8 console;
     const int result = run_impl(argc, argv);
     std::cout.flush();
     const bool stdout_failed = !std::cout || std::fflush(stdout) == EOF || std::ferror(stdout) != 0;

@@ -275,6 +275,23 @@ TEST_CASE("-V 输出版本") {
     CHECK(strip_cr(r.out).find("pidofx " PIDOFX_VERSION) != std::string::npos);
 }
 
+TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
+    const auto human = run_pidofx({"--xutils-unknown-option"});
+    REQUIRE(human.exit_code == 2);
+    CHECK(human.out.empty());
+    CHECK(human.err.find("参数错误") != std::string::npos);
+    CHECK(human.err.find("pidofx --help") != std::string::npos);
+    const auto machine = run_pidofx({"--json", "--xutils-unknown-option"});
+    REQUIRE(machine.exit_code == 2);
+    CHECK(machine.err.empty());
+    const auto body = nlohmann::json::parse(machine.out);
+    CHECK(body["error"]["code"] == "usage_error");
+    const auto cause = body["error"]["message"].get<std::string>();
+    CHECK_FALSE(cause.empty());
+    CHECK(cause.find("pidofx --help") == std::string::npos);
+    CHECK(human.err.find(cause) != std::string::npos);
+}
+
 TEST_CASE("未知 flag 退出 2") {
     const auto r = run_pidofx({"--not-a-real-flag"});
     CHECK(r.exit_code == 2);

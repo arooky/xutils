@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
 #include "help.hpp"
@@ -71,12 +72,6 @@ void install_stop_handler() {
 #endif
 }
 
-void configure_stdio_utf8() {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);
-    SetConsoleCP(CP_UTF8);
-#endif
-}
 
 output::RenderOptions render_opts(const GlobalOptions& opts) {
     output::RenderOptions r;
@@ -150,7 +145,6 @@ std::optional<int> artifact_command(const std::vector<std::string>& args) {
 }  // namespace
 
 static int run_impl(int argc, char** argv) {
-    configure_stdio_utf8();
 
     GlobalOptions opts;
 
@@ -240,7 +234,7 @@ static int run_impl(int argc, char** argv) {
         if (opts.json) {
             output::write_error_envelope(std::cout, "usage_error", e.what());
         } else {
-            std::cerr << "proctree: " << e.what() << '\n';
+            std::cerr << "proctree: 参数错误（" << e.what() << "）。请用 proctree --help 查看用法。\n";
         }
         return core::kExitUsage;
     }
@@ -335,6 +329,7 @@ static int run_impl(int argc, char** argv) {
 }
 
 int run(int argc, char** argv) {
+    const xutils::ScopedConsoleUtf8 console;
     const int result = run_impl(argc, argv);
     std::cout.flush();
     const bool stdout_failed = !std::cout || std::fflush(stdout) == EOF || std::ferror(stdout) != 0;

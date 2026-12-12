@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.8.2 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.2 · 日期：2026-12-02
+> 状态：v0.8.3 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.3 · 日期：2026-12-12
 
 [日常用法与示例](../user/tools/watchfile.md) · 当前交付版本
 
@@ -16,9 +16,15 @@
 
 ## 1. 一句话定位
 
-### v0.8.2 本轮兼容修复与验收范围
+### v0.8.3 参数解析与终端恢复
 
-本轮保留 0.8.1 的命令面、监视/过滤/防抖顺序和 JSON 字段。原成功路径遇到标准输出或诊断流写入/刷新失败改为退出 **1**；已有业务非零码（含超时 **124**）优先保留。事件输出首次失败即停止监视，不继续处理事件或执行后续 `--then`，不向已经失败的 stdout 追加错误 envelope。Linux 原生 SIGPIPE 按系统信号语义保留，不伪造普通退出 1。`then_failed` 的同一事件仍使用原 envelope；该命令失败与输出失败同时出现仍为 1。
+缺少路径或选项写错时，参数解析器可能先报告 `path is required`。人类模式保留原错误，在 stderr 追加中文提示，请核对监视路径和选项，并用 `watchfile --help` 查看用法。stdout 保持为空，退出 2。传入 `--json` 时仍只向 stdout 写原 `usage_error` 对象，不把提示拼进原始消息。版本号随本补丁更新。
+
+Windows 只为接入控制台的输入或输出切换 UTF-8，在正常返回前刷新标准流并尝试恢复原代码页。控制台由多个进程共享，若代码页已被改为其他值则保留外部修改。强制终止时不能保证恢复。监视和执行子命令的行为不变。
+
+### v0.8.2 兼容修复与验收范围
+
+0.8.2 保留 0.8.1 的命令面、监视/过滤/防抖顺序和 JSON 字段。原成功路径遇到标准输出或诊断流写入/刷新失败改为退出 **1**；已有业务非零码（含超时 **124**）优先保留。事件输出首次失败即停止监视，不继续处理事件或执行后续 `--then`，不向已经失败的 stdout 追加错误 envelope。Linux 原生 SIGPIPE 按系统信号语义保留，不伪造普通退出 1。`then_failed` 的同一事件仍使用原 envelope；该命令失败与输出失败同时出现仍为 1。
 
 根帮助增加两个日常有界成功任务：准备临时目录后接收真实文件变化；扩展名过滤噪声后执行显式 shell 的受控标记命令。每条说明触发、8 秒期限、预期与清理，保留旧超时/错误示例为负例。Windows PowerShell 与 Linux POSIX shell 分别给出原生命令，不把引号语义混用。
 
@@ -71,7 +77,8 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | v0.7.1（已发布） | 无新 flag。每次 `--ext` / `--exclude` 恰好一个值，重复仍追加；位置路径不再被吞掉。smoke 的 `--initial --then` 空闲命令按平台选择 | 不改后缀与 glob 语义；envelope 与 `-V` 为 `0.7.1`；标签 `watchfile-v0.7.1`；不覆盖 `watchfile-v0.7.0` |
 | v0.8.0（已发布） | 显式 opt-in `--poll <interval>`：`std::filesystem` 快照对比后端，下限 50ms。`backend=poll`。重命名表现为 `deleted` + `created`。事件路径分隔符固定 `/` | 不传 `--poll` 时原生后端与 JSON 字段集合与 v0.7.1 相同（除 envelope `version`）；不自动降级；不做完整 `.gitignore` / macOS FSEvents；标签 `watchfile-v0.8.0`；不覆盖 `watchfile-v0.7.1` |
 | v0.8.1（已发布） | Windows diff/hash 读取允许 READ/WRITE/DELETE 共享，避免 rename 通知到达时仍存续的 DELETE 句柄导致误拒读 | 不新增 flag；真实拒读仍省略 diff、hash 为 null；Linux 读取和 native/poll 语义不变；标签 `watchfile-v0.8.1`，不覆盖 `watchfile-v0.8.0` |
-| **v0.8.2（本版）** | 标准流首错停止、成功写错退出 1；根帮助两个真实有界任务；可靠性诊断与已知夹具修正 | 不新增 flag/JSON 字段；原业务非零和 Linux SIGPIPE 保留；原截断偶发仍未知；标签 `watchfile-v0.8.2` |
+| **v0.8.2** | 标准流首错停止、成功写错退出 1；根帮助两个真实有界任务；可靠性诊断与已知夹具修正 | 不新增 flag/JSON 字段；原业务非零和 Linux SIGPIPE 保留；原截断偶发仍未知；标签 `watchfile-v0.8.2` |
+| **v0.8.3（本版）** | 参数解析错误增加中文恢复提示，Windows 正常返回时尝试恢复控制台代码页 | 保留原错误、JSON 字段和退出码，标签 `watchfile-v0.8.3` |
 | v0.9+（扩展，仅记录不实现） | 完整 `.gitignore`、macOS FSEvents | 见 §10 |
 
 v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、`--initial`、`--then`、`--hash`、人类轨与 JSON `result` 字段与 v0.5 相同（envelope `version` 升为 `0.6.0`；`result` **不出现** `diff` / `truncated`）。后续扩展**不得**把 watchfile 做成 nodemon。
@@ -97,7 +104,7 @@ v0.8.1 兼容：仅 Windows `--diff` / `--hash` 文件打开改用允许 `FILE_S
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。不传 `--poll` 时该行与 v0.7.1 相同。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.3` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -608,7 +615,7 @@ xutils-cpp/
 - §2.5 示例 8：隔离临时目录，`--diff --once --timeout 200ms` → **124**。
 - §2.5 示例 9：隔离临时目录，`--ext txt --once --timeout 200ms` → **124**。
 - §2.5 示例 10：隔离临时目录，`--poll 100ms --once --timeout 200ms` → **124**，stdout 空。
-- `-V` → `watchfile 0.8.2`。
+- `-V` → `watchfile 0.8.3`。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2；`--ext` 缺值 → 2；`--initial` 无 `--then` → 2。
 - `--debounce -1ms` 或 `abc` → 3。
 - `--debounce` / `--timeout`：每种单位恰好可表示与正常值（含 `0` / `0ms` / `0s` / `0m`）被接受（缺失路径仍为 **4** / `not_found`，不打开监视）；超过一单位与超长数字 → **3**，`--json` 时 `invalid_input`、`result=null`。
@@ -617,7 +624,7 @@ xutils-cpp/
 - `--ext ""`、`--ext .`、`--ext txt,md`、`--ext "*.txt"` → **3**；`--json` 时 `invalid_input`、`result=null`。`--ext txt` 与 `--ext .txt` 配缺失路径仍为 **4**（值已被接受，监视未因后缀校验打开失败）。
 - `--ext txt <缺失路径> --json`、`--ext=txt <缺失路径> --json`、路径在 `--ext` 前或后、重复 `--ext txt --ext md`：退出 **4**，`not_found`，`result=null`。路径不被当成第二个后缀。`--ext txt --json`（无 path）仍为 **2** / `usage_error`。`--ext "*.txt" <缺失路径> --json` 与 `--ext=txt,md <缺失路径> --json` 仍为 **3** / `invalid_input`。
 - `--exclude *.tmp <缺失路径> --json` 与 `--exclude=*.log <缺失路径> --json` 同样为 **4** / `not_found`。glob 语义不变。
-- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）；`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.8.2`。
+- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）；`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.8.3`。
 - `--poll 0`、`--poll 0ms`、`--poll 49ms` → **3**，`--json` 时 `invalid_input`。`--poll` 缺值 → **2**。`--poll 50ms` 配缺失路径 → **4**（值已被接受）。
 - 临时目录 `--poll 100ms --once --timeout 8s --debounce 0`：创建、修改、删除各一次。人类轨含对应 kind 与 `probe.txt`；`--json` 时 `kind` 精确为 `created` / `modified` / `deleted`，`backend=poll`，`path` 为 `probe.txt`，`old_path` 为 null，无 `hash` / `diff` / `truncated`。`-v` 人类轨含 `backend=poll`。
 - `--poll 100ms --recursive`：写入 `nested/probe.txt` 后 `path` 为 `nested/probe.txt`（含 `/`，不含 `\`）。Windows 与 Linux 都如此。
@@ -655,14 +662,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.8.2`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死，也不得把该条改成 SKIP。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.8.3`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死，也不得把该条改成 SKIP。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.8.2`。独立附注标签 `watchfile-v0.8.2`。不覆盖 `watchfile-v0.7.1`。
+- `-V/--version` 输出 `watchfile 0.8.3`。独立附注标签 `watchfile-v0.8.3`。不覆盖 `watchfile-v0.7.1`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -674,12 +681,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | 输出失败传递与首错停止、同一 core/execute 的内部诊断 driver、两帮助任务与原负例、版本 0.8.2；目录注册/rename/过滤算法不变 |
+| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | 输出失败传递与首错停止、同一 core/execute 的内部诊断 driver、两帮助任务与原负例、参数恢复提示和终端状态恢复、版本 0.8.3；目录注册/rename/过滤算法不变 |
 | `xutils-cpp/CMakeLists.txt` | 不改 |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`watchfile-v*` 已覆盖） |
-| `scripts/smoke/cases/watchfile.ps1` | 仅本产品版本期望改为 `0.8.2`，保留原事件、过滤、hash/diff/then/轮询断言 |
-| `README.md` | 目录表 watchfile 行升到 v0.8.2 |
+| `scripts/smoke/cases/watchfile.ps1` | 仅本产品版本期望改为 `0.8.3`，保留原事件、过滤、hash/diff/then/轮询断言 |
+| `README.md` | 目录表 watchfile 行升到 v0.8.3 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、既有 C++ 工具源码 | 不碰 |
