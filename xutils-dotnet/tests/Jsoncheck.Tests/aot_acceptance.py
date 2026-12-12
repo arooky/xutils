@@ -140,7 +140,7 @@ def error_case(name, args, code, error, stdin=b'', record=False):
 
 help_text = case('帮助', ['--help'], stdout_encoding='utf-8',
                  validate=lambda out, err: not err and '示例:' in out)
-case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.11.0')
+case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.12.0')
 examples = [
     ['config.json'], ['--json', '-'], ['--pretty', 'config.json'],
     ['--duplicate-keys', 'dup.json'], ['a.json', 'b.json'], ['good.json', 'bad.json'],
@@ -190,6 +190,10 @@ case('Unicode 路径人类轨', [unicode_path, 'good.json'], cp936=os.name == 'n
      validate=lambda out, err: unicode_path in out and out.startswith('valid  ') and not err)
 
 jsonl = ['--json', '--input-format', 'jsonl']
+case('质量报告隐藏输入并限制样本', [*jsonl, '--quality', '--assert', 'boolean:/ok', '--sample-limit', '1', '-'], 1,
+     b'{"ok":true}\r\n{"ok":"quality-private"}\n{}', lambda out, err: not err and 'quality-private' not in out
+     and json.loads(out)['result']['samples'] == [dict(source_index=1, record_line=2, pointer='/ok', code='type_mismatch')]
+     and json.loads(out)['result']['omitted'] == 1)
 case('JSONL 空输入', [*jsonl, '-'], validate=lambda out, err: not out and not err)
 case('JSON 空输入失败', ['--json', '-'], 1, validate=lambda out, err:
      envelope(out)['error']['code'] == 'invalid_json' and 'record_line' not in envelope(out)['result'] and not err)

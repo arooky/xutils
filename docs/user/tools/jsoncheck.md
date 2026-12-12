@@ -29,6 +29,29 @@ jsoncheck --json --assert object: --assert number:/items/0 config.json
 
 可检查多个文件，也可加 `--input-format jsonl` 逐行检查。取值、美化和排序请另行调用。未知类型或选项冲突返回 2，指针写法错误返回 3。[输出 Schema](../../schemas/jsoncheck-output.schema.json) 可用于逐行核对机器报告。
 
+## 在一批 JSONL 中查缺失值和类型变化
+
+将下面三行保存为 UTF-8 文件 `events.jsonl`，不要加 BOM。每行是一条独立记录。
+
+```jsonl
+{"ok":true}
+{"ok":"yes"}
+{}
+```
+
+```sh
+jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json
+```
+
+这条命令输出一份报告并返回 1。三条记录中第一条通过，第二条的 `/ok` 是字符串，第三条缺少这个字段。`result.pointers[0]` 中的 `passed`、`type_mismatches` 和 `missing` 都是 1。`types` 中布尔值和字符串各 1 个。样本的 `record_line` 分别是 2 和 3。去掉 `--json` 直接阅读中文摘要，`-q` 仅输出 `valid` 或 `invalid`。
+
+- `--assert` 每次检查一个指针，报告中每个指针只能声明一次。`--assert /ok` 只看是否存在，`null` 也算存在。不写断言时统计整行的根类型。`--expect-type object` 和 `--duplicate-keys` 可以先筛出根类型不符和键名重复的记录。未通过前置检查的行不会误计为字段缺失。
+- `invalid` 按失败行数计。同一行两个字段不合格，计一条失败记录、两个问题。`samples` 依次保留前 10 个问题，`--sample-limit` 可设为 0 至 100。0 只留统计，`omitted` 表示未展示的问题数。
+- 支持多个文件，也可省略文件或单独传 `-` 读标准输入。`source_index` 按输入顺序从 1 开始，物理行号在新文件从 1 重新计数。空文件的报告是零条，空行算语法错误。文件读取失败计入 `input_errors`，该样本的行号为空，后续文件继续处理。
+- 数据按行处理，到输入结束输出一份汇总，内存仍受最长单行影响。样本只显示输入序号、行号、你声明的指针和错误码。即使 `-v` 也不摘录原行。指针里可能有敏感的键名，分享报告前请核对。
+- 全部通过返回 0，语法、重复键、根类型或断言检查失败返回 1。用法错误返回 2，非法编码、路径或指针返回 3，缺少文件返回 4，权限不足返回 5。混合失败取最大退出码。
+- 必须显式使用 `--input-format jsonl`。逐行核对结构时单独使用 `--baseline`。质量汇总不能同时取值、美化、比较结构、生成手册或补全。
+
 ## 比较升级前后的配置结构
 
 把下面两行分别存为 `before.json` 和 `after.json`。

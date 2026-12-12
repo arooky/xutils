@@ -13,7 +13,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.11.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.12.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -25,7 +25,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.11.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.12.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -59,6 +59,17 @@ if ($needJsoncheck) {
                 $items[0].error_code -ceq 'not_found' -and $null -eq $items[0].actual_type -and
                 $items[1].error_code -ceq 'type_mismatch' -and $items[1].actual_type -ceq 'null' -and
                 $items[2].pointer -ceq '' -and $items[2].passed -eq $true
+        }
+
+    Invoke-Case -Name '质量汇总限制样本并隐藏输入值' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--input-format', 'jsonl', '--quality', '--assert', 'boolean:/ok', '--sample-limit', '1', '--json', '-') `
+        -StdIn @('{"ok":true}', '{"ok":"quality-private"}', '{}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -ceq 'quality' -and $o.error.code -ceq 'quality_failed' -and
+                $o.result.invalid -eq 2 -and $o.result.pointers[0].missing -eq 1 -and
+                $o.result.samples.Count -eq 1 -and $o.result.samples[0].record_line -eq 2 -and
+                $o.result.omitted -eq 1 -and $r.StdOut -notmatch 'quality-private' -and $r.StdErr -eq ''
         }
 
     Invoke-Case -Name '按基准逐行比较，坏行后继续' -Exe $Jsoncheck -Expect 3 `
@@ -146,7 +157,7 @@ if ($needJsoncheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $names = @($o.result.PSObject.Properties.Name)
-            $o.ok -eq $false -and $o.version -eq '0.11.0' -and $o.error.code -eq 'ambiguous_pointer' -and
+            $o.ok -eq $false -and $o.version -eq '0.12.0' -and $o.error.code -eq 'ambiguous_pointer' -and
                 $o.result.valid -eq $false -and $null -eq $o.result.line -and $null -eq $o.result.column -and
                 $names -notcontains 'get' -and $o.result.message -match 'not unique' -and
                 $o.result.message -notmatch '"a":'
@@ -168,7 +179,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.11.0' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.12.0' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -192,7 +203,7 @@ if ($needJsoncheck) {
         -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.11.0' -and $o.result.pretty -ceq $sortedPretty
+            $o.ok -eq $true -and $o.version -eq '0.12.0' -and $o.result.pretty -ceq $sortedPretty
         }
 
     Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `

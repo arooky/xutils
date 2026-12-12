@@ -1,10 +1,24 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
+> 版本：v0.12.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
 [日常用法与示例](../user/tools/jsoncheck.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.12.0 汇总 JSONL 数据质量
+
+按行使用原有断言，用一份报告回答哪些记录有问题、哪些字段缺失或类型不符。参考 JSON Pointer 的 RFC 6901 语法，复用本工具的断言执行器。只统计用户声明的指针，不枚举输入中的所有字段，不推断 Schema。
+
+```text
+jsoncheck --input-format jsonl --quality [--assert [type:]pointer]... [--expect-type type] [--duplicate-keys] [--sample-limit N] [--json] [-q] [-v] [--no-color] [FILE...]
+```
+
+- 必须显式指定一次 `--input-format jsonl` 和一次 `--quality`。可重复指定 `--assert`，报告模式每个指针最多一次。未声明断言时统计根指针 `""`。只在报告模式接受一次 `--sample-limit`，默认 10，范围 0 至 100 的十进制整数，0 只留计数。与 `--baseline`、`--structure`、`--pointer`、`--get`、`--pretty`、`--sort-keys`、补全及手册互斥。混用、重名指针及样本上限错误返回 2，指针语法错误返回 3，均先于文件访问。现有逐行校验和基准比较的命令与输出保持。
+- 省略文件或单独 `-` 读取标准输入，不混用。沿用 JSONL 的严格 UTF-8、LF/CRLF、末行无换行、空行及逐行 BOM 规则。文件和物理行均从 1 编号，换文件时行号重新开始。文件打开或读取失败只计一次输入错误，继续处理下一份，不把中断的残片计成记录。空输入产生一份零计数报告。记录、问题和类型计数使用 64 位整数。
+- `--json` 仅输出一份 `command=quality` 的[报告](../schemas/jsoncheck-output.schema.json)。`records = valid + invalid`，`input_errors` 不计入记录。每条失败记录按先后次序只计入编码、语法、重名键、根类型或断言错误中的一类。语法、编码、启用的重名键及根类型检查通过后才求值指针，`pointers` 按声明顺序列出通过、缺失、歧义、类型不符次数及实际类型分布。找到的 JSON null 计入 null 类型。类型不符仍计实际类型。同一行多个断言失败只增加一条失败记录。
+- `samples` 按文件、物理行、断言次序保留前 N 个问题。每项只有 `source_index`、`record_line`、`pointer` 和 `code`。输入错误的行号为 null，非断言问题的指针为 null。`omitted` 是未展示的问题数，可能大于失败行数。任何模式都不回显路径、字段值、原行、任意重名键或底层异常，`-v` 也不摘录。声明的指针仍可见。人类轨同源，`-q` 仅给 valid 或 invalid，JSON 优先。逐行释放输入，保留最大单行缓冲、断言树、计数器和有限样本。
+- 全部通过返回 0，语法、重名、根类型或断言未通过返回 `quality_failed` / 1，无效编码和非法输入 3，缺文件 4，权限不足 5。合并取最大退出码，同级保留最先的错误码。已开始读输入后始终给汇总结果，参数错误无结果。标准输出失败仍返回 1。
 
 ## v0.11.0 按基准逐项比较结构
 
@@ -17,7 +31,7 @@ jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
 
 - `jsoncheck --baseline BASE [--input-format json|jsonl] [--pointer POINTER] [--json] [-q] [-v] [--no-color] [FILE...]`。基准只读一次，必须是普通 JSON 文件且不能为 `-`。待查输入省略或单独 `-` 读标准输入，不能混合。默认每份是完整 JSON，可有文件头 UTF-8 BOM。显式 jsonl 使用原有 LF/CRLF 分帧，逐行禁 BOM，空行无效，空文件零条。上述三个带值选项各最多一次，不与 `--structure`、校验、取值、美化、离线文档选项混用。非法组合 2，指针语法错 3，均先于文件访问。
 - 默认比较根。基准所选子树必须存在、无重名，失败只报告一次并停止。待查侧子树缺失视为 `missing`。逐项保留来源和行号，按输入顺序输出后释放当前文档，遇到坏记录、缺文件或无法读取仍继续后续项，不把中断后的残片当记录。默认显示来源、结构结论和路径类型，`-q` 每项一行 `equal`、`different` 或 `error`。`--json` 优先，输出 JSONL，无外包装。值和出错原行均不显示，键名、指针和文件路径仍可能敏感。
-- 每行沿用 `diff` 结果和错误字段，`command=baseline`，信封增加 `source`（输入路径或 `-`）、`record_line`（JSONL 物理行号，从 1 开始，其他为 null）。例如 `{"tool":"jsoncheck","version":"0.11.0","command":"baseline","ok":true,"source":"first.json","record_line":null,"result":{"pointer":"","equal":true,"changes":[]},"error":null}`。调用错误没有来源时为 null。不同返回 1、`structure_mismatch`，保留 changes。无效比较输入 3，缺失 4，权限 5，错误保留来源并给出 `result=null`。取各项最大退出码，全部一致或无记录返回 0。标准输出失败按既有约定立即返回 1。见[输出 Schema](../schemas/jsoncheck-output.schema.json)。
+- 每行沿用 `diff` 结果和错误字段，`command=baseline`，信封增加 `source`（输入路径或 `-`）、`record_line`（JSONL 物理行号，从 1 开始，其他为 null）。例如 `{"tool":"jsoncheck","version":"0.12.0","command":"baseline","ok":true,"source":"first.json","record_line":null,"result":{"pointer":"","equal":true,"changes":[]},"error":null}`。调用错误没有来源时为 null。不同返回 1、`structure_mismatch`，保留 changes。无效比较输入 3，缺失 4，权限 5，错误保留来源并给出 `result=null`。取各项最大退出码，全部一致或无记录返回 0。标准输出失败按既有约定立即返回 1。见[输出 Schema](../schemas/jsoncheck-output.schema.json)。
 - 按 .NET 10 的 UTF-8 解码边界处理 JSON 字符串和键，拒绝无法组成 Unicode 标量的孤立代理转义，报告 `invalid_json`，校验返回 1、比较返回 3。合法代理对和字面反斜线不变，非法 UTF-8 字节优先。流式校验累计字节、根数组长度及诊断行列改用 64 位，普通 JSON 字节数仍不含 BOM，单个词法单元、DOM 文档和单行仍受内存及数组上限影响。
 - 结构比较递归时按解码键序合并两侧成员，仅在发现变化时构造路径字符串，保留双 DOM 和结果集。基准只保留一份 DOM 和当次待查文档。无新依赖。Windows/Linux x64 验收覆盖大计数、分块和异常 Unicode、双轨、逐项恢复、脱敏、补全、实物 smoke 和宽对象及深数组的分配对照。
 
@@ -68,7 +82,7 @@ jsoncheck [options] [file...]
 jsoncheck diff before.json after.json --structure [--pointer <pointer>] [options]
 ```
 
-平坦校验入口另支持 `--baseline`，见文首。两文件结构比较单独使用显式 diff 动作，通过 --structure 与同名路径消歧，详见 v0.10.0。
+平坦校验入口另支持 `--baseline` 和 `--quality`，见文首。两文件结构比较单独使用显式 diff 动作，通过 --structure 与同名路径消歧，详见 v0.10.0。
 
 ### 2.0 版本分期
 
@@ -130,9 +144,9 @@ envelope / `-V` 为 `0.7.0`。不覆盖 `jsoncheck-v0.6.1`。
 
 | Flag | 说明 |
 |------|------|
-| `--json` | 机器轨输出（见 §4）。`json` 模式：单文件 / stdin 仍是**一个** envelope；≥2 个路径为每文件一行完整 envelope。`jsonl` 模式：每条记录一行完整 envelope。两种模式都禁止包成数组、禁止汇总 envelope |
-| `-q, --quiet` | 只输出结果本身：`json` 模式单文件人类轨仅一行 `valid` 或 `invalid`；多文件每文件一行 `valid` / `invalid` / `error`（顺序与参数一致）。`jsonl` 模式每条记录一行 `valid` / `invalid`（文件级失败仍是 `error`）。与 `--pretty` 同现时 **-q 优先**。与 `--get` 同现且取出成功时，结果本身就是该节点的紧凑 JSON（与未开 `-q` 的人类轨相同）；取出失败时仍为一词 `invalid`。与 `-v` 同现时不追加 stderr 摘录。与 `--json` 同现时仍输出 envelope（机器轨优先） |
-| `-v, --verbose` | 详细模式（说明一律写 stderr）：校验失败时追加出错行摘录与 `^` 指针（多文件则每个失败文件各一份）。`^` 按 1-based UTF-8 字节列放置，不是终端显示列。`-q` 优先，此时不追加摘录 |
+| `--json` | 机器轨输出（见 §4）。`json` 模式：单文件 / stdin 仍是**一个** envelope；≥2 个路径为每文件一行完整 envelope。`jsonl` 模式：每条记录一行完整 envelope。逐项检查不包成数组。显式 `--quality` 单独输出一份汇总 |
+| `-q, --quiet` | 质量汇总只给整批一个有效性结论。普通检查只输出结果本身：`json` 模式单文件人类轨仅一行 `valid` 或 `invalid`；多文件每文件一行 `valid` / `invalid` / `error`（顺序与参数一致）。`jsonl` 模式每条记录一行 `valid` / `invalid`（文件级失败仍是 `error`）。与 `--pretty` 同现时 **-q 优先**。与 `--get` 同现且取出成功时，结果本身就是该节点的紧凑 JSON（与未开 `-q` 的人类轨相同）；取出失败时仍为一词 `invalid`。与 `-v` 同现时不追加 stderr 摘录。与 `--json` 同现时仍输出 envelope（机器轨优先） |
+| `-v, --verbose` | 质量汇总不输出摘录。普通检查详细模式（说明一律写 stderr）：校验失败时追加出错行摘录与 `^` 指针（多文件则每个失败文件各一份）。`^` 按 1-based UTF-8 字节列放置，不是终端显示列。`-q` 优先，此时不追加摘录 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
 
@@ -142,6 +156,8 @@ envelope / `-V` 为 `0.7.0`。不覆盖 `jsoncheck-v0.6.1`。
 
 | Flag | 默认 | 说明 |
 |------|------|------|
+| `--quality` | 关 | 显式 JSONL 输入可按指针统计质量，详见文首 |
+| `--sample-limit N` | 10 | 仅用于质量报告。样本上限为 0 至 100 |
 | `--input-format <format>` | `json` | `json`：一份 RFC 8259 文档（v0.6.1 行为）。`jsonl`：JSON Lines，按 LF 分帧后逐条校验。只接受这两个小写单词。缺值、其它字符串（含大小写不符）、重复指定 → 退出 **2**，读取前拒绝。不按扩展名或内容自动选择 |
 | `--pretty` | 关 | **仅 `json` 模式的单文档**。语法通过后把**重序列化**的美化 JSON 打到 stdout（2 空格缩进、LF、末尾换行）。不改文件。`--json` 时写入 `result.pretty`，stdout 仍是 envelope。与 ≥2 个路径同现 → 退出 **2**。与 `--get` 同现 → 退出 **2**（fail-fast，不读文件、不校验、不 get）。与 `--input-format jsonl` 同现 → 退出 **2** |
 | `--sort-keys` | 关 | **必须与 `--pretty` 同用**，仍仅 `json` 模式的单文档。美化输出前递归按**解码后键名** Ordinal 稳定排序对象成员；同名键保持原文先后且全部保留；数组元素不重排（数组内的对象照样排序）；标量不变。人类轨与 `result.pretty` 同源。缺 `--pretty`、与 ≥2 个路径同现、与 `--get` 同现 → 退出 **2**，读取前拒绝。与 `--input-format jsonl` 同现 → 退出 **2**（即使同时有 `--pretty`）。只读，不写回，不是规范化签名 |
@@ -462,11 +478,11 @@ message    JSON Pointer '/a/x' not found
 
 `json` 模式（默认）**不做**逐行批处理。单独 `-` / 省略参数表示把 stdin **整份**当作一个 JSON 值。`-` 与其它路径混用 → **2**。stdin 内容里的多文档、未加 `--input-format jsonl` 的 JSONL 仍是语法失败（一份文档只允许一个顶层值）。`--get`、`--expect-type` 与 `--pretty --sort-keys` 可用于这种 stdin。`--expect-type`、`--sort-keys` 与 `--input-format` 的用法错误在读取 stdin 之前拒绝（stdin 保持打开也立即退出 **2**）。
 
-`jsonl` 模式把 stdin 当作记录流：原始字节、按 LF 分帧、逐条输出。不使用会把非法字节替换掉的控制台解码。stdout 被对端关闭时有界退出 **1**，不继续写。
+`jsonl` 模式把 stdin 当作记录流：原始字节、按 LF 分帧、逐条输出。使用 `--quality` 时按行累计，输入结束后输出一份报告。不使用会把非法字节替换掉的控制台解码。stdout 被对端关闭时有界退出 **1**，不继续写。
 
 ### 2.4 示例即契约
 
-当前 `--help` 展示九条示例，含 `jsoncheck --assert /name --assert string:/name config.json`（`name` 为字符串时退出 0）；历史 §2.2 十一条功能示例保留回归，每条都有对应命令级测试（临时目录写入 `config.json` / `dup.json` / `a.json` / `b.json` / `good.json` / `bad.json` / `events.jsonl`，或 stdin）。其中 `jsoncheck a.json b.json` 两份合法 → 退出 **0**；`jsoncheck good.json bad.json` 一份非法 → 最终退出 **1**；`jsoncheck --get /a/b` 配 stdin `{"a":{"b":1}}` → 退出 **0**，stdout 为 `1\n`；`jsoncheck --expect-type object config.json` 在根为 object 时 → 退出 **0**；`jsoncheck --pretty --sort-keys config.json` → 退出 **0**，stdout 为按键名排序的美化 JSON。`jsoncheck --input-format jsonl events.jsonl` 在两条合法记录时 → 退出 **0**，人类轨两行且带 `record_line`。`jsoncheck --input-format jsonl --get /ok -` 配 stdin `{"ok":1}\n{"ok":2}\n` → 退出 **0**，stdout 为 `1\n2\n`。
+当前 `--help` 展示十四条示例，含 `jsoncheck --assert /name --assert string:/name config.json`（`name` 为字符串时退出 0）；历史 §2.2 十一条功能示例保留回归，每条都有对应命令级测试（临时目录写入 `config.json` / `dup.json` / `a.json` / `b.json` / `good.json` / `bad.json` / `events.jsonl`，或 stdin）。其中 `jsoncheck a.json b.json` 两份合法 → 退出 **0**；`jsoncheck good.json bad.json` 一份非法 → 最终退出 **1**；`jsoncheck --get /a/b` 配 stdin `{"a":{"b":1}}` → 退出 **0**，stdout 为 `1\n`；`jsoncheck --expect-type object config.json` 在根为 object 时 → 退出 **0**；`jsoncheck --pretty --sort-keys config.json` → 退出 **0**，stdout 为按键名排序的美化 JSON。`jsoncheck --input-format jsonl events.jsonl` 在两条合法记录时 → 退出 **0**，人类轨两行且带 `record_line`。`jsoncheck --input-format jsonl --get /ok -` 配 stdin `{"ok":1}\n{"ok":2}\n` → 退出 **0**，stdout 为 `1\n2\n`。
 
 ## 3. 退出码表
 
@@ -474,7 +490,7 @@ message    JSON Pointer '/a/x' not found
 |--------|------|----------|
 | 0 | 成功 | 文档是合法 JSON；若开了 `--duplicate-keys` 则同时无重复键；若开了 `--expect-type` 则根类型相符；若开了 `--get` 则指针命中；若开了 `--assert` 则全部通过。多文件或 `jsonl` 时表示**全部**已处理的文件和记录成功。`jsonl` 的空输入也是成功 |
 | 1 | 一般性失败 / 结果为否 | 有节点断言失败；或语法或基本结构校验不通过（含超深度、尾随内容、空输入、`jsonl` 空行）；或 `--duplicate-keys` 发现重复键；或 `--expect-type` 根类型不符；或 `--get` 路径不存在；或 `--get` 引用了不唯一的对象成员。多文件或 `jsonl` 时若最大值为此码。标准流写失败也是此码（`io_error`），并立即停止 |
-| 2 | 用法错误 | `--assert` 缺值、类型非法或与取值、美化、排序同用，未知 flag、`--pretty` 与多文件同现、`--pretty` 与 `--get` 同现、`json` 模式下 `--get` 与多文件同现、`--get` 缺 pointer、`--expect-type` 缺值 / 非法值 / 重复指定、`--sort-keys` 缺 `--pretty`、`--input-format` 缺值 / 非法值 / 重复指定、`jsonl` 与 `--pretty` 或 `--sort-keys` 同现、`-` 与其它路径混用；工件选项缺值、非法值、重复或混用；响应文件读取失败或循环引用 |
+| 2 | 用法错误 | 质量报告的格式、互斥、样本上限或重复指针错误，`--assert` 缺值、类型非法或与取值、美化、排序同用，未知 flag、`--pretty` 与多文件同现、`--pretty` 与 `--get` 同现、`json` 模式下 `--get` 与多文件同现、`--get` 缺 pointer、`--expect-type` 缺值 / 非法值 / 重复指定、`--sort-keys` 缺 `--pretty`、`--input-format` 缺值 / 非法值 / 重复指定、`jsonl` 与 `--pretty` 或 `--sort-keys` 同现、`-` 与其它路径混用；工件选项缺值、非法值、重复或混用；响应文件读取失败或循环引用 |
 | 3 | 输入无效 | `--assert` 指针非法、非法 UTF-8、空路径、当前平台的非法路径、路径不是普通文件、`--get` 指针非法语法（`json` 模式仅当该文档已通过语法、重复键与根类型断言；`jsonl` 模式在读取前拒绝） |
 | 4 | 资源不存在 | 文件不存在 |
 | 5 | 权限不足 | 无权读取该文件；文件被占用而无法读取；读取中途的 `IOException`。不是非法路径的兜底码 |
@@ -487,6 +503,8 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 
 ## 4. JSON 输出
 
+以下示例为普通校验输出。`--quality`、`--baseline` 和 `diff` 的输出与错误规则见文首及[输出 Schema](../schemas/jsoncheck-output.schema.json)。
+
 ### 4.1 Envelope
 
 成功（未开 `--pretty` / `--duplicate-keys` / `--get` / `--expect-type` 时不含这四项字段）：
@@ -494,7 +512,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": true,
   "result": {
@@ -520,7 +538,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -547,7 +565,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -583,7 +601,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -610,7 +628,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -637,7 +655,7 @@ v0.8 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguo
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -699,7 +717,7 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 
 ### 4.3 错误码（error.code）
 
-`assertion_failed` · `invalid_json` · `duplicate_keys` · `type_mismatch` · `ambiguous_pointer` · `invalid_encoding` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage` · `io_error`
+`quality_failed` · `assertion_failed` · `invalid_json` · `duplicate_keys` · `type_mismatch` · `ambiguous_pointer` · `invalid_encoding` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage` · `io_error`
 
 `io_error` 只用于 stdout 写失败（退出 **1**）。此时不再向 stdout 写 envelope；进程退出码就是信号。`jsonl` 记录级 `invalid_encoding` 的 `result` 不是 null。
 
@@ -707,9 +725,9 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 
 ### 4.4 多文件 JSONL
 
-≥2 个路径且 `--json`、并且输入格式是 `json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.11.0`），**不含** `record_line`。传了 `--expect-type` 时，每个已形成 `CheckResult` 的文档都带 `expected_type`；I/O 失败行的 `result` 仍为 `null`。
+≥2 个路径且 `--json`、并且输入格式是 `json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.12.0`），**不含** `record_line`。传了 `--expect-type` 时，每个已形成 `CheckResult` 的文档都带 `expected_type`；I/O 失败行的 `result` 仍为 `null`。
 
-`--input-format jsonl` 且 `--json`：每条记录一行，`version` 为 `0.11.0`，记录结果含 `record_line`。空输入没有行。文件级失败另起一行且 `result` 为 null。
+普通校验同时指定 `--input-format jsonl` 和 `--json` 时，每条记录一行，`version` 为 `0.12.0`，记录结果含 `record_line`。空输入没有行。文件级失败另起一行且 `result` 为 null。
 
 - 校验完成：该行即 `JsonOut.Envelope(CheckResult)`（`ok` 跟随该文件 `valid`）
 - I/O 失败：该行即 `JsonOut.FailEnvelope`（`result=null`，`error.code` 为该文件的码）
@@ -735,12 +753,11 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 - ❌ `--get` 不与 `--assert` 混用。`--expect-type` 只检查原文档根，内部节点类型用 `--assert` 检查
 - ❌ 不做原地改写、`--set`、`--diff`、原子写回（那会变成编辑器；写回必须将来带 `--dry-run`）
 - ❌ `--sort-keys` 只读、仅配合 `--pretty`、仅单文档；不是规范化签名 / JCS（RFC 8785），不写回，不重排数组，不去重；`--pretty` 只进 stdout
-- ❌ 不做 JSONC / 注释 / 尾随逗号作为输入兼容。JSONL **输入**只在显式 `--input-format jsonl` 时启用；默认 `json` 仍把多顶层值视为语法失败。输出侧多文件 `--json` 仍是 envelope 流
+- ❌ 不做 JSONC / 注释 / 尾随逗号作为输入兼容。JSONL **输入**只在显式 `--input-format jsonl` 时启用；默认 `json` 仍把多顶层值视为语法失败。普通检查的多文件 `--json` 仍是 envelope 流
 - ❌ 不做 YAML / TOML / XML
 - ❌ 不做默认（无 flag）的重复键失败；未开 `--duplicate-keys` 时重复键合法且不报告
 - ❌ 不做 stdin 路径列表。`json` 模式的单独 `-` 仍是整份一份文档
 - ❌ `json` 模式不做流式无限大文件，仅校验可分块处理，需 DOM 的模式整份读入内存。`jsonl` 按记录增量处理，但不承诺无限长的单条记录，也不流式解析单个 JSON 值
-- ❌ 不做 man / completion（本版不交付）
 - ❌ `json` 模式的 `--get` 不做多文档、不与 `--pretty` 组合、不写回。`jsonl` 的 `--get` 可以多记录、多文件，仍不与 `--pretty` 组合，仍不写回
 - ❌ `--expect-type` 不修改 JSON，不放宽 `--pretty` / `--get` 的互斥；`jsonl` 另禁止 `--pretty` / `--sort-keys`
 - ❌ 不按文件扩展名或内容猜测输入格式；不引入 JSON Schema 依赖
@@ -767,24 +784,25 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `jsoncheck.exe` |
 | `linux-x64` / `osx-arm64` | `jsoncheck` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.0`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Jsoncheck/` + `xutils-dotnet/tests/Jsoncheck.Tests/`，挂入 `XUtils.slnx`（本版不改 slnx）
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `JsonChecker.Check(ReadOnlyMemory<byte>, source, pretty, duplicateKeys, jsonPointer, expectedType, sortKeys)` 纯函数，零 I/O。根类型用同一次 `JsonDocument` 的根 `ValueKind` 比较，不第二次解析。文件/stdin 读取在 `CommandRuntime`；Pointer 解析/求值在 `JsonPointer`。`--expect-type` 的缺值、非法值、重复指定在读取前拒绝
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；当前帮助十一例及历史十一条功能示例均有对应测试（§2.4），含两份合法退出 0、一份非法最终 1、`--get /a/b` 配 `{"a":{"b":1}}` 退出 0 且 stdout 为 `1\n`、`--expect-type object config.json` 退出 0、`--pretty --sort-keys config.json` 退出 0 且输出排序，以及两条 `jsonl` 示例。默认 `json` 模式的 envelope 当前 `version` 为 `0.11.0`，没有 `record_line`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；当前帮助十四例及历史十一条功能示例均有对应测试（§2.4），含两份合法退出 0、一份非法最终 1、`--get /a/b` 配 `{"a":{"b":1}}` 退出 0 且 stdout 为 `1\n`、`--expect-type object config.json` 退出 0、`--pretty --sort-keys config.json` 退出 0 且输出排序，以及两条 `jsonl` 示例。默认 `json` 模式的 envelope 当前 `version` 为 `0.12.0`，没有 `record_line`
 - 必测跨平台用例：CRLF 文档仍合法；UTF-8 中文键值合法；错误列按字节；Windows 路径 `/` 与 `\`；`--pretty` 输出 LF；无 `--duplicate-keys` 时 `{"a":1,"a":2}` 仍 valid
 - 多文件必测：两份合法 → 0、一行一个摘要；一份非法 → 1 且两行都写出；缺失文件 → 该条 4 并继续；`--json` 为 JSONL 而非数组；`--pretty` 与两路径 → 2；`-` 与路径混用 → 2
 - `--get` 必测：命中标量/对象/数组；空 pointer 整份文档；`~0`/`~1` 转义；非法语法 → 3；路径不存在 → 1 / `not_found`；语法失败不 get；与 `--pretty` → 2；与两路径 → 2；stdin 与单文件均可；`--json` 的 `result.get` 为 JSON 值而非字符串
 - `--get` 非唯一成员必测：根与嵌套重复、路径中间节点歧义、JSON `\u` 解码后同名、Pointer 转义后的同名、无关重复仍成功、空 pointer 不拒绝内部重复、缺失路径仍是 `not_found`、语法 / `--duplicate-keys` / 根类型 / 指针语法优先于 `ambiguous_pointer`；人类轨与 `--json` 同源，`-q` 为 `invalid`，不输出候选值；输入文件字节不变。替换 v0.6.0 “取最后值并成功”的旧期望，不删掉这组输入来让测试变绿
+- `--quality` 覆盖根与转义指针、单行多个问题、坏字节与行号、空输入、前置错误、跨文件继续、脱敏、上限及样本截断。
 - `--assert` 必测：根与空键、六种类型、缺失与 null、解码重名、转义、重复与多条件失败、前序错误优先级、多文件与 JSONL、安静模式、机器报告及人类轨转义。
 - `--expect-type` 必测：六种根类型命中与失配；`true` 与 `false` 都是 `boolean`；JSON `null` 命中 `null`，字符串 `"null"` 对 `null` 失配、对 `string` 命中；未传 flag 的结果不含 `expected_type`；语法 / 重复键 / 类型 / 指针的优先级；类型失败不 get、不印人类 pretty，但 `--json` 保留 `pretty`；多文件混合失败继续且取最大退出码；无行列摘要不印空 `line=` / `column=`；stdin、BOM、坏 UTF-8；缺值、非法值、重复指定在读取前退出 2；人类 / `-q` / `-v` / `--json`
 - `--sort-keys` 必测：嵌套对象递归排序；数组不重排但内部对象排序；Unicode 与转义键按解码名 Ordinal；同名键稳定且全保留；标量与空容器同普通 `--pretty`；幂等；不传时 `--pretty` 保持原文顺序；人类轨与 `result.pretty` 同源；`-q` / `--json` 优先级；语法 → 重复键 → 根类型的优先级（失败时 `--json` 保留排序后 pretty）；缺 `--pretty`、多文件、与 `--get` 同现在读取前退出 2（真实子进程 stdin 保持打开也立即退出）
 - 非普通文件：Unix FIFO 与指向 FIFO 的符号链接，人类轨与 `--json` 均为 `not_a_file` / **3**，stdout 无检查结果，且在时限内返回；普通 JSON 文件与普通文件链接仍成功。夹具限时，超时杀掉子进程。Windows 命名管道同样在打开前拒绝。不在本机实跑的 Unix 用例不能算验收通过
 - `jsonl` 必测：LF / CRLF / 末尾无 LF；空流、空行、连续空行；对象、数组与全部标量；记录前导 BOM 为 `invalid_json`；非法 UTF-8 为 `invalid_encoding` 且继续下一条；跨读取块的多字节字符与记录边界；深度 64 / 65；坏行之后的好行；多文件与重复路径；64 位行号；重复键 / 根类型 / Pointer 的组合与优先级；默认模式不出现 `record_line`。真实子进程：stdin 未关闭时首条已经输出；非法选项不空等 EOF；消费者关闭 stdout 后有界退出。断管不能只在内存 `StringWriter` 里模拟
-- 交叉点（最小）：`scripts/smoke.ps1` 的 jsoncheck 版本期望为 `0.11.0`，保留歧义 `--get` 与 JSONL 输入，补 `--assert` 成功和失败。同一脚本里 C# 产物定位只在 Windows 追加 `.exe`。`README.md` 只改 jsoncheck 行。已有 samples 够用，既有版本不改 `samples/generate.ps1`；JSONL 用例用临时合成字节。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改其它工具，不改全局规范、技能与 CI
+- 交叉点（最小）：`scripts/smoke.ps1` 的 jsoncheck 版本期望为 `0.12.0`，保留歧义 `--get` 与 JSONL 输入，补 `--assert` 成功和失败。同一脚本里 C# 产物定位只在 Windows 追加 `.exe`。`README.md` 只改 jsoncheck 行。已有 samples 够用，既有版本不改 `samples/generate.ps1`；JSONL 用例用临时合成字节。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改其它工具，不改全局规范、技能与 CI
 
 ### 指定 AOT 产物的黑盒验收
 

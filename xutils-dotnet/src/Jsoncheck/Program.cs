@@ -52,6 +52,9 @@ public static class Program
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
         }
+        if (CommandRuntime.QualityRequested(parseResult, globals) && (parseResult.Errors.Count > 0
+            || parseResult.GetResult(globals.ExpectType) is { IdentifierTokenCount: > 1 }))
+            return CommandRuntime.QualityFailure(parseResult.GetValue(globals.Json), "usage", ExitCodes.Usage);
         if (parseResult.Errors.Count > 0)
         {
             if (parseResult.GetValue(globals.Json))

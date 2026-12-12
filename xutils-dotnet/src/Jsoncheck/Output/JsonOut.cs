@@ -27,6 +27,7 @@ internal sealed record EnvelopeDto(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(QualityEnvelope))]
 [JsonSerializable(typeof(BaselineEnvelope))]
 [JsonSerializable(typeof(DiffEnvelope))]
 [JsonSerializable(typeof(EnvelopeDto))]
@@ -73,6 +74,13 @@ internal static class JsonOut
     private static ErrorDto? ComparisonError(DiffResult? result, JsoncheckException? failure)
         => failure is not null ? new ErrorDto(failure.Code, failure.Message)
             : result is { Equal: false } ? new ErrorDto("structure_mismatch", "两份 JSON 的结构不同。") : null;
+
+    internal static string Quality(QualityReport? report, string? code, string message)
+    {
+        var error = code is null ? null : new ErrorDto(code, message);
+        return JsonSerializer.Serialize(new QualityEnvelope(ToolName, ToolVersion, "quality", error is null, report, error),
+            (JsonTypeInfo<QualityEnvelope>)Options.GetTypeInfo(typeof(QualityEnvelope)));
+    }
 
     internal static string Baseline(string? source, long? line, DiffResult? result, JsoncheckException? failure)
     {

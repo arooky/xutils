@@ -33,6 +33,16 @@ internal static class ManPage
         .br
         不与校验选项或标准输入混用。不加结构选项时 diff 仍是普通文件名。
         .TP
+        .B \-\-quality
+        与 \-\-input\-format jsonl 同用，按 \-\-assert 的指针汇总所有输入，省略断言时统计根类型。
+        每个指针只声明一次。支持检查重复键和根类型。不能与结构比较、取值、美化、排序同用。
+        机器轨只输出一份 quality 报告。失败行按记录计数，样本按问题计数。
+        样本仅含从 1 开始的输入序号、物理行号、声明的指针及错误码，输入错误无行号。
+        声明的指针可能敏感。详细模式也不显示原始值和文件名。
+        .TP
+        .B \-\-sample\-limit N
+        仅用于质量报告。最多展示前 N 个问题，默认 10，可选 0 至 100，0 表示只统计。
+        .TP
         .B \-\-baseline file
         用一个普通 JSON 文件作基准，逐项比较输入文件或标准输入。可选子树，基准侧必须存在。
         显式使用 \-\-input-format jsonl 才逐行比较，禁 BOM 和空行，坏行后继续。
@@ -122,6 +132,7 @@ internal static class ManPage
         jsoncheck --get /name config.json
         jsoncheck --assert /name --assert string:/name config.json
         jsoncheck --input-format jsonl --get /ok events.jsonl
+        jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json
         jsoncheck --baseline before.json first.json second.json --json
         jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
         jsoncheck diff before.json after.json --structure

@@ -24,6 +24,7 @@ internal static class RootCommand
           jsoncheck --assert /name --assert string:/name config.json
           events.jsonl 每行一份 JSON，例如 {"ok":true}。
           jsoncheck --input-format jsonl --get /ok events.jsonl
+          jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json
         """ + "\n" + DiffCommand.Examples + "\n" + BaselineCommand.Examples + "\n" + """
           下列重定向会创建或覆盖文件。
           jsoncheck --completion bash > jsoncheck-completion.bash

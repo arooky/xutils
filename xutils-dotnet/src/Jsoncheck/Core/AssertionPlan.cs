@@ -15,6 +15,8 @@ internal sealed class AssertionPlan
     private readonly Node _root = new();
     private readonly PointerAssertion[] _assertions;
 
+    internal IReadOnlyList<PointerAssertion> Assertions => _assertions;
+
     internal AssertionPlan(PointerAssertion[] assertions)
     {
         _assertions = assertions;

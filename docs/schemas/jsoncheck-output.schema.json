@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:jsoncheck:output:0.11",
-  "title": "Jsoncheck 0.11 输出契约",
-  "description": "结构比较、单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
+  "$id": "urn:xutils:jsoncheck:output:0.12",
+  "title": "Jsoncheck 0.12 输出契约",
+  "description": "质量汇总、结构比较、单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": { "const": "jsoncheck" },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
-    "command": { "enum": ["jsoncheck", "diff", "baseline"] },
+    "command": { "enum": ["jsoncheck", "diff", "baseline", "quality"] },
     "ok": { "type": "boolean" },
     "error": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/error" }] }
   },
@@ -25,12 +25,119 @@
   "if": { "properties": { "command": { "enum": ["diff", "baseline"] } } },
   "then": { "$ref": "#/$defs/comparison" },
   "else": {
-    "properties": {
-      "result": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/result" }] }
-    },
-    "$ref": "#/$defs/check"
+    "if": { "properties": { "command": { "const": "quality" } } },
+    "then": { "$ref": "#/$defs/quality" },
+    "else": {
+      "properties": {
+        "result": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/result" }] }
+      },
+      "$ref": "#/$defs/check"
+    }
   },
   "$defs": {
+    "count": { "type": "integer", "minimum": 0, "maximum": 9223372036854775807 },
+    "quality": {
+      "oneOf": [
+        {
+          "properties": {
+            "ok": { "const": true },
+            "error": { "type": "null" },
+            "result": {
+              "$ref": "#/$defs/qualityReport",
+              "properties": {
+                "invalid": { "const": 0 }, "input_errors": { "const": 0 }, "samples": { "maxItems": 0 }, "omitted": { "const": 0 }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "ok": { "const": false },
+            "error": { "type": "object", "properties": { "code": { "enum": [
+              "quality_failed", "invalid_encoding", "invalid_path", "not_a_file", "not_found", "permission_denied"
+            ] } } },
+            "result": {
+              "$ref": "#/$defs/qualityReport",
+              "anyOf": [
+                { "properties": { "invalid": { "minimum": 1 } } },
+                { "properties": { "input_errors": { "minimum": 1 } } }
+              ]
+            }
+          }
+        },
+        {
+          "properties": {
+            "ok": { "const": false },
+            "result": { "type": "null" },
+            "error": { "type": "object", "properties": { "code": { "enum": ["usage", "invalid_pointer"] } } }
+          }
+        }
+      ]
+    },
+    "qualityReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["records", "valid", "invalid", "invalid_json", "invalid_encoding", "duplicate_keys",
+        "root_type_mismatches", "assertion_failures", "input_errors", "pointers", "samples", "omitted"],
+      "properties": {
+        "records": { "$ref": "#/$defs/count" },
+        "valid": { "$ref": "#/$defs/count" },
+        "invalid": { "$ref": "#/$defs/count" },
+        "invalid_json": { "$ref": "#/$defs/count" },
+        "invalid_encoding": { "$ref": "#/$defs/count" },
+        "duplicate_keys": { "$ref": "#/$defs/count" },
+        "root_type_mismatches": { "$ref": "#/$defs/count" },
+        "assertion_failures": { "$ref": "#/$defs/count" },
+        "input_errors": { "$ref": "#/$defs/count" },
+        "pointers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/pointerQuality" } },
+        "samples": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/qualitySample" } },
+        "omitted": { "$ref": "#/$defs/count" }
+      }
+    },
+    "pointerQuality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "expected_type", "passed", "missing", "ambiguous", "type_mismatches", "types"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "expected_type": { "$ref": "#/$defs/nullableKind" },
+        "passed": { "$ref": "#/$defs/count" },
+        "missing": { "$ref": "#/$defs/count" },
+        "ambiguous": { "$ref": "#/$defs/count" },
+        "type_mismatches": { "$ref": "#/$defs/count" },
+        "types": {
+          "type": "object",
+          "required": ["object", "array", "number", "string", "boolean", "null"],
+          "maxProperties": 6,
+          "additionalProperties": { "$ref": "#/$defs/count" }
+        }
+      }
+    },
+    "qualitySample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_index", "record_line", "pointer", "code"],
+      "properties": {
+        "source_index": { "$ref": "#/$defs/position" },
+        "record_line": { "type": ["integer", "null"], "minimum": 1, "maximum": 9223372036854775807 },
+        "pointer": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/pointer" }] },
+        "code": { "type": "string" }
+      },
+      "oneOf": [
+        { "properties": {
+          "record_line": { "type": "null" }, "pointer": { "type": "null" },
+          "code": { "enum": ["invalid_path", "not_a_file", "not_found", "permission_denied", "invalid_encoding"] }
+        } },
+        { "properties": {
+          "record_line": { "type": "integer" }, "pointer": { "type": "null" },
+          "code": { "enum": ["invalid_json", "invalid_encoding", "duplicate_keys", "type_mismatch"] }
+        } },
+        { "properties": {
+          "record_line": { "type": "integer" }, "pointer": { "type": "string" },
+          "code": { "enum": ["ambiguous_pointer", "not_found", "type_mismatch"] }
+        } }
+      ]
+    },
     "comparison": {
       "oneOf": [
         {

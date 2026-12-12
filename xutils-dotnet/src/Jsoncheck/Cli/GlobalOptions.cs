@@ -23,14 +23,16 @@ internal sealed record GlobalOptions(
     Option<bool> Man,
     Option<bool> Structure,
     Option<string?> Pointer,
-    Option<string?> Baseline)
+    Option<string?> Baseline,
+    Option<bool> Quality,
+    Option<string> SampleLimit)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "输出JSON报告；多文件或JSONL逐条一行",
+            Description = "输出 JSON 报告，质量汇总为单份，其余多文件或 JSONL 逐条一行",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
@@ -38,7 +40,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "校验失败时显示出错行摘录",
+            Description = "校验失败时显示出错行摘录，质量报告不显示摘录",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -122,11 +124,23 @@ internal sealed record GlobalOptions(
             Description = "以一个普通 JSON 文件为基准，逐项比较文件或 JSONL 记录的结构",
             Arity = ArgumentArity.ExactlyOne, HelpName = "file",
         };
+        var quality = new Option<bool>("--quality")
+        {
+            Description = "配合 --input-format jsonl 汇总质量，按 --assert 指针统计，不显示值",
+            Arity = ArgumentArity.Zero,
+        };
+        var sampleLimit = new Option<string>("--sample-limit")
+        {
+            Description = "质量报告最多展示的问题数（0..100，默认 10）",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "N",
+        };
+        root.Options.Add(quality);
+        root.Options.Add(sampleLimit);
         root.Options.Add(baseline);
         root.Options.Add(structure);
         root.Options.Add(pointer);
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer, baseline);
+            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer, baseline, quality, sampleLimit);
     }
 }

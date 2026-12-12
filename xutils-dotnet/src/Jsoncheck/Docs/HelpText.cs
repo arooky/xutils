@@ -22,5 +22,5 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n省略文件或单独 - 读取标准输入；- 不与文件混用，-- 后可写减号开头的文件名。\n--pretty 仅用于单份JSON，与 --get 互斥；JSONL不支持美化或排序。\n--assert 可重复，检查节点存在或类型。值为 null 也算存在。不能与 --get、--pretty 或 --sort-keys 同用。\n--baseline 只读一份 JSON 基准，逐份比较文件。逐行比较请加 --input-format jsonl。仅显示路径和类型，键名可能敏感。\ndiff 只比较两个 JSON 文件的结构，数组按下标比较。相同返回 0，不同返回 1，输入无效返回 3。\n校验返回 0 表示全部通过，1 表示校验未通过；多文件/JSONL出错后继续处理。";
+    internal static string Extra => $"{Examples}\n\n省略文件或单独 - 读取标准输入；- 不与文件混用，-- 后可写减号开头的文件名。\n--pretty 仅用于单份JSON，与 --get 互斥；JSONL不支持美化或排序。\n--assert 可重复，检查节点存在或类型。值为 null 也算存在。不能与 --get、--pretty 或 --sort-keys 同用。\n--quality 配合 --input-format jsonl，按 --assert 汇总，省略断言则统计根类型。与 --baseline、--get 互斥。只显示输入序号、行号、声明的指针和错误码。\n--baseline 只读一份 JSON 基准，逐份比较文件。逐行比较请加 --input-format jsonl。仅显示路径和类型，键名可能敏感。\ndiff 只比较两个 JSON 文件的结构，数组按下标比较。相同返回 0，不同返回 1，输入无效返回 3。\n校验返回 0 表示全部通过，1 表示校验未通过；多文件/JSONL出错后继续处理。";
 }

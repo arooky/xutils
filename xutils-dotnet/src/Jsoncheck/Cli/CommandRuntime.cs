@@ -36,6 +36,8 @@ internal static partial class CommandRuntime
                 if (file != "-" && file.StartsWith('-'))
                     throw JsoncheckException.Usage($"unknown option '{file}'");
             string[] files = [.. parsedFiles, .. literalFiles];
+            if (QualityRequested(parseResult, globals))
+                return SummarizeQuality(ctx, parseResult, globals, files);
             if (BaselineCommand.Requested(parseResult, globals))
                 return CompareBatch(ctx, BaselineCommand.Read(parseResult, globals, files));
             if (DiffCommand.Requested(parseResult, globals))
@@ -125,6 +127,7 @@ internal static partial class CommandRuntime
         }
         catch (JsoncheckException e)
         {
+            if (QualityRequested(parseResult, globals)) return QualityFailure(ctx.Json, e.Code, e.ExitCode);
             return Fail(ctx, e, DiffCommand.Requested(parseResult, globals), BaselineCommand.Requested(parseResult, globals));
         }
     }
