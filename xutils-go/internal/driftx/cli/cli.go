@@ -23,6 +23,7 @@ import (
 // Options 是解析后的 CLI 选项。
 type Options struct {
 	NativePath   bool
+	EnvStateOnly bool
 	Diagnostics  *core.Diagnostics
 	JSON         bool
 	Quiet        bool
@@ -192,8 +193,13 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		extraVars = names
 	}
 	doc, warns := core.CaptureEx(probe, core.CaptureConfig{
-		Scope: opts.Scope, ProbeVersion: opts.ProbeVersion, ExtraTools: extra, ExtraVars: extraVars,
-		Diagnostics: opts.Diagnostics, NativePath: opts.NativePath,
+		EnvStateOnly: opts.EnvStateOnly,
+		Scope:        opts.Scope,
+		ProbeVersion: opts.ProbeVersion,
+		ExtraTools:   extra,
+		ExtraVars:    extraVars,
+		Diagnostics:  opts.Diagnostics,
+		NativePath:   opts.NativePath,
 	})
 	if doc == nil || (probe.Context != nil && probe.Context.Err() != nil) {
 		return out
@@ -216,7 +222,6 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 
 func runDiff(opts Options, rest []string) core.Outcome {
 	out := core.Outcome{Command: "diff"}
-	_ = opts
 	if len(rest) < 2 {
 		out.ExitCode = core.ExitUsage
 		out.Err = &core.Error{Code: core.CodeUsageError, Message: "diff 需要 <left> <right>（例如：driftx diff before.json after.json）"}
@@ -240,7 +245,15 @@ func runDiff(opts Options, rest []string) core.Outcome {
 		out.Err = e
 		return out
 	}
-	rep := core.CompareDocuments(leftPath, rightPath, left, right, opts.Scope, opts.NativePath)
+	if opts.Scope.Env && (opts.EnvStateOnly || left.Schema == core.StateSchema || right.Schema == core.StateSchema) {
+		for _, doc := range []*core.Document{left, right} {
+			if e := doc.ValidateStateSource(); e != nil {
+				out.ExitCode, out.Err = core.ExitCodeFor(e), e
+				return out
+			}
+		}
+	}
+	rep := core.CompareDocuments(leftPath, rightPath, left, right, opts.Scope, opts.NativePath, opts.EnvStateOnly)
 	opts.Diagnostics.Compare(left, right, opts.Scope, false)
 	rep.Diagnostics = opts.Diagnostics
 	out.Diff = rep
@@ -278,6 +291,13 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		out.Err = e
 		return out
 	}
+	stateOnly := opts.Scope.Env && (opts.EnvStateOnly || doc.Schema == core.StateSchema)
+	if stateOnly {
+		if e := doc.ValidateStateSource(); e != nil {
+			out.ExitCode, out.Err = core.ExitCodeFor(e), e
+			return out
+		}
+	}
 	var extra []string
 	if opts.ToolsFile != "" {
 		names, te := core.ReadToolsFile(opts.ToolsFile)
@@ -299,7 +319,9 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		extraVars = names
 	}
 	current, warns := core.CaptureEx(probe, core.CaptureConfig{
-		Diagnostics: opts.Diagnostics, NativePath: opts.NativePath,
+		EnvStateOnly: stateOnly,
+		Diagnostics:  opts.Diagnostics,
+		NativePath:   opts.NativePath,
 		Scope:        opts.Scope,
 		ProbeVersion: opts.ProbeVersion,
 		ExtraTools:   extra,
@@ -308,7 +330,7 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 	if current == nil || (probe.Context != nil && probe.Context.Err() != nil) {
 		return out
 	}
-	diff := core.CompareDocuments(baseline, core.CurrentSide, doc, current, opts.Scope, opts.NativePath)
+	diff := core.CompareDocuments(baseline, core.CurrentSide, doc, current, opts.Scope, opts.NativePath, stateOnly)
 	opts.Diagnostics.Compare(doc, current, opts.Scope, true)
 	rep := &core.CheckReport{
 		Diagnostics:  opts.Diagnostics,
@@ -342,6 +364,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "只采集与预览，不写快照")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
 	diagnostics := fs.Bool("diagnostics", false, "说明未采集、未知与失败原因，JSON 增加 diagnostics")
+	fs.BoolVar(&opts.EnvStateOnly, "env-state-only", false, "环境变量只记录或比较未设置、空、非空三种状态（范围须包含 env）")
 	fs.BoolVar(&opts.NativePath, "native-path", false, "按系统规则拆分 PATH 并保留有效空白，比较时请使用相同模式")
 	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "查询已找到工具的版本（每项最多1秒）")
 	fs.StringVar(&opts.ToolsFile, "tools-file", "", "追加工具名清单（UTF-8，每行一个）")
@@ -399,6 +422,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 			Code:    core.CodeUsageError,
 			Message: msg,
 		}, core.ExitUsage), true
+	}
+	if opts.EnvStateOnly && !opts.Scope.Env {
+		e := &core.Error{Code: core.CodeUsageError, Message: "--env-state-only 需要 --scope 包含 env"}
+		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
 	}
 	if *diagnostics {
 		opts.Diagnostics = &core.Diagnostics{NativePath: opts.NativePath, Notes: []core.Note{}}

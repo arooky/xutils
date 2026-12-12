@@ -9,11 +9,11 @@ func DiffDocuments(leftPath, rightPath string, left, right *Document) *DiffRepor
 
 // DiffDocumentsWithScope 只比较 --scope 选中类；os/arch 始终计入。
 func DiffDocumentsWithScope(leftPath, rightPath string, left, right *Document, scope Scope) *DiffReport {
-	return CompareDocuments(leftPath, rightPath, left, right, scope, false)
+	return CompareDocuments(leftPath, rightPath, left, right, scope, false, false)
 }
 
 // CompareDocuments 的原生模式保留 PATH 条目的有效空白。
-func CompareDocuments(leftPath, rightPath string, left, right *Document, scope Scope, native bool) *DiffReport {
+func CompareDocuments(leftPath, rightPath string, left, right *Document, scope Scope, native, stateOnly bool) *DiffReport {
 	if left.Path == nil {
 		left.Path = []string{}
 	}
@@ -40,12 +40,20 @@ func CompareDocuments(leftPath, rightPath string, left, right *Document, scope S
 		}
 	}
 	if scope.Env {
-		rep.Env = diffEnv(left.Env, right.Env)
+		if stateOnly || left.Schema == StateSchema || right.Schema == StateSchema {
+			rep.EnvComparison = "state_only"
+			rep.Env = diffEnv(left.stateRecords(), right.stateRecords())
+		} else {
+			rep.Env = diffEnv(left.Env, right.Env)
+		}
 		if rep.Env == nil {
 			rep.Env = []FieldChange{}
 		}
 	}
-	rep.Identical = !rep.OSChanged && !rep.ArchChanged && rep.Path.Equal && len(rep.Tools) == 0 && len(rep.Env) == 0
+	if left.Schema == StateSchema || right.Schema == StateSchema || rep.EnvComparison != "" {
+		rep.compareCoverage(left, right)
+	}
+	rep.Identical = len(rep.ScopeMismatch) == 0 && !rep.OSChanged && !rep.ArchChanged && rep.Path.Equal && len(rep.Tools) == 0 && len(rep.Env) == 0
 	return rep
 }
 

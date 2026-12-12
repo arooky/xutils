@@ -63,14 +63,18 @@ func FormatSnapshot(r *core.SnapshotReport, quiet bool) string {
 	if r.Snapshot != nil {
 		osName = r.Snapshot.OS
 	}
-	return strings.Join([]string{
+	lines := []string{
 		"file     " + r.File,
 		"written  " + written,
 		"os       " + osName,
 		"path     " + strconv.Itoa(r.PathCount),
 		"tools    " + strconv.Itoa(r.ToolsFound) + "/" + strconv.Itoa(r.ToolsTotal) + " found",
 		"env      " + strconv.Itoa(r.EnvSet) + "/" + strconv.Itoa(r.EnvTotal) + " set",
-	}, "\n")
+	}
+	if r.Snapshot != nil && r.Snapshot.Schema == core.StateSchema {
+		lines = append(lines, "变量模式  仅记录状态，未记录原值")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // FormatDiff 人类轨 diff 结果。
@@ -86,6 +90,7 @@ func FormatDiff(r *core.DiffReport, quiet bool) string {
 	b.WriteString(r.Left)
 	b.WriteString("\nright      ")
 	b.WriteString(r.Right)
+	appendLimits(&b, r)
 	b.WriteString("\nidentical  ")
 	if r.Identical {
 		b.WriteString("true")
@@ -109,6 +114,7 @@ func FormatCheck(r *core.CheckReport, quiet bool) string {
 	b.WriteString(r.Baseline)
 	b.WriteString("\ncurrent    ")
 	b.WriteString(core.CurrentSide)
+	appendLimits(&b, r.Diff)
 	b.WriteString("\nidentical  ")
 	if r.Diff.Identical {
 		b.WriteString("true")
@@ -117,6 +123,18 @@ func FormatCheck(r *core.CheckReport, quiet bool) string {
 	b.WriteString("false")
 	appendDiffBody(&b, r.Diff)
 	return b.String()
+}
+
+func appendLimits(b *strings.Builder, r *core.DiffReport) {
+	if r.EnvComparison != "" {
+		b.WriteString("\nenv        仅比较状态，未比较原值")
+	}
+	if len(r.ScopeGaps) > 0 {
+		b.WriteString("\n采集记录不全或范围未知  " + strings.Join(r.ScopeGaps, ","))
+	}
+	if len(r.ScopeMismatch) > 0 {
+		b.WriteString("\n双方采集记录范围不同    " + strings.Join(r.ScopeMismatch, ","))
+	}
 }
 
 func appendDiffBody(b *strings.Builder, r *core.DiffReport) {
@@ -156,6 +174,9 @@ func appendDiffBody(b *strings.Builder, r *core.DiffReport) {
 			b.WriteString(c.Name)
 			b.WriteString("  ")
 			b.WriteString(c.Change)
+			if r.EnvComparison != "" {
+				fmt.Fprintf(b, "  %s -> %s", ptr(c.Left), ptr(c.Right))
+			}
 		}
 	}
 }
@@ -165,6 +186,9 @@ func formatDiffQuiet(r *core.DiffReport) string {
 		return ""
 	}
 	var lines []string
+	for _, s := range r.ScopeMismatch {
+		lines = append(lines, "scope "+s)
+	}
 	if r.OSChanged {
 		lines = append(lines, "os")
 	}
@@ -213,6 +237,9 @@ func FormatCheckVerbose(r *core.CheckReport) string {
 
 // FormatDiffVerbose diff -v 写 stderr：变更项的左右值。
 func FormatDiffVerbose(r *core.DiffReport) string {
+	if r != nil && r.Identical && r.EnvComparison != "" {
+		return "driftx: 选中记录一致，变量仅比较状态，未比较原值"
+	}
 	if r == nil || r.Identical {
 		return "driftx: identical"
 	}

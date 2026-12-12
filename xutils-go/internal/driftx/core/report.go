@@ -5,13 +5,14 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.8.1"
+	Version  = "0.9.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
 const CurrentSide = "current"
 
 const SnapshotSchema = "driftx.snapshot.v1"
+const StateSchema = "driftx.snapshot.v2"
 
 const (
 	ExitOK           = 0
@@ -61,17 +62,25 @@ type EnvEntry struct {
 	Value *string `json:"value"`
 }
 
+// EnvState 只保存变量名和三态，无法承载原始值。
+type EnvState struct {
+	Name  string `json:"name"`
+	State string `json:"state"`
+}
+
 // Document 是磁盘上的快照文档（设计文档 §4.5），不含 CLI envelope。
 type Document struct {
-	Schema     string      `json:"schema"`
-	CapturedAt string      `json:"captured_at"`
-	OS         string      `json:"os"`
-	Arch       string      `json:"arch"`
-	Hostname   string      `json:"hostname"`
-	PathSep    string      `json:"path_separator"`
-	Path       []string    `json:"path"`
-	Tools      []ToolEntry `json:"tools"`
-	Env        []EnvEntry  `json:"env"`
+	Schema       string      `json:"schema"`
+	CapturedAt   string      `json:"captured_at"`
+	OS           string      `json:"os"`
+	Arch         string      `json:"arch"`
+	Hostname     string      `json:"hostname"`
+	PathSep      string      `json:"path_separator"`
+	Path         []string    `json:"path"`
+	Tools        []ToolEntry `json:"tools"`
+	Env          []EnvEntry  `json:"env"`
+	CaptureScope []string    `json:"capture_scope,omitempty"`
+	EnvStates    []EnvState  `json:"env_states,omitempty"`
 }
 
 // SnapshotReport 是 snapshot 子命令的 envelope.result。
@@ -108,16 +117,19 @@ type FieldChange struct {
 
 // DiffReport 是 diff 子命令的 envelope.result。
 type DiffReport struct {
-	Diagnostics *Diagnostics  `json:"diagnostics,omitempty"`
-	Left        string        `json:"left"`
-	Right       string        `json:"right"`
-	Identical   bool          `json:"identical"`
-	Scope       []string      `json:"scope"`
-	OSChanged   bool          `json:"os_changed"`
-	ArchChanged bool          `json:"arch_changed"`
-	Path        PathDiff      `json:"path"`
-	Tools       []FieldChange `json:"tools"`
-	Env         []FieldChange `json:"env"`
+	Diagnostics   *Diagnostics  `json:"diagnostics,omitempty"`
+	Left          string        `json:"left"`
+	Right         string        `json:"right"`
+	Identical     bool          `json:"identical"`
+	Scope         []string      `json:"scope"`
+	OSChanged     bool          `json:"os_changed"`
+	ArchChanged   bool          `json:"arch_changed"`
+	Path          PathDiff      `json:"path"`
+	Tools         []FieldChange `json:"tools"`
+	Env           []FieldChange `json:"env"`
+	EnvComparison string        `json:"env_comparison,omitempty"`
+	ScopeGaps     []string      `json:"scope_gaps,omitempty"`
+	ScopeMismatch []string      `json:"scope_mismatch,omitempty"`
 }
 
 // CheckReport 是 check 子命令的 envelope.result。
@@ -167,7 +179,12 @@ func NewSnapshotReport(file string, dryRun bool, doc *Document, scope Scope) *Sn
 	if doc != nil {
 		r.PathCount = len(doc.Path)
 		r.ToolsTotal = len(doc.Tools)
-		r.EnvTotal = len(doc.Env)
+		r.EnvTotal = len(doc.Env) + len(doc.EnvStates)
+		for _, e := range doc.EnvStates {
+			if e.State != stateUnset {
+				r.EnvSet++
+			}
+		}
 		for _, t := range doc.Tools {
 			if t.Found {
 				r.ToolsFound++

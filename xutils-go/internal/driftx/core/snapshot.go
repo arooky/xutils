@@ -11,6 +11,7 @@ import (
 // CaptureConfig 控制采集范围与是否 spawn 版本旗标。
 type CaptureConfig struct {
 	NativePath   bool
+	EnvStateOnly bool
 	Diagnostics  *Diagnostics
 	Scope        Scope
 	ProbeVersion bool
@@ -128,9 +129,19 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 			return nil, nil
 		}
 		names := MergeToolNames(EnvCatalog, cfg.ExtraVars)
-		doc.Env = make([]EnvEntry, 0, len(names))
+		if cfg.EnvStateOnly {
+			doc.Schema = StateSchema
+			doc.CaptureScope = scope.Names()
+			doc.EnvStates = make([]EnvState, 0, len(names))
+		} else {
+			doc.Env = make([]EnvEntry, 0, len(names))
+		}
 		for _, name := range names {
 			val, ok := p.LookupEnv(name)
+			if cfg.EnvStateOnly {
+				doc.EnvStates = append(doc.EnvStates, EnvState{Name: name, State: envState(val, ok)})
+				continue
+			}
 			if !ok {
 				doc.Env = append(doc.Env, EnvEntry{Name: name, Set: false, Value: nil})
 				continue

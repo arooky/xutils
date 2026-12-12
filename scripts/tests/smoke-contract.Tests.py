@@ -29,7 +29,7 @@ VERSION_UPDATES = {
     "proctree": (r"0\.6\.0", r"0\.6\.2", 1),
     "diffline": ("0.6.0", "0.6.2", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
-    "driftx": ("0.7.0", "0.8.1", 7),
+    "driftx": ("0.7.0", "0.9.0", 7),
     "emptyx": ("0.4.4", "0.5.0", 2),
     "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.6.2", 2),
@@ -159,6 +159,52 @@ def verify_structure(original, run):
             assert expected_chunk.count(before) == 1
             expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
             expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
+        if name == "driftx":
+            # 保留原用例，逐字核对本版新增断言和场景。
+            old_help = " -match '变量原值' }"
+            assert expected_chunk.count(old_help) == 1
+            expected_chunk = expected_chunk.replace(old_help, " -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }")
+            anchor = "        Invoke-Case @captureCase -Name 'diff 忽略不存在的 vars-file' -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        $stateSnap = Join-Path $driftxTmp 'states.json'
+        Invoke-Case @captureCase -Name '状态快照只保留合成变量名称和三态' -Expect 0 `
+            -CliArgs @('snapshot', '--scope', 'env', '--env-state-only', '--vars-file', $varsFile, '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $raw = [IO.File]::ReadAllText($stateSnap)
+                $disk = $raw | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -ceq '0.9.0' -and $o.result.env_total -eq 19 -and
+                    $o.result.snapshot.schema -ceq 'driftx.snapshot.v2' -and $disk.schema -ceq 'driftx.snapshot.v2' -and
+                    @($disk.env).Count -eq 0 -and @($disk.env_states).Count -eq 19 -and
+                    $disk.env_states[16].name -ceq 'DRIFTX_SMOKE_SYNTH' -and $disk.env_states[16].state -ceq 'nonempty' -and
+                    $disk.env_states[17].state -ceq 'empty' -and $disk.env_states[18].state -ceq 'unset' -and
+                    ($raw + $r.StdOut + $r.StdErr) -notmatch '"value"|driftx-smoke"'
+            }
+        Invoke-Case @captureCase -Name '旧新混比自动降为状态比较' -Expect 0 `
+            -CliArgs @('diff', '--scope', 'env', '--json', $varsSnap, $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.identical -eq $true -and $o.result.env_comparison -ceq 'state_only' -and
+                    @($o.result.env).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case @captureCase -Name '状态模式须选择 env' -Expect 2 `
+            -CliArgs @('snapshot', '--scope', 'tools', '--env-state-only', '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+            }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "        Invoke-Case @differCase -Name 'check JSON 有差异' -Expect 1 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case @differCase -Name '状态基线不比较非空值变化' -Expect 0 `
+            -CliArgs @('check', '--scope', 'env', '--vars-file', $varsFile, '-v', $stateSnap) `
+            -Validate { param($r)
+                $r.StdOut.Contains('未比较原值') -and $r.StdOut.Contains('identical  true') -and
+                    ($r.StdOut + $r.StdErr) -notmatch 'home-other'
+            }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "hashx":
             # 首例改用用户在工作目录准备的文件，仍精确匹配整条摘要命令。
             first_example = "hashx samples/fixtures/tree/src/main.cpp"

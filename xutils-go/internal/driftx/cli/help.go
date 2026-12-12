@@ -9,6 +9,7 @@ func helpForCommand(command string) (string, string) {
 默认采集 PATH、常用工具位置和选定环境变量；已有文件会被原子替换。
 --dry-run 可预览采集结果。--probe-version 才执行工具版本查询，每工具最多1秒。
 快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
+--env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
 文件不存在时检查父目录；权限不足时选择可写位置。清单为UTF-8，每行一个名称。
 
 `, `示例：
@@ -17,6 +18,7 @@ func helpForCommand(command string) (string, string) {
   # extra.txt 每行一个工具名；vars.txt 每行一个变量名
   driftx snapshot --scope tools --tools-file extra.txt env.json
   driftx snapshot --scope env --vars-file vars.txt env.json
+  driftx snapshot --scope env --env-state-only states.json
 
 默认范围：path,tools,env。--scope 可重复或逗号分隔。
 用 --tools-file 追加工具名，用 --vars-file 追加变量名；变量清单最多1MiB、4096有效行。
@@ -27,12 +29,14 @@ func helpForCommand(command string) (string, string) {
 
 用法：driftx diff [选项] <left> <right>
 退出码：无差异0，有差异1；两者都有完整结果。默认人读显示变化名称，-v显示原值。
+遇到状态快照或加 --env-state-only 时，双方变量只比较状态，原值不显示。
 v1 空数组无法确认采集范围，只有一侧记录不代表另一侧不存在。
 先用 snapshot 分别生成 before.json 和 after.json；文件不存在时检查路径，格式错误时重新采集。
 
 `, `示例：
   driftx diff before.json after.json
   driftx diff --scope path before.json after.json
+  driftx diff --scope env --env-state-only before.json after.json
 
 --scope 选择比较范围，系统与架构始终比较。--json 适合脚本读取结果。
 `
@@ -45,6 +49,7 @@ v1 空数组无法确认采集范围，只有一侧记录不代表另一侧不�
 先用 snapshot 保存 env.json；基线格式错误时重新采集，工具探测超时显示未知版本。
 --diagnostics 可解释未采集与版本未知。PATH 模式须与基线一致。
 JSON和详细输出可能包含变量原值，请妥善处理。
+状态基线自动隐藏现场变量原值。旧基线可加 --env-state-only 只比较状态。
 
 `, `示例：
   driftx check env.json
@@ -52,6 +57,8 @@ JSON和详细输出可能包含变量原值，请妥善处理。
   # 使用保存基线时相同的清单
   driftx check --scope tools --probe-version --tools-file extra.txt env.json
   driftx check --scope env --vars-file vars.txt env.json
+  # 先保存仅含变量状态的 states.json
+  driftx check --scope env states.json
 
 用 --tools-file 或 --vars-file 指定与采集时相同的清单，避免将采集设置变化误认为环境变化。
 `
@@ -71,6 +78,7 @@ JSON和详细输出可能包含变量原值，请妥善处理。
 
 默认采集 PATH、常用工具位置和选定环境变量；--scope 可缩小范围。
 快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
+--env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
 用 driftx snapshot --help、driftx diff --help 或 driftx check --help 查看任务选项。
 
 `, `示例：保存默认范围（请另选私有空目录，避免覆盖上面的快照）

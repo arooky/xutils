@@ -66,7 +66,7 @@ func (w *failingOutput) Write(p []byte) (int, error) {
 }
 func TestOwnOutputFailuresReturnOne(t *testing.T) {
 	for _, short := range []bool{false, true} {
-		for _, args := range [][]string{{"--help"}, {"snapshot", "target", "--help"}, {"--version"}, {"--completion", "bash"}, {"snapshot", "--dry-run", "--scope", "path", "env.json"}, {"snapshot", "--dry-run", "--scope", "path", "env.json", "--json"}, {"--json", "unknown"}, {"--json", "--unknown"}} {
+		for _, args := range [][]string{{"--help"}, {"snapshot", "target", "--help"}, {"--version"}, {"--completion", "bash"}, {"snapshot", "--dry-run", "--scope", "path", "env.json"}, {"snapshot", "--dry-run", "--scope", "path", "env.json", "--json"}, {"snapshot", "--dry-run", "--scope", "env", "--env-state-only", "env.json", "--json"}, {"--json", "unknown"}, {"--json", "--unknown"}} {
 			out := &failingOutput{short: short}
 			var stderr bytes.Buffer
 			code := RunWith(args, out, &stderr, false, syntheticProbe())

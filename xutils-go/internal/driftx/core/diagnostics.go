@@ -70,14 +70,20 @@ func (d *Diagnostics) Compare(left, right *Document, scope Scope, live bool) {
 		d.missing(l, r, ScopeTools, toolNames(left.Tools), toolNames(right.Tools))
 	}
 	if scope.Env {
-		d.missing(l, r, ScopeEnv, envNames(left.Env), envNames(right.Env))
+		d.missing(l, r, ScopeEnv, left.recordedNames(), right.recordedNames())
 	}
 }
 
 func (d *Diagnostics) document(side string, doc *Document, scope Scope) {
-	d.add(side, "snapshot", "", "conditions_unknown", "v1 未记录范围、清单、路径模式和探测开关，请核对采集条件")
+	if doc.Schema == StateSchema {
+		d.add(side, "snapshot", "", "conditions_unknown", "v2 已记录采集范围，路径模式与探测条件仍需核对")
+	} else {
+		d.add(side, "snapshot", "", "conditions_unknown", "v1 未记录范围、清单、路径模式和探测开关，请核对采集条件")
+	}
 	for _, s := range scope.Names() {
-		if (s == ScopePath && len(doc.Path) == 0) || (s == ScopeTools && len(doc.Tools) == 0) || (s == ScopeEnv && len(doc.Env) == 0) {
+		if doc.Schema == StateSchema && !doc.hasRecords(s) {
+			d.add(side, s, "", "not_collected", "快照未采集此项")
+		} else if !doc.hasRecords(s) {
 			d.add(side, s, "", "empty_unknown", "记录为空，不能确认是否采集")
 		}
 	}

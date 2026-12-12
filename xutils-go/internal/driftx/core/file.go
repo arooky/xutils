@@ -330,6 +330,15 @@ func ReadDocument(path string) (*Document, *Error) {
 		}
 		return nil, invalidSnapshot(fmt.Sprintf("%s 不是合法 JSON：%v", path, err))
 	}
+	if doc.Schema == StateSchema {
+		if verr := validateStateDocument(&doc, fields); verr != nil {
+			return nil, verr
+		}
+		return &doc, nil
+	}
+	if fields["env_states"] != nil || fields["capture_scope"] != nil || doc.EnvStates != nil || doc.CaptureScope != nil {
+		return nil, invalidSnapshot("变量状态记录需要 v2 快照")
+	}
 	if verr := validateDocument(&doc); verr != nil {
 		return nil, verr
 	}
@@ -367,7 +376,7 @@ func rejectDir(path string) *Error {
 
 func validateDocument(doc *Document) *Error {
 	if doc.Schema != SnapshotSchema {
-		return invalidSnapshot(fmt.Sprintf("不支持的 schema %q（需要 %s）", doc.Schema, SnapshotSchema))
+		return invalidSnapshot(fmt.Sprintf("不支持的 schema %q（需要 %s 或 %s）", doc.Schema, SnapshotSchema, StateSchema))
 	}
 	return nil
 }
