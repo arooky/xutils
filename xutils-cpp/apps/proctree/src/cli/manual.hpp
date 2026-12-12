@@ -22,7 +22,7 @@ bash|zsh|pwsh
 进程可能在采集期间退出或改变；
 结果不保证是同一时刻的原子快照。
 文本树按需读取附加列，默认视图和 \-q 不主动查询路径、内存或账户。
-JSON 和 JSONL 始终包含所有节点字段和 result.dot。
+JSON 和 JSONL 默认包含所有节点字段和 result.dot，可能包含敏感的命令行参数。
 .PP
 可用 pidofx 核实同名进程，或用 ownx 确认本机端口的监听者，
 再用 \-\-pid 查询树。每次查询的时间不同，应核对名称和路径以防 PID 已被重用。
@@ -73,6 +73,17 @@ Windows 忽略 ASCII 大小写及末尾 .exe；Linux 区分大小写，按内核
 .B \-\-json
 输出结构化 JSON；监控时改为 JSONL。包含 tool、version、command、ok、result、error。
 .TP
+.B \-\-minimal
+须配合 \-\-json。节点仅保留 pid、ppid、name、children。
+仅按 \-\-show 增加本平台路径、内存或用户名，按 \-\-format dot 生成图。
+不采集命令行，\-v 和 \-q 不改变精简字段。
+.TP
+.B \-\-diagnostics
+按节点说明字段状态。JSON 放在 field_status，文本和图写入标准错误，\-q 抑制文本诊断。
+available 表示已取得，empty 表示值为空，unavailable 表示无法取得，
+not_requested 表示未请求，not_applicable 表示平台不适用。
+Linux 命令行无法读取时返回 null，成功读到空内容时返回空字符串。
+.TP
 .B \-q, \-\-quiet
 文本输出仅保留 PID，每行一个；不改变 JSON 输出。
 .TP
@@ -105,6 +116,7 @@ proctree --name proctree --show path
 proctree --name proctree --format dot
 proctree --watch --interval 1s
 proctree --json --watch --once
+proctree --name proctree --json --minimal --show memory --diagnostics
 proctree --completion bash > proctree.bash
 proctree --man > proctree.1
 .fi

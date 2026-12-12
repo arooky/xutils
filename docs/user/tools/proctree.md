@@ -31,6 +31,8 @@ ownx 8080
 proctree --pid 1234 --ancestors --show path
 ```
 
+全量查询中，每个 PID 只列一次。若快照中多个进程的父子关系成环，工具会将环内最小 PID 作为根，保留原父 PID，并为该环发出一次警告。按名称查询时，每个匹配仍独立展开，子树可能重叠。
+
 这些查询只读取信息，各自采集的时间不同。名称可能重复，PID 也可能已换了主人。若目标已退出，按 PID 查询会返回 4。
 
 ## 选择要看的内容
@@ -39,7 +41,18 @@ proctree --pid 1234 --ancestors --show path
 proctree --name proctree -q
 ```
 
-`-q` 每行只列一个 PID，包括展示范围内的子进程。默认文本和仅 PID 视图不额外读取账户、内存或可执行路径。想查看指定列可用 `--show path,memory,user`。机器输出 `--json` 总是包含全部字段和 DOT，也可能含命令行参数，分享前请检查内容。
+`-q` 每行只列一个 PID，包括展示范围内的子进程。默认文本和仅 PID 视图不额外读取账户、内存或可执行路径。想查看指定列可用 `--show path,memory,user`。默认机器输出 `--json` 包含全部字段和 DOT，也可能含命令行参数，分享前请检查内容。
+
+## 只把进程关系和需要的列交给脚本
+
+```sh
+proctree --name proctree --json --minimal
+proctree --name proctree --json --minimal --show memory --diagnostics
+```
+
+第一条的节点只有 `pid`、`ppid`、`name` 和 `children`。第二条加入内存字节数和节点的 `field_status`。精简模式跳过命令行，仅按 `--show` 查询指定列，仅在明确加上 `--format dot` 时生成图。需要逐行快照可加 `--watch --once`，持续观察时去掉 `--once`，按 Ctrl+C 停止。进程名仍可能含敏感信息。
+
+`available` 表示有值，`empty` 表示空字符串，`unavailable` 表示尝试取值但无法取得，`not_requested` 表示没有请求，`not_applicable` 表示平台不适用。完整 JSON 中 Linux 命令行无法读取时为 `null`，读到空内容才是 `""`。在文本树或 DOT 上使用 `--diagnostics` 时，说明写到标准错误，`-q` 可隐藏。
 
 ## 使用提示
 

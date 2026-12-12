@@ -26,7 +26,7 @@ WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长�
 """
 # 冻结入口之后已发布的版本断言。只允许指定版本和出现次数，其他字节仍逐字核对。
 VERSION_UPDATES = {
-    "proctree": (r"0\.6\.0", r"0\.6\.3", 1),
+    "proctree": (r"0\.6\.0", r"0\.7\.0", 1),
     "diffline": ("0.6.0", "0.6.4", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.11.0", 7),
@@ -93,6 +93,24 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "proctree":
+            anchor = "    Invoke-Case -Name '无参数退出 0'"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '精简 JSONL 只附内存与字段状态' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--name', 'proctree', '--json', '--minimal', '--show', 'memory', '--diagnostics', '--watch', '--once') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $line = $r.StdOut.Trim()
+            $o = $line | ConvertFrom-Json
+            $n = $o.result.roots[0]
+            $line -notmatch '\n' -and $r.StdErr.Length -eq 0 -and $o.ok -and $o.result.query.minimal -and
+                'dot' -notin $o.result.PSObject.Properties.Name -and 'cmdline' -notin $n.PSObject.Properties.Name -and
+                'memory' -in $n.PSObject.Properties.Name -and $n.field_status.user -ceq 'not_requested' -and
+                $n.field_status.cmdline -ceq $(if ($IsWindows) { 'not_applicable' } else { 'not_requested' })
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "diffline":
             anchor = '        # 原始字节进 stdin。不用 PowerShell 文本管道，避免改编码或换行。\n'
             assert expected_chunk.count(anchor) == 1

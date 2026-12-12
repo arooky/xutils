@@ -1,12 +1,21 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.6.3 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-13
+> 状态：v0.7.0 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-13
 
 v0.6.1 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `proctree --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
 [日常用法与示例](../user/tools/proctree.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约。平台为 Windows x64 / Linux x64；不覆盖历史产品标签。
+
+## v0.7.0 精简机器结果与字段诊断
+
+仿照按列查看进程表的用法，需要进程关系时运行 `proctree --json --minimal`，需要内存时增加 `--show memory`。沿用 v0.6.3 实测的 Windows Toolhelp 和 Linux procfs 采集路径。默认文本树与完整机器输出的字段形状保持。Linux 命令行读取失败现返回 `null`，只有读取成功且格式化后为空才返回 `""`。命令行参数可能含敏感内容，精简模式不读取它们。
+
+- `--minimal` 必须与 `--json` 同用，否则退出 2。快照和监控行都在成功结果的 `query` 中标记 `minimal: true`。每个节点仅保留 `pid`、`ppid`、`name`、`children`。可用 `--show` 选择 `path`（Windows 为 `exe_path`，Linux 为 `exe`）、`memory` 和 `user`。所选字段无法取得时仍出现，值为 null。Linux 查用户名需要 UID，但不在精简结果中附送 UID。仅 `--format dot` 生成并输出 `result.dot`。精简时 `-v` 和 `-q` 均不改变所选字段或图。按本次枚举选择采集项，保留已有树、深度、重复匹配和排序规则。
+- `--diagnostics` 按节点说明详情字段 `exe_path/session_id/wow64/uid/cmdline/exe/memory/user` 的采集状态。完整与精简 JSON 都将状态放在节点 `field_status`，文本与 DOT 写到 stderr，仅含 PID、键和状态，`-q` 抑制文本诊断。诊断不增加字段采集，不重复敏感值。状态 `available` 表示已获得，`empty` 表示得到空字符串，`unavailable` 表示请求了但无法获得（如权限、进程消失、账户无法解析），`not_requested` 表示未请求，`not_applicable` 表示平台不适用。进程表自带的状态或线程数不列入详情诊断。
+- 成功、错误以及监控每一拍共用[输出 Schema](../schemas/proctree-output.schema.json)。错误不附节点或诊断，沿用原退出码。参数解析错误在进入监控前返回单个错误对象。默认 `--json` 包括完整节点和 DOT，下文中有关全量输出的规定均适用于未使用 `--minimal` 的调用。
+- 验收保留全量调用计数、深树和失败拍恢复，增加精简按列采集、显式 DOT、诊断与静默、命令行空值及读取错误、真实 CLI 和监控行回归。不增加进程控制或新的系统查询。
 
 ## v0.6.3 枚举完整性和按需采集
 
@@ -36,7 +45,7 @@ proctree 按父子关系展示当前进程快照（pstree 现代版）；**只�
 
 - 只做「枚举进程 + 组树 + 按 pid/name 过滤展示 + 可选列 + 可选 Graphviz + 可选定时刷新」，不做 kill / 优先级 / 句柄 / 模块 / 端口映射（那是 ownx / pidofx 路线，§6）。
 - 输出是进程表**快照**（`--watch` 时重复拍）：Windows Toolhelp 快照近似一致；Linux `/proc` 枚举非原子（消失的 PID 跳过，ppid 指向已消失进程则升格为根）。进程表与时钟都是 I/O。
-- 字段因平台而异，schema 键始终出现，本平台不适用则为 `null`（§5）。
+- 字段因平台而异，全量 schema 键始终出现，本平台不适用则为 `null`（§5）。
 - 不提供位置参数，避免 `1234` 是 PID 还是名字的歧义。
 
 ## 2. 命令面
@@ -52,6 +61,7 @@ proctree --name <name> --show path,memory,user
 proctree --pid <pid> --format dot
 proctree --watch --once
 proctree --json --watch --once
+proctree --name proctree --json --minimal --show memory --diagnostics
 proctree --completion bash|zsh|pwsh
 proctree --man
 ```
@@ -92,10 +102,12 @@ v0.5.1 兼容：命令面、退出码表与 JSON 字段形状与 v0.5.0 相同�
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult`。无 `--watch` 时为单个 pretty envelope；`--watch` 时为 JSONL |
+| `--minimal` | 配合 `--json` 只输出关系和显式需要的列与图 |
+| `--diagnostics` | 按节点说明字段状态，见文首 |
 | `-q, --quiet` | 只输出结果本身：人类轨打印展示树内每个 PID，一行一个（深度优先）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨在树行右侧追加本平台路径字段（Windows `exe_path` / Linux `exe`；无路径则省略该后缀）。可叠加 `-vv`：stderr 追加 `process_count=<n> platform=<...>`。stdout 结果轨的树结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀过滤目标的 `name`，无色时仍打印 `name [pid]`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.6.3` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.7.0` |
 
 **不提供 `--dry-run`**：proctree 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -118,7 +130,7 @@ v0.5.1 兼容：命令面、退出码表与 JSON 字段形状与 v0.5.0 相同�
 
 - `--pid` 与 `--name` 同时出现 → 退出码 **2**（`usage_error`）。
 - `--ancestors` 未搭配 `--pid` 或 `--name` → 退出码 **2**（全树已经含祖先，单独升格无意义）。
-- 无 `--pid` 且无 `--name`：整棵森林。ppid 不在快照内、或 `pid==ppid` 的节点当根；不可达的环节点破环升格为根，并向 stderr 警告。
+- 无 `--pid` 且无 `--name`：整棵森林。ppid 不在快照内、或 `pid==ppid` 的节点当根；其余分量各取环内最小 PID 升格为根，每环向 stderr 警告一次。
 - `--pid`：PID 不在快照 → **4**（`not_found`）。PID 0 在 Windows 上可能是 Idle，存在则合法。
 - `--pid` 非整数或 CLI11 无法解析为无符号 32 位 → **2**。
 - `--name` 空字符串 → **3**（`invalid_input`）。
@@ -194,7 +206,7 @@ digraph {
 - `--show`：按列顺序把有值的列追加进 `label`，以 `\n` 分隔（`name` 在前）。缺值省略。`-v` 且 `--show` 不含 `path` 时，路径仍出现在其它 `--show` 列之前（与树轨一致）。
 - `--depth` / `--ancestors` / `--pid` / `--name` 只影响展示树，进而影响 DOT；不另实现一套过滤。
 - `--json --format dot`：人类轨不打印；envelope 的 `query.format` 为 `"dot"`，`result.dot` 与「不加 `--json` 时 stdout」字节级相同（含末尾换行）。
-- 不加 `--format` 的 `--json` 仍带 `result.dot`（从同一棵树生成）与 `query.format="tree"`。
+- 未指定 `--minimal` 和 `--format` 时，`--json` 仍带 `result.dot`（从同一棵树生成）与 `query.format="tree"`。
 
 ### 2.4 stdin
 
@@ -274,6 +286,12 @@ proctree --json --watch --once
 proctree --name proctree -q
 ```
 
+示例 10 — 仅附内存值和字段状态
+
+```bash
+proctree --name proctree --json --minimal --show memory --diagnostics
+```
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 proctree 触发场景，不改写 0–5/124 的含义。
@@ -282,7 +300,7 @@ proctree --name proctree -q
 |--------|------|-------------------|
 | 0 | 成功 | 成功出树（全树、`--pid` 命中、`--name` 至少一命中）；`--watch --once` 第一拍成功；长跑 Ctrl+C 优雅停止 |
 | 1 | 一般性失败 / 结果为否 | `--name` 零匹配（`no_match`）；`--watch --once` 该拍零匹配。进程表枚举中途 I/O 失败（`io_error`）或输出失败也返回 1 |
-| 2 | 用法错误 | 未知 flag、`--pid`+`--name`、单独 `--ancestors`、非法 `--depth`、无法解析的 `--pid`、非法 `--show` 列名/空段/空参数、未知或空 `--format`、未配 `--watch` 却传 `--once`/`--interval`、未配 `--once` 却传 `--timeout` |
+| 2 | 用法错误 | 未知 flag、单独 `--minimal`、`--pid`+`--name`、单独 `--ancestors`、非法 `--depth`、无法解析的 `--pid`、非法 `--show` 列名/空段/空参数、未知或空 `--format`、未配 `--watch` 却传 `--once`/`--interval`、未配 `--once` 却传 `--timeout` |
 | 3 | 输入无效 | `--name` 为空；macOS 等非目标平台（`unsupported_platform`）；`--interval`/`--timeout` 非法 duration，或超出 `chrono::milliseconds` 可表示范围；`--interval` 非正（含 `0` / `0ms`） |
 | 4 | 资源不存在 | `--pid` 指定进程不在本次快照 |
 | 5 | 权限不足 | 快照本身失败（Toolhelp `CreateToolhelp32Snapshot` 失败，或无法读 `/proc`），以及枚举中途权限不足 |
@@ -304,18 +322,18 @@ proctree --name proctree -q
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。`command` 恒为 `proctree`。
 
-成功示例（对应 §2.5 示例 2，节点字段已截断）：
+成功示例（对应 §2.5 示例 2，仅展示一个节点）：
 
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "command": "proctree",
   "ok": true,
   "result": {
     "platform": "windows",
     "query": { "kind": "all", "pid": null, "name": null, "ancestors": false, "show": [], "format": "tree", "watch": false, "once": false, "interval": null },
-    "process_count": 2,
+    "process_count": 1,
     "truncated": false,
     "dot": "digraph {\n  0 [label=\"System Idle Process\"];\n}\n",
     "roots": [
@@ -346,7 +364,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -359,7 +377,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -386,7 +404,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `dot` | string | 否 | 从 `roots` 生成的 Graphviz 文本（含末尾换行）。与人类轨 `--format dot` 同源；未传 `--format` 时仍出现（v0.4 加性字段） |
 | `roots` | array | 否 | 展示根列表，已按 pid 升序 |
 
-每个节点字段**始终出现**：
+全量模式下每个节点字段**始终出现**：
 
 | 字段 | 类型 | Windows | Linux |
 |------|------|---------|-------|
@@ -399,7 +417,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `wow64` | bool\|null | `IsWow64Process`，打不开则为 `null` | **恒 `null`** |
 | `state` | string\|null | **恒 `null`** | `/proc/<pid>/stat` 状态字母（`R`/`S`/`D`/`Z`/`T` 等） |
 | `uid` | integer\|null | **恒 `null`** | `/proc/<pid>/status` 的 `Uid:` 实 UID |
-| `cmdline` | string\|null | **恒 `null`** | `/proc/<pid>/cmdline`，内部 `\0` 改为空格，去尾部空白；空则 `""`（kernel 线程常空） |
+| `cmdline` | string\|null | **恒 `null`** | `/proc/<pid>/cmdline`，内部 `\0` 改为空格，去尾部空白；成功读到空值则 `""`，读取失败则 `null` |
 | `exe` | string\|null | **恒 `null`** | `readlink /proc/<pid>/exe`，失败 `null` |
 | `memory` | integer\|null | 工作集字节，`GetProcessMemoryInfo` 失败则 `null` | RSS 字节（`statm` 驻留页 × 页大小）。读失败、页大小非正或乘积超过 `uint64_t` 则 `null` |
 | `user` | string\|null | 账户名（有域则 `DOMAIN\user`），打不开或查找失败则 `null` | 实 UID 用户名（`getpwuid_r`），失败则 `null` |
@@ -459,7 +477,7 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 
 ### 5.5 环与自指
 
-`pid==ppid` 当根。A↔B 等环：从自然根 DFS 后仍未放置的节点升格为根，stderr 一行警告 `proctree: 检测到进程环，已将 pid=<n> 升格为根`。组树保证有限深度。`--ancestors` 向上走遇到已访问 pid 时同样停步并警告，不无限循环。
+`pid==ppid` 当根。全量查询对同一 PID 以快照最后一条记录为准。自然根遍历后，未放置的节点可能只是环的后代。沿父链定位真正的环，仅将环上最小 PID 升格为根，保留原 ppid，遍历时切断指回根的边。每个 PID 在截断前恰出现一次，每个环在 stderr 输出一行警告 `proctree: 检测到进程环，已将 pid=<n> 升格为根`。按名称查找仍为每个匹配独立展开子树，允许重叠。组树保证有限深度。`--ancestors` 向上走遇到已访问 pid 时同样停步并警告，不无限循环。
 
 ## 6. 非目标
 
@@ -515,7 +533,7 @@ xutils-cpp/
 - 父子：A←B←C，全树根为 A，C 在 B 下。
 - 孤儿：ppid 不在集合 → 该节点为根。
 - `pid==ppid` → 根，不无限递归。
-- 环 A↔B：两节点都能出现在森林中且深度有限。
+- 环 A↔B、环后代 PID 较小、多环及长链挂环：检查唯一性、根选择、告警及截断。以 1000、10000、50000 节点合成表对照；漂亮 JSON 和紧凑 JSONL 逐字节校对使用显式栈，在小样本上与库序列化结果互证。
 - `--depth 0` 截掉孩子并 `truncated=true`。
 - 按 pid 过滤只保留该子树。
 - `--ancestors`：A←B←C 且 B 另有旁系 D，`--pid C --ancestors` 根为 A，链上只有 B→C，不含 D；C 的后代仍保留。
@@ -531,10 +549,10 @@ xutils-cpp/
 
 ### 8.2 命令级（拉起真实 `proctree`；自行 Spawn 子进程）
 
-- §2.5 九条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。示例 6 断言 stdout 含 `digraph`。示例 7 `--watch --once` 能结束。示例 8 `--json --watch --once` 为一行 JSON 且非数组。示例 9 逐行校验 PID。
-- `--help` 文本含这九条示例字符串。
+- §2.5 十条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。示例 6 断言 stdout 含 `digraph`。示例 7 `--watch --once` 能结束。示例 8 `--json --watch --once` 为一行 JSON 且非数组。示例 9 逐行校验 PID。
+- `--help` 文本含这十条示例字符串。
 - `--help` 含 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `proctree 0.6.3`。
+- `-V` → `proctree 0.7.0`。
 - 未知 flag → 2；`--pid`+`--name` → 2；单独 `--ancestors` → 2；非法 `--depth` → 2；非法 `--show` 列名 → 2；未知 `--format` → 2；`--once` 或 `--interval` 无 `--watch` → 2；`--timeout` 无 `--once` → 2。
 - `--name` 空 → 3；非法 `--interval` / 非正 interval → 3。超出 `chrono::milliseconds` 的 `--interval` / `--timeout`（`ms` / `s` / `m`）→ 3，`--json` envelope 为 `invalid_input` 且 `result` 为 null。`--timeout 0` / `0ms` 仍为 124。
 - `--pid` 极大且不存在（如 `4294967294`）→ 4。
@@ -547,14 +565,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.6.3`，保留全部既有用例。本轮不改发行配置。smoke 禁止因非 TTY 挂死。
+`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.7.0`，保留全部既有用例。本轮不改发行配置。smoke 禁止因非 TTY 挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`proctree.exe` / `proctree`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `proctree 0.6.3`。计划独立附注标签 `proctree-v0.6.3`。不覆盖既有产品标签。
+- `-V/--version` 输出 `proctree 0.7.0`。计划独立附注标签 `proctree-v0.7.0`。不覆盖既有产品标签。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -566,14 +584,14 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/proctree/**` | 版本 0.6.3、按需采集、枚举错误与帮助手册 |
+| `xutils-cpp/apps/proctree/**` | 版本 0.7.0、按需采集、枚举错误与帮助手册 |
 | `xutils-cpp/tests/proctree/**` | 保留 RSS/duration/comm/环/孤儿/排序/depth 回归；新增中断和按需采集用例 |
 | `xutils-cpp/CMakeLists.txt` | **不改**（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | **不改** |
 | `.github/workflows/release-cpp.yml` | **不改**（`proctree-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 仅本工具版本串 `0.6.3` |
+| `scripts/smoke/cases/proctree.ps1` | 精简结果、字段状态与本工具版本串 `0.7.0` |
 | `scripts/tests/proctree-*` | 输出边界、两项任务、三 shell 实际消费者 |
-| `README.md` | proctree 行 0.6.3 实施状态与能力，不宣称远端发布 |
+| `README.md` | proctree 行 0.7.0 实施状态与能力，不宣称远端发布 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | 其它 C++ 工具源码 | 不碰 |
@@ -595,4 +613,4 @@ xutils-cpp/
 
 ## 12. 本版验收
 
-Windows/Linux 原生 Release 完整 CTest、本工具 smoke、两项常见任务及九条帮助示例、三个 shell 真实消费、roff 手册渲染、JSON/JSONL 与错误后恢复、输出失败/信号/时间/深度安全负例全部为必需门禁。深树保留 20000 节点与原始失败证据，Linux 另在 1MiB 栈下复验。真实环境无法安全触发的快照权限失败仍单列跳过。单测注入枚举中断，核对退出码、错误对象和下一拍恢复，同时按输出模式统计实际采集调用。
+Windows/Linux 原生 Release 完整 CTest、本工具 smoke、两项常见任务及十条帮助示例、三个 shell 真实消费、roff 手册渲染、JSON/JSONL 与错误后恢复、输出失败/信号/时间/深度安全负例全部为必需门禁。深树保留 20000 节点与原始失败证据，Linux 另在 1MiB 栈下复验。真实环境无法安全触发的快照权限失败仍单列跳过。单测注入枚举中断，核对退出码、错误对象和下一拍恢复，同时按输出模式统计实际采集调用。

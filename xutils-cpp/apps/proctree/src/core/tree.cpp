@@ -57,7 +57,7 @@ void apply_depth(TreeNode& n, int remaining, bool& truncated) {
 // 从目标沿 ppid 走到森林根；chain 自近到远为 parent、grandparent、…、root（不含目标）。
 TreeNode wrap_ancestors(TreeNode target_tree,
                         const std::unordered_map<std::uint32_t, const ProcessRecord*>& by_pid,
-                        const std::unordered_set<std::uint32_t>& pids, std::vector<std::string>& warnings) {
+                        std::vector<std::string>& warnings) {
     const std::uint32_t target = target_tree.proc.pid;
     std::vector<std::uint32_t> upward;
     std::unordered_set<std::uint32_t> seen;
@@ -69,7 +69,7 @@ TreeNode wrap_ancestors(TreeNode target_tree,
             break;
         }
         const ProcessRecord& r = *it->second;
-        if (r.ppid == r.pid || pids.count(r.ppid) == 0) {
+        if (r.ppid == r.pid || !by_pid.contains(r.ppid)) {
             break;
         }
         if (seen.count(r.ppid) != 0) {
@@ -142,79 +142,48 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
     ForestResult out;
     std::unordered_map<std::uint32_t, const ProcessRecord*> by_pid;
     by_pid.reserve(records.size());
-    std::unordered_set<std::uint32_t> pids;
-    pids.reserve(records.size());
     for (const auto& r : records) {
         by_pid[r.pid] = &r;
-        pids.insert(r.pid);
     }
 
     std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> children;
     std::vector<std::uint32_t> natural_roots;
-    for (const auto& r : records) {
-        if (r.ppid != r.pid && pids.count(r.ppid) != 0) {
-            children[r.ppid].push_back(r.pid);
+    // 用同一份 PID 索引决定节点与父边，避免重复记录挂到不同父节点。
+    for (const auto& [pid, record] : by_pid) {
+        if (record->ppid != pid && by_pid.contains(record->ppid)) {
+            children[record->ppid].push_back(pid);
         } else {
-            natural_roots.push_back(r.pid);
+            natural_roots.push_back(pid);
         }
     }
     for (auto& [_, kids] : children) {
         std::sort(kids.begin(), kids.end());
-        kids.erase(std::unique(kids.begin(), kids.end()), kids.end());
     }
 
     std::unordered_set<std::uint32_t> placed;
-
-    const auto walk = [&](std::uint32_t pid, std::unordered_set<std::uint32_t>& ancestors) -> std::optional<TreeNode> {
-        const auto it = by_pid.find(pid);
-        if (it == by_pid.end()) {
-            return std::nullopt;
-        }
-        if (ancestors.count(pid) != 0) {
-            out.warnings.push_back("检测到进程环，已将 pid=" + std::to_string(pid) + " 升格为根");
-            return std::nullopt;
-        }
-        TreeNode node;
-        node.proc = *it->second;
-        ancestors.insert(pid);
-        placed.insert(pid);
+    const auto walk = [&](std::uint32_t pid) {
+        auto& node = out.roots.emplace_back();
+        node.proc = *by_pid.at(pid);
+        if (query.kind == QueryKind::All) placed.insert(pid);
         struct Frame { TreeNode* node; std::size_t next = 0; };
         std::vector<Frame> stack{{&node}};
         while (!stack.empty()) {
             auto& frame = stack.back();
-            const auto current_pid = frame.node->proc.pid;
-            const auto cit = children.find(current_pid);
+            const auto cit = children.find(frame.node->proc.pid);
             if (cit == children.end() || frame.next == cit->second.size()) {
-                ancestors.erase(current_pid);
                 stack.pop_back();
                 continue;
             }
             const auto c = cit->second[frame.next++];
-            if (ancestors.count(c) != 0) {
+            // 每个节点只有一个父节点，向下遍历遇到的回边只能指向本次起点。
+            if (c == pid) {
                 out.warnings.push_back("检测到进程环，已将 pid=" + std::to_string(c) + " 升格为根");
                 continue;
             }
             auto& child = frame.node->children.emplace_back();
             child.proc = *by_pid.at(c);
-            ancestors.insert(c);
-            placed.insert(c);
+            if (query.kind == QueryKind::All) placed.insert(c);
             stack.push_back({&child});
-        }
-        return node;
-    };
-
-    auto collect_from = [&](std::vector<std::uint32_t> roots) {
-        std::sort(roots.begin(), roots.end());
-        roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
-        for (std::uint32_t r : roots) {
-            if (placed.count(r) != 0 && query.kind == QueryKind::All) {
-                continue;
-            }
-            std::unordered_set<std::uint32_t> ancestors;
-            auto n = walk(r, ancestors);
-            if (n) {
-                out.roots.push_back(std::move(*n));
-            }
         }
     };
 
@@ -223,56 +192,51 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
             out.found = false;
             return out;
         }
-        collect_from({*query.pid});
+        walk(*query.pid);
         if (query.ancestors && !out.roots.empty()) {
-            out.roots[0] = wrap_ancestors(std::move(out.roots[0]), by_pid, pids, out.warnings);
+            out.roots[0] = wrap_ancestors(std::move(out.roots[0]), by_pid, out.warnings);
         }
     } else if (query.kind == QueryKind::Name) {
         std::vector<std::uint32_t> matches;
         const std::string_view q = query.name ? std::string_view(*query.name) : std::string_view{};
-        for (const auto& r : records) {
-            if (name_matches(r.name, q, windows_names)) {
-                matches.push_back(r.pid);
-            }
+        for (const auto& [pid, record] : by_pid) {
+            if (name_matches(record->name, q, windows_names)) matches.push_back(pid);
         }
         std::sort(matches.begin(), matches.end());
-        matches.erase(std::unique(matches.begin(), matches.end()), matches.end());
         out.match_count = static_cast<int>(matches.size());
         if (matches.empty()) {
             out.found = false;
             return out;
         }
-        // 每个匹配各自成根：允许同一节点出现在另一匹配子树中，故不跳过已 placed
-        placed.clear();
-        for (std::uint32_t r : matches) {
-            std::unordered_set<std::uint32_t> ancestors;
-            auto n = walk(r, ancestors);
-            if (n) {
-                out.roots.push_back(std::move(*n));
-            }
-        }
-        std::sort(out.roots.begin(), out.roots.end(),
-                  [](const TreeNode& a, const TreeNode& b) { return a.proc.pid < b.proc.pid; });
+        // 每个匹配各自成根，允许在另一匹配的子树中重复出现。
+        for (const auto pid : matches) walk(pid);
         if (query.ancestors) {
             for (auto& root : out.roots) {
-                root = wrap_ancestors(std::move(root), by_pid, pids, out.warnings);
+                root = wrap_ancestors(std::move(root), by_pid, out.warnings);
             }
         }
     } else {
-        collect_from(natural_roots);
+        placed.reserve(by_pid.size());
+        for (const auto pid : natural_roots) walk(pid);
+
+        // 未放置的分量没有自然根，但起点可能只是环的后代。沿唯一父链
+        // 找到第一个重复节点，再选环内最小 PID，一次展开整个分量。
         std::vector<std::uint32_t> leftover;
-        for (const auto& r : records) {
-            if (placed.count(r.pid) == 0) {
-                leftover.push_back(r.pid);
-            }
+        for (const auto& [pid, _] : by_pid) {
+            if (!placed.contains(pid)) leftover.push_back(pid);
         }
-        if (!leftover.empty()) {
-            for (std::uint32_t p : leftover) {
-                if (placed.count(p) == 0) {
-                    out.warnings.push_back("检测到进程环，已将 pid=" + std::to_string(p) + " 升格为根");
-                }
+        std::sort(leftover.begin(), leftover.end());
+        const auto parent = [&](std::uint32_t pid) { return by_pid.at(pid)->ppid; };
+        for (const auto pid : leftover) {
+            if (placed.contains(pid)) continue;
+            std::unordered_set<std::uint32_t> seen;
+            auto entry = pid;
+            while (seen.insert(entry).second) entry = parent(entry);
+            auto root = entry;
+            for (auto p = parent(entry); p != entry; p = parent(p)) {
+                root = std::min(root, p);
             }
-            collect_from(leftover);
+            walk(root);
         }
         std::sort(out.roots.begin(), out.roots.end(),
                   [](const TreeNode& a, const TreeNode& b) { return a.proc.pid < b.proc.pid; });

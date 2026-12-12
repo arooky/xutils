@@ -81,7 +81,9 @@ struct Pipe {
         SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
         HANDLE r = nullptr;
         HANDLE w = nullptr;
-        if (!CreatePipe(&r, &w, &sa, 0)) win_error("CreatePipe");
+        // 默认 4 KiB 管道在大树输出时易被轮询间隙反复写满。保留双路
+        // 每轮各读一块与原超时；1 MiB stderr 回归仍须多轮才能写完。
+        if (!CreatePipe(&r, &w, &sa, input ? 0 : 256 * 1024)) win_error("CreatePipe");
         reader.reset(r);
         writer.reset(w);
         if (!SetHandleInformation(input ? w : r, HANDLE_FLAG_INHERIT, 0)) {
@@ -302,41 +304,98 @@ std::string strip_cr(std::string s) {
     return s;
 }
 
+template <typename Json>
+Json* find_json_pid(Json& root, std::uint32_t pid) {
+    std::vector<Json*> pending{&root};
+    while (!pending.empty()) {
+        auto* node = pending.back();
+        pending.pop_back();
+        if (node->contains("pid") && node->at("pid") == pid) return node;
+        if (!node->contains("children") || !node->at("children").is_array()) continue;
+        for (auto& child : node->at("children")) pending.push_back(&child);
+    }
+    return nullptr;
+}
+
 bool json_contains_pid(const nlohmann::json& node, std::uint32_t pid) {
-    if (node.contains("pid") && node["pid"] == pid) {
-        return true;
-    }
-    if (!node.contains("children") || !node["children"].is_array()) {
-        return false;
-    }
-    for (const auto& c : node["children"]) {
-        if (json_contains_pid(c, pid)) {
-            return true;
-        }
-    }
-    return false;
+    return find_json_pid(node, pid) != nullptr;
 }
 
 std::string duration_text(unsigned long long n, std::string_view unit) {
     return std::to_string(n) + std::string(unit);
 }
 
-nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
-    if (node.contains("pid") && node["pid"] == pid) {
-        return &node;
-    }
-    if (!node.contains("children") || !node["children"].is_array()) {
-        return nullptr;
-    }
-    for (auto& c : node["children"]) {
-        if (auto* f = find_json_pid(c, pid)) {
-            return f;
+// 对照解析后的 DOM 逐字节核验，不让库的递归 dump 或副本压垮测试进程的调用栈。
+// 每次逆序压入一层的键值与闭括号，标量转义和对象键排序以库为准。
+bool canonical_json(std::string_view bytes, const nlohmann::json& root, bool pretty) {
+    using Json = nlohmann::json;
+    struct Token {
+        const Json* value;
+        std::size_t depth;
+        const std::string* key = nullptr;
+        bool comma = false;
+        bool closing = false;
+    };
+    const auto consume = [&](std::string_view expected) {
+        if (!bytes.starts_with(expected)) return false;
+        bytes.remove_prefix(expected.size());
+        return true;
+    };
+    std::string spaces;
+    std::vector<Token> pending{{&root, 0}};
+    while (!pending.empty()) {
+        const auto token = pending.back();
+        pending.pop_back();
+        const auto& value = *token.value;
+        if (token.comma && !consume(",")) return false;
+        if (pretty && (token.depth || token.closing)) {
+            spaces.resize(token.depth * 2, ' ');
+            if (!consume("\n") || !consume(spaces)) return false;
+        }
+        if (token.closing) {
+            if (!consume(value.is_object() ? "}" : "]")) return false;
+        } else {
+            if (token.key && (!consume(Json(*token.key).dump()) || !consume(pretty ? ": " : ":"))) return false;
+            if (value.is_primitive() || value.empty()) {
+                if (!consume(value.dump())) return false;
+                continue;
+            }
+            if (!consume(value.is_object() ? "{" : "[")) return false;
+            pending.push_back({&value, token.depth, nullptr, false, true});
+            const auto start = value.cbegin();
+            auto it = value.cend();
+            while (it != start) {
+                --it;
+                pending.push_back({&it.value(), token.depth + 1, value.is_object() ? &it.key() : nullptr, it != start});
+            }
         }
     }
-    return nullptr;
+    return bytes == "\n";
 }
 
 }  // namespace
+
+TEST_CASE("JSON 规范校对与库一致，拒绝非规范空白、键序和行尾") {
+    const auto j = nlohmann::json::parse(R"({"b":"\n","a":[true,{},[],-2,null,{"引号\"":0.5}]})");
+    CHECK(canonical_json(j.dump(2) + "\n", j, true));
+    CHECK(canonical_json(j.dump() + "\n", j, false));
+    CHECK_FALSE(canonical_json(j.dump(4) + "\n", j, true));
+    CHECK_FALSE(canonical_json(j.dump() + "\n\n", j, false));
+    const auto reordered = nlohmann::json::parse(R"({"b":1,"a":2})");
+    CHECK_FALSE(canonical_json("{\"b\":1,\"a\":2}\n", reordered, false));
+}
+
+TEST_CASE("深层 JSONL 解析、校对和查找 PID 不递归") {
+    std::string line;
+    for (int i = 0; i < 2000; ++i) line += "{\"children\":[";
+    line += "{\"pid\":17}";
+    for (int i = 0; i < 2000; ++i) line += "]}";
+    line += '\n';
+    const auto j = nlohmann::json::parse(line);
+    CHECK(canonical_json(line, j, false));
+    CHECK(json_contains_pid(j, 17));
+    CHECK_FALSE(json_contains_pid(j, 18));
+}
 
 #ifdef _WIN32
 TEST_CASE("Windows 子进程先写满 stderr 再输出 stdout，两路都完整") {
@@ -347,6 +406,14 @@ TEST_CASE("Windows 子进程先写满 stderr 再输出 stdout，两路都完整"
     CHECK(r.err.find_first_not_of('E') == std::string::npos);
 }
 
+TEST_CASE("Windows 大树输出量级的 16 MiB 数据在默认超时内完整排空") {
+    const auto r = run_child(PROCTREE_PIPE_PROBE, {"large"});
+    REQUIRE(r.exit_code == 0);
+    REQUIRE(r.out.size() == 16 * 1024 * 1024);
+    CHECK(r.out.find_first_not_of('T') == std::string::npos);
+    CHECK(r.err.empty());
+}
+
 TEST_CASE("Windows 挂起子进程被有界回收，不能误判为产品退出 124") {
     const auto start = std::chrono::steady_clock::now();
     CHECK_THROWS_AS(run_child(PROCTREE_PIPE_PROBE, {"hang"}, std::chrono::seconds{2}), ChildTimeout);
@@ -354,7 +421,7 @@ TEST_CASE("Windows 挂起子进程被有界回收，不能误判为产品退出 
 }
 #endif
 
-TEST_CASE("--help 按任务介绍九条示例并指向完整手册") {
+TEST_CASE("--help 按任务介绍十条示例并指向完整手册") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -367,6 +434,7 @@ TEST_CASE("--help 按任务介绍九条示例并指向完整手册") {
     CHECK(out.find(std::string(proctree::cli::kExampleDot)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleWatchOnce)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleWatchJson)) != std::string::npos);
+    CHECK(out.find("proctree --name proctree --json --minimal --show memory --diagnostics") != std::string::npos);
     CHECK(out.find("查看进程关系") != std::string::npos);
     CHECK(out.find("保存结果或观察变化") != std::string::npos);
     CHECK(out.find("proctree --man") != std::string::npos);
@@ -392,6 +460,8 @@ TEST_CASE("[artifacts] 手册和补全独立输出 UTF8 LF 文本") {
         CHECK(script.out.starts_with("#"));
         CHECK(script.out.find('\r') == std::string::npos);
         CHECK(script.out.find("--pid") != std::string::npos);
+        CHECK(script.out.find("--minimal") != std::string::npos);
+        CHECK(script.out.find("--diagnostics") != std::string::npos);
         CHECK(script.out.find("--timeout") != std::string::npos);
         const auto attached = run_proctree({"--completion=" + shell});
         CHECK(attached.exit_code == 0);
@@ -422,6 +492,47 @@ TEST_CASE("[artifacts] 名称值与管理入口同名仍属于查询") {
     CHECK(nlohmann::json::parse(result.out).contains("result"));
 }
 
+TEST_CASE("示例 10：精简机器结果按列查询，诊断不触发额外字段") {
+    const auto result = run_proctree({"--name", "proctree", "--json", "--minimal", "--show", "memory", "--diagnostics"});
+    REQUIRE(result.exit_code == 0);
+    CHECK(result.err.empty());
+    const auto document = nlohmann::json::parse(result.out);
+    const auto& body = document.at("result");
+    CHECK(body.at("query").at("minimal") == true);
+    CHECK_FALSE(body.contains("dot"));
+    const auto& root = body.at("roots").at(0);
+    CHECK(root.size() == 6);
+    CHECK(root.contains("memory"));
+    CHECK_FALSE(root.contains("cmdline"));
+    CHECK_FALSE(root.contains("user"));
+    CHECK(root.at("field_status").at("user") == "not_requested");
+    CHECK(root.at("field_status").at("memory") == (root.at("memory").is_null() ? "unavailable" : "available"));
+
+    const auto once = run_proctree({"--name", "proctree", "--json", "--minimal", "-q", "-v", "--watch", "--once"});
+    REQUIRE(once.exit_code == 0);
+    const auto tick = nlohmann::json::parse(once.out);
+    CHECK(canonical_json(strip_cr(once.out), tick, false));
+    CHECK(tick["result"]["roots"][0].size() == 4);
+    CHECK_FALSE(tick["result"].contains("dot"));
+
+    const auto bad = run_proctree({"--minimal"});
+    CHECK(bad.exit_code == 2);
+    CHECK(bad.out.empty());
+    CHECK(bad.err.find("--json") != std::string::npos);
+    const auto missing = run_proctree({"--minimal", "--json", "--diagnostics", "--name", "proctree-no-such-name-xyz"});
+    REQUIRE(missing.exit_code == 1);
+    const auto error = nlohmann::json::parse(missing.out);
+    CHECK(error.at("result").is_null());
+    CHECK(error.at("error").at("code") == "no_match");
+    const auto text = run_proctree({"--name", "proctree", "--format", "dot", "--diagnostics"});
+    CHECK(text.exit_code == 0);
+    CHECK(text.out.starts_with("digraph"));
+    CHECK(text.err.find("memory=not_requested") != std::string::npos);
+    const auto quiet = run_proctree({"--name", "proctree", "--diagnostics", "-q"});
+    CHECK(quiet.exit_code == 0);
+    CHECK(quiet.err.empty());
+}
+
 TEST_CASE("示例 1：proctree 退出 0") {
     const auto r = run_proctree({});
     CHECK(r.exit_code == 0);
@@ -431,11 +542,10 @@ TEST_CASE("示例 1：proctree 退出 0") {
 TEST_CASE("示例 2：proctree --json envelope") {
     const auto r = run_proctree({"--json"});
     REQUIRE(r.exit_code == 0);
-    const auto canonical = nlohmann::json::parse(r.out).dump(2) + "\n";
-    CHECK(strip_cr(r.out) == canonical);
-    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(canonical_json(strip_cr(r.out), j, true));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.3");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -506,19 +616,17 @@ TEST_CASE("示例 7：proctree --watch --once 能结束") {
 TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     const auto r = run_proctree({"--json", "--watch", "--once"});
     REQUIRE(r.exit_code == 0);
-    std::string out = strip_cr(r.out);
+    const auto out = strip_cr(r.out);
     REQUIRE_FALSE(out.empty());
     CHECK(out.front() != '[');
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
-        out.pop_back();
-    }
-    CHECK(out.find('\n') == std::string::npos);
+    CHECK(out.back() == '\n');
+    CHECK(out.find('\n') == out.size() - 1);
     const auto j = nlohmann::json::parse(out);
-    CHECK(out == j.dump());
+    CHECK(canonical_json(out, j, false));
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.3");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -573,7 +681,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.6.3");
+        CHECK(ij["version"] == "0.7.0");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -590,7 +698,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.6.3");
+        CHECK(tj["version"] == "0.7.0");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -630,7 +738,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.6.3") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.7.0") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {

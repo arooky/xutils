@@ -34,7 +34,7 @@ _proctree_complete() {
         --show)
             values='path memory user'
             if [[ "$cur" == *,* ]]; then prefix+="${cur%,*},"; cur="${cur##*,}"; fi ;;
-        '') values='--pid --name --ancestors --depth --show --format --watch --once --interval --timeout --json -q --quiet -v --verbose --no-color -h --help -V --version --completion --man' ;;
+        '') values='--pid --name --ancestors --depth --show --format --watch --once --interval --timeout --json --minimal --diagnostics -q --quiet -v --verbose --no-color -h --help -V --version --completion --man' ;;
     esac
     while IFS= read -r word; do COMPREPLY+=("$prefix$word"); done < <(compgen -W "$values" -- "$cur")
     return 0
@@ -67,7 +67,7 @@ _proctree() {
         '--watch[重复采集进程树]' '--once[采集一次后退出]' \
         '--interval=[刷新间隔]:间隔:(100ms 500ms 1s 5s)' \
         '--timeout=[一次采集的超时]:超时:(0 1s 5s 1m)' \
-        '--json[输出 JSON 或 JSONL]' \
+        '--json[输出 JSON 或 JSONL]' '--minimal[精简 JSON]' '--diagnostics[说明字段状态]' \
         '(-q --quiet)'{-q,--quiet}'[减少说明]' \
         '(-v --verbose)'{-v,--verbose}'[详细诊断]' \
         '--no-color[禁用颜色]' \
@@ -121,7 +121,7 @@ Register-ArgumentCompleter -Native -CommandName proctree,proctree.exe -ScriptBlo
             if ($comma -ge 0) { $prefix += $cur.Substring(0,$comma+1); $cur = $cur.Substring($comma+1) }
             'path','memory','user'
         }
-        default { '--pid','--name','--ancestors','--depth','--show','--format','--watch','--once','--interval','--timeout','--json','-q','--quiet','-v','--verbose','--no-color','-h','--help','-V','--version','--completion','--man' }
+        default { '--pid','--name','--ancestors','--depth','--show','--format','--watch','--once','--interval','--timeout','--json','--minimal','--diagnostics','-q','--quiet','-v','--verbose','--no-color','-h','--help','-V','--version','--completion','--man' }
     }
     foreach ($value in $values) {
         if ($value.StartsWith($cur,[StringComparison]::Ordinal)) {

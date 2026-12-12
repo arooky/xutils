@@ -4,6 +4,7 @@
 
 using proctree::core::ForestResult;
 using proctree::core::ProcessRecord;
+using proctree::core::TreeNode;
 using proctree::core::Query;
 using proctree::core::QueryKind;
 using proctree::core::build_forest;
@@ -79,6 +80,98 @@ TEST_CASE("组树：环 A↔B 深度有限") {
     CHECK_FALSE(f.warnings.empty());
 }
 
+TEST_CASE("组树：小 PID 挂在环下，只将真正的环根升格") {
+    const std::vector<ProcessRecord> rows{rec(1, 2, "svc"), rec(2, 3, "svc"), rec(3, 2, "third")};
+    Query q;
+    const auto f = build_forest(rows, q, false);
+    CHECK(f.process_count == 3);
+    REQUIRE(f.roots.size() == 1);
+    REQUIRE(f.warnings.size() == 1);
+    CHECK(f.warnings[0] == "检测到进程环，已将 pid=2 升格为根");
+    const auto& root = f.roots.front();
+    CHECK(root.proc.pid == 2);
+    CHECK(root.proc.ppid == 3);
+    REQUIRE(root.children.size() == 2);
+    CHECK(root.children[0].proc.pid == 1);
+    CHECK(root.children[1].proc.pid == 3);
+    CHECK(root.children[1].children.empty());
+
+    q.depth = 0;
+    const auto limited = build_forest(rows, q, false);
+    CHECK(limited.truncated);
+    CHECK(limited.process_count == 1);
+    CHECK(limited.warnings == f.warnings);
+    REQUIRE(limited.roots.size() == 1);
+    CHECK(limited.roots[0].proc.pid == 2);
+
+    q = {};
+    q.kind = QueryKind::Name;
+    q.name = "svc";
+    const auto named = build_forest(rows, q, false);
+    CHECK(named.match_count == 2);
+    CHECK(named.process_count == 4);
+    REQUIRE(named.roots.size() == 2);
+    CHECK(named.roots[0].proc.pid == 1);
+    REQUIRE(named.roots[1].children.size() == 2);
+    CHECK(named.roots[1].children[0].proc.pid == 1);
+}
+
+TEST_CASE("组树：多环、普通根和重复 PID 更新父边，环入口不一定最小") {
+    const std::vector<ProcessRecord> rows{
+        rec(1, 7, "old"), rec(9, 8, "a"), rec(7, 7, "root"), rec(8, 9, "b"),
+        rec(2, 9, "leaf"), rec(4, 5, "c"), rec(5, 4, "d"), rec(1, 5, "new")};
+    const auto f = build_forest(rows, {}, false);
+    CHECK(f.process_count == 7);
+    REQUIRE(f.roots.size() == 3);
+    CHECK(f.roots[0].proc.pid == 4);
+    CHECK(f.roots[1].proc.pid == 7);
+    CHECK(f.roots[1].children.empty());
+    CHECK(f.roots[2].proc.pid == 8);
+    REQUIRE(f.roots[0].children.size() == 1);
+    REQUIRE(f.roots[0].children.front().children.size() == 1);
+    CHECK(f.roots[0].children.front().children.front().proc.name == "new");
+    REQUIRE(f.warnings.size() == 2);
+    CHECK(f.warnings[0] == "检测到进程环，已将 pid=4 升格为根");
+    CHECK(f.warnings[1] == "检测到进程环，已将 pid=8 升格为根");
+}
+
+TEST_CASE("组树：大环挂长链，每个 PID 唯一且每条父边保真") {
+    for (const auto size : {1000u, 10000u, 50000u}) {
+        CAPTURE(size);
+        const auto first = size / 2 + 1;
+        std::vector<ProcessRecord> rows;
+        rows.reserve(size);
+        for (std::uint32_t pid = 1; pid <= size; ++pid) {
+            rows.push_back(rec(pid, pid == size ? first : pid + 1, "test"));
+        }
+        const auto f = build_forest(rows, {}, false);
+        REQUIRE(f.roots.size() == 1);
+        CHECK(f.roots.front().proc.pid == first);
+        REQUIRE(f.warnings.size() == 1);
+        CHECK(f.warnings.front() == "检测到进程环，已将 pid=" + std::to_string(first) + " 升格为根");
+        CHECK(f.process_count == static_cast<int>(size));
+        std::vector<bool> seen(size + 1);
+        std::vector<const TreeNode*> pending{&f.roots.front()};
+        std::uint32_t visited = 0;
+        while (!pending.empty()) {
+            const auto* node = pending.back();
+            pending.pop_back();
+            const auto pid = node->proc.pid;
+            REQUIRE(pid >= 1);
+            REQUIRE(pid <= size);
+            REQUIRE_FALSE(seen[pid]);
+            seen[pid] = true;
+            ++visited;
+            CHECK(node->proc.ppid == rows[pid - 1].ppid);
+            for (const auto& child : node->children) {
+                CHECK(child.proc.ppid == pid);
+                pending.push_back(&child);
+            }
+        }
+        CHECK(visited == size);
+    }
+}
+
 TEST_CASE("组树：depth 0 截孩子") {
     const std::vector<ProcessRecord> rows{rec(1, 0, "root"), rec(2, 1, "child")};
     Query q;
@@ -124,14 +217,13 @@ TEST_CASE("组树：按名多个匹配各成根") {
     CHECK(f.roots[1].proc.pid == 3);
 }
 
-bool forest_has_pid(const proctree::core::TreeNode& n, std::uint32_t pid) {
-    if (n.proc.pid == pid) {
-        return true;
-    }
-    for (const auto& c : n.children) {
-        if (forest_has_pid(c, pid)) {
-            return true;
-        }
+bool forest_has_pid(const TreeNode& n, std::uint32_t pid) {
+    std::vector<const TreeNode*> pending{&n};
+    while (!pending.empty()) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        if (node->proc.pid == pid) return true;
+        for (const auto& child : node->children) pending.push_back(&child);
     }
     return false;
 }

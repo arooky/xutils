@@ -14,6 +14,13 @@ int main(int argc, char** argv) {
             std::fflush(stderr) != 0) return 1;
         return std::fputs("done", stdout) < 0 ? 1 : 0;
     }
+    if (mode == "large") {
+        const std::string block(4096, 'T');
+        for (int i = 0; i < 4096; ++i) {
+            if (std::fwrite(block.data(), 1, block.size(), stdout) != block.size()) return 1;
+        }
+        return std::fflush(stdout) == 0 ? 0 : 1;
+    }
     if (mode == "hang") {
         std::this_thread::sleep_for(std::chrono::seconds{30});
         return 124;

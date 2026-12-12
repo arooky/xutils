@@ -2,7 +2,7 @@
 
 #include "core/dot.hpp"
 #include "core/show.hpp"
-#include "core/tree.hpp"
+#include "core/snapshot.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -31,6 +31,9 @@ struct QuerySpec {
 struct QueryResult {
     std::string platform;
     QuerySpec query;
+    core::SnapshotFields fields;
+    bool minimal = false;
+    bool diagnostics = false;
     int process_count = 0;
     bool truncated = false;
     std::string dot;

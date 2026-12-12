@@ -6,7 +6,20 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.6\.3' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.7\.0' }
+
+    Invoke-Case -Name '精简 JSONL 只附内存与字段状态' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--name', 'proctree', '--json', '--minimal', '--show', 'memory', '--diagnostics', '--watch', '--once') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $line = $r.StdOut.Trim()
+            $o = $line | ConvertFrom-Json
+            $n = $o.result.roots[0]
+            $line -notmatch '\n' -and $r.StdErr.Length -eq 0 -and $o.ok -and $o.result.query.minimal -and
+                'dot' -notin $o.result.PSObject.Properties.Name -and 'cmdline' -notin $n.PSObject.Properties.Name -and
+                'memory' -in $n.PSObject.Properties.Name -and $n.field_status.user -ceq 'not_requested' -and
+                $n.field_status.cmdline -ceq $(if ($IsWindows) { 'not_applicable' } else { 'not_requested' })
+        }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `

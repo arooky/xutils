@@ -114,6 +114,91 @@ TEST_CASE("[snapshot] 持续监控丢弃失败拍并用全新快照恢复") {
     CHECK_FALSE(static_cast<bool>(std::getline(lines, line)));
 }
 
+TEST_CASE("[snapshot] 精简采集跳过命令行、会话及所有未选详情，显式 DOT 除外") {
+    for (const std::string mode : {"base", "memory", "path", "user", "dot"}) {
+        CAPTURE(mode);
+        cli::GlobalOptions opts;
+        opts.minimal = opts.diagnostics = opts.json = true;
+        opts.verbose = 1;
+        opts.depth = 0;
+#ifdef _WIN32
+        opts.pid = GetCurrentProcessId();
+#else
+        opts.pid = static_cast<std::uint32_t>(getpid());
+#endif
+        if (mode == "path") opts.show = {core::ShowColumn::Path};
+        if (mode == "memory") opts.show = {core::ShowColumn::Memory};
+        if (mode == "user") opts.show = {core::ShowColumn::User};
+        if (mode == "dot") {
+            opts.format = core::OutputFormat::Dot;
+            opts.quiet = true;
+        }
+        core::SnapshotProbe probe;
+        const auto report = cli::exec_query(opts, &probe);
+        REQUIRE(report.exit_code == 0);
+        CHECK(probe.cmdline == 0);
+        CHECK(probe.session == 0);
+        CHECK(probe.wow64 == 0);
+        CHECK((probe.path > 0) == (mode == "path"));
+        CHECK((probe.account > 0) == (mode == "user"));
+        CHECK((probe.memory > 0) == (mode == "memory"));
+        CHECK((probe.dot > 0) == (mode == "dot"));
+#ifdef _WIN32
+        CHECK((probe.open_process > 0) == !opts.show.empty());
+#else
+        CHECK((probe.uid > 0) == (mode == "user"));
+#endif
+        std::ostringstream out, err;
+        output::RenderOptions render;
+        render.json = true;
+        output::write_query(out, err, report, render);
+        const auto result = nlohmann::json::parse(out.str()).at("result");
+        CHECK(result.contains("dot") == (mode == "dot"));
+        const auto& n = result.at("roots").at(0);
+        CHECK(n.size() == 5 + opts.show.size());
+        CHECK(n.contains("user") == (mode == "user"));
+        CHECK(n.contains("memory") == (mode == "memory"));
+        CHECK(n.contains(report.platform == "windows" ? "exe_path" : "exe") == (mode == "path"));
+        CHECK_FALSE(n.contains("uid"));
+        CHECK_FALSE(n.contains("cmdline"));
+        CHECK(n.at("field_status").at("cmdline") ==
+              (report.platform == "windows" ? "not_applicable" : "not_requested"));
+    }
+}
+
+#ifdef __linux__
+TEST_CASE("[snapshot] Linux 命令行区分 EOF、打开失败、读取失败和实际内容") {
+    for (const std::string path : {"/dev/null", "/proc/self/no-such-entry", "/proc/self", "/proc/self/cmdline"}) {
+        CAPTURE(path);
+        core::SnapshotProbe probe;
+        stop_after_one(probe, 0);
+        probe.cmdline_path = [&](std::uint32_t) { return path; };
+        cli::GlobalOptions opts;
+        opts.json = opts.diagnostics = true;
+        const auto report = cli::exec_query(opts, &probe);
+        REQUIRE(report.exit_code == 0);
+        REQUIRE(probe.cmdline == 1);
+        std::ostringstream out, err;
+        output::RenderOptions render;
+        render.json = true;
+        output::write_query(out, err, report, render);
+        const auto root = nlohmann::json::parse(out.str()).at("result").at("roots").at(0);
+        const auto& value = root.at("cmdline");
+        const auto& status = root.at("field_status").at("cmdline");
+        if (path == "/dev/null") {
+            CHECK(value == "");
+            CHECK(status == "empty");
+        } else if (path == "/proc/self/cmdline") {
+            CHECK_FALSE(value.get<std::string>().empty());
+            CHECK(status == "available");
+        } else {
+            CHECK(value.is_null());
+            CHECK(status == "unavailable");
+        }
+    }
+}
+#endif
+
 TEST_CASE("[snapshot] 真实采集按输出所需字段执行，JSON 保持完整") {
     for (const std::string mode : {"tree", "quiet", "verbose", "memory", "user", "dot", "dot-only", "json", "json-quiet"}) {
         CAPTURE(mode);

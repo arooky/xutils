@@ -12,6 +12,7 @@
 
 #include <cstdlib>
 #include <algorithm>
+#include <type_traits>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -134,34 +135,83 @@ nlohmann::json opt_u64(const std::optional<std::uint64_t>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
 
-nlohmann::json node_fields(const core::TreeNode& n) {
+template<class T>
+const char* state_of(const std::optional<T>& value, bool applicable, bool requested) {
+    if (!applicable) return "not_applicable";
+    if (!requested) return "not_requested";
+    if (!value) return "unavailable";
+    if constexpr (std::is_same_v<T, std::string>) {
+        if (value->empty()) return "empty";
+    }
+    return "available";
+}
+
+template<class Emit>
+void field_status(const core::ProcessRecord& proc, const QueryResult& report, Emit emit) {
+    const auto& fields = report.fields;
+    const bool win = report.platform == "windows";
+    emit("exe_path", state_of(proc.exe_path, win, fields.path));
+    emit("session_id", state_of(proc.session_id, win, fields.machine_details));
+    emit("wow64", state_of(proc.wow64, win, fields.machine_details));
+    emit("uid", state_of(proc.uid, !win, fields.user));
+    emit("cmdline", state_of(proc.cmdline, !win, fields.machine_details));
+    emit("exe", state_of(proc.exe, !win, fields.path));
+    emit("memory", state_of(proc.memory, true, fields.memory));
+    emit("user", state_of(proc.user, true, fields.user));
+}
+
+void write_status(std::ostream& err, const QueryResult& report) {
+    std::vector<const core::TreeNode*> pending;
+    for (auto it = report.roots.rbegin(); it != report.roots.rend(); ++it) pending.push_back(&*it);
+    while (!pending.empty() && err) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        err << "proctree: PID " << node->proc.pid;
+        field_status(node->proc, report, [&](const char* key, const char* value) {
+            err << " " << key << "=" << value;
+        });
+        err << '\n';
+        for (auto it = node->children.rbegin(); it != node->children.rend(); ++it) pending.push_back(&*it);
+    }
+}
+
+nlohmann::json node_fields(const core::TreeNode& n, const QueryResult& report) {
     nlohmann::json j;
     j["pid"] = n.proc.pid;
     j["ppid"] = n.proc.ppid;
     j["name"] = n.proc.name;
-    j["exe_path"] = opt_str(n.proc.exe_path);
-    j["session_id"] = opt_int(n.proc.session_id);
-    j["thread_count"] = opt_int(n.proc.thread_count);
-    j["wow64"] = opt_bool(n.proc.wow64);
-    j["state"] = opt_str(n.proc.state);
-    j["uid"] = opt_int(n.proc.uid);
-    j["cmdline"] = opt_str(n.proc.cmdline);
-    j["exe"] = opt_str(n.proc.exe);
-    j["memory"] = opt_u64(n.proc.memory);
-    j["user"] = opt_str(n.proc.user);
+    if (!report.minimal) {
+        j["exe_path"] = opt_str(n.proc.exe_path);
+        j["session_id"] = opt_int(n.proc.session_id);
+        j["thread_count"] = opt_int(n.proc.thread_count);
+        j["wow64"] = opt_bool(n.proc.wow64);
+        j["state"] = opt_str(n.proc.state);
+        j["uid"] = opt_int(n.proc.uid);
+        j["cmdline"] = opt_str(n.proc.cmdline);
+        j["exe"] = opt_str(n.proc.exe);
+    } else if (report.fields.path) {
+        if (report.platform == "windows") j["exe_path"] = opt_str(n.proc.exe_path);
+        else j["exe"] = opt_str(n.proc.exe);
+    }
+    if (!report.minimal || report.fields.memory) j["memory"] = opt_u64(n.proc.memory);
+    if (!report.minimal || report.fields.user) j["user"] = opt_str(n.proc.user);
+    if (report.diagnostics) {
+        auto& status = j["field_status"];
+        field_status(n.proc, report, [&](const char* key, const char* value) { status[key] = value; });
+    }
     j["children"] = nlohmann::json::array();
     return j;
 }
 
-nlohmann::json node_json(const core::TreeNode& n) {
-    auto root = node_fields(n);
+nlohmann::json node_json(const core::TreeNode& n, const QueryResult& report) {
+    auto root = node_fields(n, report);
     std::vector<std::pair<const core::TreeNode*, nlohmann::json*>> pending{{&n, &root}};
     while (!pending.empty()) {
         const auto [node, value] = pending.back();
         pending.pop_back();
         auto& children = (*value)["children"].get_ref<nlohmann::json::array_t&>();
         children.reserve(node->children.size());
-        for (const auto& child : node->children) children.push_back(node_fields(child));
+        for (const auto& child : node->children) children.push_back(node_fields(child, report));
         for (std::size_t i = 0; i < node->children.size(); ++i) {
             pending.emplace_back(&node->children[i], &children[i]);
         }
@@ -172,7 +222,7 @@ nlohmann::json node_json(const core::TreeNode& n) {
 nlohmann::json result_json(const QueryResult& report) {
     nlohmann::json roots = nlohmann::json::array();
     for (const auto& r : report.roots) {
-        roots.push_back(node_json(r));
+        roots.push_back(node_json(r, report));
     }
     nlohmann::json show = nlohmann::json::array();
     for (const auto& col : report.query.show) {
@@ -192,8 +242,9 @@ nlohmann::json result_json(const QueryResult& report) {
           {"interval", opt_str(report.query.interval)}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
-        {"dot", report.dot},
     };
+    if (report.minimal) result["query"]["minimal"] = true;
+    if (!report.minimal || report.query.format == "dot") result["dot"] = report.dot;
     result["roots"] = std::move(roots);
     return result;
 }
@@ -331,6 +382,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     if (!opts.quiet) {
+        if (report.diagnostics) write_status(err, report);
         for (const auto& w : report.warnings) {
             err << "proctree: " << w << '\n';
         }

@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:proctree:output:0.7",
+  "title": "proctree 0.7 快照或单条监控事件",
+  "description": "单次 JSON 与 JSONL 每一行使用同一对象。跨节点顺序、数量与列选择由命令测试核对。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "proctree"},
+    "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+    "command": {"const": "proctree"},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {"properties": {"result": {"$ref": "#/$defs/result"}, "error": {"const": null}}},
+  "else": {"properties": {"result": {"const": null}, "error": {"$ref": "#/$defs/error"}}},
+  "$defs": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {"enum": ["usage_error", "invalid_input", "unsupported_platform", "not_found", "no_match", "io_error", "permission_denied", "timeout"]},
+        "message": {"type": "string", "minLength": 1}
+      }
+    },
+    "pid": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "pid", "name", "ancestors", "show", "format", "watch", "once", "interval"],
+      "properties": {
+        "kind": {"enum": ["all", "pid", "name"]},
+        "pid": {"anyOf": [{"$ref": "#/$defs/pid"}, {"type": "null"}]},
+        "name": {"type": ["string", "null"], "minLength": 1},
+        "ancestors": {"type": "boolean"},
+        "show": {"type": "array", "uniqueItems": true, "items": {"enum": ["path", "memory", "user"]}},
+        "format": {"enum": ["tree", "dot"]},
+        "watch": {"type": "boolean"},
+        "once": {"type": "boolean"},
+        "interval": {"type": ["string", "null"]},
+        "minimal": {"const": true}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "all"}, "pid": {"const": null}, "name": {"const": null}, "ancestors": {"const": false}}},
+        {"properties": {"kind": {"const": "pid"}, "pid": {"type": "integer"}, "name": {"const": null}}},
+        {"properties": {"kind": {"const": "name"}, "pid": {"const": null}, "name": {"type": "string"}}}
+      ],
+      "if": {"properties": {"watch": {"const": true}}},
+      "then": {"properties": {"interval": {"type": "string", "minLength": 1}}},
+      "else": {"properties": {"interval": {"const": null}, "once": {"const": false}}}
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["platform", "query", "process_count", "truncated", "roots"],
+      "properties": {
+        "platform": {"enum": ["windows", "linux"]},
+        "query": {"$ref": "#/$defs/query"},
+        "process_count": {"type": "integer", "minimum": 0},
+        "truncated": {"type": "boolean"},
+        "dot": {"type": "string", "pattern": "^digraph "},
+        "roots": {"type": "array"}
+      },
+      "if": {"properties": {"query": {"required": ["minimal"]}}},
+      "then": {
+        "properties": {"roots": {"items": {"$ref": "#/$defs/minimal_node"}}},
+        "if": {"properties": {"query": {"properties": {"format": {"const": "dot"}}}}},
+        "then": {"required": ["dot"]},
+        "else": {"not": {"required": ["dot"]}}
+      },
+      "else": {
+        "required": ["dot"],
+        "properties": {"roots": {"items": {"$ref": "#/$defs/full_node"}}}
+      }
+    },
+    "status": {"enum": ["available", "empty", "unavailable", "not_requested", "not_applicable"]},
+    "field_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["exe_path", "session_id", "wow64", "uid", "cmdline", "exe", "memory", "user"],
+      "properties": {
+        "exe_path": {"$ref": "#/$defs/status"},
+        "session_id": {"$ref": "#/$defs/status"},
+        "wow64": {"$ref": "#/$defs/status"},
+        "uid": {"$ref": "#/$defs/status"},
+        "cmdline": {"$ref": "#/$defs/status"},
+        "exe": {"$ref": "#/$defs/status"},
+        "memory": {"$ref": "#/$defs/status"},
+        "user": {"$ref": "#/$defs/status"}
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["pid", "ppid", "name", "children"],
+      "properties": {
+        "pid": {"$ref": "#/$defs/pid"},
+        "ppid": {"$ref": "#/$defs/pid"},
+        "name": {"type": "string"},
+        "exe_path": {"type": ["string", "null"]},
+        "exe": {"type": ["string", "null"]},
+        "memory": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},
+        "user": {"type": ["string", "null"]},
+        "field_status": {"$ref": "#/$defs/field_status"}
+      }
+    },
+    "full_node": {
+      "$ref": "#/$defs/node",
+      "unevaluatedProperties": false,
+      "required": ["exe_path", "session_id", "thread_count", "wow64", "state", "uid", "cmdline", "exe", "memory", "user"],
+      "properties": {
+        "session_id": {"type": ["integer", "null"]},
+        "thread_count": {"type": ["integer", "null"]},
+        "wow64": {"type": ["boolean", "null"]},
+        "state": {"type": ["string", "null"]},
+        "uid": {"type": ["integer", "null"]},
+        "cmdline": {"type": ["string", "null"]},
+        "children": {"type": "array", "items": {"$ref": "#/$defs/full_node"}}
+      }
+    },
+    "minimal_node": {
+      "$ref": "#/$defs/node",
+      "unevaluatedProperties": false,
+      "not": {"required": ["exe_path", "exe"]},
+      "properties": {
+        "children": {"type": "array", "items": {"$ref": "#/$defs/minimal_node"}}
+      }
+    }
+  }
+}

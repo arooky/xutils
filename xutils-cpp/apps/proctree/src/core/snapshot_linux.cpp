@@ -3,9 +3,12 @@
 
 #include "memory.hpp"
 
+#include <array>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -33,8 +36,8 @@ bool is_digits(const char* s) {
     return true;
 }
 
-std::string read_all(const std::string& path, bool binary) {
-    std::ifstream in(path, binary ? std::ios::binary : std::ios::in);
+std::string read_all(const std::string& path) {
+    std::ifstream in(path);
     if (!in) {
         return {};
     }
@@ -44,7 +47,7 @@ std::string read_all(const std::string& path, bool binary) {
 }
 
 std::string read_comm(std::uint32_t pid) {
-    std::string s = read_all("/proc/" + std::to_string(pid) + "/comm", false);
+    std::string s = read_all("/proc/" + std::to_string(pid) + "/comm");
     // /proc追加一个分隔LF；名称自身的CR/LF是精确匹配键的一部分。
     if (!s.empty() && s.back() == '\n') {
         s.pop_back();
@@ -87,8 +90,17 @@ std::optional<int> read_uid(std::uint32_t pid) {
     return std::nullopt;
 }
 
-std::string read_cmdline(std::uint32_t pid) {
-    std::string raw = read_all("/proc/" + std::to_string(pid) + "/cmdline", true);
+std::optional<std::string> read_cmdline(const std::string& path) {
+    // 区分正常 EOF 与读取失败，包括已经读出部分参数后才出错的情况。
+    const auto close = [](std::FILE* file) { std::fclose(file); };
+    std::unique_ptr<std::FILE, decltype(close)> in(std::fopen(path.c_str(), "rb"), close);
+    if (!in) return std::nullopt;
+    std::array<char, 4096> buffer;
+    std::string raw;
+    while (const auto n = std::fread(buffer.data(), 1, buffer.size(), in.get())) {
+        raw.append(buffer.data(), n);
+    }
+    if (std::ferror(in.get()) || !std::feof(in.get())) return std::nullopt;
     for (char& c : raw) {
         if (c == '\0') {
             c = ' ';
@@ -167,7 +179,7 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
         }
         const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
         const std::string stat_path = std::string("/proc/") + ent->d_name + "/stat";
-        const std::string stat_line = read_all(stat_path, false);
+        const std::string stat_line = read_all(stat_path);
         if (stat_line.empty()) {
             continue;
         }
@@ -194,7 +206,8 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
         }
         if (fields.machine_details) {
             if (probe) ++probe->cmdline;
-            r.cmdline = read_cmdline(pid);
+            r.cmdline = read_cmdline(probe && probe->cmdline_path ? probe->cmdline_path(pid)
+                                                                  : "/proc/" + std::to_string(pid) + "/cmdline");
         }
         if (fields.path) {
             if (probe) ++probe->path;
