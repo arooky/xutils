@@ -16,9 +16,9 @@ permissions:
   contents: read
 
 concurrency:
-  # 同一来源的分支推送和 PR 共组，手动完整构建单独排队。
-  group: xutils-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ inputs.certification || 'contract' }}
-  cancel-in-progress: ${{ inputs.certification != 'candidate' }}
+  # 每次 push 只覆盖自己的差异。只有同一 PR 的新版合并结果可取代旧版。
+  group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.certification || 'contract' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   DOTNET_NOLOGO: '1'
@@ -157,6 +157,10 @@ jobs:
           if (-not $vs) { throw '没有合法可用的VS C++工具链' }
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           Get-ChildItem Env: | Where-Object { $_.Name -in @('PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSINSTALLDIR') } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+          # cvtres 会把临时文件名写入静态库。避免默认用户目录进入重链材料。
+          $scratch = Join-Path $env:RUNNER_TEMP 'xutils-tmp'
+          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+          foreach ($key in 'TMP', 'TEMP', 'TMPDIR') { "$key=$scratch" >> $env:GITHUB_ENV }
       - name: 从官方固定 vcpkg 基线恢复
         if: needs.contract.outputs.cpp == 'true'
         run: |
@@ -202,6 +206,7 @@ jobs:
         with:
           name: native-${{ matrix.rid }}
           path: ${{ runner.temp }}/xutils-build/bundle/
+          compression-level: 0
           if-no-files-found: error
           retention-days: 1
       - name: 保留成功与失败命令双流证据
@@ -239,7 +244,7 @@ jobs:
           name: native-linux-x64
           path: inputs/linux-x64/bundle
       - name: 同轮真实包篡改阻断与干净输入复验
-        run: python scripts/ci.py tamper-check --inputs inputs --output tamper-evidence
+        run: python scripts/ci.py tamper-check --inputs inputs --output tamper-evidence --bundle bundle
       - name: 保全真实坏包子进程双流与hash证据
         if: always()
         uses: actions/upload-artifact@v7
@@ -248,8 +253,6 @@ jobs:
           path: tamper-evidence/
           if-no-files-found: error
           retention-days: 1
-      - name: 核60当前包与6历史夹具、来源及hash
-        run: python scripts/ci.py aggregate --inputs inputs --output bundle
       - name: 生成每个平台的便携 ZIP 和校验和
         run: python -B scripts/portable-release.py --bundle bundle --output portable
       - uses: actions/upload-artifact@v7
@@ -267,8 +270,14 @@ jobs:
             "$GITHUB_RUN_ID" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
-          name: distribution-candidate
-          path: bundle/
+          # 66 个原生 ZIP 已在 native-* 中，只上传经复验的汇总索引和消费程序。
+          name: distribution-index
+          path: |
+            bundle/index.json
+            bundle/SHA256SUMS
+            bundle/*.py
+            bundle/LICENSE
+            bundle/README.zh-CN.md
           if-no-files-found: error
           retention-days: 1
 
@@ -293,14 +302,18 @@ jobs:
           python-version: '3.13'
       - uses: actions/download-artifact@v8
         with:
-          name: distribution-candidate
+          name: distribution-index
           path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: ${{ runner.temp }}/native
       - uses: actions/download-artifact@v8
         with:
           name: portable-release
           path: ${{ runner.temp }}/portable
       - name: 下载件与分发原件逐项比对，本机解压运行三十个程序
-        run: python -B "${{ runner.temp }}/bundle/check-portable.py" --bundle "${{ runner.temp }}/bundle" --portable "${{ runner.temp }}/portable" --smoke
+        run: python -B "${{ runner.temp }}/bundle/check-portable.py" --bundle "${{ runner.temp }}/bundle" --portable "${{ runner.temp }}/portable" --native-root "${{ runner.temp }}/native" --smoke
       - name: 脱源码消费、全工具运行及三栈真实升级回退
         shell: pwsh
         run: python "${{ runner.temp }}/bundle/consume-distribution.py" --bundle "${{ runner.temp }}/bundle" --work "${{ runner.temp }}/xutils-consumer" --output "${{ runner.temp }}/consumer.json"

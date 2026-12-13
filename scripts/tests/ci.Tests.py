@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import sys
@@ -94,7 +95,10 @@ class Contract(unittest.TestCase):
         self.assertIn('TARGETS: ${{ needs.contract.outputs.targets }}', text)
         self.assertIn('fromJSON(needs.contract.outputs.platforms)', text)
         self.assertIn('needs: [contract, build, packages, consumer]', text)
-        self.assertIn("cancel-in-progress: ${{ inputs.certification != 'candidate' }}", text)
+        self.assertIn("group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.certification || 'contract' }}", text)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
+        self.assertLess(text.index("foreach ($key in 'TMP', 'TEMP', 'TMPDIR')"), text.index('bootstrap-vcpkg.bat'))
+        self.assertIn("Join-Path $env:RUNNER_TEMP 'xutils-tmp'", text)
         for forbidden in ('contents: write', 'tags:', 'resume_tag', 'failure_control', 'FAILURE_CONTROL',
                           'codex/f10-ci-negative-', 'staged-release', 'publish-', 'gh release',
                           'github.token', '--clobber', 'continue-on-error:', '\n  release:', 'run-name:'):
@@ -148,11 +152,17 @@ class Contract(unittest.TestCase):
         self.assertIn("go-version: '"+ci.read(ROOT/'scripts/go-quality.json')['goVersion'][2:]+"'", text)
         self.assertNotIn("github.ref == 'refs/heads/master' ||", text)
         packages = text.split('  packages:', 1)[1].split('  consumer:', 1)[0]
-        self.assertLess(packages.index('ci.py aggregate'), packages.index('portable-release.py'))
+        self.assertNotIn('ci.py aggregate', packages)
+        self.assertLess(packages.index('ci.py tamper-check'), packages.index('portable-release.py'))
+        self.assertIn('--output tamper-evidence --bundle bundle', packages)
         consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
         self.assertIn('check-portable.py', consumer)
         self.assertIn('--smoke', consumer)
-        self.assertLess(packages.index('ci.py tamper-check'), packages.index('ci.py aggregate'))
+        self.assertIn('name: distribution-index', packages)
+        self.assertNotIn('path: bundle/', packages)
+        self.assertIn('name: distribution-index', consumer)
+        self.assertIn('pattern: native-*', consumer)
+        self.assertIn('--native-root "${{ runner.temp }}/native"', consumer)
         self.assertIn('name: portable-release\n          path: portable/', packages)
         self.assertIn('name: portable-release', consumer)
         self.assertIn('consume-distribution.py', consumer)
@@ -289,6 +299,23 @@ class Contract(unittest.TestCase):
             for before, sha in [('--output=wrong', head), (base, base), (base, '--help')]:
                 with self.assertRaises(ValueError):
                     ci.changed_paths('push', dict(before=before), sha)
+
+    def test_push_router_uses_real_run_ids_for_consecutive_diffs(self):
+        plans = []
+        for run, after, paths in [('51', 'b'*40, ['xutils-go/cmd/retryx/main.go']),
+                                  ('52', 'c'*40, ['docs/user/README.md'])]:
+            stream = io.StringIO()
+            with (changed_environment(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/master',
+                                      GITHUB_REPOSITORY='owner/xutils', GITHUB_SHA=after,
+                                      GITHUB_EVENT_PATH=None, GITHUB_OUTPUT=None, CERTIFICATION='contract',
+                                      GITHUB_RUN_ID=run),
+                  patch.object(ci, 'changed_paths', return_value=paths),
+                  contextlib.redirect_stdout(stream)):
+                ci.main(['route'])
+            plan = json.loads(stream.getvalue())
+            self.assertEqual(plan['concurrencyGroup'], f'xutils-ci-push-{run}-contract')
+            plans.append(plan)
+        self.assertEqual([p['scope'] for p in plans], ['affected', 'contract'])
 
     def test_candidate_absent_tag_not_forged(self):
         obj = fixtures.PackageTests()
@@ -644,14 +671,21 @@ class PipelinePlanning(unittest.TestCase):
     def plan(self, event='push', ref='refs/heads/feature', **kwargs):
         return ci.pipeline_plan(event, ref, 'owner/xutils', **kwargs)
 
-    def test_cross_event_dedup_and_fork_isolation(self):
-        push = self.plan()
+    def test_pushes_preserve_each_diff_and_pr_only_supersedes_same_pr(self):
+        code = self.plan(run_id='101', paths=['xutils-go/cmd/sizex/main.go'])
+        docs = self.plan(run_id='102', paths=['README.md'])
+        self.assertEqual((code['targets'], docs['targets']), (['sizex'], []))
+        self.assertFalse(code['cancelInProgress'])
+        self.assertNotEqual(code['concurrencyGroup'], docs['concurrencyGroup'])
         pr = self.plan('pull_request', 'refs/pull/12/merge', head_repository='owner/xutils', head_ref='feature')
+        again = self.plan('pull_request', 'refs/pull/12/merge', run_id='105',
+                          head_repository='owner/xutils', head_ref='feature')
+        self.assertTrue(pr['cancelInProgress'])
+        self.assertEqual(pr['concurrencyGroup'], again['concurrencyGroup'])
         manual = self.plan('workflow_dispatch')
-        self.assertEqual(push['concurrencyGroup'], pr['concurrencyGroup'])
-        self.assertEqual(push['concurrencyGroup'], manual['concurrencyGroup'])
+        self.assertFalse(manual['cancelInProgress'])
         fork = self.plan('pull_request', 'refs/pull/13/merge', head_repository='fork/xutils', head_ref='feature')
-        self.assertNotEqual(push['concurrencyGroup'], fork['concurrencyGroup'])
+        self.assertEqual(len({x['concurrencyGroup'] for x in (code, docs, pr, manual, fork)}), 5)
         self.assertEqual(fork['scope'], 'contract')
         with self.assertRaisesRegex(ValueError, 'head'):
             self.plan('pull_request', 'refs/pull/13/merge')
@@ -782,11 +816,29 @@ class PipelinePlanning(unittest.TestCase):
                                      env=dict(environment, RESULTS=json.dumps(results)), capture_output=True, timeout=30)
             self.assertEqual(checked.returncode == 0, expected == 0, checked.stderr)
 
+    def test_dotnet_publish_keeps_aot_and_omits_windows_native_pdb_paths(self):
+        build = ci.Build.__new__(ci.Build)
+        build.net_driver = Path('driver')
+        for platform in ('linux-x64', 'win-x64'):
+            windows = platform == 'win-x64'
+            with (self.subTest(platform=platform), patch.object(ci, 'WIN', windows),
+                  patch.object(ci, 'RID', platform), patch.object(build, 'run') as run):
+                build.publish_dotnet('project', 'dest')
+                args, cwd = run.call_args.args
+                self.assertEqual(cwd, build.net_driver)
+                self.assertEqual(args[:9], ['dotnet', 'publish', 'project', '-c', 'Release', '-r', platform, '-o', 'dest'])
+                self.assertIn('-p:PublishAot=true', args)
+                self.assertIn('-p:RuntimeFrameworkVersion=10.0.15', args)
+                self.assertIn('-p:TreatWarningsAsErrors=true', args)
+                self.assertEqual('-p:NativeDebugSymbols=false' in args, windows)
+
     def test_cache_exact_hit_miss_and_environment_invalidation(self):
         identity = dict(platform='win-x64', architecture='x64', compiler={'version':'msvc-19'}, sdk='10.0.115',
                         runtime='10.0.15', triplets=['x64-windows-static', 'x64-windows'], baseline='a'*40,
                         manifests={'current':'a'}, nugetInputs={'project':'b'}, configuration='Release')
         original = ci.cache_keys(identity)
+        self.assertTrue(original['vcpkgKey'].startswith('xutils-vcpkg-v2-'))
+        self.assertTrue(ci.cache_keys(dict(identity, platform='linux-x64'))['vcpkgKey'].startswith('xutils-vcpkg-v1-'))
         cache = {original['nugetKey']:b'dependency', original['vcpkgKey']:b'abi-archive'}
         self.assertEqual(ci.cache_keys(copy.deepcopy(identity)), original)
         for field, value in dict(platform='linux-x64', compiler={'version':'msvc-20'}, sdk='10.0.116', runtime='10.0.16',
@@ -1190,7 +1242,12 @@ class PackageTamperControlTests(unittest.TestCase):
             root = Path(temp)
             inputs = self.create_inputs(root)
             evidence = root/'evidence'
-            ci.tamper_check(inputs, evidence)
+            output = root/'bundle'
+            ci.main(['tamper-check', '--inputs', str(inputs), '--output', str(evidence), '--bundle', str(output)])
+            self.assertEqual(ci.p.verify_bundle(output)['currentPackages'], 60)
+            with self.assertRaisesRegex(ValueError, '新目录'):
+                ci.tamper_check(inputs, root/'ignored', bundle=output)
+            self.check_detached(output, inputs, root)
             report = ci.read(evidence/'report.json')
             self.assertTrue(report['ok'])
             self.assertEqual([row['exitCode'] for row in report['commands']], [0, 1, 0])
@@ -1199,6 +1256,37 @@ class PackageTamperControlTests(unittest.TestCase):
             self.assertTrue(report['originalInputsUnchanged'])
             self.assertEqual(report['cleanIndexSha256Before'], report['cleanIndexSha256After'])
             self.assertNotEqual(report['tamper']['originalPackageSha256'], report['tamper']['badPackageSha256'])
+
+    def check_detached(self, output, inputs, root):
+        native, metadata = root/'native', root/'index'
+        native.mkdir()
+        metadata.mkdir()
+        for rid in ci.p.PLATFORMS:
+            shutil.copytree(inputs/rid/'bundle', native/('native-'+rid))
+        workflow = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        paths = workflow.split('name: distribution-index', 1)[1].split('if-no-files-found:', 1)[0]
+        for line in paths.splitlines():
+            if line.strip().startswith('bundle/'):
+                for file in output.glob(line.strip().removeprefix('bundle/')):
+                    self.assertTrue(file.is_file())
+                    shutil.copyfile(file, metadata/file.name)
+        self.assertEqual({x.name for x in metadata.iterdir()}, {x.name for x in output.iterdir() if x.is_file()})
+        spec = importlib.util.spec_from_file_location('detached_check', metadata/'check-portable.py')
+        checker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(checker)
+        self.assertEqual(Path(checker.p.__file__), metadata/'release-package.py')
+        row = ci.read(output/'index.json')['artifacts'][0]
+        source = native/('native-'+row['platform'])/row['package']
+        original = source.read_bytes()
+        source.write_bytes(original+b'changed')
+        with self.assertRaisesRegex(ValueError, '包摘要不符'):
+            checker.restore_native(metadata, native)
+        self.assertFalse((metadata/'packages').exists())
+        source.write_bytes(original)
+        checker.restore_native(metadata, native)
+        self.assertEqual(checker.p.verify_bundle(metadata), ci.p.verify_bundle(output))
+        with self.assertRaisesRegex(ValueError, '不能覆盖'):
+            checker.restore_native(metadata, native)
 
     def test_bad_acceptance_or_unrelated_failure_never_passes_control(self):
         real_run = subprocess.run
@@ -1213,7 +1301,8 @@ class PackageTamperControlTests(unittest.TestCase):
                     return real_run(command, **kwargs)
                 with patch.object(ci.subprocess, 'run', side_effect=run):
                     with self.assertRaisesRegex(ValueError, '明确hash拒绝'):
-                        ci.tamper_check(inputs, evidence)
+                        ci.tamper_check(inputs, evidence, bundle=root/'bundle')
+                self.assertFalse((root/'bundle').exists())
                 self.assertFalse(ci.read(evidence/'report.json')['ok'])
 
 

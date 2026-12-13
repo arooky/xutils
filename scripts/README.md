@@ -107,10 +107,10 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/install.Tests.ps1` | 安装测试 | 临时目录安装与卸载、更新保护、模拟 PATH | Windows 实包专项 | ../docs/user/install.md |
 | `tests/install.Tests.sh` | 安装测试 | 临时 HOME 安装、卸载与保护 | Linux 实包专项 | ../docs/user/install.md |
 | `tests/package-index.Tests.py` | 自动化测试 | 清单与包异常负例 | 日常 CI | ../docs/workflow/ci.md |
-| `check-portable.py` | 发行校验 | 双平台候选消费核验 | 逐件比对 ZIP 与可信原包，--smoke 只运行本机程序 | ../docs/workflow/ci.md |
+| `check-portable.py` | 发行校验 | 双平台候选消费核验 | --native-root 按索引还原 66 个包，逐件比对 ZIP，--smoke 只运行本机程序 | ../docs/workflow/ci.md |
 | `portable-release.py` | 发行打包 | CI 与本地从可信完整分发包生成两份 ZIP 和校验和 | Python 3.11+，不写入现用安装 | ../docs/workflow/ci.md |
 | `tests/portable-release.Tests.py` | 自动化测试 | 便携包正负例 | 临时合成双平台材料 | ../docs/workflow/ci.md |
-| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/affected/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md |
+| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用 route/affected/gate/cache-plan/build/tamper-check，后者调用 aggregate，plan 只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
 | `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用 `--manager` 验收冻结包，同版默认首尾全验、代表性 setup 和逐包 install，追加 `--full-setup` 可逐次运行 setup | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |

@@ -667,6 +667,14 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
             raise ValueError('重链Encx真实编码转换字节不符')
         return {'relink/'+n: data for n, data in files.items()}
 
+    def publish_dotnet(self, project, dest):
+        args = ['dotnet', 'publish', project, '-c', 'Release', '-r', RID, '-o', dest,
+                '-p:PublishAot=true', '-p:RuntimeFrameworkVersion=10.0.15', '-p:TreatWarningsAsErrors=true']
+        if WIN:
+            # 不让 NativeAOT 在成品 PE 中记录本机的 PDB 绝对路径。
+            args.append('-p:NativeDebugSymbols=false')
+        self.run(args, self.net_driver)
+
     def execute(self):
         for name, command in [('dotnet', ['dotnet', '--info']), ('go', ['go', 'version']),
                               ('cmake', ['cmake', '--version']), ('ninja', ['ninja', '--version'])]:
@@ -696,8 +704,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
                   '--logger', 'trx', '--', 'RunConfiguration.MaxCpuCount=1'], self.net_driver, env=test_env)
         for tool, project in DOTNET.items():
             dest = self.out/'dotnet'/tool
-            self.run(['dotnet', 'publish', project, '-c', 'Release', '-r', RID, '-o', dest,
-                      '-p:PublishAot=true', '-p:RuntimeFrameworkVersion=10.0.15', '-p:TreatWarningsAsErrors=true'], self.net_driver)
+            self.publish_dotnet(project, dest)
             self.package(tool, dest/(tool+EXT), self.sha)
         self.run(['go', 'mod', 'verify'], ROOT/'xutils-go')
         self.run(['go', 'test', './...'], ROOT/'xutils-go')
@@ -739,8 +746,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
             installed = None
             if tool == 'whichx':
                 dest = self.out/'old-dotnet'
-                self.run(['dotnet', 'publish', checkout/'xutils-dotnet/src/Whichx', '-c', 'Release', '-r', RID,
-                          '-o', dest, '-p:PublishAot=true', '-p:RuntimeFrameworkVersion=10.0.15', '-p:TreatWarningsAsErrors=true'], self.net_driver)
+                self.publish_dotnet(checkout/'xutils-dotnet/src/Whichx', dest)
                 binary = dest/(tool+EXT)
             elif tool == 'retryx':
                 binary = self.out/('old-retryx'+EXT)
@@ -797,9 +803,13 @@ def aggregate(inputs, output):
     finish_bundle(output, rows, 60, 6)
 
 
-def tamper_check(inputs, output):
+def tamper_check(inputs, output, *, bundle=None):
     """对同轮真实输入做独立aggregate坏包负例，不重建、不执行载荷、不污染原包。"""
     inputs, output = inputs.resolve(), output.resolve()
+    if bundle is not None:
+        bundle = p.no_links(bundle.absolute())
+        if bundle.exists() or bundle.parent != inputs.parent or bundle == output:
+            raise ValueError('复验包必须写入与输入并列的新目录')
     output.mkdir(parents=True, exist_ok=False)
     sha = os.environ.get('GITHUB_SHA') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
     report = dict(sha=sha, ok=False, commands=[],
@@ -875,6 +885,9 @@ def tamper_check(inputs, output):
             report['cleanIndexSha256After'] = p.sha((clean_after/'index.json').read_bytes())
             if report['cleanIndexSha256Before'] != report['cleanIndexSha256After']:
                 raise ValueError('干净输入前后索引字节变化')
+            if bundle is not None:
+                # 只移交同一文件系统中复验通过的目录。负例和首次汇总始终留在临时目录。
+                clean_after.rename(bundle)
         report['ok'] = True
         save()
         print(json.dumps(dict(ok=True, sha=sha, badPackageExit=report['badPackageResult']['exitCode'],
@@ -1043,7 +1056,7 @@ def expected_jobs(scope):
 
 
 def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
-                  certification='contract', paths=()):
+                  certification='contract', paths=(), run_id='local'):
     if event not in ('push', 'pull_request', 'workflow_dispatch'):
         raise ValueError('不支持的触发事件')
     if certification not in ('contract', 'candidate') or (event != 'workflow_dispatch' and certification != 'contract'):
@@ -1051,11 +1064,10 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
     pattern = 'refs/pull/[0-9]+/merge' if event == 'pull_request' else 'refs/heads/.+'
     if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not re.fullmatch(pattern, ref):
         raise ValueError('只接受分支或 PR 的合并引用')
-    canonical_repository, canonical_ref = repository, ref
+    concurrency_ref = run_id if event == 'push' else ref
     if event == 'pull_request':
         if not head_repository or not head_ref or not re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository):
             raise ValueError('PR缺少真实head仓库或分支')
-        canonical_repository, canonical_ref = head_repository, 'refs/heads/'+head_ref
     full = certification == 'candidate'
     targets = affected_tools(paths) if event != 'workflow_dispatch' else set()
     if not targets <= module('version-index').TOOLS:
@@ -1065,8 +1077,8 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
     if full:
         platforms.append(dict(os='windows-2025', rid='win-x64'))
     return dict(format=2, event=event, ref=ref, scope=scope, full=full,
-                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{certification}',
-                cancelInProgress=not full, expectedJobs=expected_jobs(scope),
+                concurrencyGroup=f'xutils-ci-{event}-{concurrency_ref}-{certification}',
+                cancelInProgress=event == 'pull_request', expectedJobs=expected_jobs(scope),
                 targets=sorted(targets), platforms=platforms,
                 dotnet=full or bool(targets.intersection(DOTNET)), go=full or bool(targets & GO),
                 cpp=full or bool(targets & CPP), fallback=paths is None,
@@ -1094,7 +1106,9 @@ def cache_keys(identity):
         raise ValueError('缓存缺少编译器、triplet或固定基线')
     # 两种缓存都带完整环境隔离，NuGet仍在每次restore时执行项目审计。
     digest = p.sha(p.encoded(identity))
-    return dict(nugetKey='xutils-nuget-v1-'+digest, vcpkgKey='xutils-vcpkg-v1-'+digest)
+    # 首次切换 cvtres 临时目录时，旧 Windows ABI 缓存可能包含用户路径。
+    prefix = 'xutils-vcpkg-v2-' if identity['platform'] == 'win-x64' else 'xutils-vcpkg-v1-'
+    return dict(nugetKey='xutils-nuget-v1-'+digest, vcpkgKey=prefix+digest)
 
 
 def cache_plan(root=ROOT):
@@ -1137,6 +1151,7 @@ def main(argv=None):
     build.add_argument('--performance-mode', choices=('strict', 'hosted-report'), default='strict')
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
     negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
+    negative.add_argument('--bundle', type=Path, help='将复验通过的完整分发保存到输入旁的新目录')
     sub.add_parser('route')
     sub.add_parser('affected', help='只测试本次改动选中的工具')
     sub.add_parser('plan', help='只读输出事件调用计划')
@@ -1150,7 +1165,7 @@ def main(argv=None):
     elif args.command == 'aggregate':
         aggregate(args.inputs, args.output)
     elif args.command == 'tamper-check':
-        tamper_check(args.inputs, args.output)
+        tamper_check(args.inputs, args.output, bundle=args.bundle)
     elif args.command == 'gate':
         value = pipeline_gate(args.scope, json.loads(os.environ['RESULTS']))
         print(json.dumps(value, ensure_ascii=False))
@@ -1169,7 +1184,8 @@ def main(argv=None):
             paths = changed_paths(event, document, os.environ['GITHUB_SHA'])
         value = pipeline_plan(event, ref, os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
                               head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
-                              certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths)
+                              certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths,
+                              run_id=os.environ.get('GITHUB_RUN_ID', 'local'))
         print(json.dumps(value, ensure_ascii=False))
         if args.command == 'route' and os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:

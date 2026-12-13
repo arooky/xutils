@@ -11,7 +11,7 @@
 | 手动选择 `contract`，也是默认项 | `contract` | 只执行契约检查 |
 | 手动选择 `candidate` | `candidate` | 双平台构建、包验证、独立消费及最终门禁通过后，才可采用本次候选 |
 
-分支和 PR 使用事件自带的运行标题。同一来源仓库和分支的轻量检查共用并发组，新运行可能取消尚未完成的上一轮。来自 fork 的 PR 按来源仓库隔离，完整候选单独排队。检查结论只对应实际运行的提交。
+分支推送只比较本次变更，按运行 ID 分开执行。紧接着推送文档时，前一次源码检查仍会继续。同一 PR 的新版合并结果覆盖完整差异，可以取消旧检查。手动任务按分支和检查类型单独排队，不会取消正在运行的任务。GitHub 默认只在同组保留一个待运行任务，重复提交时只保留最新的等待项。
 
 ### 哪些改动会触发测试
 
@@ -35,11 +35,15 @@
 ## 获取手动候选
 
 1. 在 Actions 选择“开发检查与候选构建”，指定待验收分支，选择 `certification=candidate`。确认所选提交有本轮所需的完整历史。
-2. 确认两个平台都通过。每个平台从源码构建 30 个工具和 3 份历史升级夹具。`packages` 校验合计 66 包的路径、来源、许可和摘要。篡改检查先验干净输入，再在私有副本翻转一个 ZIP 的一位，要求因哈希不符失败且没有输出可用索引。原件须保持不变，干净输入复验的索引摘要须一致。
+2. 两个平台各构建 30 个工具和 3 份历史升级夹具。`packages` 检查 66 个包的路径、来源、许可和摘要，再篡改一个副本，确认校验失败且没有生成可用索引。复验原包时必须得到相同的索引。只有通过全部检查的复验目录才能生成便携包。
 3. 等待两个 `consumer` 和最终 `required` 都成功。消费作业只下载当次工件，逐件对照便携包及分发原件，运行本平台全部命令、安装、升级和回退检查。工件在消费前已经上传，下载按钮出现本身不能证明通过。
 4. 保存运行编号、源码 SHA 和独立核对的校验和文件摘要。下载同轮 `portable-release` 并解开外层工件包，目录应只有 `xutils-portable-win-x64.zip`、`xutils-portable-linux-x64.zip` 和 `SHA256SUMS`。它们是内部候选。用[本地预览入口](../development/mise.md)生成待审查的公开附件、软件源和 `review.json`。
 
-`distribution-candidate` 是供消费核对的完整离线分发。`ci-contract-evidence`、`build-evidence-<平台>`、`package-tamper-evidence`、`consumer-evidence-<平台>` 分别保存各阶段证据。工作流将这些临时工件保留 1 天。需要留档时及时保存原件和摘要。手工验证与实际远端执行按各自记录判定。
+发行只需下载 `portable-release`。以下工件用于排查与复核，均保留 1 天。需要正式签名时，须在候选过期前完成审批和下载。
+
+- `native-win-x64`、`native-linux-x64` 各保存 33 个 ZIP。`distribution-index` 保存汇总索引、摘要、许可和消费脚本。旧工作流重复上传的完整 `distribution-candidate` 已取消。
+- 两个消费作业分别在干净目录下载三个工件。将索引解压到 `bundle`，两份原生工件分别解压到 `native` 下的同名目录。`check-portable.py` 通过 `--native-root` 读取这两个目录，只还原索引中列出的 ZIP，按包核对摘要。核实 66 个包和便携包后才运行本机程序。
+- `ci-contract-evidence`、`build-evidence-<平台>`、`package-tamper-evidence`、`consumer-evidence-<平台>` 保存各阶段证据。
 
 ## 构建输入、证据与缓存
 
@@ -58,6 +62,8 @@ NuGet 仅保存 `.ci-cache/nuget`；vcpkg 仅保存 `.ci-cache/vcpkg-binary`，�
 本地回归验证相同输入键相同、每类隔离输入变化导致 miss、空缓存仍走同一构建调用；这不等于已验证 Actions 服务热命中、恢复字节或耗时。缓存缺失只导致正常恢复，不使产品检查跳过；损坏缓存/依赖恢复错误仍硬失败，先查原件再定点修复，不以旧产品包替代当前来源。
 
 ## 冻结输入和来源
+
+Windows 候选和历史夹具发布 NativeAOT 程序时禁用原生调试符号，避免 PE 记录 PDB 的本机路径。MSVC 和 vcpkg 的临时目录指向`RUNNER_TEMP` 下的独立目录，避免静态库记录用户目录。Windows vcpkg 缓存已换新键，Linux 与 NuGet 的缓存策略保持不变。正式发行仍须对全部二进制和重链材料进行路径检查。
 
 - .NET SDK 10.0.115 / runtime 10.0.15、Go 1.27.5；C++ 使用项目 builtin-baseline 指定的官方 vcpkg Git 提交。runner 自带 VS/CMake/Ninja/系统编译器版本逐命令记录，实际版本与 ImageVersion 随来源记录。
 - SDK 选择器在构建私有目录生成，所有 dotnet 命令在该目录调用并使用绝对项目路径；global.json 禁止滚动到 runner 预装的新 SDK，其 hash 作为构建输入记录，不在源码 checkout 写未跟踪选择器。Python 标准流显式 UTF-8，避免 Windows 默认代码页破坏中文日志。

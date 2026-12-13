@@ -159,12 +159,47 @@ def check(bundle, portable, smoke=False):
     return dict(ok=True, currentPackages=len(current), nativePlatform=native, nativeTools=len(tools), probes=2*len(tools))
 
 
+def restore_native(bundle, native_root):
+    """只从两个同轮原生工件恢复清单里的 ZIP。校验程序和索引始终来自汇总工件。"""
+    bundle, native_root = p.no_links(bundle), p.no_links(native_root)
+    index = p.loads(p.no_links(bundle/'index.json').read_bytes())
+    expected = {}
+    for row in index['artifacts']:
+        rid = row['platform']
+        name = p.safe_name(row['package'])
+        folder = 'historical-upgrade-fixtures' if row['historical'] else 'packages'
+        if (rid not in p.PLATFORMS or name in expected or name.count('/') != 1 or
+                name != f"{folder}/{row['tool']}-{row['version']}-{rid}.zip"):
+            raise ValueError('汇总索引的平台或包路径无效')
+        expected[name] = (rid, row['sha256'])
+    if len(expected) != 66:
+        raise ValueError('汇总索引须含 66 个包')
+    with tempfile.TemporaryDirectory(dir=bundle) as tmp:
+        staged = Path(tmp)
+        for folder in ('packages', 'historical-upgrade-fixtures'):
+            if p.no_links(bundle/folder).exists():
+                raise ValueError('不能覆盖已有的原生包目录')
+            (staged/folder).mkdir()
+        for name, (rid, digest) in expected.items():
+            source = p.no_links(native_root/('native-'+rid)/name)
+            data = source.read_bytes()
+            if p.sha(data) != digest:
+                raise ValueError('原生工件与汇总索引的包摘要不符')
+            with (staged/name).open('xb') as stream:
+                stream.write(data)
+        for item in list(staged.iterdir()):
+            item.rename(bundle/item.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle', type=Path, required=True, help='可信完整分发目录')
     parser.add_argument('--portable', type=Path, required=True, help='两份 ZIP 和 SHA256SUMS 所在目录')
     parser.add_argument('--smoke', action='store_true', help='另在临时目录运行本机平台全部程序的版本和帮助')
+    parser.add_argument('--native-root', type=Path, help='从本轮 native-* 工件还原完整包目录')
     args = parser.parse_args()
+    if args.native_root:
+        restore_native(args.bundle, args.native_root)
     print(json.dumps(check(args.bundle, args.portable, args.smoke)))
 
 
