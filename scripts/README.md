@@ -1,8 +1,10 @@
 # scripts 用途与维护入口
 
-本清单以 T04 开工基线 `65874dfc5893b0f090286cf4ec021c953c9528dc` 的 75 个受跟踪文件（根目录 22、tests 53）为起点，逐项保留，并包含本次新增文件。分类依据是版本库内调用源码与已记录人工命令；“未发现自动调用”仅表示本次未确认调用者，不表示废弃。未删除任何既有脚本。
+开发时先看[开发任务与可选 mise](../docs/development/mise.md)。可直接执行 `python -B scripts/dev.py check` 查看工具版本与路径。`build whichx --dry-run` 和 `test whichx --dry-run` 只展开命令。合并标题默认取任务范围最新的非合并提交，可在 `Integrate` 请求中用单行 `title` 指明实际改动，任务 ID 写入正文，收尾与协调任务标明归档。
 
-CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 通过 `regression.py --profile ci-contract` 运行日常脚本契约，调用 `ci.py` 路由/严格范围门禁；完整候选另调用构建/聚合和脱仓消费/发布副本。`ci.py` 间接运行 smoke。独立平台标签由 `.github/workflows/packages.yml` 校验并发布单品包。配置与远端实际结果分开记录。其余脚本没有因放在 tests 目录就自动接入 CI。
+[日常 CI](../docs/workflow/ci.md) 在分支推送和 PR 上运行脚本契约并按变更选择 Linux 产品测试。手动 `candidate` 执行双平台构建、篡改检查、聚合、独立消费和最终核对。`portable-release` 是内部工件，只有同轮全部门禁成功后才可用它生成[交付预览](../docs/workflow/distribution.md)。正式发布与日常 CI 分开。旧标签触发器和草稿接续入口已停用。
+
+本清单保留 T04 开工基线 `65874dfc5893b0f090286cf4ec021c953c9528dc` 的 75 个文件，另外登记现行开发、回归和交付脚本。“未发现自动调用”只表示没有确认调用者。下列路径均相对 `scripts/`。
 
 ## 检查根帮助中的第一条示例
 
@@ -39,7 +41,7 @@ python scripts/tests/script-catalog.Tests.py
 
 ## .NET 工具链入口
 
-人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)。轻量 `dotnet-checkout` 已登记到 repository/ci-contract；真实 SDK 版本生成守护属于独立 dotnet 集合，要求显式固定 host 和已存在的任务缓存输入，不自动下载 SDK、不替代产品矩阵。这里只改变本地登记，F10 云端继续停止。以下文件也是本清单的一部分：
+人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)。轻量 `dotnet-checkout` 已登记到 repository/ci-contract；真实 SDK 版本生成守护属于独立 dotnet 集合，要求显式固定 host 和已存在的任务缓存输入，不自动下载 SDK、不替代产品矩阵。这里只改变本地登记，历史 F10 的远端失败和停止记录不变。以下文件也是本清单的一部分：
 
 | 路径 | 用途 | 依赖与副作用 |
 |---|---|---|
@@ -47,6 +49,27 @@ python scripts/tests/script-catalog.Tests.py
 | `dotnet-sdk.json` | 两平台 SDK 官方 URL/SHA512 与版本 | 数据清单；和 global.json/runtime 保持一致 |
 | `tests/dotnet-toolchain.Tests.py` | 目录身份、锁、归档安全、复用/恢复与退出传播合成回归 | Python 标准库；自建临时目录，不代替真实 AOT 验收 |
 | `tests/dotnet-build.Tests.py` | .NET 行尾及版本生成回归，保护字节夹具、增量更新与配置拒绝 | 默认仅 Python/Git；`--sdk-only --dotnet <host> --cache <任务目录>` 运行真实 SDK 守护并隔离缓存，缺 host 拒绝；原 `--dotnet` 追加模式兼容，不代替产品矩阵 |
+
+## 开发、候选与渠道交付
+
+| 路径 | 用途 | 调用与副作用 |
+|---|---|---|
+| `dev.py` | 按工具名或技术栈检查、构建与测试，转交打包和预览 | Python 3.12+。检查及构建测试的 `--dry-run` 不生成产物，执行时使用实际技术栈 |
+| `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 日常 CI，无需安装 mise 或产品工具链 |
+| `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，预览写全新目录并使用临时签名，生成过程不上传 |
+| `publish.py` | 处理审核后的正式发布 | check 离线核验，draft 部署站点，finish 发布 GitHub Release。日常 CI 不写远端 |
+| `channels/privacy.py` | 公开前检查原生文件和重链材料中的开发者路径 | 预览仅列相对文件名，正式签名拒绝带个人路径的输入 |
+| `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
+| `channels/reuse.py` | 按受信历史登记复用已发行的同版本单品 | 只用原件，不以相同版本替换内容 |
+| `tests/reuse.Tests.py` | 核对同版本复用和异常阻断 | 不发布 |
+| `channels/windows.py` | 从 Windows 便携目录生成单品 ZIP、Scoop bucket 及待审 WinGet 清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
+| `channels/linux.py` | 制作 Linux 单品压缩包、Debian 包和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
+| `tests/release-workflow.Tests.py` | 私有审核工作流的来源、摘要与签名隔离检查 | 日常 CI 使用合成响应，Linux 另模拟导入或组装失败后的清理，无需正式密钥 |
+| `tests/delivery.Tests.py` | 检查交付输入和发布边界 | 日常 CI，使用测试材料 |
+| `tests/windows-channel.Tests.py` | Windows 清单、摘要和许可检查 | 日常 CI，使用临时文件 |
+| `tests/linux-channel.Tests.py` | Linux 输入、材料和签名选择检查 | 日常 CI，独立于 APT 实装 |
+| `tests/scoop-lifecycle.ps1` | 从本地预览验证 Scoop 生命周期 | Windows PowerShell 7.4+，使用 Scoop 副本与隔离目录 |
+| `tests/apt-lifecycle.sh` | 验证 APT 包安装、更新与移除 | 普通 Linux 用户、临时密钥、离线源和用户命名空间 |
 
 ## 根目录脚本
 
@@ -74,25 +97,20 @@ python scripts/tests/script-catalog.Tests.py
 | `agent-workflow-closeout.ps1` | 库 | v2收尾/摘要/清理检查；agent-workflow.ps1顶部dot-source | PowerShell7/Git；随主入口可写运行态/Git | agent-workflow.ps1及请求接口 |
 | `binary-dependencies.py` | 库兼CLI | collect-upgrade-fixtures.py导入/WSL调用，prepare-delta-distribution.py跨平台调用 | Python/readelf等；只读解析PE/ELF，不执行实物 | 同名脚本main与导入者 |
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
-| `verify-download.py` | 发行验证 | 从套件标签对照校验和与源码版本 | 仅在临时目录执行对应平台的程序 | ../docs/workflow/ci.md |
+| `verify-download.py` | 发行验证 | 用独立摘要核对下载件、源码版本和内容 | 仅在临时目录执行对应平台的程序 | ../docs/workflow/ci.md |
 | `tests/verify-download.Tests.py` | 自动化测试 | 下载件正反例 | 临时合成材料 | ../docs/workflow/ci.md |
-| `install.ps1` | 单品安装 | 安装、更新或卸载独立 Windows 工具 | PowerShell 7，联网时使用 gh | ../docs/user/install.md |
-| `install.sh` | 单品安装 | 安装、更新或卸载独立 Linux 工具 | Bash、unzip 等，联网时使用 gh | ../docs/user/install.md |
-| `win-x64.tsv` | 安装清单 | Windows 单品版本、哈希、标签 | 安装脚本与发布检查读取 | ../docs/user/install.md |
-| `linux-x64.tsv` | 安装清单 | Linux 单品版本、哈希、标签 | 安装脚本与发布检查读取 | ../docs/user/install.md |
-| `package-index.py` | 维护者入口 | 各平台独立核对、按需更新单品清单 | 日常 CI 核对清单，写入须显式 --write | ../docs/workflow/ci.md |
-| `publish-packages.py` | 维护者发布入口 | 本地预检或显式上传，平台标签工作流验证并发布 | Git、GitHub CLI 与干净主干 | ../docs/workflow/ci.md |
+| `install.ps1` | 历史离线兼容 | Windows 旧单品安装、更新与卸载 | PowerShell 7，安装和更新提供 `-PackageDir` | ../docs/user/install.md |
+| `install.sh` | 历史离线兼容 | Linux 旧单品安装、更新与卸载 | Bash、unzip，安装和更新提供 `--package-dir` | ../docs/user/install.md |
+| `win-x64.tsv` | 历史单品清单 | Windows 单品版本、哈希、标签 | 旧版离线脚本及版本差异核对读取 | ../docs/user/install.md |
+| `linux-x64.tsv` | 历史单品清单 | Linux 单品版本、哈希、标签 | 旧版离线脚本及版本差异核对读取 | ../docs/user/install.md |
+| `package-index.py` | 维护者入口 | 核对各平台历史单品清单 | 日常 CI 核对清单，写入须显式 --write | ../docs/workflow/ci.md |
 | `tests/install.Tests.ps1` | 安装测试 | 临时目录安装与卸载、更新保护、模拟 PATH | Windows 实包专项 | ../docs/user/install.md |
 | `tests/install.Tests.sh` | 安装测试 | 临时 HOME 安装、卸载与保护 | Linux 实包专项 | ../docs/user/install.md |
 | `tests/package-index.Tests.py` | 自动化测试 | 清单与包异常负例 | 日常 CI | ../docs/workflow/ci.md |
-| `tests/publish-packages.Tests.py` | 自动化测试 | 标签、草稿和资产篡改负例 | 日常 CI，模拟 GitHub | ../docs/workflow/ci.md |
-| `publish-portable.py` | 维护者发布入口 | 本地预检，显式 --publish 创建草稿并推送单个附注标签 | Git、GitHub CLI，要求干净主干及其日常 CI 成功 | ../docs/workflow/ci.md |
-| `staged-release.py` | 正式套件发行 | 读草稿与校验远端附注，发布既验附件 | GitHub CLI，publish 需要写入权限 | ../docs/workflow/ci.md |
-| `tests/staged-release.Tests.py` | 自动化测试 | 发布阻断条件 | 离线模拟 GitHub | ../docs/workflow/ci.md |
-| `check-portable.py` | 发行校验 | 双平台消费与套件发布前核验 | 逐件比对 ZIP 与可信原包，--smoke 只运行本机程序 | ../docs/workflow/ci.md |
+| `check-portable.py` | 发行校验 | 双平台候选消费核验 | 逐件比对 ZIP 与可信原包，--smoke 只运行本机程序 | ../docs/workflow/ci.md |
 | `portable-release.py` | 发行打包 | CI 与本地从可信完整分发包生成两份 ZIP 和校验和 | Python 3.11+，不写入现用安装 | ../docs/workflow/ci.md |
 | `tests/portable-release.Tests.py` | 自动化测试 | 便携包正负例 | 临时合成双平台材料 | ../docs/workflow/ci.md |
-| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md |
+| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/affected/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
 | `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用 `--manager` 验收冻结包，同版默认首尾全验、代表性 setup 和逐包 install，追加 `--full-setup` 可逐次运行 setup | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |
@@ -105,7 +123,7 @@ python scripts/tests/script-catalog.Tests.py
 | `prepare-delta-distribution.py` | 本地分发 | 分发说明差量入口；未发现CI直接调用 | Python/Git/WSL/readelf/Go/vcpkg；读已证原件、可下载官方许可，写新材料 | ../docs/workflow/distribution.md |
 | `prepare-distribution.py` | 历史材料准备 | 分发说明列出人工顺序；未发现CI直接调用 | Python/Go工具/原NuGet与Go缓存/Linux运行时包；按固定来源通过官方HTTPS下载System.CommandLine、YamlDotNet及实际Go版本LICENSE，读取缓存许可并写新材料 | ../docs/workflow/distribution.md |
 | `rebuild-delivery.py` | 历史补建 | 未发现自动调用；人工main的--repo/--tool/--output等参数 | Python/Git/Go；仅emptyx/exitx指定历史版本，创建源码快照并真实编译 | ../docs/workflow/batches/20261128-f11.md；不是日常全量构建 |
-| `release-gate.py` | CI配置调用/库 | ci.yml发布阶段调用bundle副本；ci.Tests.py导入 | Python/gh/release-package库；只读远端标签并写本地报告；不创建Release | ../docs/workflow/ci.md；本次未查询云端 |
+| `release-gate.py` | 历史验证库 | 完整离线包随附，ci.Tests.py 导入验证历史保护逻辑 | 人工执行可用 gh 只读查询远端标签，CI 测试使用模拟输入 | ../docs/workflow/ci.md；本次未查询云端 |
 | `release-package.py` | 库兼CLI/CI回归 | ci.py、build/prepare/consume/release-gate等导入；release-package与release-setup回归 | Python标准库；setup从可信bundle唯一current安装/更新，低层verify/init/install/status/rollback兼容 | ../docs/user/install.md及../docs/workflow/distribution.md |
 | `smoke.ps1` | CI配置间接调用/人工 | ci.py调用-Tool all -Json -BinariesRoot并消费固定报告；smoke-selected-logx.py调用 | PowerShell7/明确产品/夹具；可构建/生成、创建临时进程与localhost、写固定报告 | 本页smoke维护约定与../docs/conventions.md |
 | `source-backup.py` | 持续本地回归/人工 | source-backup-contract真实Git黑盒；显式create/verify | Python标准库/Git；只备份master与全部本地tag，独立临时库验bundle，不复制运行态或配置 | ../docs/workflow/source-recovery.md |

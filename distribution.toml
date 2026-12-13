@@ -1,0 +1,5 @@
+# 只存仓库身份。Pages 和包下载地址由发行仓库名推导。
+source_id = 1475782594
+owner_id = 89308775
+repo = "arooky/xutils-releases"
+license = "MIT"

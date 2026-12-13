@@ -32,7 +32,7 @@ def main():
         "scripts/installed-status.py": ["version-index.py"],
         "scripts/delivery-evidence.py": ["installed-status.py"],
         "scripts/f11-manifest.py": ["delivery-evidence.py"],
-        ".github/workflows/packages.yml": ["scripts/publish-packages.py", "--publish"],
+        ".github/workflows/release.yml": ["scripts/delivery.py", "workflow_dispatch"],
         "scripts/install.ps1": ["win-x64.tsv"],
         "scripts/install.sh": ["linux-x64.tsv"],
         "scripts/ci.py": ["scripts/smoke.ps1", "smoke-report.json", "release-package.Tests.py"],

@@ -1,4 +1,4 @@
-"""F10：从当前 Git 源码原生构建、采集来源、打包及发布门禁（仅 Python 标准库）。"""
+"""CI：核对变更范围、执行定向测试或构建完整候选（仅 Python 标准库）。"""
 import argparse
 import hashlib
 import importlib.util
@@ -594,26 +594,17 @@ class Build:
         # 候选尚无新产品标签时，单独标记未解析；不虚造已经发布的标签。
         ref = subprocess.run(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, capture_output=True, text=True)
         tagcommit = ref.stdout.strip() if ref.returncode == 0 else None
-        official = not historic and os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_REF') == 'refs/tags/'+tag
-        ref_name = os.environ.get('GITHUB_REF', '')
-        suite = (not historic and os.environ.get('GITHUB_EVENT_NAME') == 'push'
-                 and re.fullmatch('refs/tags/xutils-v'+p.SEMVER, ref_name))
-        if official and tagcommit != self.sha:
-            raise ValueError('正式标签目标与构建SHA不同')
-        kind = 'release' if official else 'candidate'
+        kind = 'candidate'
         meta = dict(format=2, tool=tool, version=version, platform=RID, sourceCommit=source,
                     tag=tag, tagCommit=tagcommit, releaseKind=kind, artifactSha256=p.sha(binary.read_bytes()), executable=tool+EXT)
         proof = {k:meta[k] for k in ('tool', 'version', 'platform', 'sourceCommit', 'tag', 'tagCommit', 'artifactSha256')}
         def public_path(value):
             return str(value).replace(str(self.out), '<work>').replace(str(ROOT), '<checkout>')
-        proof.update(historicalUpgradeFixture=historic, candidate=not official, tagResolved=ref.returncode == 0,
+        proof.update(historicalUpgradeFixture=historic, candidate=True, tagResolved=ref.returncode == 0,
                      buildSha=source, ciSourceSha=self.sha, **execution_origin(),
                      runnerImage=os.environ.get('ImageOS'), runnerImageVersion=os.environ.get('ImageVersion'), toolchains=self.toolchains,
                      commands=[{**r, 'cwd': public_path(r['cwd']), 'command': [public_path(x) for x in r['command']]} for r in self.commands],
                      embeddedBuildPaths='可执行文件及重链对象可能含runner工程/诊断路径，未改写二进制')
-        if suite:
-            # 每个单品仍保留自己的版本与标签。额外绑定触发本次整套发行的附注标签。
-            proof['suiteTag'] = ref_name.removeprefix('refs/tags/')
         guide = f'''# {tool} {version} / {RID}
 
 本包由当前构建脚本源码原生构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源及本地/Actions执行位置见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际执行环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
@@ -935,83 +926,162 @@ def check_smoke(report):
         raise ValueError('业务冒烟失败或缺少通过用例：'+str(sorted(missing)))
 
 
-def resume_assets(event, ref, sha, tag, certification, failure_control):
-    if (event != 'workflow_dispatch' or ref != 'refs/heads/master' or certification != 'contract'
-            or failure_control != 'none' or not re.fullmatch('xutils-v'+p.SEMVER, tag)):
-        raise ValueError('只可从主干手动接续已有便携发行，不能叠加其他构建或负控制')
-    tagref = 'refs/tags/'+tag
-    original = subprocess.check_output(['git','rev-parse',tagref+'^{commit}'],cwd=ROOT,text=True).strip()
-    target = route(tagref, original)
-    assets = staged_assets(tag)
-    if not assets:
-        raise ValueError('不能接续普通源码发行')
-    subprocess.run(['git','merge-base','--is-ancestor',original,sha],cwd=ROOT,check=True)
-    # 允许修复发行器和工作流，不用新主干的产品内容替代原发行版本。
-    subprocess.run(['git','diff','--quiet',original,sha,'--','xutils-cpp','xutils-dotnet',
-                    'xutils-go','LICENSE','global.json'],cwd=ROOT,check=True)
-    return target, assets
+def affected_tools(paths):
+    """单品改动收窄到产品。共享、未知或已删除的产品路径按所在栈展开。"""
+    all_tools = set(DOTNET) | GO | CPP
+    if paths is None:
+        return all_tools
+    chosen = set()
+    for path in paths:
+        stack, area, folder, *_ = (path + '///').split('/')
+        if path in ('samples/generate.ps1', 'scripts/smoke.ps1') or path.startswith('scripts/smoke/'):
+            if path.startswith('scripts/smoke/cases/') and Path(path).stem in all_tools:
+                chosen.add(Path(path).stem)
+            else:
+                chosen.update(all_tools)
+        elif path in ('global.json', 'scripts/dotnet-sdk.json'):
+            chosen.update(DOTNET)
+        elif path == 'scripts/go-quality.json':
+            chosen.update(GO)
+        elif stack == 'xutils-dotnet':
+            name = folder.split('.')[0].lower()
+            if area in ('src', 'tests') and name in DOTNET:
+                chosen.add(name)
+            else:
+                chosen.update(DOTNET)
+        elif stack == 'xutils-go':
+            if area == 'internal' and folder in ('cli', 'core', 'output'):
+                chosen.add('sizex')
+            elif area in ('cmd', 'internal') and folder in GO:
+                chosen.add(folder)
+            else:
+                chosen.update(GO)
+        elif stack == 'xutils-cpp':
+            if area in ('apps', 'tests') and folder in CPP:
+                chosen.add(folder)
+            else:
+                chosen.update(CPP)
+    return chosen
 
 
-def staged_assets(tag):
-    # 仅随已验证的附注标签读取，禁止由环境、分支名或工作流输入指定下载目标。
-    message = subprocess.check_output(['git', 'for-each-ref', '--format=%(contents)', 'refs/tags/'+tag],
-                                      cwd=ROOT, encoding='utf-8')
-    rows = [line for line in message.splitlines() if line.startswith('Xutils-Portable:')]
-    if not rows:
+def changed_paths(event, document, sha):
+    """PR 比较平台检出的合并结果与基线。首次推送分支从默认分支的共同祖先比较。"""
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, timeout=60)
+
+    if not re.fullmatch('[0-9a-f]{40}', sha) or git('rev-parse', 'HEAD').stdout.strip() != sha.encode():
+        raise ValueError('检出提交与事件 SHA 不符')
+    base = document['pull_request']['base']['sha'] if event == 'pull_request' else document.get('before')
+    if base == '0'*40:
+        branch = document['repository']['default_branch']
+        if document['ref'] == 'refs/heads/' + branch:
+            return None
+        ancestor = git('merge-base', 'refs/remotes/origin/' + branch, sha)
+        if ancestor.returncode:
+            return None
+        base = ancestor.stdout.decode().strip()
+    if not isinstance(base, str) or not re.fullmatch('[0-9a-f]{40}', base):
+        raise ValueError('缺少合法的变更基线')
+    diff = git('diff', '--no-renames', '--name-only', '-z', base, sha, '--')
+    if diff.returncode:
+        # 强推时，旧对象可能已不可达。无法确认边界时覆盖三个栈。
         return None
-    match = re.fullmatch(r'Xutils-Portable: ([1-9][0-9]{0,18}) ([0-9a-f]{64})', rows[0])
-    if len(rows) != 1 or not match or not tag.startswith('xutils-v'):
-        raise ValueError('便携发行标签缺少唯一的草稿编号和校验和摘要')
-    return dict(draft=match[1], checksum=match[2])
+    return [os.fsdecode(name) for name in diff.stdout.split(b'\0') if name]
+
+
+def go_test_packages(name):
+    folders = ['cli', 'core', 'output'] if name == 'sizex' else [name]
+    return ['./cmd/' + name, './internal/cliio', *[f'./internal/{p}/...' for p in folders]]
+
+
+def dotnet_test_project(name):
+    tests = DOTNET[name].stem + '.Tests'
+    return ROOT/'xutils-dotnet/tests'/tests/(tests + '.csproj')
+
+
+def test_affected(targets):
+    """定向测试只用已登记的产品名。每个栈仅准备一次依赖和夹具。"""
+    if not isinstance(targets, list) or not targets or any(not isinstance(t, str) for t in targets):
+        raise ValueError('定向测试缺少明确产品')
+    selected = set(targets)
+    if not selected <= module('version-index').TOOLS or not selected <= set(DOTNET) | GO | CPP:
+        raise ValueError('定向测试包含未登记产品')
+
+    def run(*args, cwd=ROOT):
+        print('执行', *args, flush=True)
+        subprocess.run(args, cwd=cwd, check=True)
+
+    run('pwsh', '-NoProfile', '-File', 'samples/generate.ps1')
+    dotnet = selected.intersection(DOTNET)
+    if dotnet:
+        projects = ([ROOT/'xutils-dotnet/XUtils.slnx'] if dotnet == set(DOTNET)
+                    else [dotnet_test_project(name) for name in sorted(dotnet)])
+        for project in projects:
+            run('dotnet', 'test', project, '-c', 'Release', '-m:1', '--', 'RunConfiguration.MaxCpuCount=1')
+    go = selected & GO
+    if go:
+        packages = ['./...'] if go == GO else sorted({p for name in go for p in go_test_packages(name)})
+        run('go', 'test', *packages, cwd=ROOT/'xutils-go')
+    cpp = selected & CPP
+    if cpp:
+        here = ROOT/'xutils-cpp'
+        run('cmake', '--preset', 'default', cwd=here)
+        run('cmake', '--build', '--preset', 'default', '--parallel', '2', cwd=here)
+        pattern = ['-R', '^(' + '|'.join(sorted(cpp)) + ')_'] if cpp != CPP else []
+        run('ctest', '--preset', 'default', '--no-tests=error', *pattern, cwd=here)
+
+
+GATE_SCOPES = ('contract', 'affected', 'candidate')
+
+
+def expected_jobs(scope):
+    if scope not in GATE_SCOPES:
+        raise ValueError('未知门禁范围')
+    full = 'success' if scope == 'candidate' else 'skipped'
+    return dict(contract='success', build='skipped' if scope == 'contract' else 'success',
+                packages=full, consumer=full)
 
 
 def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
-                  certification='contract', failure_control='none', staged=False):
-    """只计算调用计划，不查询项目或账户，不把轻量契约标为完整认证。"""
+                  certification='contract', paths=()):
     if event not in ('push', 'pull_request', 'workflow_dispatch'):
         raise ValueError('不支持的触发事件')
-    if certification not in ('contract', 'candidate') or failure_control not in ('none', 'build', 'package'):
-        raise ValueError('未知认证或负控制模式')
-    if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not ref.startswith('refs/'):
-        raise ValueError('事件仓库或ref无效')
+    if certification not in ('contract', 'candidate') or (event != 'workflow_dispatch' and certification != 'contract'):
+        raise ValueError('只有手动运行可选择完整候选')
+    pattern = 'refs/pull/[0-9]+/merge' if event == 'pull_request' else 'refs/heads/.+'
+    if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not re.fullmatch(pattern, ref):
+        raise ValueError('只接受分支或 PR 的合并引用')
     canonical_repository, canonical_ref = repository, ref
     if event == 'pull_request':
         if not head_repository or not head_ref or not re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository):
             raise ValueError('PR缺少真实head仓库或分支')
         canonical_repository, canonical_ref = head_repository, 'refs/heads/'+head_ref
-    tag = ref.startswith('refs/tags/')
-    negative_branch = ref in ('refs/heads/codex/f10-ci-negative-build', 'refs/heads/codex/f10-ci-negative-package')
-    full = tag or event == 'workflow_dispatch' and (
-        certification == 'candidate' or failure_control != 'none') or negative_branch
-    scope = 'release' if tag else 'candidate' if full else 'contract'
-    if staged:
-        if not ((event == 'push' and re.fullmatch('refs/tags/xutils-v'+p.SEMVER, ref))
-                or (event == 'workflow_dispatch' and ref == 'refs/heads/master'
-                    and certification == 'contract' and failure_control == 'none')):
-            raise ValueError('既验包仅允许套件附注标签推送或主干接续')
-        full, scope = False, 'portable'
-    return dict(format=1, event=event, ref=ref, scope=scope, full=full,
-                formalRelease=staged or (tag and event == 'push'),
-                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{"release" if tag else scope}',
-                cancelInProgress=not tag and not staged, expectedJobs=dict(contract='success', **{
-                    key:'success' if full else 'skipped' for key in ('build', 'packages', 'consumer')}),
-                coverage='本地既验套件，发布作业复核草稿和运行 Linux 程序' if staged else '双平台既有F10构建/66包/真实坏包阻断/独立消费' if full else '脚本契约；未运行产品完整认证',
+    full = certification == 'candidate'
+    targets = affected_tools(paths) if event != 'workflow_dispatch' else set()
+    if not targets <= module('version-index').TOOLS:
+        raise ValueError('定向选择包含未登记产品')
+    scope = 'candidate' if full else 'affected' if targets else 'contract'
+    platforms = [dict(os='ubuntu-24.04', rid='linux-x64')]
+    if full:
+        platforms.append(dict(os='windows-2025', rid='win-x64'))
+    return dict(format=2, event=event, ref=ref, scope=scope, full=full,
+                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{certification}',
+                cancelInProgress=not full, expectedJobs=expected_jobs(scope),
+                targets=sorted(targets), platforms=platforms,
+                dotnet=full or bool(targets.intersection(DOTNET)), go=full or bool(targets & GO),
+                cpp=full or bool(targets & CPP), fallback=paths is None,
+                coverage={'contract':'脚本契约', 'affected':'脚本契约和 Linux 受影响产品测试',
+                          'candidate':'双平台完整候选构建、66包、真实坏包阻断及独立消费'}[scope],
                 gaps=['云端未接入Go race/govulncheck', '云端未接入Linux ASan+UBSan'])
 
 
-GATE_SCOPES = ('contract', 'candidate', 'release', 'portable')
-
-
 def pipeline_gate(scope, results):
-    if scope not in GATE_SCOPES:
-        raise ValueError('未知门禁范围')
-    expected = dict(contract='success', **{key:'skipped' if scope in ('contract', 'portable') else 'success'
-                                         for key in ('build', 'packages', 'consumer')})
+    expected = expected_jobs(scope)
     if set(results) != set(expected) or any(
             not isinstance(results[key], dict) or results[key].get('result') != value
             for key, value in expected.items()):
         raise ValueError('所选路由必需作业状态不符：'+str(dict(scope=scope, expected=expected, actual=results)))
-    return dict(ok=True, scope=scope, fullCertification=scope in ('candidate', 'release'), expectedJobs=expected)
+    return dict(ok=True, scope=scope, fullCertification=scope == 'candidate', expectedJobs=expected)
 
 
 def cache_keys(identity):
@@ -1060,27 +1130,6 @@ def cache_plan(root=ROOT):
                 restorePrefixes=[], productsCached=False)
 
 
-def route(ref, sha):
-    if not ref.startswith('refs/tags/'):
-        return dict(release=False)
-    tag = ref.removeprefix('refs/tags/')
-    match = re.fullmatch(r'([a-z][a-z0-9]+)-v('+p.SEMVER+')', tag)
-    if not match or match[1] not in set(DOTNET)|GO|CPP|{'xutils'}:
-        raise ValueError('不合法产品标签')
-    kind = subprocess.check_output(['git', 'cat-file', '-t', 'refs/tags/'+tag], cwd=ROOT, text=True).strip()
-    actual = subprocess.check_output(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, text=True).strip()
-    if kind != 'tag' or actual != sha:
-        raise ValueError('标签须为附注且目标等于事件SHA')
-    tool, version = match.groups()
-    if tool == 'xutils':
-        # 套件独立编号，不要求三十个程序共用一个版本。
-        return dict(release=True, tool=tool, version=version, tag=tag, sha=sha)
-    declared = source_version(tool)
-    if declared != version:
-        raise ValueError('源码版本与标签不符')
-    return dict(release=True, tool=tool, version=version, tag=tag, sha=sha)
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -1089,6 +1138,7 @@ def main(argv=None):
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
     negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
     sub.add_parser('route')
+    sub.add_parser('affected', help='只测试本次改动选中的工具')
     sub.add_parser('plan', help='只读输出事件调用计划')
     cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
     cache.add_argument('--output', type=Path, required=True)
@@ -1106,31 +1156,26 @@ def main(argv=None):
         print(json.dumps(value, ensure_ascii=False))
         if os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
-                stream.write('\nF10门禁范围：'+args.scope+'；完整既有F10认证：'+str(value['fullCertification'])+'。\n')
+                stream.write('\n验证范围：'+args.scope+'；完整候选通过：'+str(value['fullCertification'])+'。\n')
+    elif args.command == 'affected':
+        test_affected(json.loads(os.environ['TARGETS']))
     elif args.command in ('route', 'plan'):
         event = os.environ.get('GITHUB_EVENT_NAME', 'push')
         document = read(os.environ['GITHUB_EVENT_PATH']) if os.environ.get('GITHUB_EVENT_PATH') else {}
         head = document.get('pull_request', {}).get('head', {})
-        target = route(os.environ['GITHUB_REF'], os.environ['GITHUB_SHA']) if args.command == 'route' else {}
-        assets = staged_assets(target['tag']) if target.get('release') and event == 'push' else None
-        resume = os.environ.get('XUTILS_RESUME_TAG', '')
-        if resume:
-            target, assets = resume_assets(event, os.environ['GITHUB_REF'], os.environ['GITHUB_SHA'], resume,
-                                           os.environ.get('CERTIFICATION','contract'), os.environ.get('FAILURE_CONTROL','none'))
-        value = pipeline_plan(event, os.environ['GITHUB_REF'], os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
+        paths = ()
+        ref = os.environ['GITHUB_REF']
+        if event in ('push', 'pull_request') and not ref.startswith('refs/tags/'):
+            paths = changed_paths(event, document, os.environ['GITHUB_SHA'])
+        value = pipeline_plan(event, ref, os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
                               head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
-                              certification=os.environ.get('CERTIFICATION', 'contract'),
-                              failure_control=os.environ.get('FAILURE_CONTROL', 'none'), staged=bool(assets))
-        value.update(target)
-        if assets:
-            value.update(assets)
+                              certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths)
         print(json.dumps(value, ensure_ascii=False))
-        if os.environ.get('GITHUB_OUTPUT'):
+        if args.command == 'route' and os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
-                for key in ('release', 'tool', 'version', 'tag', 'scope', 'full', 'draft', 'checksum', 'sha'):
-                    if key in value:
-                        item = value[key]
-                        stream.write(f'{key}={str(item).lower() if isinstance(item, bool) else item}\n')
+                for key in ('scope', 'full', 'targets', 'platforms', 'dotnet', 'go', 'cpp'):
+                    item = value[key] if key == 'scope' else json.dumps(value[key], separators=(',', ':'))
+                    print(f'{key}={item}', file=stream)
     else:
         value = cache_plan()
         write_new(args.output, p.encoded(value))

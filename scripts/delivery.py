@@ -1,0 +1,335 @@
+"""把核对过的两份内部候选转为发行附件和软件源。在 Linux 或 WSL 内生成。"""
+import argparse
+from contextlib import contextmanager
+from datetime import date
+import gzip
+import hashlib
+import html
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import tomllib
+import zipfile
+
+import ci
+from channels import linux, windows
+
+p = ci.p
+verify = ci.module("verify-download")
+ROOT = ci.ROOT
+RELINK = "materials/encx/relink/"
+TOOLS = set(ci.DOTNET) | ci.GO | ci.CPP
+
+
+def configuration(version):
+    conf = tomllib.loads((ROOT / "distribution.toml").read_text(encoding="utf-8"))
+    owner, name = conf["repo"].split("/")
+    if (not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9-]+", conf["repo"])
+            or conf["license"] != "MIT" or not re.fullmatch(p.SEMVER, version)
+            or len(version.split(".")[0]) != 4):
+        raise ValueError("无效发行身份或日期，请用不补零的 年.月.日")
+    date(*(int(i) for i in version.split(".")))
+    rows = re.findall(r"^\| (\w+) \| ([^|]+) \| v([\d.]+) \|", (ROOT / "README.md").read_text("utf-8"), re.M)
+    if len(rows) != 30 or {t: v for t, _, v in rows} != {t: ci.source_version(t) for t in TOOLS}:
+        raise ValueError("首页版本表与源代码不一致")
+    return dict(conf, publisher=owner, suite_version=version,
+                site_url=f"https://{owner}.github.io/{name}", descriptions={t: d for t, d, _ in rows})
+
+
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("xb") as stream:
+        stream.write(value.encode() if isinstance(value, str) else value)
+
+
+def recipe(data):
+    allowed = {"0002-Config-for-MSVC.patch", "0003-Add-export.patch", "0004-ModuleFileName.patch",
+               "portfile.cmake", "usage", "vcpkg-cmake-wrapper.cmake", "vcpkg.json"}
+    clean = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as archive, zipfile.ZipFile(clean, "w") as rebuilt:
+        if len(archive.namelist()) != len(allowed) or set(archive.namelist()) != allowed:
+            raise ValueError("libiconv 端口文件有变化，须复核")
+        hashes = {}
+        for entry in archive.infolist():
+            if entry.file_size > 256 * 1024 or entry.comment or entry.extra:
+                raise ValueError("端口材料异常")
+            content = archive.read(entry).decode("utf-8")
+            rebuilt.writestr(zipfile.ZipInfo(entry.filename), content.encode(), zipfile.ZIP_DEFLATED)
+            hashes[entry.filename] = p.sha(content.replace("\r\n", "\n").encode())
+            if entry.filename == "portfile.cmake" and ci.LIBICONV_SHA512 not in content:
+                raise ValueError("端口来源不符")
+            if verify.portable.evidence.SECRET_PATTERN.search(content):
+                raise ValueError("端口材料疑似含凭据")
+        # 来自项目 vcpkg 基线的 libiconv 1.18#3，归一化 Git 检出行尾。
+        if p.sha(json.dumps(hashes, sort_keys=True).encode()) != "130082322457a35dc5aafb95c39254b54f0b930250768b70dd777d00e54e8f7b":
+            raise ValueError("端口内容与审核的补丁和配方不一致")
+    return clean.getvalue()
+
+
+def unpack(directory, dest, pinned):
+    """在同一内存快照上核对、读取，不执行上传的程序或重链脚本。"""
+    directory = p.no_links(directory)
+    names = {rid: f"xutils-portable-{rid}.zip" for rid in sorted(p.PLATFORMS)}
+    versions = {t: ci.source_version(t) for t in TOOLS}
+    if {f.name for f in directory.iterdir()} != {*names.values(), "SHA256SUMS"}:
+        raise ValueError("内部输入须恰为两个平台的便携 ZIP 与校验清单")
+    sums = p.no_links(directory / "SHA256SUMS").read_bytes()
+    if p.sha(sums) != pinned:
+        raise ValueError("内部校验清单摘要不匹配")
+    indices = set()
+    for rid, name in names.items():
+        with p.no_links(directory / name).open("rb") as stream:
+            data = stream.read(4 * p.LIMIT + 1)
+        line = f"{p.sha(data)}  {name}\n".encode()
+        if len(data) > 4 * p.LIMIT or not sums.startswith(line):
+            raise ValueError("内部候选摘要不匹配")
+        sums = sums[len(line):]
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            doc = verify.check_archive(archive, rid, versions, None)
+            indices.add(doc["indexSha256"])
+            for key in archive.namelist():
+                if key in ("README.zh-CN.md", RELINK + "project-source.tar.gz", RELINK + "README.zh-CN.md"):
+                    continue
+                body = archive.read(key)
+                if key.endswith((".json", ".txt")):
+                    verify.portable.public_text(key, body)
+                elif key == RELINK + "port-recipe.zip":
+                    body = recipe(body)
+                elif key == RELINK + "libiconv-source.tar.gz":
+                    if hashlib.sha512(body).hexdigest() != ci.LIBICONV_SHA512:
+                        raise ValueError("libiconv 源码不匹配")
+                elif key == RELINK + "relink.py":
+                    if body.splitlines() != (ROOT / "scripts/encx-relink.py").read_bytes().splitlines():
+                        raise ValueError("重链程序来源不符")
+                save(dest / rid / key, body)
+        if rid == "win-x64":
+            directory_dep = dest / rid / "materials/watchfile"
+            deps = p.loads((directory_dep / "dependencies.json").read_bytes())
+            if "bundledRuntime" not in deps:
+                # 早期内部 CI 只在顶层清单记录此 DLL。对外补齐精确的许可版本和文件摘要。
+                licenses = p.loads((directory_dep / "third-party.json").read_bytes())
+                version = next(r["version"] for r in licenses if r["component"] == "openssl")
+                dll = "libcrypto-3-x64.dll"
+                deps["bundledRuntime"] = [dict(file=dll, version=version, component="openssl",
+                                               sha256=p.sha((dest / rid / "bin" / dll).read_bytes()))]
+                (directory_dep / "dependencies.json").write_bytes(p.encoded(deps))
+        guide = verify.checker.readme(rid).decode().replace("整个 ZIP", "整个压缩包").replace(
+            "重链说明、源码及对象", "重链说明、libiconv 源码及应用对象")
+        save(dest / rid / "README.zh-CN.md", guide)
+    if sums or len(indices) != 1:
+        raise ValueError("双端来源不一致或多余校验项")
+    save(dest / "win-x64" / RELINK / "README.zh-CN.md", """# Encx 与 GNU libiconv 1.18
+
+允许修改 LGPL 2.1 库、重新链接应用，为调试库修改而逆向工程应用。
+libiconv-source.tar.gz 是原始上游源码。port-recipe.zip 是对应 vcpkg 配方及补丁。
+使用随附的应用对象和库，在 VS x64 Native Tools 中用 Python 运行本目录的 relink.py。
+参数 --link、--iconv、--charset 和 --output 分别取 link.exe、替换用 iconv.lib、
+同配置的 charset.lib 及新程序的绝对路径。原始静态包的 charset-debug.lib 保留历史文件名。
+动态构建请同时提供兼容的 iconv-2.dll。完整许可在上一级 licenses 目录。
+""")
+
+
+@contextmanager
+def signing(production):
+    if production:
+        linux.signing_key()
+        yield
+        return
+    before = os.environ.copy()
+    with tempfile.TemporaryDirectory(prefix="xutils-key-") as folder:
+        try:
+            os.environ["GNUPGHOME"] = folder
+            linux.run("gpg", "--batch", "--pinentry-mode", "loopback", "--passphrase", "",
+                      "--quick-gen-key", "xutils private test only", "ed25519", "sign", "1d")
+            records = linux.run("gpg", "--batch", "--with-colons", "--list-secret-keys").decode()
+            os.environ["XUTILS_APT_FINGERPRINT"] = next(
+                r.split(":")[9] for r in records.splitlines() if r.startswith("fpr:"))
+            yield
+        finally:
+            subprocess.run(["gpgconf", "--homedir", folder, "--kill", "gpg-agent"], timeout=10, check=False)
+            os.environ.clear()
+            os.environ.update(before)
+
+
+def files(root):
+    for f in sorted(root.rglob("*")):
+        if f.is_symlink():
+            raise ValueError("交付目录内存在链接")
+        if f.is_file():
+            yield f.relative_to(root).as_posix(), f
+
+
+def digests(root):
+    return {name: p.sha(f.read_bytes()) for name, f in files(root)}
+
+
+def checksums(root):
+    return "".join(f"{value}  {name}\n" for name, value in digests(root).items())
+
+
+def suite(root, out, version):
+    out.mkdir()
+    windows._zip(out / f"xutils-{version}-windows-x64.zip",
+                 {name: f.read_bytes() for name, f in files(root / "win-x64")})
+    with ((out / f"xutils-{version}-linux-x64.tar.gz").open("xb") as stream,
+          gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0, compresslevel=6) as compressed):
+        with tarfile.open(fileobj=compressed, mode="w") as archive:
+            for name, path in files(root / "linux-x64"):
+                info = tarfile.TarInfo(name)
+                info.mode = 0o755 if name.startswith("bin/") else 0o644
+                info.size = path.stat().st_size
+                with path.open("rb") as source:
+                    archive.addfile(info, source)
+    save(out / "SHA256SUMS", checksums(out))
+
+
+def install_guide(config, repo, fingerprint):
+    guide = (ROOT / "docs/user/install.md").read_text("utf-8")
+    guide = re.sub(r"<!-- private:start -->\n.*?<!-- private:end -->\n", "", guide, flags=re.S)
+    if fingerprint is not None and not re.fullmatch("[A-F0-9]{40}", fingerprint):
+        raise ValueError("安装指南需要完整的公钥指纹")
+    if fingerprint is None:
+        guide = guide.replace("# 安装 xutils\n", "# 安装 xutils\n\n> 本地预览。软件源和下载地址尚未开放。\n")
+        apt = "正式签名后，此处将提供添加 APT 软件源的命令和公钥指纹。"
+    else:
+        source = (ROOT / "docs/distribution/apt.md.in").read_text("utf-8")
+        apt = (source.replace("@SITE@", config["site_url"]).replace("@SOURCES@", linux.apt_source(config).rstrip())
+               .replace("@FINGERPRINT@", fingerprint))
+    parts = {
+        "scoop": f"```powershell\nscoop bucket add xutils {repo}.git\n```\n",
+        "apt": apt.rstrip(),
+        "downloads": f"[下载整套工具]({repo}/releases/latest) · [按命令下载]({config['site_url']}/)\n",
+    }
+    for marker, value in parts.items():
+        key = "<!-- " + marker + " -->"
+        if guide.count(key) != 1:
+            raise ValueError("安装指南缺少唯一的插入位置 " + marker)
+        guide = guide.replace(key, value)
+    if "<!--" in guide or re.search(r"@[A-Z]+@", guide):
+        raise ValueError("安装指南残留未处理的标记")
+    return re.sub(r"\n{3,}", "\n\n", guide).rstrip() + "\n"
+
+
+def manuals(output, config, fingerprint):
+    version, site = config["suite_version"], config["site_url"]
+    repo = "https://github.com/" + config["repo"]
+    links = []
+    for name, description in sorted(config["descriptions"].items()):
+        v = ci.source_version(name)
+        base = f"{site}/downloads/{name}/{v}"
+        links.append(f'<tr><th>{name}</th><td>{v}</td><td>{html.escape(description)}</td>'
+                     f'<td><a href="{base}/windows-x64.zip">Windows</a> · '
+                     f'<a href="{base}/linux-x64.tar.gz">Linux</a></td></tr>')
+    readme = (ROOT / "docs/distribution/README.md.in").read_text(encoding="utf-8")
+    notes = (ROOT / "docs/distribution/changes.md").read_text(encoding="utf-8")
+    save(output / "repo/README.md", readme.replace("@SITE@", site).replace("@REPO@", repo))
+    save(output / "repo/INSTALL.md", install_guide(config, repo, fingerprint))
+    save(output / "repo/LICENSE", (ROOT / "LICENSE").read_bytes())
+    save(output / "RELEASE.md", notes.replace("@REPO@", repo).replace("@SITE@", site)
+         .replace("@DOWNLOAD@", f"{repo}/releases/download/xutils-v{version}").replace("@VERSION@", version))
+    save(output / "site/index.html", f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>xutils · 工具下载</title>
+<style>body{{max-width:64rem;margin:3rem auto;padding:0 1rem;font:16px/1.6 system-ui}}
+a{{color:#1559a5}}td,th{{text-align:left;padding:.6rem;border-bottom:1px solid #ddd}}</style>
+<h1>xutils · {version}</h1><p>每行提供一个命令的便携包。需要全部 30 个命令，请下载整套工具。</p>
+<p><a href="{repo}/blob/main/INSTALL.md">安装与更新</a> · <a href="{repo}/releases/latest">整套下载</a> ·
+<a href="downloads/SHA256SUMS">校验和</a></p><table><thead><tr><th>命令</th><th>版本</th>
+<th>用途</th><th>下载（x64）</th></tr></thead><tbody>{''.join(links)}</tbody></table></html>
+""")
+
+
+def production_input(root):
+    # 公开签名只接受同一版源码的完整候选。跨提交复用须在此后通过已发布登记进行。
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=10).strip()
+    if not re.fullmatch("[a-f0-9]{40}", head):
+        raise ValueError("源码提交身份无效")
+    for rid in p.PLATFORMS:
+        rows = p.loads((root / rid / "versions.json").read_bytes())["tools"]
+        if any(r["sourceCommit"] != head for r in rows):
+            raise ValueError("正式签名只接受当前提交的完整原生候选")
+
+
+def assemble(args):
+    config = configuration(args.date)
+    if args.registry_sha256 and not re.fullmatch("[a-f0-9]{64}", args.registry_sha256):
+        raise ValueError("历史登记摘要必须是 SHA256")
+    output = args.out.absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError("目标必须是新目录")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory(dir=output.parent) as stage:
+        root, target = Path(work), Path(stage) / "new"
+        target.mkdir()
+        unpack(args.portable, root, args.sha256)
+        if args.production:
+            production_input(root)
+        registry_hash = args.registry_sha256
+        callback = None
+        if registry_hash:
+            from channels import reuse
+            import publish
+            raw = publish.download("https://raw.githubusercontent.com/" + config["repo"] +
+                                   "/main/registry.json", registry_hash)
+            registry = p.loads(raw)
+            reuse.restore(root, target, config, registry,
+                          lambda name, digest: publish.download(config["site_url"] + "/" + name, digest))
+            callback = lambda: reuse.apply(root, target, config)
+        from channels import privacy
+        flagged = privacy.inspect_payloads(root, args.production)
+        if flagged:
+            print("本机预览含开发路径，禁止用于正式签名。受影响文件数", len(flagged), file=sys.stderr)
+        suite(root, target / "assets", args.date)
+        windows.generate(root / "win-x64", target, config)
+        with signing(args.production):
+            if callback:
+                linux.generate(root / "linux-x64", target, config, before_sign=callback)
+            else:
+                linux.generate(root / "linux-x64", target, config)
+            fingerprint = os.environ["XUTILS_APT_FINGERPRINT"].upper()
+        manuals(target, config, fingerprint if args.production else None)
+        save(target / "site/downloads/SHA256SUMS", checksums(target / "site/downloads"))
+        sizes = sum(f.stat().st_size for _, f in files(target / "site"))
+        if sizes > 950_000_000:
+            raise ValueError("Pages 内容超过本项目容量预算")
+        review = dict(version=args.date, repository=config["repo"], production=args.production,
+                      input_sha256=args.sha256, registry_sha256=registry_hash, fingerprint=fingerprint, site_bytes=sizes,
+                      local_paths=flagged,
+                      files=digests(target))
+        save(target / "review.json", p.encoded(review))
+        target.rename(output)
+    print(json.dumps(dict(directory=str(output), production=args.production, site_bytes=sizes,
+                          review_sha256=p.sha((output / "review.json").read_bytes())), ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["preview"])
+    parser.add_argument("--portable", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--date", required=True, help="套件日期，例如 2026.12.13")
+    parser.add_argument("--sha256", required=True, help="独立核对过的内部 SHA256SUMS 文件摘要")
+    parser.add_argument("--registry-sha256", default="", help="后续发行从分发仓库校验并复用历史单品")
+    parser.add_argument("--production", action="store_true", help="仅受保护环境可用正式密钥签名，仍不联网发布")
+    args = parser.parse_args()
+    if os.name == "nt":
+        if args.production:
+            raise ValueError("正式签名须在受保护的 Linux 环境内运行")
+        def wsl(path):
+            return subprocess.check_output(["wsl.exe", "--exec", "wslpath", "-a", "-u",
+                                            str(path.absolute())], text=True, timeout=20).strip()
+        subprocess.run(["wsl.exe", "--exec", "/usr/bin/python3", "-B", wsl(Path(__file__)), "preview",
+                        "--portable", wsl(args.portable), "--out", wsl(args.out), "--date", args.date,
+                        "--sha256", args.sha256, "--registry-sha256", args.registry_sha256], check=True, timeout=900)
+    else:
+        assemble(args)
+
+
+if __name__ == "__main__":
+    main()

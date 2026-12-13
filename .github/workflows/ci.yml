@@ -1,35 +1,24 @@
-name: xutils-ci
+name: 开发检查与候选构建
 
 on:
   push:
     branches: ['**']
-    tags: ['*-v*']
   pull_request:
   workflow_dispatch:
     inputs:
-      resume_tag:
-        description: '仅接续已上传且附注绑定的便携套件草稿。正常运行留空'
-        required: false
-        type: string
-        default: ''
       certification:
-        description: 'contract 日常脚本契约；candidate 显式双平台完整候选认证'
+        description: 'contract 只检查脚本契约，candidate 构建并验收双平台完整候选'
         type: choice
         options: [contract, candidate]
         default: contract
-      failure_control:
-        description: '安全负控制：none 正常，build 故意失败，package 篡改候选包'
-        type: choice
-        options: [none, build, package]
-        default: none
 
 permissions:
   contents: read
 
 concurrency:
-  # 同仓库head分支的push/PR共组；轻量事件不能取消显式完整认证；tag始终独立且不取消。
-  group: xutils-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ inputs.resume_tag && format('refs/tags/{0}', inputs.resume_tag) || github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ (inputs.resume_tag || startsWith(github.ref, 'refs/tags/')) && 'release' || (inputs.certification == 'candidate' || (inputs.failure_control && inputs.failure_control != 'none') || github.ref == 'refs/heads/codex/f10-ci-negative-build' || github.ref == 'refs/heads/codex/f10-ci-negative-package') && 'candidate' || 'contract' }}
-  cancel-in-progress: ${{ !inputs.resume_tag && !startsWith(github.ref, 'refs/tags/') }}
+  # 同一来源的分支推送和 PR 共组，手动完整构建单独排队。
+  group: xutils-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ inputs.certification || 'contract' }}
+  cancel-in-progress: ${{ inputs.certification != 'candidate' }}
 
 env:
   DOTNET_NOLOGO: '1'
@@ -42,23 +31,20 @@ env:
   GOTOOLCHAIN: local
   VCPKG_DISABLE_METRICS: '1'
   CERTIFICATION: ${{ inputs.certification || 'contract' }}
-  # 首次任务分支可用受控push入口验证，不要求先把workflow合入默认分支。
-  FAILURE_CONTROL: ${{ inputs.failure_control || (github.ref == 'refs/heads/codex/f10-ci-negative-build' && 'build') || (github.ref == 'refs/heads/codex/f10-ci-negative-package' && 'package') || 'none' }}
 
 jobs:
   contract:
+    name: 核对脚本契约与变更范围
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      release: ${{ steps.route.outputs.release }}
-      tool: ${{ steps.route.outputs.tool }}
-      version: ${{ steps.route.outputs.version }}
-      tag: ${{ steps.route.outputs.tag }}
       scope: ${{ steps.route.outputs.scope }}
       full: ${{ steps.route.outputs.full }}
-      draft: ${{ steps.route.outputs.draft }}
-      release_sha: ${{ steps.route.outputs.sha }}
-      checksum: ${{ steps.route.outputs.checksum }}
+      targets: ${{ steps.route.outputs.targets }}
+      platforms: ${{ steps.route.outputs.platforms }}
+      dotnet: ${{ steps.route.outputs.dotnet }}
+      go: ${{ steps.route.outputs.go }}
+      cpp: ${{ steps.route.outputs.cpp }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -75,25 +61,28 @@ jobs:
             git branch master refs/remotes/origin/master
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
+      - name: 选出受影响的产品和测试平台
+        id: route
+        run: python scripts/ci.py route
       - run: python scripts/regression.py run --profile ci-contract --evidence .ci-contract
       - run: python scripts/regression.py verify --evidence .ci-contract
       - name: 便携发行与篡改阻断测试
         run: python -B scripts/tests/portable-release.Tests.py
-      - name: 验证下载件及发布保护
+      - name: 核对开发入口、下载件和渠道交付保护
         run: |
+          python -B scripts/tests/dev.Tests.py
           python -B scripts/tests/verify-download.Tests.py
-          python -B scripts/tests/staged-release.Tests.py
-      - name: 分平台安装清单与独立发布保护
+          python -B scripts/tests/windows-channel.Tests.py
+          python -B scripts/tests/linux-channel.Tests.py
+          python -B scripts/tests/delivery.Tests.py
+          python -B scripts/tests/reuse.Tests.py
+          python -B scripts/tests/privacy.Tests.py
+          python -B scripts/tests/release-workflow.Tests.py
+      - name: 只读核对历史单品清单兼容性
         run: |
           python -B scripts/package-index.py --platform win-x64
           python -B scripts/package-index.py --platform linux-x64
           python -B scripts/tests/package-index.Tests.py
-          python -B scripts/tests/publish-packages.Tests.py
-          bash -n scripts/install.sh
-      - id: route
-        env:
-          XUTILS_RESUME_TAG: ${{ inputs.resume_tag }}
-        run: python scripts/ci.py route
       - name: 将校验摘要保存在作业日志和运行摘要中
         if: always()
         shell: bash
@@ -121,16 +110,13 @@ jobs:
           retention-days: 1
 
   build:
+    name: ${{ needs.contract.outputs.full == 'true' && '测试并构建完整候选' || '测试受影响的工具' }}（${{ matrix.rid }}）
     needs: contract
-    if: needs.contract.outputs.full == 'true'
+    if: needs.contract.outputs.scope == 'affected' || needs.contract.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-2025
-            rid: win-x64
-          - os: ubuntu-24.04
-            rid: linux-x64
+        include: ${{ fromJSON(needs.contract.outputs.platforms) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     defaults:
@@ -145,9 +131,11 @@ jobs:
         with:
           python-version: '3.13'
       - uses: actions/setup-dotnet@v6
+        if: needs.contract.outputs.dotnet == 'true'
         with:
           dotnet-version: '10.0.115'
       - uses: actions/setup-go@v7
+        if: needs.contract.outputs.go == 'true'
         with:
           go-version: '1.27.5'
           cache-dependency-path: xutils-go/go.sum
@@ -156,7 +144,11 @@ jobs:
         run: |
           sudo apt-get update
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          sudo apt-get install -y build-essential clang zlib1g-dev ninja-build cmake pkg-config zip unzip autoconf automake libtool python3 zsh fish
+          $deps = @('zsh', 'fish')
+          if ('${{ needs.contract.outputs.cpp }}' -eq 'true') {
+            $deps += @('build-essential', 'clang', 'zlib1g-dev', 'ninja-build', 'cmake', 'pkg-config', 'zip', 'unzip', 'autoconf', 'automake', 'libtool', 'python3')
+          }
+          sudo apt-get install -y @deps
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: 准备 MSVC x64 子进程环境
         if: runner.os == 'Windows'
@@ -166,6 +158,7 @@ jobs:
           & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
           Get-ChildItem Env: | Where-Object { $_.Name -in @('PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSINSTALLDIR') } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
       - name: 从官方固定 vcpkg 基线恢复
+        if: needs.contract.outputs.cpp == 'true'
         run: |
           $baseline = (Get-Content -Raw xutils-cpp/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
           $root = Join-Path $env:RUNNER_TEMP 'xutils-vcpkg'
@@ -178,26 +171,33 @@ jobs:
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
       - name: 采集实际工具链与锁定输入的精确缓存身份
         id: cache
+        if: needs.contract.outputs.cpp == 'true' || needs.contract.outputs.dotnet == 'true'
         run: |
           New-Item -ItemType Directory -Force .ci-cache/nuget, .ci-cache/vcpkg-binary | Out-Null
           python scripts/ci.py cache-plan --output "${{ runner.temp }}/cache-plan.json"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: 恢复精确环境的 NuGet 包（每次仍恢复和审计）
+        if: needs.contract.outputs.dotnet == 'true'
         uses: actions/cache@v6
         with:
           path: .ci-cache/nuget
           key: ${{ steps.cache.outputs.nugetKey }}
       - name: 恢复精确环境的 vcpkg ABI 归档
+        if: needs.contract.outputs.cpp == 'true'
         uses: actions/cache@v6
         with:
           path: .ci-cache/vcpkg-binary
           key: ${{ steps.cache.outputs.vcpkgKey }}
-      - name: 故意失败负控制
-        if: env.FAILURE_CONTROL == 'build'
-        run: throw 'F10安全负控制：必需构建失败，后续聚合/消费/发布必须阻断'
+      - name: 按产品或共享代码范围运行 Linux 测试
+        if: needs.contract.outputs.scope == 'affected'
+        env:
+          TARGETS: ${{ needs.contract.outputs.targets }}
+        run: python scripts/ci.py affected
       - name: 三栈完整测试、原生 Release/AOT、来源与独立打包
+        if: needs.contract.outputs.full == 'true'
         run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build" --performance-mode hosted-report
       - name: 上传平台当前包与历史源码夹具
+        if: needs.contract.outputs.full == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.rid }}
@@ -205,7 +205,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: 保留成功与失败命令双流证据
-        if: always()
+        if: always() && needs.contract.outputs.full == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: build-evidence-${{ matrix.rid }}
@@ -218,6 +218,7 @@ jobs:
           retention-days: 1
 
   packages:
+    name: 阻断篡改并生成便携包
     needs: [contract, build]
     if: needs.contract.outputs.full == 'true'
     runs-on: ubuntu-24.04
@@ -247,9 +248,6 @@ jobs:
           path: tamper-evidence/
           if-no-files-found: error
           retention-days: 1
-      - name: 候选包篡改负控制
-        if: env.FAILURE_CONTROL == 'package'
-        run: python -c "from pathlib import Path; p=next(Path('inputs').rglob('*.zip')); p.write_bytes(p.read_bytes()+b'F10 tampered')"
       - name: 核60当前包与6历史夹具、来源及hash
         run: python scripts/ci.py aggregate --inputs inputs --output bundle
       - name: 生成每个平台的便携 ZIP 和校验和
@@ -261,6 +259,12 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
+      - name: 将审核所需的候选摘要写入本次运行
+        shell: bash
+        run: |
+          digest="$(sha256sum portable/SHA256SUMS | cut -d' ' -f1)"
+          printf '## 内部候选 portable-release\n\n运行 ID `%s`，提交 `%s`\n\nSHA256SUMS 的 SHA256 为 `%s`\n\n请等待双平台消费检查和最终门禁通过。\n' \
+            "$GITHUB_RUN_ID" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
           name: distribution-candidate
@@ -269,6 +273,7 @@ jobs:
           retention-days: 1
 
   consumer:
+    name: 脱离源码验证安装与回退（${{ matrix.rid }}）
     needs: [contract, packages]
     if: needs.contract.outputs.full == 'true'
     strategy:
@@ -308,6 +313,7 @@ jobs:
           retention-days: 1
 
   required:
+    name: 确认所选检查全部通过
     needs: [contract, build, packages, consumer]
     if: always()
     runs-on: ubuntu-24.04
@@ -324,76 +330,3 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           SCOPE: ${{ needs.contract.outputs.scope }}
         run: python scripts/ci.py gate --scope "$SCOPE"
-
-  release:
-    needs: [contract, required]
-    if: always() && needs.contract.result == 'success' && needs.required.result == 'success' && needs.contract.outputs.release == 'true' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.resume_tag && needs.contract.outputs.scope == 'portable'))
-    permissions:
-      contents: write
-    # 既验套件来自 Ubuntu 26.04，Headx 导入 GLIBCXX_3.4.34。源码重建及消费仍在 24.04。
-    runs-on: ${{ needs.contract.outputs.scope == 'portable' && 'ubuntu-26.04' || 'ubuntu-24.04' }}
-    timeout-minutes: 10
-    env:
-      TAG_NAME: ${{ needs.contract.outputs.tag }}
-      RELEASE_SHA: ${{ needs.contract.outputs.release_sha }}
-      DRAFT_ID: ${{ needs.contract.outputs.draft }}
-      SUM_DIGEST: ${{ needs.contract.outputs.checksum }}
-    steps:
-      - uses: actions/checkout@v7
-        if: needs.contract.outputs.scope == 'portable'
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: 按附注标签绑定的草稿编号和摘要下载本地已验收的套件
-        if: needs.contract.outputs.scope == 'portable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B scripts/staged-release.py fetch --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --sha "$RELEASE_SHA" --draft "$DRAFT_ID" --sha256 "$SUM_DIGEST" --portable portable
-      - name: 复核双平台版本、许可和程序，隔离运行 Linux 的 30 个命令
-        if: needs.contract.outputs.scope == 'portable'
-        run: python -B scripts/verify-download.py --portable portable --sha256 "$SUM_DIGEST"
-      - name: 重新核对远端标签与附件后发布同一草稿
-        if: needs.contract.outputs.scope == 'portable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -B scripts/staged-release.py publish --repo "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --sha "$RELEASE_SHA" --draft "$DRAFT_ID" --sha256 "$SUM_DIGEST" --portable portable
-      - uses: actions/download-artifact@v8
-        if: needs.contract.outputs.scope == 'release'
-        with:
-          name: distribution-candidate
-          path: bundle
-      - uses: actions/download-artifact@v8
-        if: needs.contract.outputs.scope == 'release' && needs.contract.outputs.tool == 'xutils'
-        with:
-          name: portable-release
-          path: portable
-      - name: 发布源码流水线制品，拒绝覆盖既有版本
-        if: needs.contract.outputs.scope == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.contract.outputs.tag }}
-          TOOL: ${{ needs.contract.outputs.tool }}
-          VERSION: ${{ needs.contract.outputs.version }}
-        shell: pwsh
-        run: |
-          python bundle/release-gate.py --bundle bundle --repo $env:GH_REPO --tag $env:TAG --sha $env:GITHUB_SHA
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($env:TOOL -eq 'xutils') {
-            python -B bundle/check-portable.py --bundle bundle --portable portable
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $assets = @('portable/xutils-portable-win-x64.zip', 'portable/xutils-portable-linux-x64.zip', 'portable/SHA256SUMS')
-            $notes = '每个平台一个便携 ZIP，内含 30 个独立命令。先核对 SHA256SUMS，再完整解压，保留 bin 内的 DLL。参见 README.zh-CN.md、versions.json 与 materials。Windows x64 的部分命令需要 Microsoft VC x64 运行库，Linux x64 需要兼容的 glibc。'
-          } else {
-            $assets = @('win-x64', 'linux-x64') | ForEach-Object { "bundle/packages/$env:TOOL-$env:VERSION-$_.zip" }
-            $notes = '单品双平台发行。请按系统选择 ZIP，保留随附依赖。包内附使用说明、来源、许可及系统要求。'
-          }
-          foreach ($asset in $assets) {
-            if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) { throw "缺少发行材料 $asset" }
-          }
-          gh release view $env:TAG
-          if ($LASTEXITCODE -eq 0) { throw '同版本 Release 已存在，拒绝覆盖' }
-          gh release create $env:TAG @assets --verify-tag --target $env:GITHUB_SHA --title $env:TAG --notes $notes
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }

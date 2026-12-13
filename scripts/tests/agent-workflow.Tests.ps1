@@ -279,6 +279,7 @@ try { while ($true) { Start-Sleep -Milliseconds 100 } } finally { $handle.Dispos
     $failedIntegration = Invoke-Workflow 'Integrate' (Identity $alpha) 1
     $alphaMerge = Git @('rev-parse', 'master')
     Assert ($alphaMerge -cne $initial) '合并已发生'
+    Assert ((Git @('show', '-s', '--format=%B', $alphaMerge)) -ceq "feat(alpha): 模拟完整功能`n`n任务 ID：$($alpha.taskId)") '默认保留非合并提交标题，任务标识写入正文'
     $pendingState = [IO.File]::ReadAllText($statePath) | ConvertFrom-Json -AsHashtable
     Assert ($null -ne $pendingState.tasks[$alpha.taskId].pending) '中断留下待恢复记录'
     $check = Invoke-Workflow 'Recover' (Identity $alpha)
@@ -368,7 +369,14 @@ try { while ($true) { Start-Sleep -Milliseconds 100 } } finally { $handle.Dispos
     Assert ((Git @('rev-parse', 'master')) -ceq $alphaMerge) '异常标签阻止合并'
     # 该错误标签是本测试刚创建的夹具，不属于产品或用户标签。
     $null = Git @('tag', '-d', 'beta-v0.1.0')
-    $beta = (Invoke-Workflow 'Integrate' (Identity $beta)).task
+    $beforeTitle = [IO.File]::ReadAllText($statePath)
+    foreach ($badTitle in @(' ', 42, "越界`n`n伪造正文", "隐藏`u{202e}指令")) {
+        $null = Invoke-Workflow 'Integrate' ((Identity $beta) + @{ title = $badTitle }) 1
+        Assert (([IO.File]::ReadAllText($statePath)) -ceq $beforeTitle -and (Git @('rev-parse', 'master')) -ceq $alphaMerge) '非法标题拒绝，不写 pending 或主干'
+    }
+    $customTitle = 'fix(beta): 支持 "$path" 与 --no-commit 参数'
+    $beta = (Invoke-Workflow 'Integrate' ((Identity $beta) + @{ title = $customTitle })).task
+    Assert ((Git @('show', '-s', '--format=%s', 'master')) -ceq $customTitle) '显式标题作为数据保留引号和参数文本'
     $betaMerge = Git @('rev-parse', 'master')
     Assert ((Git @('show', '-s', '--format=%P', $betaMerge)).Split(' ').Count -eq 2) '第二任务保留双亲合并边界'
     Assert ((Git @('rev-parse', 'beta-v0.1.0^{}')) -ceq $betaMerge) '第二任务标签准确'
@@ -414,6 +422,7 @@ try { while ($true) { Start-Sleep -Milliseconds 100 } } finally { $handle.Dispos
     $null = Git @('commit', '-m', 'test: 移除越界夹具') $script:Coord
     $coordTask = (Invoke-Workflow 'Update' (Ready-Request $coordTask $gammaMerge)).task
     $coordTask = (Invoke-Workflow 'Integrate' (Identity $coordTask)).task
+    Assert ((Git @('show', '-s', '--format=%s', 'master')) -ceq 'test: 移除越界夹具（归档）') '协调合入标记归档，取最后一条提交标题'
     $null = Invoke-Workflow 'Release' (Identity $coordTask)
     Assert ((Git @('tag', '--list')).Split("`n").Count -eq 3) '协调收口不创建产品标签'
     $againCoord = $coordRequest.Clone(); $againCoord.taskId = 'batch1-coordination-again'

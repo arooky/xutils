@@ -5,7 +5,7 @@
 .EXAMPLE
 C:\xutils\scripts\install.ps1 whichx -PackageDir D:\packages
 .EXAMPLE
-C:\xutils\scripts\install.ps1 whichx -Action update -AddToPath
+C:\xutils\scripts\install.ps1 whichx -Action update -PackageDir D:\packages -AddToPath
 .EXAMPLE
 C:\xutils\scripts\install.ps1 whichx -Action uninstall
 #>
@@ -127,8 +127,7 @@ try {
             $source = Get-LocalPath ([IO.Path]::Combine((Get-LocalPath $PackageDir), $file))
             [IO.File]::Copy($source, $zip)
         } else {
-            $gh = (Get-Command gh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Path
-            Invoke-Checked $gh @('release','download',$tag,'-R','github.com/arooky/xutils','-p',$file,'-D',$work) 120 | Out-Null
+            throw '旧版安装器仅支持 -PackageDir 离线包。在线安装请使用 Scoop。'
         }
         if ((Get-FileHash -LiteralPath $zip).Hash -ne $digest) { throw "SHA256 校验失败：$file" }
         [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)

@@ -1,0 +1,201 @@
+name: 生成私有交付审核件
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'preview 使用临时签名，prepare 使用受保护的正式签名'
+        type: choice
+        options: [preview, prepare]
+        default: preview
+        required: true
+      date:
+        description: '套件日期，例 2026.12.13，月日不补零'
+        type: string
+        required: true
+      registry_sha256:
+        description: '首发留空，后续填入分发库 registry.json 的 SHA256'
+        type: string
+        required: false
+      candidate_run:
+        description: '同一 master 提交的完整候选运行 ID'
+        type: string
+        required: true
+      sha256:
+        description: '候选运行摘要中 SHA256SUMS 文件的 SHA256'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  SUITE_DATE: ${{ inputs.date }}
+  DIGEST: ${{ inputs.sha256 }}
+  REGISTRY_DIGEST: ${{ inputs.registry_sha256 }}
+  CANDIDATE_RUN: ${{ inputs.candidate_run }}
+
+jobs:
+  verify:
+    name: 核对私仓、主干提交和候选来源
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      artifact_id: ${{ steps.source.outputs.artifact_id }}
+    steps:
+      - name: 仅接受私有主仓的 master 分支手动请求
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+          FORK: ${{ github.event.repository.fork }}
+        run: |
+          test -z "$REGISTRY_DIGEST" || [[ "$REGISTRY_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REF" = refs/heads/master
+          test "$PRIVATE" = true
+          test "$FORK" = false
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: 用 Actions 只读接口锁定唯一工件 ID
+        id: source
+        env:
+          MODE: ${{ inputs.action }}
+          API_TOKEN: ${{ github.token }}
+        run: |
+          python -I - <<'PY'
+          from datetime import date
+          import json, os, re, tomllib
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          def require(valid, message):
+              if not valid:
+                  raise ValueError(message)
+
+          def validate(env, identity, get):
+              repo_id, owner_id = identity['source_id'], identity['owner_id']
+              require(str(repo_id) == env['GITHUB_REPOSITORY_ID'] and
+                      str(owner_id) == env['GITHUB_REPOSITORY_OWNER_ID'], '私仓或所有者 ID 不符')
+              require(env['MODE'] in ('preview', 'prepare'), '不支持的操作')
+              require(re.fullmatch(r'[1-9][0-9]{3}\.[1-9][0-9]?\.[1-9][0-9]?', env['SUITE_DATE']), '无效日期格式')
+              date(*map(int, env['SUITE_DATE'].split('.')))
+              require(re.fullmatch('[0-9a-f]{64}', env['DIGEST']), '无效校验摘要')
+              number, sha = env['CANDIDATE_RUN'], env['GITHUB_SHA']
+              require(re.fullmatch('[1-9][0-9]{0,15}', number) and int(number) < 2**53, '无效运行 ID')
+              require(re.fullmatch('[0-9a-f]{40}', sha), '无效提交')
+              path = '.github/workflows/ci.yml'
+              workflow = get('workflows/ci.yml')
+              run = get('runs/' + number)
+              require(workflow['path'] == path and run['workflow_id'] == workflow['id'] and
+                      run['path'] in (path, path + '@master', path + '@refs/heads/master'), '来源工作流不符')
+              require(run['id'] == int(number) and run['event'] == 'workflow_dispatch' and
+                      run['head_branch'] == 'master' and run['head_sha'] == sha and
+                      run['status'] == 'completed' and run['conclusion'] == 'success', '候选未成功或来源提交不符')
+              for origin in (run['repository'], run['head_repository']):
+                  require(origin['id'] == repo_id and origin['owner']['id'] == owner_id and
+                          origin['private'] is True and origin['fork'] is False, '禁止跨仓库、公开仓库或派生仓库')
+              result = get('runs/' + number + '/artifacts?name=portable-release&per_page=2')
+              require(result['total_count'] == len(result['artifacts']) == 1, '需要唯一的便携候选')
+              artifact = result['artifacts'][0]
+              require(artifact['name'] == 'portable-release' and artifact['expired'] is False and
+                      type(artifact['id']) is int and 0 < artifact['id'] < 2**53, '便携候选无效或过期')
+              source = artifact['workflow_run']
+              require(source['id'] == run['id'] and source['head_sha'] == sha and
+                      source['head_branch'] == 'master' and source['repository_id'] == repo_id and
+                      source['head_repository_id'] == repo_id, '工件与运行来源不一致')
+              return artifact['id']
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  raise ValueError('禁止 API 重定向')
+
+          def get(endpoint):
+              repo = os.environ['GITHUB_REPOSITORY']
+              require(re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+', repo), '无效仓库名')
+              request = Request(f'https://api.github.com/repos/{repo}/actions/{endpoint}',
+                                headers={'Authorization': 'Bearer ' + os.environ['API_TOKEN'],
+                                         'Accept': 'application/vnd.github+json'})
+              with build_opener(NoRedirect).open(request, timeout=20) as response:
+                  return json.load(response)
+
+          with open('distribution.toml', 'rb') as config:
+              artifact_id = validate(os.environ, tomllib.load(config), get)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              print(f'artifact_id={artifact_id}', file=output)
+          PY
+
+  preview:
+    name: 临时签名预览
+    needs: verify
+    if: inputs.action == 'preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *python
+      - &download
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.candidate_run }}
+          artifact-ids: ${{ needs.verify.outputs.artifact_id }}
+          path: ${{ runner.temp }}/portable
+      - &digest
+        name: 导入任何密钥前核对校验清单
+        run: |
+          test "$(sha256sum "$RUNNER_TEMP/portable/SHA256SUMS" | cut -d' ' -f1)" = "$DIGEST"
+      - name: 在本机临时目录生成预览
+        run: |
+          python -B scripts/delivery.py preview --portable "$RUNNER_TEMP/portable" \
+            --date "$SUITE_DATE" --sha256 "$DIGEST" --registry-sha256 "$REGISTRY_DIGEST" --out "$RUNNER_TEMP/review"
+      - &upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: review
+          path: ${{ runner.temp }}/review/
+          include-hidden-files: false
+          if-no-files-found: error
+          retention-days: 3
+
+  prepare:
+    name: 保护环境签名并生成待审核材料
+    needs: verify
+    if: inputs.action == 'prepare'
+    environment: xutils-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *python
+      - *download
+      - *digest
+      - name: 在独占目录导入签名密钥，退出时清理
+        shell: bash
+        env:
+          XUTILS_APT_KEY: ${{ secrets.XUTILS_APT_KEY }}
+          XUTILS_APT_FINGERPRINT: ${{ secrets.XUTILS_APT_FINGERPRINT || vars.XUTILS_APT_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="${XUTILS_APT_KEY:?缺少 APT 签名密钥}"
+          unset XUTILS_APT_KEY
+          test -n "$XUTILS_APT_FINGERPRINT"
+          GNUPGHOME="$(mktemp -d "$RUNNER_TEMP/xutils-gpg.XXXXXXXX")"
+          export GNUPGHOME
+          cleanup() {
+            gpgconf --homedir "$GNUPGHOME" --kill all || true
+            rm -rf -- "$GNUPGHOME"
+          }
+          trap cleanup EXIT
+          trap 'exit 1' INT TERM
+          printf '%s\n' "$key" | gpg --no-options --batch --no-tty --import
+          unset key
+          python -B scripts/delivery.py preview --portable "$RUNNER_TEMP/portable" \
+            --date "$SUITE_DATE" --sha256 "$DIGEST" --registry-sha256 "$REGISTRY_DIGEST" --out "$RUNNER_TEMP/review" --production
+      - *upload

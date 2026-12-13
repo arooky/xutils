@@ -186,12 +186,13 @@ try {
     $task = (Invoke-Workflow 'Update' $ready).task
     # 主 scope 合并前中断与恢复；注入真实签名失败，旧 pending 不会变成 closeout pending。
     $null = Git @('config', 'commit.gpgSign', 'true'); $null = Git @('config', 'gpg.program', (Join-Path $script:RunRoot '不存在'))
-    $null = Invoke-Workflow 'Integrate' (Identity $task) 1
+    $null = Invoke-Workflow 'Integrate' ((Identity $task) + @{ title = 'feat: 主交付支持双阶段' }) 1
     $null = Git @('merge', '--abort'); $null = Git @('config', 'commit.gpgSign', 'false'); $null = Git @('config', '--unset', 'gpg.program')
     $pendingState = Snapshot | ConvertFrom-Json -AsHashtable
     Assert ($null -ne $pendingState.tasks.t03.pending -and $null -eq $pendingState.tasks.t03.closeout.pending) '主 scope pending 隔离'
     $resume = Identity $task; $resume.resume = $true
     $task = (Invoke-Workflow 'Recover' $resume).task
+    Assert ((Git @('show', '-s', '--format=%s', 'master')) -ceq 'feat: 主交付支持双阶段') '恢复未合入的主交付沿用显式标题'
     $original = @{}; foreach ($key in @('acceptedSha', 'baseMaster', 'checks', 'review', 'mergeCommit')) { $original[$key] = $task[$key] }
     Fail-Unchanged 'Update' ((Identity $task) + @{ stage = 'ready'; acceptedSha = $initial })
     Fail-Unchanged 'Release' (Identity $task)
@@ -236,6 +237,7 @@ try {
     $null = Git @('merge', '--abort'); $null = Git @('config', 'commit.gpgSign', 'false'); $null = Git @('config', '--unset', 'gpg.program')
     $state = Snapshot | ConvertFrom-Json -AsHashtable
     Assert ($null -eq $state.tasks.t03.pending -and $null -ne $state.tasks.t03.closeout.pending) '收尾pending不串主scope'
+    Assert ($state.tasks.t03.closeout.pending.title -ceq '合法阶段本任务区域（归档）') '收尾自动标记归档'
     $reset = Closeout-Identity $task; $reset.resetUnmerged = $true; $reset.reason = '签名失败重新验收'
     $null = Invoke-Workflow 'Recover' $reset
     Fail-Unchanged 'Update' (Ready $task $base -Closeout)

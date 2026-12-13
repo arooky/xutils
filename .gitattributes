@@ -15,3 +15,9 @@
 /scripts/tests/install.Tests.sh text eol=lf
 /scripts/*-x64.tsv text eol=lf
 /scripts/install.ps1 text eol=lf
+/scripts/tests/apt-lifecycle.sh text eol=lf
+/scripts/channels/*.py text eol=lf
+/.github/workflows/*.yml text eol=lf
+/docs/distribution/** text eol=lf
+/distribution.toml text eol=lf
+/mise.toml text eol=lf

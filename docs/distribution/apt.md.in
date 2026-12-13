@@ -1,0 +1,26 @@
+<details>
+<summary>首次安装时添加 APT 软件源</summary>
+
+在 Bash 中运行以下命令。需要 `curl`、`gpg` 和 `sudo`。脚本核对公钥指纹后才会写入系统配置。
+
+```bash
+(
+  set -euo pipefail
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL @SITE@/apt/xutils.gpg -o "$key"
+  primary=$(gpg --batch --show-keys --with-colons "$key" |
+    awk -F: '$1 == "pub" {p=1} $1 == "fpr" && p {print $10; p=0}')
+  [[ -n "$primary" && "$primary" == '@FINGERPRINT@' ]] || {
+    echo "无法确认 xutils 公钥，已停止安装。" >&2
+    exit 1
+  }
+  sudo install -Dm644 "$key" /etc/apt/keyrings/xutils.gpg
+  sudo tee /etc/apt/sources.list.d/xutils.sources >/dev/null <<'EOF'
+@SOURCES@
+EOF
+  sudo apt update
+)
+```
+
+</details>

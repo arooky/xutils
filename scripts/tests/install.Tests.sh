@@ -34,19 +34,11 @@ while IFS=$'\t' read -r tool version digest tag; do
 done < "$here/linux-x64.tsv"
 if [[ -n ${2:-} ]]; then [[ $count == 1 ]]; else [[ $count == 30 ]]; fi
 
-# 隔离本机 PATH，用 gh 替身核验只请求指定标签与单个文件。
-export expected_file expected_tag source_dir="$packages"
+# 旧脚本只能离线运行，不允许继续下载已撤销的标签。
 IFS=$'\t' read -r tool version digest expected_tag < <(awk -F '\t' '$1 == "whichx"' "$here/linux-x64.tsv")
 expected_file=whichx-$version-linux-x64.zip
-cat > "$bin/gh" <<'EOF'
-#!/usr/bin/env bash
-set -eu
-[[ $# == 9 && $1 == release && $2 == download && $3 == "$expected_tag" &&
-   $4 == -R && $5 == github.com/arooky/xutils && $6 == -p && $7 == "$expected_file" && $8 == -D ]]
-cp -- "$source_dir/$7" "$9/$7"
-EOF
-chmod +x "$bin/gh"
-run whichx
+reject whichx
+run whichx --package-dir "$packages"
 target=$root/whichx
 link=$bin/whichx
 reject whichx --package-dir "$packages"

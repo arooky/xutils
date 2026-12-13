@@ -9,10 +9,10 @@ usage() {
     cat <<'EOF'
 用法：bash install.sh 工具名 [--action install|update|uninstall]
       [--package-dir 本地ZIP目录] [--root 安装根目录] [--bin-dir 命令目录]
-目录均用绝对路径。默认从 GitHub Release 下载，使用已登录的 gh。
+目录均用绝对路径。此兼容脚本仅支持 --package-dir 离线包。
 默认安装到 ~/.local/share/xutils，在 ~/.local/bin 创建命令链接。
 示例：
-  bash "$HOME/Downloads/install.sh" whichx
+  bash "$HOME/Downloads/install.sh" whichx --package-dir "$HOME/Downloads"
   bash "$HOME/Downloads/install.sh" whichx --action update --package-dir "$HOME/Downloads"
   bash "$HOME/Downloads/install.sh" whichx --action uninstall
 EOF
@@ -135,8 +135,7 @@ if [[ -n $packages ]]; then
     [[ -f $packages/$file && ! -L $packages/$file ]] || fail "找不到普通文件：$packages/$file" 4
     cp -- "$packages/$file" "$archive"
 else
-    command -v gh >/dev/null || fail '请安装并登录 gh，或指定 --package-dir'
-    gh release download "$tag" -R github.com/arooky/xutils -p "$file" -D "$work"
+    fail '旧版安装器仅支持 --package-dir 离线包。在线安装请使用 APT。' 2
 fi
 [[ $(sha256sum < "$archive") == "$sha  -" ]] || fail "SHA256 校验失败：$file" 3
 new=$work/new

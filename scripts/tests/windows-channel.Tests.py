@@ -1,0 +1,123 @@
+"""单品完整性、清单同源、许可与原件错误负例。"""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from channels import windows
+
+
+class ChannelTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.payload = Path(temp.name) / "input"
+        self.out = Path(temp.name) / "output"
+        self.config = dict(site_url="https://example.invalid/xutils", publisher="arooky",
+                           license="MIT", suite_version="2026.12.13", descriptions={"pathx": "整理路径"})
+        (self.payload / "bin").mkdir(parents=True)
+        (self.payload / "LICENSE").write_text("MIT")
+        (self.payload / "bin/pathx.exe").write_bytes(b"test")
+        (self.payload / "bin/other.dll").write_bytes(b"other")
+        self.folder = self.payload / "materials/pathx"
+        (self.folder / "licenses").mkdir(parents=True)
+        (self.folder / "licenses/source.txt").write_bytes(b"license")
+        (self.folder / "third-party.json").write_text(json.dumps(
+            [dict(file="licenses/source.txt", sha256=hashlib.sha256(b"license").hexdigest())]))
+        (self.folder / "dependencies.json").write_bytes(b"{}")
+        self.item = dict(tool="pathx", version="0.8.6", executable="bin/pathx.exe",
+                         artifactSha256=hashlib.sha256(b"test").hexdigest())
+        self.index = dict(format=1, platform="win-x64", tools=[self.item])
+
+    def generate(self):
+        (self.payload / "versions.json").write_text(json.dumps(self.index))
+        windows.generate(self.payload, self.out, self.config)
+
+    def test_manifests(self):
+        self.generate()
+        bucket = self.out / "repo/bucket"
+        package = self.out / "site/downloads/pathx/0.8.6/windows-x64.zip"
+        sha = hashlib.sha256(package.read_bytes()).hexdigest()
+        url = self.config["site_url"] + "/downloads/pathx/0.8.6/windows-x64.zip"
+        with zipfile.ZipFile(package) as z:
+            self.assertEqual([n for n in z.namelist() if n.startswith("bin/")], ["bin/pathx.exe"])
+            self.assertEqual(z.read("materials/pathx/licenses/source.txt"), b"license")
+            self.assertEqual(json.loads(z.read("versions.json")), self.index)
+        manifest = json.loads((bucket / "pathx.json").read_bytes())
+        self.assertEqual(manifest["architecture"], {"64bit": dict(url=url, hash=sha)})
+        self.assertEqual(manifest["bin"], "bin\\pathx.exe")
+        suite = json.loads((bucket / "xutils-all.json").read_bytes())
+        self.assertEqual(suite["depends"], ["xutils/pathx"])
+        self.assertNotIn("bin", suite)
+        with zipfile.ZipFile(self.out / "site/downloads/xutils-all/2026.12.13/windows-x64.zip") as z:
+            self.assertEqual(sorted(z.namelist()), ["LICENSE", "README.zh-CN.md"])
+        yaml = (self.out / "winget/manifests/a/arooky/pathx/0.8.6/arooky.pathx.yaml").read_text("utf8")
+        for field in [f'InstallerUrl: "{url}"', f'InstallerSha256: "{sha.upper()}"',
+                      "RelativeFilePath: bin\\pathx.exe", "PortableCommandAlias: pathx"]:
+            self.assertIn(field, yaml)
+
+    def test_corrupt_or_private(self):
+        for path in ["bin/pathx.exe", "materials/pathx/licenses/source.txt",
+                     "materials/pathx/project-source.tar.gz", "materials/pathx/dependencies.json"]:
+            with self.subTest(path=path):
+                file = self.payload / path
+                original = file.read_bytes() if file.exists() else None
+                file.write_bytes(b'{"bundledRuntime":[{"file":"other.dll"}]}')
+                with self.assertRaises(ValueError):
+                    self.generate()
+                if original is None:
+                    file.unlink()
+                else:
+                    file.write_bytes(original)
+
+    def test_encx_layouts(self):
+        folder = self.payload / "materials/encx"
+        self.folder.rename(folder)
+        (self.payload / "bin/pathx.exe").rename(self.payload / "bin/encx.exe")
+        row = dict(self.item, tool="encx", executable="bin/encx.exe")
+        relink = folder / "relink"
+        relink.mkdir()
+        for name in windows.pkg.RELINK - {"relink/project-source.tar.gz"}:
+            (folder / name).write_bytes(b"relink")
+        static = windows._files(self.payload, row)
+        self.assertIn("materials/encx/relink/charset-debug.lib", static)
+        self.assertNotIn("bin/iconv-2.dll", static)
+        (relink / "charset-debug.lib").rename(relink / "charset.lib")
+        dll = bytearray(96)
+        dll[:2] = b"MZ"
+        dll[60] = 64
+        dll[64:70] = b"PE\0\0\x64\x86"
+        dll[87] = 0x20
+        (self.payload / "bin/iconv-2.dll").write_bytes(dll)
+        licenses = json.loads((folder / "third-party.json").read_bytes())
+        licenses[0].update(component="libiconv", version="1.18")
+        (folder / "third-party.json").write_text(json.dumps(licenses))
+        deps = dict(imports=[dict(library="ICONV-2.dll")], bundledRuntime=[
+            dict(file="iconv-2.dll", sha256=hashlib.sha256(dll).hexdigest(), version="1.18")])
+        (folder / "dependencies.json").write_text(json.dumps(deps))
+        dynamic = windows._files(self.payload, row)
+        self.assertIn("materials/encx/relink/charset.lib", dynamic)
+        self.assertEqual(dynamic["bin/iconv-2.dll"], dll)
+        (relink / "project-source.tar.gz").write_bytes(b"private")
+        with self.assertRaises(ValueError):
+            windows._files(self.payload, row)
+
+    def test_incomplete_bucket(self):
+        self.config["descriptions"]["hashx"] = "哈希"
+        with self.assertRaises(ValueError):
+            self.generate()
+
+    def test_unsafe_record(self):
+        for key, value in (("version", "../1.0.0"), ("tool", "../pathx"), ("tool", "nul")):
+            with self.subTest(value=value):
+                self.index["tools"] = [dict(self.item, **{key: value})]
+                with self.assertRaises(ValueError):
+                    self.generate()
+
+
+if __name__ == "__main__":
+    unittest.main()

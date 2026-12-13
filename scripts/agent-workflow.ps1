@@ -573,6 +573,24 @@ function Reset-Unmerged { param($Task, $Delivery, [string]$Reason)
     foreach ($key in @('baseMaster', 'acceptedSha', 'review', 'checks', 'mergeCommit', 'lastIntegrationFailure')) { $Task.Remove($key) }
     $Task.stage = 'validating'; $Task.pending = $null; $Task.reason = $Reason; $Task.updatedAt = $now
 }
+function Get-IntegrationTitle { param($Task)
+    if ($script:Request.Contains('title')) {
+        $title = Require-Text $script:Request 'title'
+    } elseif ($null -ne $Task.pending -and $Task.pending.Contains('title')) {
+        $title = Require-Text $Task.pending 'title'
+    } else {
+        # 排除同步进来的主干提交及合并节点，只从本次已验收范围提取标题。
+        $range = "$($Task.baseMaster)..$($Task.acceptedSha)"
+        $title = Git-Text @('log', '--no-merges', '--no-show-signature', '-1', '--format=%s', $range, '--')
+    }
+    if ([string]::IsNullOrWhiteSpace($title) -or $title -match '[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]') {
+        throw '请用 title 指定非空单行合并标题，不得含控制字符或双向排版指令。'
+    }
+    $title = $title.Trim()
+    $archive = $Task.kind -ceq 'coordination' -or ($Task.Contains('scope') -and $Task.scope -ceq 'closeout')
+    if ($archive -and -not $title.Contains('归档')) { $title += '（归档）' }
+    return $title
+}
 function Invoke-Integration { param($Task)
     if ($Task.stage -cnotin @('ready', 'integrating', 'integrated')) { throw '任务尚未达到 ready 阶段。' }
     $newProtocol = ($Task.Contains('protocolVersion') -and $Task.protocolVersion -eq 2) -or ($Task.Contains('scope') -and $Task.scope -ceq 'closeout')
@@ -589,11 +607,13 @@ function Invoke-Integration { param($Task)
         Assert-TaskTree $Task
         if ((Resolve-Commit 'refs/heads/master') -cne $Task.baseMaster) { throw 'master 已前进；必须在工具工作树同步并重新验收、复核。' }
         if ($Task.acceptedSha -ceq $Task.baseMaster) { throw '任务提交与 master 相同，没有需要集成的变更。' }
+        $title = Get-IntegrationTitle $Task
         $Task.stage = 'integrating'
-        $Task.pending = @{ operation = 'merge-and-tag'; baseMaster = $Task.baseMaster; acceptedSha = $Task.acceptedSha; startedAt = [DateTime]::UtcNow.ToString('o') }
+        $Task.pending = @{ operation = 'merge-and-tag'; title = $title; baseMaster = $Task.baseMaster; acceptedSha = $Task.acceptedSha; startedAt = [DateTime]::UtcNow.ToString('o') }
         Save-TaskState $Task
         try {
-            $null = Invoke-Git -At $masterTree.path -Arguments @('merge', '--no-ff', '-m', "merge($($Task.tool)): 集成任务 $($Task.taskId)", $Task.acceptedSha)
+            $message = "$title`n`n任务 ID：$($Task.taskId)"
+            $null = Invoke-Git -At $masterTree.path -Arguments @('merge', '--no-ff', '-m', $message, $Task.acceptedSha)
         } catch {
             $Task.lastIntegrationFailure = @{ phase = 'merge'; baseMaster = $Task.baseMaster; acceptedSha = $Task.acceptedSha; message = $_.Exception.Message; occurredAt = [DateTime]::UtcNow.ToString('o') }
             Save-TaskState $Task

@@ -1,0 +1,40 @@
+# 只作用于本项目。SDK、编译器、vcpkg 与生产环境各沿用原入口。
+[settings]
+auto_install = false
+
+[tools]
+python = "3.13"
+go = "1.27.5"
+
+[env]
+XUTILS_DEV_WORK = "{{config_root}}/.ci-local/dev"
+
+[tasks.check]
+description = "只读核对项目版本与本机开发前提"
+run = "python3 -B scripts/dev.py check"
+run_windows = "python -B scripts/dev.py check"
+
+[tasks.build]
+description = "构建指定工具或技术栈，例如 build whichx"
+run = "python3 -B scripts/dev.py build"
+run_windows = "python -B scripts/dev.py build"
+
+[tasks.build-all]
+description = "依次构建三栈开发产物"
+run = "python3 -B scripts/dev.py build-all"
+run_windows = "python -B scripts/dev.py build-all"
+
+[tasks.test]
+description = "运行指定工具、技术栈或 repository 的测试"
+run = "python3 -B scripts/dev.py test"
+run_windows = "python -B scripts/dev.py test"
+
+[tasks.package]
+description = "用完整离线包生成双平台便携包"
+run = "python3 -B scripts/dev.py package"
+run_windows = "python -B scripts/dev.py package"
+
+[tasks.preview]
+description = "从便携包生成本地交付预览"
+run = "python3 -B scripts/dev.py preview"
+run_windows = "python -B scripts/dev.py preview"
