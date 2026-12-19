@@ -158,7 +158,8 @@ def ci_checks(paths):
         "scripts/channels/reuse.py": "reuse delivery",
         "scripts/tests/scoop-lifecycle.ps1": "windows-channel delivery",
         "scripts/tests/apt-lifecycle.sh": "linux-channel delivery reuse",
-        "scripts/channels/privacy.py": "privacy delivery",
+        "scripts/channels/privacy.py": "privacy delivery ci-contract build-paths",
+        "scripts/openssl-runtime-paths.patch": "build-paths privacy",
         "docs/distribution/pages.yml.in": "candidate delivery",
         "docs/user/install.md": "delivery",
     }
@@ -179,6 +180,8 @@ def ci_checks(paths):
                 selected.add("cli-versions")
             if path.endswith((".csproj", ".props", ".targets", ".slnx", "/nuget.config")):
                 selected.update(("dotnet-checkout", "dotnet-preparation", "version-contract", "dev", "ci-contract"))
+                if path == "xutils-dotnet/Directory.Build.targets":
+                    selected.add("build-paths")
             elif path.endswith(("/go.mod", "/go.sum", "/go.work", "/go.work.sum")):
                 selected.update(("go-parser", "dev", "ci-contract"))
             elif path.endswith(("/CMakeLists.txt", ".cmake", "/CMakePresets.json", "/vcpkg.json", "/vcpkg-configuration.json")):

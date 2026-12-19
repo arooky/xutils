@@ -638,6 +638,25 @@
       "result": null
     },
     {
+      "id": "build-paths",
+      "group": "合成回归",
+      "purpose": "验证原生构建路径映射与依赖配置",
+      "trigger": "调整构建选项或依赖补丁",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/build-paths.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
       "id": "privacy",
       "group": "合成回归",
       "purpose": "拒绝携带个人路径的发行材料",
@@ -1146,6 +1165,7 @@
         "linux-channel",
         "delivery",
         "reuse",
+        "build-paths",
         "privacy",
         "candidate",
         "package-index-win",

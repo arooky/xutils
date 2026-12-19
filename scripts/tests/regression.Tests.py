@@ -111,6 +111,8 @@ class CiSelection(unittest.TestCase):
             "scripts/version-index.py": "version-contract version-source cli-versions-self verify-download",
             "scripts/tests/portable-release.Tests.py": "portable-release package-index verify-download",
             "docs/distribution/pages.yml.in": "candidate delivery",
+            "scripts/openssl-runtime-paths.patch": "build-paths privacy",
+            "scripts/channels/privacy.py": "build-paths privacy ci-contract delivery",
         }.items():
             with self.subTest(path=path):
                 selected = self.select([path])
@@ -123,7 +125,7 @@ class CiSelection(unittest.TestCase):
     def test_full_contract_contains_offline_guards(self):
         self.assertEqual(self.select(None), self.full)
         for name in ("portable-release", "dev", "verify-download", "windows-channel", "linux-channel",
-                     "delivery", "reuse", "privacy", "candidate", "package-index"):
+                     "delivery", "reuse", "build-paths", "privacy", "candidate", "package-index"):
             self.assertIn(name, self.full)
             self.assertIn(f"scripts/tests/{name}.Tests.py", self.checks[name]["argv"])
         for platform in ("win", "linux"):

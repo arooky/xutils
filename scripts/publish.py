@@ -49,6 +49,7 @@ def inspect(root, digest):
     raw = p.no_links(root / "review.json").read_bytes()
     require(p.sha(raw) == digest, "审核件摘要不匹配，请重新核对预览")
     info = p.loads(raw)
+    require(info.get("local_paths") == [], "审核件未通过开发路径检查，请重新构建")
     version = info["version"]
     cfg = d.configuration(version)
     require(info["repository"] == cfg["repo"], "发行目标不匹配")

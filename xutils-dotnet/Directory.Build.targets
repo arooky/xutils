@@ -1,4 +1,9 @@
 <Project>
+  <!-- 与候选构建保持一致，手工发布 Windows Native AOT 也不嵌入开发机的 PDB 路径。 -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release' and '$(PublishAot)' == 'true' and '$(RuntimeIdentifier)' == 'win-x64'">
+    <DebugType>none</DebugType>
+    <NativeDebugSymbols>false</NativeDebugSymbols>
+  </PropertyGroup>
   <!-- 只由产品csproj显式启用；shared、测试和复制props的外部工程不生成。 -->
   <PropertyGroup>
     <_XutilsSemVerPattern>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$</_XutilsSemVerPattern>

@@ -19,7 +19,7 @@ import tomllib
 import zipfile
 
 import ci
-from channels import linux, reuse, windows
+from channels import linux, privacy, reuse, windows
 
 p = ci.p
 verify = ci.module("verify-download")
@@ -80,8 +80,9 @@ def recipe(data):
                 raise ValueError("端口来源不符")
             if verify.portable.evidence.SECRET_PATTERN.search(content):
                 raise ValueError("端口材料疑似含凭据")
-        # 来自项目 vcpkg 基线的 libiconv 1.18#3，归一化 Git 检出行尾。
-        if p.sha(json.dumps(hashes, sort_keys=True).encode()) != "130082322457a35dc5aafb95c39254b54f0b930250768b70dd777d00e54e8f7b":
+        # 固定基线 libiconv 1.18#3 经 ci.cpp_release_options 映射路径、去除静态库版本资源。
+        # 只归一化 Git 检出行尾。原始端口不能替代实际参与构建的配方。
+        if p.sha(json.dumps(hashes, sort_keys=True).encode()) != "ff3f70489aa324350502f7ba160b602a7ea5d03a072945208214118489773b73":
             raise ValueError("端口内容与审核的补丁和配方不一致")
     return clean.getvalue()
 
@@ -146,7 +147,8 @@ def unpack(directory, dest, pinned):
     save(dest / "win-x64" / RELINK / "README.zh-CN.md", """# Encx 与 GNU libiconv 1.18
 
 允许修改 LGPL 2.1 库、重新链接应用，为调试库修改而逆向工程应用。
-libiconv-source.tar.gz 是原始上游源码。port-recipe.zip 是对应 vcpkg 配方及补丁。
+libiconv-source.tar.gz 是原始上游源码。port-recipe.zip 含实际构建所用的 vcpkg 配方及补丁。
+重建静态库时请使用包内配方，保留编译路径映射并跳过 DLL 版本资源。
 使用随附的应用对象和库，在 VS x64 Native Tools 中用 Python 运行本目录的 relink.py。
 参数 --link、--iconv、--charset 和 --output 分别取 link.exe、替换用 iconv.lib、
 同配置的 charset.lib 及新程序的绝对路径。原始静态包的 charset-debug.lib 保留历史文件名。
@@ -386,6 +388,18 @@ def production_input(root):
             raise ValueError("正式签名只接受当前提交的完整原生候选")
 
 
+def check_retained(path):
+    # 供旧 APT 索引取回的上一版 deb 不在当前双平台目录中，也要在签名前检查。
+    raw = linux.run("dpkg-deb", "--fsys-tarfile", path)
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+        for item in archive:
+            name = item.name.removeprefix("./")
+            if not item.isdir() and name.startswith("usr/bin/"):
+                if not item.isfile() or item.issparse() or not 0 < item.size <= p.LIMIT:
+                    raise ValueError("保留软件包中的程序异常")
+                privacy.check_binary(archive.extractfile(item).read(), name)
+
+
 def assemble(args):
     config = configuration(args.date)
     if args.registry_sha256 and not re.fullmatch("[a-f0-9]{64}", args.registry_sha256):
@@ -406,6 +420,7 @@ def assemble(args):
         root, target = Path(work), Path(stage) / "new"
         target.mkdir()
         unpack(args.portable, root, args.sha256)
+        privacy.inspect_payloads(root)
         if args.production:
             production_input(root)
         registry_hash = args.registry_sha256
@@ -419,11 +434,11 @@ def assemble(args):
             if args.production and registry["fingerprint"] != os.environ.get("XUTILS_APT_FINGERPRINT", "").upper():
                 raise ValueError("APT 公钥变更须单独安排轮换")
             retained = reuse.prepare(root, target, config, registry, publish.download)
+            # 同版复用会替换程序和重链材料，不能沿用替换前的检查结果。
+            privacy.inspect_payloads(root)
+            for name in retained:
+                check_retained(root / "retained" / name)
             callback = lambda: reuse.apply(root, target, config)
-        from channels import privacy
-        flagged = privacy.inspect_payloads(root, args.production)
-        if flagged:
-            print("本机预览含开发路径，禁止用于正式签名。受影响文件数", len(flagged), file=sys.stderr)
         suite(root, target / "assets", args.date)
         windows.generate(root / "win-x64", target, config)
         with signing(args.production):
@@ -439,7 +454,7 @@ def assemble(args):
         sizes = attachments(target, args.date, fingerprint)
         review = dict(version=args.date, origin=origin, repository=config["repo"], production=args.production,
                       input_sha256=args.sha256, registry_sha256=registry_hash, fingerprint=fingerprint, site_bytes=sizes,
-                      local_paths=flagged, retained=retained,
+                      local_paths=[], retained=retained,
                       files=digests(target))
         save(target / "review.json", p.encoded(review))
         target.rename(output)

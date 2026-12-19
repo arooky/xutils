@@ -53,8 +53,9 @@ python scripts/tests/smoke-contract.Tests.py --run .ci-local/t04-dev/contract-un
 | `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 按变更选择，无需安装 mise 或产品工具链 |
 | `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，预览写全新目录并使用临时签名，生成过程不上传 |
 | `publish.py` | 处理审核后的正式发布 | check 离线核验，draft 部署站点，finish 发布 GitHub Release。日常 CI 不写远端 |
-| `channels/privacy.py` | 公开前检查原生文件和重链材料中的开发者路径 | 预览仅列相对文件名，正式签名拒绝带个人路径的输入 |
+| `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 单品打包、本机预览和正式发行均拒绝含开发路径的输入 |
 | `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
+| `openssl-runtime-paths.patch`、`tests/build-paths.Tests.py` | 隔离 OpenSSL 默认运行路径，检查原生程序与重链材料的构建配置 | 仅修改构建目录内的端口副本 |
 | `channels/reuse.py` | 按受信历史登记复用已发行的同版本单品 | 只用原件，不以相同版本替换内容 |
 | `tests/reuse.Tests.py` | 核对同版本复用和异常阻断 | 不发布 |
 | `channels/windows.py` | 从 Windows 便携目录生成单品 ZIP、Scoop bucket 及待审 WinGet 清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |

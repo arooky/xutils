@@ -1,19 +1,28 @@
-"""在已核验的便携目录内检查常见个人构建路径。只返回相对文件名，不打印命中内容。"""
+"""候选、预览与发行共用的开发路径检查。错误只报告包内文件名。"""
 from pathlib import Path
 import re
 
 
-# 归一化路径分隔符和 ASCII 大小写。托管环境只放行标准目录前缀，
-# 不因某个程序含 runner 路径就跳过其余内容。
+# 归一化路径分隔符和 ASCII 大小写。开发机与托管构建机使用相同的规则。
 _PRIVATE = re.compile(
-    rb"/home/(?!runner/(?:work|\.cache|\.dotnet|\.nuget|\.local|\.cargo|\.rustup)/)"
-    rb"|/users/(?!runneradmin/(?:appdata/local/temp|\.dotnet|\.nuget|\.cargo|\.rustup)/)"
-    rb"|/(?:documents and settings|private/var/folders|root)/"
-    rb"|/(?:\.ci-local|\.codex/worktrees|\.git/xutils-workflow)/"
-    rb"|(?::|/mnt/[a-z])/(?:projects|repos|workspaces?|development|dev|src|source|scoopglobal|scoop)/"
-    rb"|:/(?!(?:a|__w|program files(?: \(x86\))?|windows|users)/)"
-    rb"[^/:\x00\r\n]{1,100}/[^\x00\r\n]{0,480}\.(?:pdb|lib|obj)\b"
+    rb"/(?:home|users|documents and settings|private/var/folders|root)/"
+    rb"|/(?:\.ci-local|\.codex/worktrees|\.git/xutils-workflow|vcpkg_installed|buildtrees)/"
+    rb"|/(?:a/_temp|(?:var/)?tmp)/xutils-(?:build|vcpkg)/"
+    rb"|(?::|/mnt/[a-z])/a/xutils/xutils/"
+    rb"|/(?:var/)?tmp/[^:\x00\r\n]{1,512}/(?:build[^/:\x00\r\n]{0,80}|src|cmakefiles|obj)/"
+    rb"|(?::|/mnt/[a-z])/+(?:projects|repos|workspaces?|development|dev|src|source|scoopglobal|scoop)/"
+    rb"|(?::/|//|/mnt/[a-z]/)[^/:\x00\r\n][^:\x00\r\n]{0,1023}\.(?:pdb|lib|obj)\b"
 )
+
+# 盘符、共享目录和常见 Unix 构建根下的项目源码。Go 符号的长度字节可以恰好
+# 是斜杠，不能将 /github.com/xutils/xutils-go/ 之类的模块名当成绝对路径。
+_SOURCE = re.compile(
+    rb"(?:[a-z]:/|(?<![a-z0-9._:/-])/(?:/|(?:tmp|var/tmp|opt|mnt|srv|work|workspaces?|build|__w|usr/src)/))"
+    rb"(?:[^/:\x00\r\n]{1,255}/){0,32}xutils-(?:cpp|dotnet|go)/"
+)
+
+# CodeView 记录允许只保留符号文件名。绝对路径不依赖开发目录名或扩展名判断。
+_CODEVIEW = re.compile(rb"(?:RSDS.{20}|NB10.{12})(?:[a-zA-Z]:)?[/\\]", re.DOTALL)
 
 # Pathx 在两端均包含演示路径转换的帮助。只认实际命令行中的固定示例，
 # 不排除相同用户目录下的其他文件，或其他二进制里的相同路径。
@@ -26,10 +35,14 @@ _EXAMPLE = re.compile(
 
 
 def _personal(data: bytes, pathx: bool) -> bool:
+    if _CODEVIEW.search(data):
+        return True
+
     def matches(text):
         if pathx:
             text = _EXAMPLE.sub(b"", text)
-        return _PRIVATE.search(text) is not None
+        return (_PRIVATE.search(text) is not None
+                or b"/xutils-" in text and _SOURCE.search(text) is not None)
 
     normalized = data.lower().replace(b"\\", b"/")
     if matches(normalized):
@@ -44,7 +57,14 @@ def _personal(data: bytes, pathx: bool) -> bool:
     return False
 
 
-def inspect_payloads(root: Path, production: bool) -> list[str]:
+def check_binary(data: bytes, name: str) -> None:
+    """供原生构建在创建单品包前检查程序、DLL 和重链文件。"""
+    basename = str(name).replace("\\", "/").rsplit("/", 1)[-1]
+    if _personal(data, basename.lower() in ("pathx", "pathx.exe")):
+        raise ValueError(f"{basename} 含开发路径，禁止打包")
+
+
+def inspect_payloads(root: Path) -> None:
     """输入已由交付入口核对完整性及文件白名单。覆盖两个平台与 Encx 重链材料。"""
     hits = []
     for platform in ("win-x64", "linux-x64"):
@@ -62,6 +82,5 @@ def inspect_payloads(root: Path, production: bool) -> list[str]:
                     continue
                 if _personal(path.read_bytes(), path.name in ("pathx", "pathx.exe")):
                     hits.append(path.relative_to(root).as_posix())
-    if hits and production:
-        raise ValueError(f"{len(hits)} 个二进制文件含个人开发路径，禁止正式发布")
-    return sorted(hits)
+    if hits:
+        raise ValueError(f"{len(hits)} 个二进制文件含开发路径，禁止打包：" + "、".join(sorted(hits)))

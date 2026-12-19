@@ -47,6 +47,13 @@ def changed_environment(**values):
 
 
 class Contract(unittest.TestCase):
+    def test_reject_private_paths_in_standalone_packages(self):
+        for name in ('runx.exe', 'a.DLL', 'relink/a.lib', 'relink/a.obj'):
+            payload = {'runx.exe': b'clean', name: br'C:\Users\tester\build\a.pdb'}
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, '开发路径'):
+                ci.check_native_payload(payload, 'runx.exe')
+        ci.check_native_payload({'runx': b'clean', 'README.md': b'/home/user/example'}, 'runx')
+
     def test_relink_source_reuses_verified_vcpkg_download(self):
         data = b'fixed source fixture'
         digest = ci.hashlib.sha512(data).hexdigest()

@@ -1,0 +1,30 @@
+diff --git a/Configurations/unix-Makefile.tmpl b/Configurations/unix-Makefile.tmpl
+--- a/Configurations/unix-Makefile.tmpl
++++ b/Configurations/unix-Makefile.tmpl
+@@ -450,8 +450,8 @@
+                 join(' ', $lib_cppflags,
+                           (map { '-D'.$_ }
+                                'OPENSSLDIR="\"$(OPENSSLDIR)\""',
+-                               'ENGINESDIR="\"$(ENGINESDIR)\""',
+-                               'MODULESDIR="\"$(MODULESDIR)\""'),
++                               'ENGINESDIR="\"/usr/lib/x86_64-linux-gnu/engines-3\""',
++                               'MODULESDIR="\"/usr/lib/x86_64-linux-gnu/ossl-modules\""'),
+                           '$(CNF_CPPFLAGS)', '$(CPPFLAGS)') -}
+ LIB_CFLAGS={- join(' ', $target{lib_cflags} || (),
+                         $target{shared_cflag} || (),
+diff --git a/Configurations/windows-makefile.tmpl b/Configurations/windows-makefile.tmpl
+--- a/Configurations/windows-makefile.tmpl
++++ b/Configurations/windows-makefile.tmpl
+@@ -343,9 +343,9 @@
+                           @{$config{shared_cppflag}});
+                 join(' ', $lib_cppflags,
+                           (map { '-D'.quotify1($_) }
+-                               "OPENSSLDIR=\"$openssldir\"",
+-                               "ENGINESDIR=\"$enginesdir\"",
+-                               "MODULESDIR=\"$modulesdir\""),
++                               "OPENSSLDIR=\"$win_commonroot\\SSL\"",
++                               "ENGINESDIR=\"$win_installroot\\OpenSSL\\lib\\engines-$sover_dirname\"",
++                               "MODULESDIR=\"$win_installroot\\OpenSSL\\bin\""),
+                           '$(CNF_CPPFLAGS)', '$(CPPFLAGS)') -}
+ LIB_CFLAGS={- join(' ', $target{lib_cflags} || (),
+                         $target{shared_cflag} || (),

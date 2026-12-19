@@ -46,6 +46,7 @@ def module(name):
 p = module('release-package')
 versions = module('version-index')
 d = module('binary-dependencies')
+privacy = module('channels/privacy')
 
 
 def read(path):
@@ -200,6 +201,60 @@ def execution_origin():
     server, repository, run = (os.environ.get(key) for key in ('GITHUB_SERVER_URL', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ID'))
     return dict(execution='github-actions' if run else 'local-native',
                 runUrl=server+'/'+repository+'/actions/runs/'+run if server and repository and run else None)
+
+
+def cpp_release_options(source, build, vcpkg, triplet):
+    """只修改当前构建的端口副本。安装仍在 vcpkg 私有目录，成品不引用该目录。"""
+    ports = build/'release-ports'
+    ports.mkdir(parents=True)
+
+    def overlay(name, edits, prefix=''):
+        directory = ports/name
+        shutil.copytree(vcpkg/'ports'/name, directory)
+        script = directory/'portfile.cmake'
+        text = script.read_text(encoding='utf-8')
+        for old, new in edits:
+            if text.count(old) != 1:
+                raise ValueError(f'{name} 的 vcpkg 配方已变化，请复核构建路径策略')
+            text = text.replace(old, new)
+        script.write_text(prefix+text, encoding='utf-8', newline='\n')
+
+    # OpenSSL 的配置、引擎和模块路径是运行期搜索路径，不能使用临时安装前缀。
+    # 仅修改编译进库的默认路径，不改变安装、包管理和查找构建依赖的目录。
+    overlay('openssl', [('    PATCHES\n', '    PATCHES\n        openssl-runtime-paths.patch\n'),
+                        ('    no-tests\n', '    no-tests\n    no-filenames\n')],
+            'set(ENV{_LINK_} "$ENV{_LINK_} /PDBALTPATH:%_PDB%")\n' if WIN else '')
+    patch = ROOT/'scripts/openssl-runtime-paths.patch'
+    (ports/'openssl'/patch.name).write_bytes(patch.read_bytes().replace(b'\r\n', b'\n'))
+
+    roots = (build.resolve(), source.resolve())
+    if WIN:
+        # /pathmap 需要确定性模式。保留可重链的原对象，不在归档后截断或改写字节。
+        flags = ['/experimental:deterministic',
+                 *(f'"/pathmap:{path}=.{os.sep}{name}"' for path, name in zip(roots, ('out', 'src')))]
+        if triplet.endswith('-static'):
+            # 仅在端口构建进程中生效。CLI11 的调试信息和 libiconv 的对象名均需映射。
+            prefix = r'''
+file(REAL_PATH "${CURRENT_BUILDTREES_DIR}" real_dir)
+set(ENV{_CL_} "$ENV{_CL_} /experimental:deterministic")
+foreach(dir IN ITEMS "${CURRENT_BUILDTREES_DIR}" "${real_dir}" "${CURRENT_INSTALLED_DIR}")
+    cmake_path(NATIVE_PATH dir NORMALIZE native)
+    set(ENV{_CL_} "$ENV{_CL_} \"/pathmap:${native}=.\\deps\"")
+endforeach()
+'''
+            overlay('cli11', [], prefix)
+            # 静态库没有 DLL 版本资源；cvtres 生成该资源时会写入链接器临时文件路径。
+            overlay('libiconv', [('vcpkg_install_make()', 'vcpkg_install_make(OPTIONS "OBJECTS_RES_yes=")')], prefix)
+    else:
+        flags = [f'"-ffile-prefix-map={path}=./{name}"' for path, name in zip(roots, ('out', 'src'))]
+    # CMake 的 MSVC 试编译默认是 /Zi，确定性对象只对真正的 Release 编译启用。
+    options = ['-DVCPKG_OVERLAY_PORTS='+str(ports)]
+    if WIN:
+        options.extend(['-DCMAKE_TRY_COMPILE_CONFIGURATION=Release',
+                        '-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG '+' '.join(flags)])
+    else:
+        options.append('-DCMAKE_CXX_FLAGS_INIT='+' '.join(flags))
+    return options
 
 
 class Build:
@@ -605,18 +660,19 @@ class Build:
                      buildSha=source, ciSourceSha=self.sha, **execution_origin(),
                      runnerImage=os.environ.get('ImageOS'), runnerImageVersion=os.environ.get('ImageVersion'), toolchains=self.toolchains,
                      commands=[{**r, 'cwd': public_path(r['cwd']), 'command': [public_path(x) for x in r['command']]} for r in self.commands],
-                     embeddedBuildPaths='可执行文件及重链对象可能含runner工程/诊断路径，未改写二进制')
+                     embeddedBuildPaths='打包前检查原生程序、动态库及重链材料中的开发路径')
         guide = f'''# {tool} {version} / {RID}
 
 本包由当前构建脚本源码原生构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源及本地/Actions执行位置见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际执行环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
 
-先使用可信索引和 release-package.py verify 校验，再解压运行 `./{tool+EXT} --version` / `--help`。私有安装支持 init/install/status/rollback，不修改持久PATH或用户本机安装。LICENSE 为项目 MIT，第三方许可及准确来源见 third-party.json / licenses。Encx Windows重链说明见 relink/README.zh-CN.md。二进制及必要对象可能含runner工程诊断路径。
+先使用可信索引和 release-package.py verify 校验，再解压运行 `./{tool+EXT} --version` / `--help`。私有安装支持 init/install/status/rollback，不修改持久PATH或用户本机安装。LICENSE 为项目 MIT，第三方许可及准确来源见 third-party.json / licenses。Encx Windows重链说明见 relink/README.zh-CN.md。
 '''
         payload = {tool+EXT: binary.read_bytes(), 'LICENSE': (ROOT/'LICENSE').read_bytes(),
                    'README.zh-CN.md': guide.encode(), 'provenance.json': p.encoded(proof),
                    'dependencies.json': p.encoded(dependencies), 'third-party.json': p.encoded(licenses)}
         payload.update({item['file']: self.licenses[item['file']] for item in licenses})
         payload.update(extras or {})
+        check_native_payload(payload, tool+EXT)
         relative = ('historical-upgrade-fixtures' if historic else 'packages')+f'/{tool}-{version}-{RID}.zip'
         digest = p.build(meta, payload, self.bundle/relative)
         self.rows.append(dict(tool=tool, version=version, platform=RID, sourceCommit=source, tag=tag,
@@ -624,10 +680,12 @@ class Build:
                               sha256=digest, historical=historic))
 
     def configure(self, source, build, triplet):
+        vcpkg = Path(os.environ['VCPKG_ROOT'])
         self.run(['cmake', '-S', source/'xutils-cpp', '-B', build, '-G', 'Ninja',
                   '-DCMAKE_BUILD_TYPE=Release', '-DXUTILS_BUILD_TESTS=ON',
                   '-DCMAKE_TOOLCHAIN_FILE='+os.environ['VCPKG_ROOT']+'/scripts/buildsystems/vcpkg.cmake',
                   '-DVCPKG_TARGET_TRIPLET='+triplet, '-DVCPKG_HOST_TRIPLET='+('x64-windows' if WIN else 'x64-linux'),
+                  *cpp_release_options(source, build, vcpkg, triplet),
                   *(['-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded'] if WIN and triplet.endswith('-static') else [])])
 
     def relink(self, build, installed, triplet):
@@ -641,7 +699,7 @@ class Build:
             files[target] = (lib/source).read_bytes()
         files['relink.py'] = (ROOT/'scripts/encx-relink.py').read_bytes()
         vcpkg = Path(os.environ['VCPKG_ROOT'])
-        port = vcpkg/'ports/libiconv'
+        port = build/'release-ports/libiconv'
         files['libiconv-source.tar.gz'] = libiconv_source(vcpkg)
         files['project-source.tar.gz'] = subprocess.check_output(['git', '-c', 'core.autocrlf=false', 'archive', '--format=tar.gz', self.sha, 'xutils-cpp'], cwd=ROOT)
         buffer = io.BytesIO()
@@ -652,7 +710,7 @@ class Build:
         files['port-recipe.zip'] = buffer.getvalue()
         files['README.zh-CN.md'] = '''# Encx LGPL 重链接
 
-GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调试库修改而逆向工程应用。附完整原源码、实际vcpkg配方/补丁、当前应用源码及原对象/库。使用合法VS x64 Native Tools运行 python relink.py --link <link.exe绝对路径> --iconv <替换库绝对路径> --charset <替换charset.lib绝对路径> --output <新exe绝对路径>。原版重链可用本目录iconv.lib；charset-debug.lib名称为兼容F11格式保留，此次实际内容是Release charset.lib。重建库时按port-recipe应用补丁，使用相同x64/静态CRT Release配置；原对象可替换兼容库，不需要重建应用。未分发独立GPL iconv程序。对象可能保留runner构建路径，VS/SDK由用户合法提供。
+GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调试库修改而逆向工程应用。附完整原源码、实际vcpkg配方/补丁、当前应用源码及原对象/库。使用合法VS x64 Native Tools运行 python relink.py --link <link.exe绝对路径> --iconv <替换库绝对路径> --charset <替换charset.lib绝对路径> --output <新exe绝对路径>。原版重链可用本目录iconv.lib；charset-debug.lib名称为兼容F11格式保留，此次实际内容是Release charset.lib。重建库时按port-recipe应用补丁，使用相同x64/静态CRT Release配置；原对象可替换兼容库，不需要重建应用。未分发独立GPL iconv程序。重链材料打包前检查开发路径，VS/SDK由用户合法提供。
 '''.encode()
         directory = self.out/'relink'
         directory.mkdir()
@@ -972,6 +1030,13 @@ def affected_tools(paths):
     return chosen
 
 
+def check_native_payload(payload, executable):
+    privacy.check_binary(payload[executable], executable)
+    for name, data in payload.items():
+        if name.lower().endswith(('.dll', '.lib', '.obj')):
+            privacy.check_binary(data, name)
+
+
 def changed_paths(event, document, sha):
     """PR 比较平台检出的合并结果与基线。首次推送分支从默认分支的共同祖先比较。"""
     def git(*args):
@@ -1201,7 +1266,9 @@ def cache_plan(root=ROOT):
             raise ValueError('无法核实缓存编译器身份：'+language)
         compiler_info[language] = dict(executableSha256=p.sha(Path(shutil.which(compiler)).read_bytes()),
                                        stdoutSha256=p.sha(probe.stdout), stderrSha256=p.sha(probe.stderr))
-    current = {'current':p.sha((root/'xutils-cpp/vcpkg.json').read_bytes())}
+    current = {'current': p.sha((root/'xutils-cpp/vcpkg.json').read_bytes()),
+               'ports': p.sha((root/'scripts/openssl-runtime-paths.patch').read_bytes()),
+               'recipe': p.sha((root/'scripts/ci.py').read_bytes())}
     current['proctree-history'] = p.sha(subprocess.check_output(
         ['git', 'show', HISTORY['proctree'][1]+':xutils-cpp/vcpkg.json'], cwd=root))
     inputs = [root/'global.json', root/'scripts/dotnet-sdk.json', root/'xutils-dotnet/nuget.config',

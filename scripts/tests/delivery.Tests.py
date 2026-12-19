@@ -1,13 +1,17 @@
 """只在临时目录和模拟远端测试发行，禁止触达真实仓库。"""
 from pathlib import Path
 import hashlib
+import io
+import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import delivery as d
@@ -34,6 +38,43 @@ class Delivery(unittest.TestCase):
             with patch.object(d.subprocess, "check_output", return_value="a"*40), self.assertRaisesRegex(
                     ValueError, "当前提交"):
                 d.production_input(Path(folder))
+
+    def test_relink_recipe_matches_windows_static_build(self):
+        # 离线取固定版本的三个端口，不运行 vcpkg、CMake 或端口脚本。
+        root = os.environ.get("VCPKG_ROOT")
+        if not root:
+            self.skipTest("本机未配置 VCPKG_ROOT，无法对照实际端口")
+        baseline = d.ci.read(d.ROOT / "xutils-cpp/vcpkg.json")["builtin-baseline"]
+        ports = subprocess.run(
+            ["git", "-c", "protocol.allow=never", "-C", root, "archive", "--format=zip",
+             baseline, "ports/libiconv", "ports/openssl", "ports/cli11"],
+            env=dict(os.environ, GIT_NO_LAZY_FETCH="1"), capture_output=True, timeout=15)
+        if ports.returncode:
+            self.skipTest("本地 vcpkg 缺少固定基线的端口，禁止联网获取")
+
+        def package(directory):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                for path in directory.iterdir():
+                    archive.writestr(path.name, path.read_bytes())
+            return data.getvalue()
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(d.ci, "WIN", True):
+            source = Path(folder)
+            with zipfile.ZipFile(io.BytesIO(ports.stdout)) as archive:
+                archive.extractall(source)
+            build = source / "build"
+            d.ci.cpp_release_options(source, build, source, "x64-windows-static")
+            recipe = build / "release-ports/libiconv"
+            script = recipe / "portfile.cmake"
+            script.write_bytes(script.read_bytes().replace(b"\n", b"\r\n"))
+            with zipfile.ZipFile(io.BytesIO(d.recipe(package(recipe)))) as approved:
+                self.assertEqual(approved.read(script.name), script.read_bytes())
+            with self.assertRaisesRegex(ValueError, "端口内容"):
+                d.recipe(package(source / "ports/libiconv"))
+            (recipe / "0003-Add-export.patch").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "端口内容"):
+                d.recipe(package(recipe))
 
     def test_suite_guides_match_platform_and_packaged_layout(self):
         for rid in p.PLATFORMS:
