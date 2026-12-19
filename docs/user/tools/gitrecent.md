@@ -18,13 +18,12 @@ gitrecent -- README.md
 
 ## 把历史触及的文件交给其他工具
 
-在 Bash 中运行。后两条分别需要安装 sizex 和 hashx，使用 `pipefail` 可发现上游命令失败。
+在 Bash 中逐条运行。后两条分别需要安装 [sizex](sizex.md) 和 [hashx](hashx.md)。括号内的 `pipefail` 仅对当前示例生效，上游失败时整条管道也会返回非零值。
 
 ```bash
-set -o pipefail
 gitrecent --files-only
-gitrecent --files-only --existing -0 | sizex --read0 -
-gitrecent --files-only --existing -0 | hashx hash --files0-from -
+(set -o pipefail; gitrecent --files-only --existing -0 | sizex --read0 -)
+(set -o pipefail; gitrecent --files-only --existing -0 | hashx hash --files0-from -)
 ```
 
 第一条 gitrecent 命令按触及次数从多到少列出路径，同名只列一次。路径相对调用时的当前目录，跨盘时是绝对路径。可加 `--range base..topic`（换为已有引用）或 `--extensions cs,md` 缩小范围。路径带换行时须用 `-0` 或 `--zero`，以 NUL 结束每条记录。文件名恰好是 `-` 时用 `./-` 避免下游误读。空清单不写任何字节，hashx 会把空输入判为无效（退出 3）。

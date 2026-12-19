@@ -46,6 +46,7 @@ class ChannelTests(unittest.TestCase):
         url = base + "pathx-0.8.6-windows-x64.zip"
         with zipfile.ZipFile(package) as z:
             self.assertEqual([n for n in z.namelist() if n.startswith("bin/")], ["bin/pathx.exe"])
+            self.assertNotIn(b"git --version", z.read("README.zh-CN.md"))
             self.assertEqual(z.read("materials/pathx/licenses/source.txt"), b"license")
             self.assertEqual(json.loads(z.read("versions.json")), self.index)
         manifest = json.loads((bucket / "pathx.json").read_bytes())
@@ -63,6 +64,17 @@ class ChannelTests(unittest.TestCase):
         for field in [f'InstallerUrl: "{url}"', f'InstallerSha256: "{sha.upper()}"',
                       "RelativeFilePath: bin\\pathx.exe", "PortableCommandAlias: pathx"]:
             self.assertIn(field, yaml)
+
+    def test_git_tools_identify_runtime_and_local_command(self):
+        for name in ("gitrecent", "gitwhy"):
+            with self.subTest(tool=name):
+                binary = f"bin/{name}.exe"
+                (self.payload / binary).write_bytes(b"test")
+                self.folder = self.folder.rename(self.payload / "materials" / name)
+                row = dict(self.item, tool=name, executable=binary)
+                guide = windows._files(self.payload, row)["README.zh-CN.md"].decode()
+                self.assertIn("git --version", guide)
+                self.assertIn(f".\\bin\\{name}.exe --help", guide)
 
     def test_asset_url(self):
         url = windows.asset_url(self.config, "pathx", "0.8.6", "linux-x64.tar.gz")

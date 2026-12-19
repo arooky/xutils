@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       site_sha256:
-        description: '已审核的 APT 快照 的 SHA256，64 位小写十六进制'
+        description: '已审核的 APT 站点快照的 SHA256，64 位小写十六进制'
         required: true
         type: string
 

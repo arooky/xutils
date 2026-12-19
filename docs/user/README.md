@@ -40,9 +40,12 @@ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result
 
 ## 放进脚本前
 
-- 用 `--help` 查看参数和示例，用 `--version` 核对实际运行的工具版本。
+- 用 `--version` 核对实际运行的工具版本，用 `--help` 看参数和示例。有子命令时，可继续查 `pathx normalize -h` 这样的分项帮助。完整内置手册的入口因工具而异，例如 `whichx man`、`pathx man`、`proctree --man`。
 - 用 `--json` 获取结构化结果。诊断信息写入标准错误，解析时请与标准输出分开。多条结果的格式见各工具手册。
-- 退出码 `0` 通常表示成功。`1` 的含义取决于命令，例如 [diffline](tools/diffline.md) 用它表示两份文本有差异。检查单条命令时，在 Bash 里紧接着读取 `$?`，在 PowerShell 里读取 `$LASTEXITCODE`。管道最后一条命令成功，仍要留意上游是否出错。
+- 用 `--no-color` 禁用颜色。工具也会识别 `NO_COLOR` 和非终端输出。需要静默运行或预演时，先看该命令是否支持 `--quiet` 或 `--dry-run`。
+- 退出码 `0` 通常表示成功。`1` 的含义取决于命令，例如 [diffline](tools/diffline.md) 用它表示两份文本有差异。常见错误有 `2` 用法错误、`3` 输入无效、`4` 资源不存在、`5` 权限不足和 `124` 超时。其他取值请查对应工具手册和[退出码规范](../conventions.md#2-退出码)。
+
+单条命令结束后，在 Bash 里立即读取 `$?`，在 PowerShell 里读取 `$LASTEXITCODE`。管道最后一条命令成功，上游仍可能失败。Bash 可在管道后立即用 `printf '%s\n' "${PIPESTATUS[@]}"` 依次查看每一段的退出码。
 
 ## 常见任务
 

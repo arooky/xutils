@@ -37,7 +37,7 @@ logx --json --contains ready app.log
 logx --input-format jsonl --level error -q app.jsonl
 ```
 
-只输出 `connection refused`。输入格式由 `--input-format jsonl` 指定，扩展名不会自动切换解析方式。上面的 `--json` 只决定输出格式。
+只输出 `connection refused`。输入格式由 `--input-format jsonl` 指定，扩展名不会自动切换解析方式。上面的 `--json` 只决定输出格式。每行需要一个字符串消息，默认取 `msg`。若消息写在 `message` 中，加 `--message-field message`。
 
 ## 按字段锁定服务
 
@@ -66,7 +66,7 @@ logx --input-format jsonl --stats --json api.jsonl
 
 ## 哪个服务的日志最多
 
-沿用前面的 api.jsonl，先看全部服务，再只看第一名。
+沿用前面的 `api.jsonl`，先看全部服务，再只看第一名。
 
 ```sh
 logx --input-format jsonl --stats --group-by service api.jsonl
@@ -78,6 +78,12 @@ logx --input-format jsonl --stats --group-by service --top 1 --json api.jsonl
 同次数先按类型名再按值排序，按 UTF-8 字节升序比较。字符串与数字、布尔值分开。数字用原文区分，`503` 和 `503.0` 属于两组。空字符串、null、缺键分别计数，数组、对象各自汇成一组。字段值会直接显示，请避开敏感字段。
 
 `--top` 接受 1 到 65536。计算排名需要统计所有不同值，超过 65536 组或组值总量超过 4 MiB 时返回 3。可用 `--since` 或 `--field` 缩小范围。单独调小 `--top` 只减少展示组数。
+
+如果程序把同样格式的日志写到标准输出，还可以统计 [runx](runx.md) 保存的记录。假设运行时指定了 `--out events`，逐行日志在 `events/stdout`，执行摘要在 `events/run.json`。请将前者交给 logx。
+
+```sh
+logx --input-format jsonl --stats --group-by service events/stdout
+```
 
 ## 每五分钟有多少条日志
 

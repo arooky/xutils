@@ -318,7 +318,9 @@ def submit(args, root, info, cfg, site):
         if current:
             require(matches(repo, head, docs), "同版公开文档存在差异")
         else:
-            head = advance(repo, head, docs, f"发布 {title} 的手册与文件摘要")
+            head = advance(repo, head, docs, f"docs(release): 发布 {title} 的手册与文件摘要\n\n"
+                           f"将本版文档和单品登记作为 {tag} 的目标，正式发布后再更新 Scoop。\n"
+                           f"registry.json SHA256: {p.sha(registry)}")
         release = api(repo, f"/releases/{number}", dict(draft=False, target_commitish=head, make_latest="true"),
                       method="PATCH")
         identity(release)
@@ -336,7 +338,8 @@ def submit(args, root, info, cfg, site):
     require(api(repo, "/releases/latest")["id"] == number, "只允许为最新正式版本更新渠道")
     if args.action == "scoop":
         if not matches(repo, head, bucket):
-            head = advance(repo, head, bucket, f"更新 {title} 的 Scoop 清单")
+            head = advance(repo, head, bucket, f"chore(scoop): 更新 {title} 的安装清单\n\n"
+                           f"将单品和套件清单指向已核对的 {tag} 附件，同步下载地址和 SHA256。")
         require(matches(repo, head, bucket), "Scoop 清单未按预期更新")
         print("已核对 Scoop 清单")
     elif args.action == "site":

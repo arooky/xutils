@@ -65,6 +65,7 @@ def files_for(payload, row):
     base = f'materials/{tool}'
     materials = payload / base
     manifest = {'format': 1, 'platform': 'linux-x64', 'tools': [row]}
+    git_note = "请先安装 Git 并用 `git --version` 确认当前终端可以找到它。\n" if tool in ('gitrecent', 'gitwhy') else ""
     docs = {'LICENSE': (payload / 'LICENSE').read_bytes(),
             'versions.json': (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode(),
             'README.zh-CN.md': f"""# {tool} {row['version']}（Linux x64）
@@ -74,7 +75,7 @@ def files_for(payload, row):
     ./bin/{tool} --version
     ./bin/{tool} --help
 
-系统要求、第三方来源和许可见 {base}/。项目许可见 LICENSE。
+{git_note}系统要求、第三方来源和许可见 {base}/。项目许可见 LICENSE。
 versions.json 记录可执行文件和原发布包的来源及哈希。
 """.encode()}
     licenses = json.loads((materials / 'third-party.json').read_bytes())

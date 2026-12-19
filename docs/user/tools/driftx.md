@@ -74,13 +74,17 @@ driftx verify --json requirements.json
 
 返回 0 表示全部满足，1 表示有未满足或无法确认的要求，3 表示文件或规则无效。`-q` 只列失败项。报告不列出变量值、PATH 内容、工具位置或版本原文。按类别和序号找回规则，`path[1]` 对应第一个 PATH 条件。
 
-如需锁定 git 版本，把工具项改为 `{"name":"git","version":"git version 2.50.0"}`，按实际要求替换完整首行。此时默认报告未探测版本并返回 1。确认 PATH 和对应程序可信后，再显式运行以下命令。
+只查工具是否可用时，可写 `{"name":"custom"}`。只有 `git`、`go`、`python`、`python3`、`node`、`dotnet`、`cmake`、`gcc`、`docker`、`pwsh` 支持版本条件。给 `custom` 加 `version` 会使整份规则无效，返回 3 和 `invalid_requirements`。
+
+如需锁定 git 版本，把工具项改为 `{"name":"git","version":"git version 2.50.0"}`，按实际要求替换完整首行。找到 git 后，默认仍不会探测版本。确认 PATH 和对应程序可信后，再显式运行以下命令。
 
 ```sh
 driftx verify --probe-version requirements.json
 ```
 
-只会对有版本条件的内置工具执行固定版本查询，每个最多 1 秒。版本按首个非空输出行精确比较，不支持范围。规则文件无权提供程序路径或自定义参数。探测子进程仍可读取本机环境。用 `driftx verify --help` 查看参数和退出码。
+只对有版本条件的工具执行固定查询，每个最多 1 秒。版本按首个非空输出行精确比较，不支持范围。规则文件无权提供程序路径或自定义参数。探测子进程仍可读取本机环境。
+
+返回 1 时，加 `--json` 查看 `result.checks` 中每一项的 `status`。例如，`tool_not_found` 表示当前 PATH 中没找到程序，`version_not_probed` 表示未启用探测，`version_timeout` 表示探测超时，`version_mismatch` 表示取得的版本行与要求不同。用 `driftx verify --help` 查看参数和退出码。
 
 ## 使用提示
 

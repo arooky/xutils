@@ -1,6 +1,6 @@
 # xutils · Windows 11 x64
 
-完整解压 ZIP。30 个命令都在 `bin` 目录里，保留同目录的 DLL。第一次运行前，请用发行页的 `SHA256SUMS` 核对压缩包。
+先用同一发行版的 `SHA256SUMS` 核对 ZIP，校验通过后再完整解压到空目录。30 个命令都在 `bin` 目录里，请保留同目录的 DLL。
 
 ## 在 PowerShell 中试用
 

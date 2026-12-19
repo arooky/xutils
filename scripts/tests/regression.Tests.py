@@ -88,7 +88,9 @@ class CiSelection(unittest.TestCase):
 
     def test_daily_scope(self):
         self.assertEqual(self.select([]), [])
-        self.assertEqual(self.select(["README.md", "docs/user/README.md", "AGENTS.md", ".gitignore"]), [])
+        self.assertEqual(self.select(["AGENTS.md", ".gitignore"]), [])
+        for home in ("README.md", "docs/user/README.md"):
+            self.assertEqual(self.select([home]), ["delivery"])
         self.assertEqual(self.select(["docs/tools/hashx.md"]), ["version-source"])
         self.assertEqual(self.select(["xutils-dotnet/src/Pathx/Program.cs"]), ["version-source"])
         self.assertEqual(self.select(["xutils-go/internal/cliio/io.go", "xutils-cpp/apps/hashx/src/main.cpp"]),

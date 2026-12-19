@@ -161,7 +161,7 @@ def ci_checks(paths):
         "scripts/channels/privacy.py": "privacy delivery ci-contract build-paths",
         "scripts/openssl-runtime-paths.patch": "build-paths privacy",
         "docs/distribution/pages.yml.in": "candidate delivery",
-        "docs/user/install.md": "delivery",
+        "README.md": "delivery", "docs/user/README.md": "delivery", "docs/user/install.md": "delivery",
     }
     selected = set()
     for path in paths:

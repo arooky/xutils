@@ -47,7 +47,7 @@ def configuration(version):
             if tool in descriptions:
                 raise ValueError(f"命令重复登记 {tool}")
             if any(not isinstance(x, str) or not x.strip() or not x.isprintable() or
-                   any(c in x for c in "|<>[]") for x in (group, text)):
+                   any(c in x for c in '|<>[]"\\`') for x in (group, text)):
                 raise ValueError(f"命令说明须为单行纯文本 {tool}")
             descriptions[tool] = text
     if set(descriptions) != TOOLS or set(ci.DOTNET) | ci.CPP | ci.GO != TOOLS:
@@ -339,21 +339,22 @@ def manuals(output, config, fingerprint, *, update=False):
     version, site = config["suite_version"], config["site_url"]
     repo = "https://github.com/" + config["repo"]
     public_manuals(output / "repo")
-    rows, sections = [], []
+    rows, directory = [], []
+    manual_url = f"{repo}/blob/xutils-v{version}/"
     for title, group in config["tools"].items():
-        entries = [f"### {title}", "", "| 命令 | 用途 |", "| --- | --- |"]
+        entries = []
         for name, description in group.items():
             v = ci.source_version(name)
             win = windows.asset_url(config, name, v, "windows-x64.zip")
             tar = windows.asset_url(config, name, v, "linux-x64.tar.gz")
-            entries.append(f"| [`{name}`](tools/{name}.md) | {description} |")
-            rows.append(f'<tr><th scope="row"><a href="{repo}/blob/main/tools/{name}.md">{name}</a>'
+            entries.append(f'[`{name}`](tools/{name}.md "{description}")')
+            rows.append(f'<tr><th scope="row"><a href="{manual_url}tools/{name}.md">{name}</a>'
                         f'<small>{v}</small></th><td>{html.escape(description)}</td>'
                         f'<td><a href="{win}" aria-label="{name} Windows ZIP">Windows</a>'
                         f'<a href="{tar}" aria-label="{name} Linux tar.gz">Linux</a></td></tr>')
-        sections.append("\n".join(entries))
+        directory.append(f"| {title} | {' '.join(entries)} |")
     templates = ROOT / "docs/distribution"
-    readme = (templates / "README.md.in").read_text("utf-8").replace("@COMMANDS@", "\n\n".join(sections))
+    readme = (templates / "README.md.in").read_text("utf-8").replace("@COMMANDS@", "\n".join(directory))
     index = (templates / "index.html.in").read_text("utf-8").replace("@ROWS@", "\n".join(rows))
     for marker, suffix in [("@WIN_SIZE@", "windows-x64.zip"), ("@LINUX_SIZE@", "linux-x64.tar.gz")]:
         archive = output / "assets" / f"xutils-{version}-{suffix}"
@@ -371,7 +372,7 @@ def manuals(output, config, fingerprint, *, update=False):
         # 单独保留能在文件管理器里直接打开的离线入口。绝不进入公开仓库、站点或附件。
         local = (output / "site/index.html").read_text("utf-8")
         local = (local.replace(f"{repo}/releases/download/xutils-v{version}/", "assets/")
-                 .replace(f"{repo}/blob/main/", "repo/")
+                 .replace(manual_url, "repo/")
                  .replace(f"{repo}/releases/tag/xutils-v{version}", "RELEASE.md")
                  .replace("</header>", "</header><p>本机预览，文件尚未发行。</p>"))
         save(output / "预览.html", local)

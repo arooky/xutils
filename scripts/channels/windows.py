@@ -62,6 +62,7 @@ def _files(payload, row):
     dlls = {name: (payload / "bin" / name).read_bytes() for name in required}
     pkg.runtime_bindings(tool, dependencies, licenses, dlls, row["version"])
     files.update({f"bin/{name}": data for name, data in dlls.items()})
+    git_note = "请先安装 Git 并用 `git --version` 确认当前终端可以找到它。\n" if tool in ("gitrecent", "gitwhy") else ""
     files["README.zh-CN.md"] = f"""# {tool} {row['version']}（Windows x64）
 
 核对下载包的 SHA256 后完整解压。在解压目录中运行以下 PowerShell 命令。
@@ -70,7 +71,7 @@ def _files(payload, row):
     .\\bin\\{tool}.exe --help
 
 请保留 bin 内的 DLL。部分工具需要 Microsoft VC x64 运行库。
-系统要求、第三方来源和许可见 {base}/。项目许可见 LICENSE。
+{git_note}系统要求、第三方来源和许可见 {base}/。项目许可见 LICENSE。
 versions.json 记录可执行文件和原发布包的来源及哈希。
 """.encode()
     return files

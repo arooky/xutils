@@ -97,6 +97,31 @@ class Delivery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "平台"):
             d.portable_guide("unknown")
 
+    def check_home(self, page, prefix):
+        self.assertIn("30 个命令行工具", page)
+        self.assertIn("## 用法", page)
+        usage = page.split("## 用法", 1)[1].split("## 安装", 1)[0]
+        for example in ('recentx --type file --top 10 -0 "$HOME/Downloads" | sizex --read0 -',
+                        "ownx 8080", "proctree --name proctree --ancestors", "exitx 124", "ownx --json port 8080"):
+            self.assertIn(example, usage)
+        self.assertIn("## 命令一览", page)
+        catalog = page.split("## 命令一览", 1)[1].split("\n## ", 1)[0]
+        links = re.findall(r'\[`(\w+)`\]\((\S+) "([^"]+)"\)', catalog)
+        self.assertCountEqual([tool for tool, _, _ in links], d.TOOLS)
+        for tool, link, description in links:
+            self.assertEqual(link, f"{prefix}tools/{tool}.md")
+            self.assertEqual(description, CFG["descriptions"][tool])
+            self.assertTrue((d.ROOT / "docs/user/tools" / f"{tool}.md").is_file())
+
+    def test_source_home_rejects_missing_wrong_or_misleading_examples(self):
+        home = (d.ROOT / "README.md").read_text("utf-8")
+        self.check_home(home, "docs/user/")
+        for before, after in [("[`ownx`]", "ownx"), ("tools/ownx.md", "tools/sizex.md"),
+                              (CFG["descriptions"]["ownx"], CFG["descriptions"]["sizex"]),
+                              ("sizex --read0 -", "sizex -")]:
+            with self.subTest(before=before), self.assertRaises(AssertionError):
+                self.check_home(home.replace(before, after), "docs/user/")
+
     def test_review_templates(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
@@ -105,8 +130,23 @@ class Delivery(unittest.TestCase):
             guide = (out / "repo/INSTALL.md").read_text("utf-8")
             self.assertIn("INSTALL.md", home)
             self.assertNotIn("A"*40, home)
-            names = re.findall(r"`([a-z0-9]+)`", home.split("## 命令一览")[1])
-            self.assertCountEqual(names, d.TOOLS)
+            self.check_home(home, "")
+            source = (d.ROOT / "README.md").read_text("utf-8").replace("](docs/user/tools/", "](tools/")
+            def shared_sections(text):
+                usage = text.split("## 用法")[1].split("## 安装")[0]
+                rows = [l for l in text.split("## 命令一览")[1].splitlines() if l.startswith("|")]
+                return text.split("\n\n")[1], usage, rows
+            self.assertEqual(shared_sections(source), shared_sections(home))
+            self.assertNotIn("docs/user/", home)
+            self.assertIn("scoop install xutils/recentx xutils/sizex", home)
+            self.assertIn("sudo apt install xutils-recentx xutils-sizex", home)
+            self.assertIn(r".\bin\whichx.exe --version", guide)
+            self.assertIn("./bin/whichx --version", guide)
+            self.assertIn("Windows PowerShell 5.1", guide)
+            self.assertNotIn("](tasks.md", guide)
+            quickstart = (d.ROOT / "docs/user/README.md").read_text("utf-8")
+            for keyword in ("--help", "--version", "--no-color", "--dry-run", "--json", "$LASTEXITCODE", "124"):
+                self.assertIn(keyword, quickstart)
             for part in ("scoop install xutils/xutils-all", "sudo apt install xutils-all",
                          "scoop update @apps", "sudo apt install --only-upgrade xutils-all",
                          "scoop uninstall", "sudo apt remove xutils-all", "A"*40, d.linux.apt_source(CFG)):
@@ -119,14 +159,25 @@ class Delivery(unittest.TestCase):
             self.assertIn(f"{len(d.TOOLS)} 个", notes)
             self.assertNotRegex(notes, r"(?i)https?://|\]\(|安装|下载|附件|Scoop|\bAPT\b|SHA256SUMS")
             site = (out / "site/index.html").read_text("utf-8")
-            self.assertIn("/blob/main/INSTALL.md", site)
+            self.assertNotIn("/blob/main/", site)
+            for doc in ["INSTALL.md", "README.md", *(f"tools/{t}.md" for t in d.TOOLS)]:
+                self.assertIn(f"/blob/xutils-v{VERSION}/{doc}", site)
+            catalog = (d.ROOT / "xutils-go/internal/driftx/core/catalog.go").read_text("utf-8")
+            supported = re.findall(r'"(\w+)"', catalog.split("var ToolCatalog = []string{")[1].split("}")[0])
+            driftx = (out / "repo/tools/driftx.md").read_text("utf-8")
+            for value in [*supported, "version_not_probed", "version_mismatch", "invalid_requirements"]:
+                self.assertIn(f"`{value}`", driftx)
             for name in pub.assets(VERSION):
                 self.assertIn(f"/releases/download/xutils-v{VERSION}/{name}", site)
             self.assertLess(guide.index("--with-colons"), guide.index("sudo install"))
             self.assertLess(guide.index("gpgv --keyring"), guide.index("sudo install"))
+            self.assertLess(guide.index('[[ ! -e "$target" && ! -L "$target" ]]'), guide.index("sudo install"))
+            self.assertIn('sudo ln -T -- "$staged" "$target"', guide)
+            self.assertEqual(guide.count('put_new "$tmp/'), 2)
+            self.assertNotIn("sudo tee", guide)
             self.assertIn('[[ "$primary" == ' + repr("A"*40), guide)
             for tool in d.TOOLS:
-                self.assertEqual(home.count(f"](tools/{tool}.md)"), 1)
+                self.assertEqual(home.count(f"](tools/{tool}.md "), 1)
                 manual = (out / "repo" / "tools" / (tool + ".md")).read_text("utf-8")
                 self.assertNotIn("../../", manual)
                 for path in re.findall(r"\]\(([^)]+)\)", manual):
@@ -414,6 +465,8 @@ class Recovery(unittest.TestCase):
         self.invoke("scoop")
         self.invoke("scoop")
         self.assertEqual(len(self.changes), 2)
+        self.assertTrue(self.changes[0].startswith("docs(release): "))
+        self.assertTrue(self.changes[1].startswith("chore(scoop): "))
         self.invoke("site")
         with self.assertRaises(pub.HTTPError) as caught:
             self.invoke("verify")

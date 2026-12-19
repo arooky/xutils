@@ -1,6 +1,6 @@
 # runx · 留下命令执行记录
 
-在空的演示目录中进行。确保已安装 Git，`run-demo` 使用新目录名。参数和输出可能含敏感信息。
+在空的演示目录中进行。确保已安装 Git，`run-demo` 使用新目录名。参数和输出可能含敏感信息。如果还要解释两次运行为什么找到了不同的 Git，请直接看下文“用离线报告解释差异”，在每次运行前采集 PATH 和查找报告。
 
 ```sh
 runx --out run-demo -- git --version
@@ -46,19 +46,30 @@ runx compare run-demo run-here --json
 
 ## 用离线报告解释差异
 
-这个例子还需要 driftx 和 whichx。如果两次执行的命令都是 `git`，可以核对当时的 PATH 和查找结果。请提前在两次执行各自的环境中保存报告。以下是前次的示例，后次改用 `after-path.json` 和 `right.json`，并使用新的文件名，避免覆盖已有资料。
+这个练习可以单独运行。需要 Git、[driftx](driftx.md) 和 [whichx](whichx.md)。在新的私有空目录中操作，重定向会覆盖同名文件。用 Bash 或 PowerShell 7.4 及以上版本保留 UTF-8 输出。每次先采集 PATH 和命令查找结果，再用 `--context` 记录实际运行。快照和查找报告必须由当时的环境生成。
+
+先在第一个环境中运行以下三条命令。
 
 ```sh
 driftx snapshot --scope path before-path.json
 whichx --json -a git > left.json
+runx --context --out run-left -- git --version
 ```
 
-在已有两份快照和查找报告后，用下面的命令比较。重定向需保留 UTF-8，可用 Bash 或 PowerShell 7。Driftx 发现差异会返回 1，仍可使用生成的报告。
+再在另一个环境中进入同一目录运行以下命令。用同一个环境练习时，两次结果通常一致。
+
+```sh
+driftx snapshot --scope path after-path.json
+whichx --json -a git > right.json
+runx --context --out run-right -- git --version
+```
+
+确认两次采集均成功后生成差异报告。Driftx 返回 0 表示一致，返回 1 表示有差异，两者都能继续比较。若报告生成失败，先解决错误。
 
 ```sh
 driftx diff --scope path --json before-path.json after-path.json > delta.json
-runx compare run-demo run-next --drift-report delta.json
-runx compare run-demo run-next --which-before left.json --which-after right.json --drift-report delta.json --json
+runx compare run-left run-right --drift-report delta.json
+runx compare run-left run-right --which-before left.json --which-after right.json --drift-report delta.json --json
 ```
 
 在 `result.diagnostics.drift` 看 PATH 是仅调整顺序，还是有条目增减。上游若另有工具或环境变量比较，Runx 也会显示变化条数，未比较的范围为 null。若 `env_state_only` 为 true，原值是否一致无法确定。`scope_gaps` 提醒你哪些类别缺少采集依据。

@@ -1176,7 +1176,7 @@ def check_docs(paths):
         if not source.is_file() or source.is_symlink():
             continue
         text = re.sub(r'(?ms)^(\x60{3,}|~{3,}).*?^\1\s*$', '', source.read_text('utf-8-sig'))
-        for link in re.findall(r'\]\(([^)\s]+)\)', text):
+        for link in re.findall(r'\]\(([^)\s]+)(?:\s+"[^"\n]*")?\)', text):
             url = urlsplit(link)
             if url.scheme or url.netloc or not url.path:
                 continue

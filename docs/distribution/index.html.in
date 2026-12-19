@@ -30,7 +30,7 @@ td,th{padding:.65rem .32rem}td:last-child{width:4.9rem}td a{margin-right:0}th[sc
 </style>
 <main>
 <header><h1>xutils <small>@VERSION@</small></h1>
-<nav aria-label="帮助"><a href="@REPO@/blob/main/README.md">使用示例</a><a href="@REPO@/blob/main/INSTALL.md">安装与更新</a><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav></header>
+<nav aria-label="帮助"><a href="@REPO@/blob/xutils-v@VERSION@/README.md">使用示例</a><a href="@REPO@/blob/xutils-v@VERSION@/INSTALL.md">安装与更新</a><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav></header>
 <section>
 <div class="line"><h2>整套下载</h2><a href="@REPO@/releases/download/xutils-v@VERSION@/SHA256SUMS">SHA256 校验清单</a></div>
 <p>30 个独立命令，完整解压后从 bin 目录运行。整套和单品使用同一份校验清单。</p>

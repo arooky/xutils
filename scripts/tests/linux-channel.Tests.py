@@ -94,6 +94,19 @@ class ChannelTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     linux.check_index(self.payload, changed)
 
+    def test_git_tools_identify_runtime_and_local_command(self):
+        for name in ('gitrecent', 'gitwhy'):
+            with self.subTest(tool=name):
+                binary = f'bin/{name}'
+                (self.payload / binary).write_bytes(self.binary)
+                self.docs = self.docs.rename(self.payload / 'materials' / name)
+                row = dict(self.row, tool=name, executable=binary)
+                _, docs = linux.files_for(self.payload, row)
+                guide = docs['README.zh-CN.md'].decode()
+                self.assertIn('git --version', guide)
+                self.assertIn(f'./bin/{name} --help', guide)
+                self.assertEqual(linux.runtime_dependencies(self.payload, name, docs), 'git')
+
     def test_reproducible_single_tool(self):
         (self.payload / 'bin/other').write_bytes(b'excluded')
         args = linux.files_for(self.payload, self.row)
@@ -103,6 +116,7 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(a.read_bytes(), b.read_bytes())
         with tarfile.open(a) as tar:
             self.assertNotIn('bin/other', tar.getnames())
+            self.assertNotIn(b'git --version', tar.extractfile('README.zh-CN.md').read())
             self.assertEqual(tar.getmember('bin/dnsx').mode, 0o755)
             self.assertEqual(tar.extractfile('bin/dnsx').read(), self.binary)
             self.assertEqual(json.load(tar.extractfile('versions.json'))['tools'], [self.row])

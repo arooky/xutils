@@ -713,6 +713,7 @@ class PipelinePlanning(unittest.TestCase):
     def test_only_same_pr_can_replace_its_previous_check(self):
         code = self.plan(paths=['xutils-go/cmd/sizex/main.go'])
         docs = self.plan(paths=['README.md'])
+        self.assertEqual(docs['checks'], ['delivery'])
         self.assertEqual((code['targets'], docs['targets']), (['sizex'], []))
         self.assertTrue(code['cancelInProgress'])
         self.assertEqual(code['concurrencyGroup'], 'xutils-pr-refs/pull/12/merge')
@@ -834,13 +835,13 @@ class PipelinePlanning(unittest.TestCase):
 
     def test_document_only_route_and_bad_links(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)):
-            (ci.ROOT/'README.md').write_text('[用法](usage.md)\n', encoding='utf-8')
+            (ci.ROOT/'README.md').write_text('[用法](usage.md "工具说明")\n', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, '链接'):
                 ci.check_docs(['README.md'])
             (ci.ROOT/'usage.md').write_text('# 用法', encoding='utf-8')
             self.assertEqual(ci.check_docs(['README.md']), 1)
             with patch.object(ci.subprocess, 'run') as run, patch.object(ci, 'summary'):
-                ci.contract_checks(dict(targets=[], checks=[], full=False), ['README.md'])
+                ci.contract_checks(dict(targets=[], checks=[], full=False), ['AGENTS.md'])
                 run.assert_not_called()
 
     def test_only_source_master_can_start_candidate(self):

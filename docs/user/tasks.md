@@ -10,7 +10,9 @@
 | 中文路径能否正确显示 | `pathx normalize 资料/临时/../说明.txt` | [pathx](tools/pathx.md) 去掉中间的临时目录，保留“资料”和“说明.txt”。分隔符依平台而定，不会创建文件。 |
 | 能否看懂地址中的参数 | `urlx 'https://example.org/docs?q=hello&lang=zh'` | [urlx](tools/urlx.md) 分开显示地址各部分。此操作不会发起连接。请用 PowerShell 或 POSIX Shell 保留单引号。 |
 
-遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。用命令的 `--version` 查看本机版本，更新内容见[变更记录](../../CHANGELOG.md)。
+遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。
+
+用命令的 `--version` 查看本机版本。想核对当前提交中 30 个工具各自的版本，可在仓库根目录运行 `python -B scripts/version-index.py --scope source`，详见[版本索引](../workflow/version-index.md)。更新内容见[变更记录](../../CHANGELOG.md)。
 
 ## 需要多个工具时
 
@@ -137,20 +139,19 @@ pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
 
 ## 把文件清单交给另一个命令
 
-以下 Bash 示例在同一工作目录运行。先选一个只含练习文件的目录，进入后执行。启用 `pipefail` 能让上游读取失败反映在整条管道的退出状态中。
+以下 Bash 示例在同一工作目录运行。先选一个只含练习文件的目录，进入后执行。括号中的 `pipefail` 只在当前示例里生效，能让上游读取失败反映在整条管道的退出状态中。
 
 ```bash
-set -o pipefail
-recentx --top 5 -0 . | sizex --read0 --json -
-emptyx --kind file -0 . | pathx normalize --read0 -0 -
+(set -o pipefail; recentx --top 5 -0 . | sizex --read0 --json -)
+(set -o pipefail; emptyx --kind file -0 . | pathx normalize --read0 -0 -)
 ```
 
-第一条管道按最近修改顺序统计最多五个文件的大小。第二条只取零字节文件，输出仍按 NUL 分隔，适合继续接收路径的程序。不要把原始 NUL 清单存入 Shell 字符串。文件名含空格、制表符或换行时，逐行读取会破坏记录边界。
+第一条管道按最近修改顺序统计最多五个文件的大小。第二条只取零字节文件，演示如何规范化 UTF-8 路径并保留 NUL 分隔。Linux 文件名中有字面反斜杠时给 `normalize` 加 `--as unix`。如果路径里有符号链接和 `..`，重新打开文件时要保留原始路径，避免指向另一个文件。不要把原始 NUL 清单存入 Shell 字符串。文件名含换行时，逐行读取会破坏记录边界。
 
 确定至少有一个匹配文件时，可将路径交给 [hashx](tools/hashx.md)。
 
 ```bash
-recentx --within 24h -0 . | hashx hash --files0-from - --json
+(set -o pipefail; recentx --within 24h -0 . | hashx hash --files0-from - --json)
 ```
 
 如果没有命中，Recentx 成功并写出零字节。Sizex 接受空清单并返回空结果，Hashx 则按清单规则返回 3。若要在扫描失败时完全阻止下一步，应先将清单写入扫描范围外的临时文件，核对扫描退出码和清单长度后再交给消费端。部分失败时，管道中可能已经写入部分结果。

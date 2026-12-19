@@ -47,7 +47,7 @@ ownx --json --explain port 8080
 
 ## 在当前会话加载静态补全
 
-确认本机 ownx 来源可信后，按当前 Shell 选择一段命令。可先单独运行 `ownx --completion bash`、`ownx --completion zsh` 或 `ownx --completion pwsh` 查看脚本内容。Zsh 需要先初始化 `compinit`。
+加载补全会在当前 Shell 执行脚本。确认本机 ownx 来源可信后，可用下面的快捷方式。需要先检查内容时，跳到后面的分步用法。
 
 ```bash
 source <(ownx --completion bash)
@@ -63,6 +63,14 @@ source <(ownx --completion zsh)
 $xutilsCompletion = ownx --completion pwsh
 if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n")) }
 ```
+
+**先检查再加载同一份脚本。** 在 Bash 中生成并查看临时文件。Zsh 中把 `bash` 改成 `zsh`，加载前先按上例初始化 `compinit`。
+
+```bash
+completion_file=$(mktemp) && ownx --completion bash > "$completion_file" && cat "$completion_file"
+```
+
+只有生成成功且内容符合预期时，才在同一窗口运行 `source "$completion_file"`。用完后可删除该临时文件。PowerShell 可先单独执行上例第一行，确认 `$LASTEXITCODE` 为 0 后输入 `$xutilsCompletion` 查看内容，确认后再执行第二行。
 
 生成脚本时只能单独使用 `--completion`。加载后输入 `ownx soc` 并按 Tab，可补成 `ownx socket`。脚本只提供子命令、选项和 Shell 名，不读取进程或服务，不安装到配置文件。`--` 后停止提供 ownx 候选。
 
