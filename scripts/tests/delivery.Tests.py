@@ -34,6 +34,27 @@ class Delivery(unittest.TestCase):
                     ValueError, "当前提交"):
                 d.production_input(Path(folder))
 
+    def test_suite_guides_match_platform_and_packaged_layout(self):
+        for rid in p.PLATFORMS:
+            with self.subTest(platform=rid):
+                guide = d.portable_guide(rid)
+                for text in ("30 个命令", "sizex", "encx", "--help", "PATH", "versions.json", "LICENSE", "materials"):
+                    self.assertIn(text, guide)
+                for internal in ("releaseKind", "candidate", "tagCommit", "whichx"):
+                    self.assertNotIn(internal, guide)
+                if rid == "win-x64":
+                    self.assertIn("DLL", guide)
+                    self.assertIn("materials/encx/relink/README.zh-CN.md", guide)
+                    self.assertIn("```powershell", guide)
+                    self.assertNotIn("Ubuntu", guide)
+                else:
+                    self.assertIn("执行权限", guide)
+                    self.assertIn("```bash", guide)
+                    for foreign in ("Windows", "DLL", ".exe", "relink"):
+                        self.assertNotIn(foreign, guide)
+        with self.assertRaisesRegex(ValueError, "平台"):
+            d.portable_guide("unknown")
+
     def test_review_templates(self):
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)

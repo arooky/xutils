@@ -12,7 +12,7 @@
 
 1. 在私有主分支[手动构建完整候选](ci.md)，记下成功运行的编号、提交和内部 SHA256SUMS 摘要。普通推送和标签均不发行。
 2. 同一提交上手动运行发行预览，选择 preview，填写候选编号、摘要和日期。首发时 registry_sha256 留空。后续必须填写上次成功发布返回的 registry_sha256，生成器据此核对并复用未升版工具的已发行双端文件。更改程序或依赖时必须递增对应的工具版本。每版发布前更新 [本次变化](../distribution/changes.md)，只写用户可见的增量。也可按[本机预览入口](../development/mise.md)从两份已验收的内部 ZIP 生成。预览使用一次性密钥，私钥随临时目录清除。内部 ZIP 含应用源码，绝不能直接上传到公开仓库。
-3. 审阅 repo/README.md、repo/INSTALL.md、RELEASE.md、assets 及两种系统的实际安装和升级。检查 site、repo/bucket 和 winget。校验和用于核对文件，发布者身份需由独立的可信凭据验证。
+3. 审阅 repo/README.md、repo/INSTALL.md、RELEASE.md、assets 及两种系统的实际安装和升级。同时检查两份整套压缩包内的说明和示例，来源分别是 [Windows 使用说明](../distribution/portable-win-x64.md) 和 [Ubuntu 使用说明](../distribution/portable-linux-x64.md)。检查 site、repo/bucket 和 winget。校验和用于核对文件，发布者身份需由独立的可信凭据验证。
 4. 本机多提交组装可用于私有预览。正式签名前要求原始候选的所有工具来自当前源码提交，已发行的同版本单品通过登记和核验后才复用。检查最终二进制及重链对象的开发机路径，发现个人目录时只允许预览，须在干净构建环境重新生成。保护 xutils-signing 环境，只允许受信主分支和指定审核者。prepare 读取专用的 XUTILS_APT_KEY 及核对过的完整指纹 XUTILS_APT_FINGERPRINT。新签名产生新摘要，须再次核对正式公钥和最终文件。签名只生成私有审核件。
 5. 首次公开必须获得用户确认。在此之前不创建公开仓库、不上传附件、不部署 Pages、不向社区提交清单。正式签名、公开仓库权限、站点上线和外部安装结果分别留证，不能根据本地结果判断线上成功。
 

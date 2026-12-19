@@ -73,6 +73,13 @@ def recipe(data):
     return clean.getvalue()
 
 
+def portable_guide(rid):
+    # 已验明内部 ZIP 的构建说明，用户下载的整套工具改用对应平台的使用说明。
+    if rid not in p.PLATFORMS:
+        raise ValueError("便携包平台无效")
+    return (ROOT / f"docs/distribution/portable-{rid}.md").read_text("utf-8")
+
+
 def unpack(directory, dest, pinned):
     """在同一内存快照上核对、读取，不执行上传的程序或重链脚本。"""
     directory = p.no_links(directory)
@@ -120,9 +127,7 @@ def unpack(directory, dest, pinned):
                 deps["bundledRuntime"] = [dict(file=dll, version=version, component="openssl",
                                                sha256=p.sha((dest / rid / "bin" / dll).read_bytes()))]
                 (directory_dep / "dependencies.json").write_bytes(p.encoded(deps))
-        guide = verify.checker.readme(rid).decode().replace("整个 ZIP", "整个压缩包").replace(
-            "重链说明、源码及对象", "重链说明、libiconv 源码及应用对象")
-        save(dest / rid / "README.zh-CN.md", guide)
+        save(dest / rid / "README.zh-CN.md", portable_guide(rid))
     if sums or len(indices) != 1:
         raise ValueError("双端来源不一致或多余校验项")
     save(dest / "win-x64" / RELINK / "README.zh-CN.md", """# Encx 与 GNU libiconv 1.18
