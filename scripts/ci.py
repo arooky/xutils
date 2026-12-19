@@ -1037,6 +1037,28 @@ def check_native_payload(payload, executable):
             privacy.check_binary(data, name)
 
 
+def check_commits(base, head='HEAD'):
+    """只看基线之外的提交；PR 的临时合并节点由调用方排除。"""
+    def resolve(ref):
+        return subprocess.check_output(
+            ['git', 'rev-parse', '--verify', '--end-of-options', ref+'^{commit}'],
+            cwd=ROOT, timeout=30, text=True).strip()
+
+    revs = resolve(base)+'..'+resolve(head)
+    log = subprocess.check_output(['git', 'log', '--format=%h%x09%s', revs, '--'],
+                                  cwd=ROOT, timeout=60).decode('utf-8')
+    pattern = re.compile(r'(?:feat|fix|refactor|perf|docs|test|build|ci|style|chore|revert)'
+                         r'(?:\([a-z0-9][a-z0-9./_-]*\))?!?: (\S.*)')
+    for line in log.split('\n'):
+        if not line:
+            continue
+        short, subject = line.split('\t', 1)
+        match = pattern.fullmatch(subject)
+        if (not match or not re.search(r'[\u3400-\u9fff]', match[1])
+                or re.match(r'集成任务|归档本批|完成阶段|更新状态$|记录验收结果$', match[1])):
+            raise ValueError(f'{short} 请用 Conventional Commits 写清中文变更，例如 fix(whichx): 修复空路径解析')
+
+
 def changed_paths(event, document, sha):
     """PR 比较平台检出的合并结果与基线。首次推送分支从默认分支的共同祖先比较。"""
     def git(*args):
@@ -1059,6 +1081,10 @@ def changed_paths(event, document, sha):
     if diff.returncode:
         # 强推时，旧对象可能已不可达。无法确认边界时覆盖三个栈。
         return None
+    target = document['pull_request'].get('head', {}).get('sha', sha) if event == 'pull_request' else sha
+    if not isinstance(target, str) or not re.fullmatch('[0-9a-f]{40}', target):
+        raise ValueError('缺少合法的提交范围')
+    check_commits(base, target)
     return [os.fsdecode(name) for name in diff.stdout.split(b'\0') if name]
 
 
@@ -1297,12 +1323,15 @@ def main(argv=None):
     sub.add_parser('route').add_argument('--check', action='store_true', help='执行选中的文档和脚本检查')
     sub.add_parser('affected', help='只测试本次改动选中的工具')
     sub.add_parser('plan', help='只读输出事件调用计划')
+    sub.add_parser('commits', help='核对基线之后的提交标题').add_argument('--base', required=True)
     cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
     cache.add_argument('--output', type=Path, required=True)
     sub.add_parser('gate', help='核对完整候选的必要作业和摘要')
     sub.add_parser('usage', help='只读汇总本次候选资源消耗')
     args = parser.parse_args(argv)
-    if args.command == 'build':
+    if args.command == 'commits':
+        check_commits(args.base)
+    elif args.command == 'build':
         Build(args.output, performance_mode=args.performance_mode).execute()
     elif args.command == 'aggregate':
         aggregate(args.inputs, args.output)

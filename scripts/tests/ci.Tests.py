@@ -284,7 +284,7 @@ class Contract(unittest.TestCase):
             git('update-ref', 'refs/remotes/origin/master', base)
             (root/new).parent.mkdir(parents=True)
             (root/old).rename(root/new)
-            git('add', '-A'); git('commit', '-qm', '跨产品重命名')
+            git('add', '-A'); git('commit', '-qm', 'refactor(urlx): 移入独立命令目录')
             head = git('rev-parse', 'HEAD')
             initial = dict(before='0'*40, repository=dict(default_branch='master'), ref='refs/heads/topic')
             for event, doc in [('push', dict(before=base)), ('push', initial),
@@ -294,6 +294,16 @@ class Contract(unittest.TestCase):
                 self.assertEqual(ci.affected_tools(paths), {'urlx', 'retryx'})
             self.assertIsNone(ci.changed_paths('push', dict(before='b'*40), head))
             self.assertIsNone(ci.changed_paths('push', dict(initial, ref='refs/heads/master'), head))
+            ci.check_commits(base, head)
+            for subject in ('跨产品重命名', 'merge(x): 集成任务', 'docs: 记录验收结果',
+                            'fix: incorrect format', 'feat(envx): 集成任务 123'):
+                git('commit', '--allow-empty', '-qm', subject)
+                with self.subTest(subject=subject), self.assertRaisesRegex(ValueError, 'Conventional Commits'):
+                    ci.check_commits('HEAD^')
+            git('commit', '--allow-empty', '-qm', 'feat(envx)!: 拒绝空变量名')
+            ci.check_commits('HEAD^')
+            with self.assertRaisesRegex(ValueError, 'Conventional Commits'):
+                ci.check_commits(base)
             for before, sha in [('--output=wrong', head), (base, base), (base, '--help')]:
                 with self.assertRaises(ValueError):
                     ci.changed_paths('push', dict(before=before), sha)
