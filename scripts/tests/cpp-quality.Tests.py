@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 DRIVER = Path(__file__).resolve().parents[1] / "cpp-quality.py"
@@ -17,6 +18,32 @@ spec.loader.exec_module(quality)
 
 
 class GateTests(unittest.TestCase):
+    def test_strict_smoke_uses_its_own_report_and_rejects_skips(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            old = root / "scripts/smoke-report.json"
+            old.parent.mkdir()
+            old.write_bytes(b"previous")
+            binary = root / "apps/ownx" / ("ownx.exe" if sys.platform == "win32" else "ownx")
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b"fixture")
+            (binary.parent / "CMakeLists.txt").write_text('set(OWNX_VERSION_VALUE "1.2.3")')
+
+            def fake_run(args, *, stdout, stderr):
+                if args[0] == binary:
+                    stdout.write(b"ownx 1.2.3" if args[1] == "--version" else b"h"*120)
+                else:
+                    output = args[args.index("-ReportPath")+1]
+                    self.assertEqual(output, root / "ownx-smoke.json")
+                    output.write_text(json.dumps(dict(tool="ownx", ownx=str(binary),
+                                                      summary=dict(passed=1, failed=0, skipped=1))))
+
+            with patch.multiple(quality, TOOLS=("ownx",), ROOT=root, SOURCE=root, run=fake_run):
+                with self.assertRaisesRegex(ValueError, "smoke"):
+                    quality.release_smoke(root, root)
+            self.assertEqual(old.read_bytes(), b"previous")
+            self.assertTrue((root / "ownx-smoke.json").is_file())
+
     def test_report_directory_is_exclusive(self):
         with tempfile.TemporaryDirectory() as directory:
             report = Path(directory) / "report"

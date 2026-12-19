@@ -2,7 +2,7 @@
 
 ## 比较来源
 
-`scripts/version-diff.py` 回答指定平台的源码版本、分发版本与已探测安装版本有哪些差异。默认通过 `version-index.py` 的 source 范围检查当前仓库 HEAD，读取脚本旁该平台的 TSV。源码取已提交内容，分发清单取工作目录文件，两者可以来自不同批次。需要 Python 3.11+，现场读取源码还需 Git。
+`scripts/version-diff.py` 比较指定平台的源码、分发包和已有安装快照。默认按 `version-index.py` 的 source 范围检查已提交的 HEAD，分发清单取脚本旁该平台的 TSV。仓内两份 TSV 记录 2026-12-12 的历史包，不能据此判断当前渠道能否下载。核对其他批次请指定 `--index` 或 `--bundle`。需要 Python 3.11+，现场读取源码还需 Git。
 
 ```sh
 python scripts/version-diff.py --platform win-x64 --tool logx --tool driftx
@@ -32,7 +32,7 @@ python scripts/version-diff.py --inventory source.json --bundle ./bundle --platf
 | distribution-installation-hash | 分发主程序与实测安装程序摘要不同，包括同版本异物 |
 | installation-unavailable | 要求核对安装，但没有可采用的探测结果 |
 
-退出码 0 表示所选比较一致，1 表示有差异或缺安装证据，2 表示参数错误，3 表示源码检查失败或输入无效，4 表示缺少输入、成员或 pwsh，5 表示无读取权限，124 表示索引检查超时。错误信息写入 stderr。
+退出码 0 表示所选比较一致，1 表示有差异或缺安装证据，2 表示参数错误，3 表示源码检查失败或输入无效，4 表示缺少输入文件、分发成员或 Git，5 表示无读取权限，124 表示索引检查超时。错误信息写入 stderr。
 
 ## 离仓安装、升级和卸载
 

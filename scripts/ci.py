@@ -794,9 +794,10 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
             if WIN and tool == 'encx':
                 extras.update(self.relink(build, installed, triplet))
             self.package(tool, binary, self.sha, installed=installed, triplet=current_triplet, extras=extras)
-        self.run(['pwsh', '-NoProfile', '-File', 'scripts/smoke.ps1', '-Tool', 'all', '-Json', '-BinariesRoot', self.native])
-        shutil.copyfile(ROOT/'scripts/smoke-report.json', self.logs/'smoke-report.json')
-        smoke = read(self.logs/'smoke-report.json')
+        report = self.logs/'smoke-report.json'
+        self.run(['pwsh', '-NoProfile', '-File', 'scripts/smoke.ps1', '-Tool', 'all', '-Json',
+                  '-ReportPath', report, '-BinariesRoot', self.native])
+        smoke = read(report)
         check_smoke(smoke)
         for tool, (version, source) in HISTORY.items():
             checkout = self.out/('history-'+tool)
@@ -984,10 +985,24 @@ def source_version(tool):
 
 
 def check_smoke(report):
-    passed = {case['command'].split()[0] for case in report['cases'] if case['status'] == 'PASS'}
-    missing = (set(DOTNET) | GO | CPP) - passed
-    if report['summary']['failed'] or not report['summary']['passed'] or missing:
-        raise ValueError('业务冒烟失败或缺少通过用例：'+str(sorted(missing)))
+    # 完整候选逐个要求版本用例通过。链接、文件系统等条件用例可以跳过，必须单列。
+    cases, counts = report['cases'], report['summary']
+    passed = {case['command'] for case in cases if case['status'] == 'PASS'}
+    required = {t: {t+' -V', t+' --version'} for t in versions.TOOLS}
+    missing = {t for t, options in required.items() if options.isdisjoint(passed)}
+    if missing:
+        raise ValueError('业务冒烟缺少通过用例（版本）：'+str(sorted(missing)))
+    for case in cases:
+        if case['status'] == 'SKIP':
+            if any(case['command'] in options for options in required.values()):
+                raise ValueError('必验版本用例跳过：'+case['command'])
+            print('冒烟跳过', case['name'], case['note'], file=sys.stderr)
+        elif case['status'] != 'PASS':
+            raise ValueError('业务冒烟未通过：'+case['command'])
+    skipped = sum(case['status'] == 'SKIP' for case in cases)
+    if (counts['failed'] or counts['passed'] != len(cases) - skipped or
+            counts['skipped'] != skipped or counts['total'] != len(cases)):
+        raise ValueError('冒烟汇总与逐项结果不一致')
 
 
 def affected_tools(paths):

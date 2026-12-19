@@ -25,7 +25,10 @@
     夹具根目录，默认 samples/fixtures；并行会话可各自指向仓库外的独立目录（配合 -Generate 生成）。
 
 .PARAMETER Json
-    把完整结果表另存为 scripts/smoke-report.json（该文件不提交）。
+    把完整结果表另存为 JSON。未指定 ReportPath 时会覆盖 scripts/smoke-report.json。
+
+.PARAMETER ReportPath
+    与 -Json 同用，在已有目录中创建本次专用报告，不覆盖旧文件。
 
 .EXAMPLE
     pwsh scripts/smoke.ps1
@@ -51,7 +54,8 @@ param(
     [string] $FixturesRoot,
     [switch] $Json,
     # CI 显式指定本次 Release/AOT 实物，禁止自动回退到旧 Debug 或重新构建。
-    [string] $BinariesRoot
+    [string] $BinariesRoot,
+    [ValidateNotNullOrEmpty()][string] $ReportPath
 )
 
 Set-StrictMode -Version 3.0
@@ -65,7 +69,16 @@ $Solution = Join-Path $DotnetRoot 'XUtils.slnx'
 $SamplesRoot = Join-Path $RepoRoot 'samples'
 $Fixtures = if ($FixturesRoot) { [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($FixturesRoot)) } else { Join-Path $SamplesRoot 'fixtures' }
 $GeneratorScript = Join-Path $SamplesRoot 'generate.ps1'
-$ReportPath = Join-Path $PSScriptRoot 'smoke-report.json'
+$newReport = $PSBoundParameters.ContainsKey('ReportPath')
+if ($newReport) {
+    if (-not $Json) { throw '-ReportPath 需要 -Json' }
+    $ReportPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ReportPath)
+    if ((Test-Path -LiteralPath $ReportPath) -or -not [IO.Directory]::Exists([IO.Path]::GetDirectoryName($ReportPath))) {
+        throw '-ReportPath 需要已有目录中的新文件'
+    }
+} else {
+    $ReportPath = Join-Path $PSScriptRoot 'smoke-report.json'
+}
 if ($BinariesRoot) {
     if ($Build) { throw '-BinariesRoot 不能与 -Build 同时使用' }
     $BinariesRoot = [System.IO.Path]::GetFullPath($BinariesRoot)

@@ -43,17 +43,11 @@ def release_smoke(build, report):
             raise ValueError(f"{tool} 产物版本与构建来源不符")
         if (report / f"{tool}-help.stdout").stat().st_size < 100:
             raise ValueError(f"{tool} 帮助输出缺失")
-        original = ROOT / "scripts/smoke-report.json"
-        # 固定 smoke 报告每次覆盖，先清除本工作树旧报告，防止误读历史结果。
-        original.unlink(missing_ok=True)
+        smoke_report = report / f"{tool}-smoke.json"
         with (report / f"{tool}-smoke.stdout").open("wb") as out, (report / f"{tool}-smoke.stderr").open("wb") as err:
-            try:
-                run(["pwsh", "-NoProfile", "-File", ROOT / "scripts/smoke.ps1", "-Tool", tool,
-                     "-Json", "-BinariesRoot", folder], stdout=out, stderr=err)
-            finally:
-                if original.is_file():
-                    shutil.copyfile(original, report / f"{tool}-smoke.json")
-        data = json.loads((report / f"{tool}-smoke.json").read_bytes())
+            run(["pwsh", "-NoProfile", "-File", ROOT / "scripts/smoke.ps1", "-Tool", tool,
+                 "-Json", "-ReportPath", smoke_report, "-BinariesRoot", folder], stdout=out, stderr=err)
+        data = json.loads(smoke_report.read_bytes())
         counts = data["summary"]
         if (data["tool"] != tool or Path(data[tool]).resolve() != binary or digest(binary) != before
                 or counts["failed"] != 0 or counts["skipped"] != 0 or counts["passed"] <= 0):

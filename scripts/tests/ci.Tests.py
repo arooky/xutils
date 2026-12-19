@@ -172,12 +172,38 @@ class Contract(unittest.TestCase):
         self.assertEqual(consumer.count('--native-only'), 2)
         self.assertEqual(text.count('fromJSON(needs.contract.outputs.platforms)'), 2)
 
+    @unittest.skipUnless(shutil.which('pwsh'), '需要 PowerShell 7')
+    def test_smoke_refuses_existing_report_before_probing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / '上次报告.json'
+            report.write_bytes(b'previous')
+            result = subprocess.run(['pwsh', '-NoProfile', '-File', ROOT/'scripts/smoke.ps1',
+                                     '-Json', '-ReportPath', report, '-Tool', 'logx', '-BinariesRoot', folder],
+                                    cwd=folder, capture_output=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('-ReportPath 需要已有目录中的新文件', result.stderr.decode('utf-8', 'replace'))
+            self.assertEqual(report.read_bytes(), b'previous')
+
     def test_smoke_requires_pass_per_product(self):
         cases = [dict(command=x+' -V', status='PASS') for x in set(ci.DOTNET)|ci.GO|ci.CPP]
-        report = dict(cases=cases, summary=dict(passed=len(cases), failed=0))
+        report = dict(cases=cases, summary=dict(total=len(cases), passed=len(cases), failed=0, skipped=0))
         ci.check_smoke(report)
         cases[-1]['status'] = 'SKIP'
         with self.assertRaisesRegex(ValueError, '缺少通过用例'):
+            ci.check_smoke(report)
+        cases.append(dict(command=cases[-1]['command'].split()[0]+' --help', status='PASS'))
+        report['summary'].update(total=len(cases), skipped=1)
+        with self.assertRaisesRegex(ValueError, '缺少通过用例'):
+            ci.check_smoke(report)
+        cases[-2]['status'] = 'PASS'
+        cases[-1].update(command='pathx resolve link', status='SKIP', name='符号链接', note='环境受限')
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            ci.check_smoke(report)
+        self.assertIn('环境受限', err.getvalue())
+        with self.assertRaisesRegex(ValueError, '汇总'), contextlib.redirect_stderr(io.StringIO()):
+            ci.check_smoke(dict(report, summary=dict(report['summary'], skipped=0)))
+        cases[-1]['status'] = 'FAIL'
+        with self.assertRaisesRegex(ValueError, '未通过'):
             ci.check_smoke(report)
 
     def test_all_thirty_source_versions_parse(self):

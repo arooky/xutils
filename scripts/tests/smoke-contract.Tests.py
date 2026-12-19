@@ -955,8 +955,13 @@ def verify_structure(original, run):
     assert read(REPO / "scripts/smoke/fixtures.ps1") == original[begin:end] + "# 以上绑定在入口作用域供各工具用例共享。\n"
     # 连报告中每用例字段的次序/转换也逐字保留；工具路径登记由行为差分覆盖。
     begin = original.index("        summary      = [ordered]@{")
-    assert original[begin:] == read(REPO / "scripts/smoke/report.ps1")[
-        read(REPO / "scripts/smoke/report.ps1").index("        summary      = [ordered]@{"):]
+    report = read(REPO / "scripts/smoke/report.ps1")
+    # 仅显式 -ReportPath 走新建分支。默认写法、字段和退出码仍对照冻结原件。
+    start = report.index("    if ($newReport) {")
+    stop = report.index('    Write-Note "结果已写入', start)
+    write = report[start:stop].split("    } else {\n", 1)[1].removesuffix("    }\n")
+    default = report[:start] + write.removeprefix("    ") + report[stop:]
+    assert original[begin:] == default[default.index("        summary      = [ordered]@{"):]
     (run / "structure.json").write_text(json.dumps(dict(
         baseline=BASELINE, originalSha256=hashlib.sha256(original.encode()).hexdigest(),
         caseOrder=list(chunks), caseSha256=hashes, expectedCaseSha256=expected_hashes, runtime="逐字相同（统一换行）",

@@ -27,8 +27,9 @@ def main():
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
     cases = []
     for name, root in [("only-logx", only), ("missing-logx", missing)]:
+        target = run / ("smoke-report.json" if name == "only-logx" else "missing-report.json")
         command = ["pwsh", "-NoProfile", "-File", str(repo / "scripts/smoke.ps1"),
-                   "-Tool", "logx", "-BinariesRoot", str(root), "-Json"]
+                   "-Tool", "logx", "-BinariesRoot", str(root), "-Json", "-ReportPath", str(target)]
         result = subprocess.run(command, cwd=repo, capture_output=True, timeout=60)
         (run / (name + ".stdout")).write_bytes(result.stdout)
         (run / (name + ".stderr")).write_bytes(result.stderr)
@@ -37,9 +38,8 @@ def main():
         (run / "commands.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2), encoding="utf-8")
         if name == "only-logx":
             assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
-            report = json.loads((repo / "scripts/smoke-report.json").read_text(encoding="utf-8-sig"))
+            report = json.loads(target.read_text(encoding="utf-8-sig"))
             assert report["summary"] == {"total": 33, "passed": 33, "failed": 0, "skipped": 0}, report["summary"]
-            shutil.copyfile(repo / "scripts/smoke-report.json", run / "smoke-report.json")
         else:
             error = result.stderr.decode("utf-8", "replace")
             assert result.returncode != 0 and "本次显式产物缺失" in error and copy.name in error, error

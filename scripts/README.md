@@ -12,27 +12,24 @@ python -B scripts/tests/daily-help.py --bin bin --plan scripts/tests/daily-help.
 
 检查器在临时目录调用每个程序的 `-h`、`--help` 和不存在的长选项。报告保留实物指纹、标准输出、错误输出、退出状态，以及清单中指定的命令第一次完整出现的位置。清单按人读帮助时的首例维护，不从帮助里拼接或执行命令。默认目标为前 15 行。显示宽度按常见中文和英文字符宽度估算，不代表所有终端的实际排版。只验证部分工具时可用另存的 JSON 子集。正负对照运行 `python -B scripts/tests/daily-help.Tests.py`。
 
-## smoke 维护约定
+## 核对实际程序和冒烟结果
 
-Go 本地质量入口是 `go-quality.py`，固定策略 `go-quality.json`，详见 [适用范围、准备与恢复](../docs/development/go-quality.md)。只在相关 Go 改动时按双平台实跑，不自动接入停止中的 CI。`go-quality.Tests.py` 检查解析与真实负控制，不能代替产品全模块门禁。
-
-公开入口仍为 `pwsh scripts/smoke.ps1`，保留 `-Tool/-Build/-Generate/-FixturesRoot/-Json/-BinariesRoot`；默认 all，大小写不敏感，非法工具拒绝。`-Json` 固定写入口旁的 `scripts/smoke-report.json`，UTF-8 无 BOM；`ci.py` 使用 `summary.failed == 0` 且 `summary.passed > 0`。`smoke-selected-logx.py` 只调用入口/参数并消费固定报告，不解析原大文件。`samples/generate.ps1` 末尾只打印运行命令，不调用 smoke。
-
-新增或维护用例时，改 `smoke/cases/<tool>.ps1`；新增登记只改 `smoke/tools.ps1`。条目顺序控制旧定位/报告字段顺序，`CaseOrder` 控制旧用例顺序（sizex 仍第 3），`DotnetRequired` 保留原来前 8 个 .NET 工具缺产物退出 2 的边界，不能顺手统一行为。登记同时供参数校验/补全、构建筛选、路径绑定与报告使用。说明文字中的工具示例不承担可执行登记职责。
-
-所有实现文件由入口在同一作用域 dot-source，不能改为 `&` 或套函数：工具段依赖局部夹具、辅助函数、验证闭包及 `$script:Results/$script:StdErrFile`。29 个工具段保持原文；watchfile 仅作下述精确夹具写入修正，各段统一附加完成尾注；入口检查准备/工具段尾注并传播提前 exit，报告的最终退出码也传回入口。`$RepoRoot/$ReportPath` 在公开入口确定，不受被加载文件的 `$PSScriptRoot` 改变。各工具文件是内部片段，不能独立启动。
-
-唯一夹具修正是 watchfile 的 `--diff --once` 用例：父 Windows 全量复验观察到旧 `WriteAllText` 的独立截断事件，使 `--debounce 0` 提前读到空文件，退出 0 但 diff 没有 `CHANGED_LINE`；失败原件为本批 `run/windows-final-r2/all-failed.json`、`watchfile-fixture-failure.json`。现改用 `FileMode.Open` 打开已有文件，以一次 `Write(bytes)` 写入更长的 UTF-8 无 BOM 内容，再 Flush/Dispose；不调用 SetLength，不改为 rename，不增加等待/重试。原 `CHANGED_LINE` 断言、8 秒超时和 debounce 0 均保留；结构检查只允许这一精确转换，其他字节仍严格相同。
-
-开发模式仍按原栈定位/构建/SKIP；显式 `-BinariesRoot` 仅取所选产品，不回退 Debug/PATH、不自动补建产品，与 `-Build` 互斥。显式模式仍可能构建 retryx/portcheck/dnsx 等辅助测试桩；这是原夹具准备，不是产品回退。公共执行器的原超时、断言、双流、stdin 与失败退出不变。
-
-本次回归入口（在仓库根手工执行；证据目录必须全新）：
+先准备 [测试夹具](../samples/) 和本次平台的实物。下面的 `bin` 换成所测目录，报告须写入已有的私有目录，示例假定已创建 `.ci-local`。
 
 ```powershell
-python scripts/tests/smoke-contract.Tests.py --run .ci-local/t04-dev/contract-unique
+pwsh -NoProfile -File scripts/smoke.ps1 -Tool whichx -BinariesRoot bin -Json -ReportPath .ci-local/whichx-smoke.json
 ```
 
-`smoke-contract.Tests.py` 默认用稳定 Git 基线原件，也可 `--original <冻结旧入口>`。先逐字比较 29 工具段及公共执行器/夹具，watchfile 仅允许精确旧写入语句到新写法的白名单转换（仅统一 CRLF，并识别固定完成/维护尾注），再在自建隔离仓库用伪产物跑旧/新进程差分，并保全命令/退出码/双流/JSON。合成回归不等于 30 产品验收；真实 Windows/Linux 产物抽查由任务负责人独立记录。依赖恢复、SDK HOME、NuGet 与 TEMP/TMP 都限制在 `--run`；不清共享缓存，不替换本机工具。
+- `-BinariesRoot` 只读取指定的产品，不能与 `-Build` 同用。缺少产物时不回退到 PATH 或 Debug。部分用例仍会编译自己的辅助程序。需要独立夹具时使用 `-FixturesRoot`，首次可配合 `-Generate`。
+- 指定 `-ReportPath` 会拒绝覆盖旧文件。只传 `-Json` 时仍会覆盖 `scripts/smoke-report.json`。完整候选、C++ 严格检查和 Logx 专项分别写入各自的证据目录。
+- 运行后逐项核对实际命令、退出码、输出和跳过原因。脚本可在有 SKIP 时退出 0。完整候选要求每个工具的版本用例通过，逐条检查失败并核对汇总。C++ 严格检查拒绝任何 SKIP。其他约定必验项也须逐项通过。
+- 用 [工具登记](smoke/tools.ps1) 维护执行顺序，在 `smoke/cases/<tool>.ps1` 修改用例。片段与入口共享夹具、局部变量和结果集合，须在同一作用域加载。保留提前退出检测、原始双流和失败传播。
+
+[结构与进程差分测试](tests/smoke-contract.Tests.py) 以冻结入口为参照，核对每项获准的版本、用例及夹具变更，默认报告仍对照原字段。Watchfile 夹具以一次写入替代先截断再写入，保留原有内容断言和超时。合成差分不能替代真实平台验收。
+
+```sh
+python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-01
+```
 
 ## .NET 工具链入口
 
@@ -52,7 +49,7 @@ python scripts/tests/smoke-contract.Tests.py --run .ci-local/t04-dev/contract-un
 | `dev.py` | 按工具名或技术栈检查、构建与测试，转交打包和预览 | Python 3.12+。检查及构建测试的 `--dry-run` 不生成产物，执行时使用实际技术栈 |
 | `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 按变更选择，无需安装 mise 或产品工具链 |
 | `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，预览写全新目录并使用临时签名，生成过程不上传 |
-| `publish.py` | 处理审核后的正式发布 | check 离线核验，draft 部署站点，finish 发布 GitHub Release。日常 CI 不写远端 |
+| `publish.py` | 处理审核后的正式发布 | `check` 离线核验，`draft` 准备草稿和附件，`finish` 提交公开手册并发布，`scoop` 更新清单，`site` 按需请求部署，`verify` 只读回验。见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
 | `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 单品打包、本机预览和正式发行均拒绝含开发路径的输入 |
 | `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
 | `openssl-runtime-paths.patch`、`tests/build-paths.Tests.py` | 隔离 OpenSSL 默认运行路径，检查原生程序与重链材料的构建配置 | 仅修改构建目录内的端口副本 |
@@ -61,7 +58,7 @@ python scripts/tests/smoke-contract.Tests.py --run .ci-local/t04-dev/contract-un
 | `channels/windows.py` | 从 Windows 便携目录生成单品 ZIP、Scoop bucket 及待审 WinGet 清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
 | `channels/linux.py` | 制作 Linux 单品压缩包、Debian 包和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
 | `candidate.py` | 下载指定运行的原始候选，正式签名前再核对 | 仅授权后只读访问私仓 Actions，测试使用模拟接口 |
-| `tests/delivery.Tests.py` | 检查交付输入和发布边界 | 日常 CI，使用测试材料 |
+| `tests/delivery.Tests.py` | 核对两个首页、手册、交付输入和发布边界 | 按变更选择，使用临时材料和模拟远端 |
 | `tests/windows-channel.Tests.py` | Windows 清单、摘要和许可检查 | 日常 CI，使用临时文件 |
 | `tests/linux-channel.Tests.py` | Linux 输入、材料和签名选择检查 | 日常 CI，独立于 APT 实装 |
 | `tests/scoop-lifecycle.ps1` | 从本地预览验证 Scoop 生命周期 | Windows PowerShell 7.4+，使用 Scoop 副本与隔离目录 |
@@ -69,7 +66,8 @@ python scripts/tests/smoke-contract.Tests.py --run .ci-local/t04-dev/contract-un
 
 ## 选择脚本
 
-- [回归检查](../docs/development/testing.md)说明如何按改动范围选择测试。运行 `python scripts/regression.py list` 查询可用检查，命令、前提和超时由 [regression-checks.json](regression-checks.json) 管理。
-- [版本索引](../docs/workflow/version-index.md)直接核对提交里的产品版本和标签。[安装差异](../docs/development/version-diff.md)比较实际文件与发行清单。
-- 测试集中在 [tests](tests/)。多个 PowerShell UTF-8 用例由 .NET 测试调用。修改共享库或编排时要覆盖实际调用方，包括打包、消费和被拒绝的错误输入。
-- 历史离线包与源码备份的复核方法见来源说明与恢复说明。早期诊断和补建脚本只适用于对应版本。
+- 在 [回归清单](regression-checks.json) 中查命令、依赖和超时，或运行 `python -B scripts/regression.py list`。按[测试指南](../docs/development/testing.md)选范围。Go 的 [原生质量检查](../docs/development/go-quality.md) 和 C++ 的 [编译与检测器检查](../docs/development/cpp-quality.md) 有各自的平台前提。
+- [版本索引](../docs/workflow/version-index.md)核对已提交的源码。用 [version-diff.py](../docs/development/version-diff.md) 比较分发与安装记录。采集新快照会运行本机程序，须先确认来源。
+- [release-package.py](release-package.py) 同时供打包、候选消费和渠道校验导入。[binary-dependencies.py](binary-dependencies.py) 也供历史升级夹具和增量分发调用。修改共享接口后要覆盖调用者、消费过程和拒绝错误输入的路径。
+- .NET 的 `WindowsUtf8OutputTests.cs` 会调用 [tests](tests/) 中相应的 `*-utf8.Tests.ps1`。专项脚本还可能间接调用 `console-render-probe.py`。判断脚本是否仍在使用时，要查项目中的调用方。
+- 离线交付来源和恢复演练保留原仓批次信息。`rebuild-delivery.py` 与 `f11-manifest.py` 依赖当时的材料，`phase1-verify.py` 要求复现当时的故障。当前质量检查使用上面的回归清单。

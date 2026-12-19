@@ -24,7 +24,7 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 
 驱动生成仓库测试夹具，使用 Ninja、固定 triplet、测试开启的 configure preset 和私有 vcpkg 安装目录，全构建并执行 `ctest --output-on-failure --no-tests=error`。默认开发 preset 仍是 Debug。严格模式要求补全测试的两种 shell。各次运行在构建目录下新建 `quality-*`，保存登记清单、CTest JUnit 和完整测试日志。退出非零时查对应命令的双流，以及 CTest 的 `Testing/Temporary/LastTest.log`。验收时同时保全 SHA、缓存配置和实际产物散列。`scripts/tests/cpp-quality.Tests.py` 可单独运行参数、空测试、漏项和失败传播回归。
 
-也可传 `--report-dir <全新目录>` 固定本次证据位置；已存在目录拒绝且不覆盖。报告包含真实源码 SHA、平台、配置、成功状态及原件 SHA256，失败保留原件并记录 `passed: false`。Linux 检测配置还自动运行上述吞错父进程负控制。普通 Release 可加 `--smoke`，自动核对七工具版本/帮助及严格 smoke、保存每个固定 smoke 报告和实物 hash；其他配置拒绝该选项。完整命令双流由调用者或[统一回归入口](testing.md)保存。统一入口的 `cpp` 集合已登记各配置及驱动自检，两平台必须分别实跑。
+也可传 `--report-dir <全新目录>` 固定本次证据位置；已存在目录拒绝且不覆盖。报告包含真实源码 SHA、平台、配置、成功状态及原件 SHA256，失败保留原件并记录 `passed: false`。Linux 检测配置还自动运行上述吞错父进程负控制。普通 Release 可加 `--smoke`，自动核对七工具版本/帮助及严格 smoke、通过 `-ReportPath` 分别保存七份 smoke 报告和实物摘要；其他配置拒绝该选项。完整命令双流由调用者或[统一回归入口](testing.md)保存。统一入口的 `cpp` 集合已登记各配置及驱动自检，两平台必须分别实跑。
 
 ## 告警与检测覆盖
 
@@ -37,7 +37,7 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 
 ## 普通 Release 冒烟
 
-对七个工具分别取普通 Release 的 `apps/<工具>` 目录作为 `-BinariesRoot`。Windows 应含同次 vcpkg applocal DLL，Linux 另核实动态链接解析。逐个运行其中的主程序 `--version`、`--help` 以及 `pwsh scripts/smoke.ps1 -Tool <工具> -Json -BinariesRoot <目录>`。入口每次写同一个 `scripts/smoke-report.json`，应在下一工具运行前复制报告。逐项确认工具路径、版本、SHA256、有实跑用例且 failed/skipped 都为 0。交付只使用普通 Release；流程改动沿用产品原版本与标签。
+对七个工具分别取普通 Release 的 `apps/<工具>` 目录作为 `-BinariesRoot`。Windows 应含同次 vcpkg applocal DLL，Linux 另核实动态链接解析。逐个运行其中的主程序 `--version`、`--help` 以及 `pwsh scripts/smoke.ps1 -Tool <工具> -BinariesRoot <目录> -Json -ReportPath <新报告文件>`。报告父目录须已存在，每个工具使用独立文件。逐项确认工具路径、版本、SHA256、有实跑用例且 failed/skipped 都为 0。交付只使用普通 Release，流程改动沿用产品原版本与标签。
 
 ## Windows 控制台状态
 
