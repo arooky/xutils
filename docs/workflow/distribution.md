@@ -17,7 +17,7 @@
 ## 准备一次发行
 
 1. 只有明确授权后才在私仓 master [手动构建候选](ci.md#获取手动候选)。在与候选完全一致的干净主干上，用只读 `XUTILS_ACTIONS_TOKEN` 执行 `python -B scripts/candidate.py --run <编号> --sha256 <候选清单摘要> --out <新目录>`。脚本核对私仓身份、工作流、运行结果、有效期、提交和内外层摘要。
-2. 首发核对[首版说明](../distribution/changes.md)。后续版本在 `docs/distribution/updates/<套件日期>.md` 写用户可见变化和迁移建议。用[发行模板](../distribution/release.md.in)生成说明，避免把旧版首发文案带入更新。
+2. GitHub Release 正文直接使用[首版简介](../distribution/changes.md)或 `docs/distribution/updates/<套件日期>.md` 中的当版变化和迁移建议。附件由 GitHub 的 Assets 区域展示，安装与渠道说明留在首页和安装指南。
 3. 按[本机预览](../development/mise.md)准备新目录。首版无需网络。后续追加 `--registry-sha256 <上次发布时核准的登记摘要>`，将只读下载并验证上一版登记和需复用的文件。普通预览只使用临时测试密钥，打开 `预览.html` 可以直接浏览本地手册和附件。
 4. 正式签名仅在获准的受控 Linux 环境执行。使用权限为 0700 的专用 `GNUPGHOME` 和独立核对的完整 `XUTILS_APT_FINGERPRINT`。在同一准备命令上追加 `--production --run <编号>` 并换新目录。核对手动候选后，签名之前拒绝混合提交或含开发者路径的输入。签名只产生待审文件。更换公钥需另行安排轮换。
 5. 在 Linux 或 WSL 使用 Python 3.12+ 运行 `python3 -B scripts/publish.py check --stage <审核目录> --sha256 <review_sha256>`。从制作端独立取得审核摘要。此命令离线核对完整清单、站点快照、Scoop、APT 主指纹、两份签名、索引和实际 DEB。正式签名后对最终材料再做隔离安装。

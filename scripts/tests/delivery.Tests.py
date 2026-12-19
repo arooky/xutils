@@ -73,12 +73,14 @@ class Delivery(unittest.TestCase):
             self.assertNotIn("本地预览", guide)
             self.assertNotIn("历史验收", guide)
             notes = (out / "RELEASE.md").read_text("utf-8")
-            for name in pub.assets(VERSION):
-                self.assertIn(f"/releases/download/xutils-v{VERSION}/{name}", notes)
-            self.assertIn(f"/blob/xutils-v{VERSION}/INSTALL.md", notes)
+            self.assertEqual(notes, (d.ROOT / "docs/distribution/changes.md").read_text("utf-8"))
+            self.assertIn("首个公开版本", notes)
+            self.assertIn(f"{len(d.TOOLS)} 个", notes)
+            self.assertNotRegex(notes, r"(?i)https?://|\]\(|安装|下载|附件|Scoop|\bAPT\b|SHA256SUMS")
             site = (out / "site/index.html").read_text("utf-8")
             self.assertIn("/blob/main/INSTALL.md", site)
-            self.assertIn("首个公开版本", notes)
+            for name in pub.assets(VERSION):
+                self.assertIn(f"/releases/download/xutils-v{VERSION}/{name}", site)
             self.assertLess(guide.index("--with-colons"), guide.index("sudo install"))
             self.assertLess(guide.index("gpgv --keyring"), guide.index("sudo install"))
             self.assertIn('[[ "$primary" == ' + repr("A"*40), guide)
@@ -147,23 +149,22 @@ class Delivery(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     d.configuration(VERSION)
 
-    def test_updates_require_their_own_notes_and_keep_downloads(self):
+    def test_updates_use_only_their_own_notes(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
             docs = d.ROOT / "docs/distribution"
             (docs / "updates").mkdir(parents=True)
-            shutil.copyfile(d.ci.ROOT / "docs/distribution/release.md.in", docs / "release.md.in")
             with self.assertRaisesRegex(ValueError, "更新说明"):
                 d.release_notes(CFG, True)
             update = docs / "updates" / (VERSION + ".md")
+            update.write_text("  \n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "更新说明"):
+                d.release_notes(CFG, True)
             update.write_text("首个公开版本", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "首发"):
                 d.release_notes(CFG, True)
             change = "修复了路径含空格时的显示问题。"
             update.write_text(change, encoding="utf-8")
-            notes = d.release_notes(CFG, True)
-            self.assertIn(change, notes)
-            self.assertNotIn("首个公开版本", notes)
-            self.assertIn(f"/releases/download/xutils-v{VERSION}/SHA256SUMS", notes)
+            self.assertEqual(d.release_notes(CFG, True), change + "\n")
 
     def test_guide_does_not_advertise_a_test_key(self):
         guide = d.install_guide(CFG, "https://example.org/test", None)
@@ -274,7 +275,7 @@ class Recovery(unittest.TestCase):
         d.save(self.root / "repo/README.md", "首页")
         d.save(self.root / "repo/bucket/tool.json", "{}")
         d.save(self.root / "repo/registry.json", "本次登记")
-        d.save(self.root / "RELEASE.md", "发行说明")
+        d.save(self.root / "RELEASE.md", d.release_notes(CFG, False))
         self.info = dict(version=VERSION, files=d.digests(self.root), registry_sha256="", fingerprint="B"*40)
         self.release, self.uploaded, self.metadata = {}, [], {}
         self.changes, self.dispatched, self.online, self.stop_at = [], 0, False, None
@@ -309,6 +310,7 @@ class Recovery(unittest.TestCase):
             return [self.release.copy()] if self.release else []
         if endpoint == "/releases":
             self.assertFalse(self.release)
+            self.assertEqual(obj["body"], (d.ROOT / "docs/distribution/changes.md").read_text("utf-8"))
             self.release.update(obj, id=5)
             self.interrupt("create")
         elif endpoint == "/releases/5/assets?per_page=100":

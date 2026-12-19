@@ -324,17 +324,13 @@ def public_manuals(repo):
 
 def release_notes(config, update):
     version = config["suite_version"]
-    repo = "https://github.com/" + config["repo"]
     folder = ROOT / "docs/distribution"
     path = folder / (f"updates/{version}.md" if update else "changes.md")
     if not path.is_file() or not (changes := path.read_text("utf-8").strip()):
         raise ValueError(f"请补充本次面向用户的更新说明 {path.name}")
     if update and "首个公开版本" in changes:
         raise ValueError("更新说明不能沿用首发文案")
-    notes = (folder / "release.md.in").read_text("utf-8").replace("@HIGHLIGHTS@", changes)
-    return (notes.replace("@TAG@", f"{repo}/blob/xutils-v{version}")
-            .replace("@DOWNLOAD@", f"{repo}/releases/download/xutils-v{version}")
-            .replace("@SITE@", config["site_url"]).replace("@VERSION@", version))
+    return changes + "\n"
 
 
 def manuals(output, config, fingerprint, *, update=False):
