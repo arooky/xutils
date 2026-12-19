@@ -217,13 +217,15 @@ class PagesTemplate(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.site = Path(temp.name) / "site"
         self.env = dict(GITHUB_REPOSITORY=repo, GITHUB_REF="refs/heads/main",
-                        GITHUB_EVENT_NAME="workflow_dispatch", DRAFT_ID="25", RUNNER_TEMP=temp.name)
+                        GITHUB_EVENT_NAME="workflow_dispatch", RELEASE_ID="25", RUNNER_TEMP=temp.name)
         names = ["xutils-2026.12.13-windows-x64.zip", "xutils-2026.12.13-linux-x64.tar.gz",
-                 "SHA256SUMS", "pages-stage.tar"]
-        self.release = dict(id=25, tag_name="xutils-v2026.12.13", draft=True,
+                 "SHA256SUMS", "xutils-all-2026.12.13-windows-x64.zip",
+                 *[f"tool{n}-0.1.0-{ext}" for n in range(30) for ext in ("windows-x64.zip", "linux-x64.tar.gz")],
+                 "xutils-2026.12.13-apt-amd64.tar"]
+        self.release = dict(id=25, tag_name="xutils-v2026.12.13", draft=False, prerelease=False,
                             assets=[dict(id=n, name=name, state="uploaded") for n, name in enumerate(names, 1)])
         self.calls = []
-        self.archive("index.html", "apt/dists/stable/InRelease", "downloads/tool/1.0.2/a.zip")
+        self.archive("index.html", "apt/dists/stable/InRelease", "apt/pool/main/x/xutils-tool_1.0.2-1_amd64.deb")
 
     def archive(self, *names, kind=tarfile.REGTYPE):
         stream = io.BytesIO()
@@ -238,12 +240,15 @@ class PagesTemplate(unittest.TestCase):
         self.payload = stream.getvalue()
         self.release["assets"][-1]["size"] = len(self.payload)
         self.env["SITE_SHA256"] = hashlib.sha256(self.payload).hexdigest()
+        self.release["assets"][-1]["digest"] = "sha256:" + self.env["SITE_SHA256"]
 
     def fetch(self, endpoint, media):
         self.calls.append((endpoint, media))
-        if endpoint == "25":
-            return io.BytesIO(json.dumps(self.release).encode())
-        self.assertEqual(endpoint, "assets/4")
+        if endpoint == "latest":
+            return io.BytesIO(json.dumps(dict(self.release, assets=[])).encode())
+        if endpoint == "25/assets?per_page=100":
+            return io.BytesIO(json.dumps(self.release["assets"]).encode())
+        self.assertEqual(endpoint, "assets/65")
         return io.BytesIO(self.payload)
 
     def stage(self):
@@ -253,7 +258,8 @@ class PagesTemplate(unittest.TestCase):
         self.assertIn("on:\n  workflow_dispatch:", PAGES)
         self.assertIn("REPO = '@REPO@'", PAGES)
         self.assertIn("permissions: {}", PAGES)
-        self.assertEqual(PAGES.count("contents: write"), 1)
+        self.assertNotIn("contents: write", PAGES)
+        self.assertEqual(PAGES.count("contents: read"), 1)
         stage, deploy = PAGES.split("\n  deploy:")
         self.assertIn("actions/upload-pages-artifact@", stage)
         self.assertNotIn("id-token:", stage)
@@ -267,10 +273,12 @@ class PagesTemplate(unittest.TestCase):
         self.assertIn("method='GET'", PAGES)
         self.assertEqual(self.scope["LIMIT"], 950_000_000)
 
-    def test_reads_only_draft_and_bound_asset(self):
+    def test_reads_only_latest_and_bound_asset(self):
         self.stage()
-        self.assertEqual(self.calls, [("25", "application/vnd.github+json"), ("assets/4", "application/octet-stream")])
-        for name in ("index.html", "apt/dists/stable/InRelease", "downloads/tool/1.0.2/a.zip"):
+        self.assertEqual(self.calls, [("latest", "application/vnd.github+json"),
+                                      ("25/assets?per_page=100", "application/vnd.github+json"),
+                                      ("assets/65", "application/octet-stream")])
+        for name in ("index.html", "apt/dists/stable/InRelease", "apt/pool/main/x/xutils-tool_1.0.2-1_amd64.deb"):
             path = self.site / name
             self.assertEqual(path.read_bytes(), b"data")
             if os.name == "posix":
@@ -278,26 +286,29 @@ class PagesTemplate(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.stage()
 
-    def test_input_and_draft_rejected_before_download(self):
+    def test_wrong_input_drafts_and_stale_releases_rejected_before_download(self):
         for key, value in [("GITHUB_REF", "refs/heads/dev"), ("GITHUB_REPOSITORY", "other/repo"),
-                           ("GITHUB_EVENT_NAME", "push"), ("DRAFT_ID", "25/../1"), ("DRAFT_ID", "0"),
+                           ("GITHUB_EVENT_NAME", "push"), ("RELEASE_ID", "25/../1"), ("RELEASE_ID", "0"),
                            ("SITE_SHA256", "A" * 64), ("SITE_SHA256", "a" * 64 + "\n")]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.scope["stage"](dict(self.env, **{key: value}), self.fail)
         valid = deepcopy(self.release)
-        for mutation in [dict(id=50), dict(draft=False), dict(draft=1), dict(tag_name="xutils-v2026.2.30"),
-                         dict(tag_name="tool-v2026.12.13"), dict(assets=valid["assets"][:3]),
+        for mutation in [dict(id=50), dict(draft=True), dict(draft=0), dict(prerelease=True), dict(tag_name="xutils-v2026.2.30"),
+                         dict(tag_name="tool-v2026.12.13"), dict(assets=valid["assets"][:-1]),
                          dict(assets=valid["assets"] + [valid["assets"][-1]]),
-                         dict(assets=valid["assets"][:3] + [dict(valid["assets"][-1], name="other.tar")]),
-                         dict(assets=valid["assets"][:3] + [dict(valid["assets"][-1], state="open")])]:
+                         dict(assets=valid["assets"][:-1] + [dict(valid["assets"][-1], name="other.tar")]),
+                         dict(assets=valid["assets"][:-1] + [dict(valid["assets"][-1], state="open")])]:
             self.release = dict(valid, **mutation)
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 self.stage()
-        self.assertTrue(all(endpoint == "25" for endpoint, _ in self.calls))
+        self.assertTrue(all(not endpoint.startswith("assets/") for endpoint, _ in self.calls))
         self.assertFalse(self.site.exists())
 
     def test_reject_untrusted_archive_before_extracting(self):
         self.env["SITE_SHA256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "审批"):
+            self.stage()
+        self.release["assets"][-1]["digest"] = "sha256:" + self.env["SITE_SHA256"]
         with self.assertRaisesRegex(ValueError, "校验失败"):
             self.stage()
         self.assertFalse(self.site.exists())
@@ -308,8 +319,9 @@ class PagesTemplate(unittest.TestCase):
 
     def test_unsafe_members_and_budget(self):
         for name, kind in [
-            ("apt/.hidden", tarfile.REGTYPE), ("downloads/../outside", tarfile.REGTYPE),
-            ("downloads//a", tarfile.REGTYPE), ("downloads/a\\b", tarfile.REGTYPE),
+            ("apt/.hidden", tarfile.REGTYPE), ("apt/../outside", tarfile.REGTYPE),
+            ("downloads/old.zip", tarfile.REGTYPE),
+            ("apt//a", tarfile.REGTYPE), ("apt/a\\b", tarfile.REGTYPE),
             ("/index.html", tarfile.REGTYPE), ("other/file", tarfile.REGTYPE),
             ("apt/dir", tarfile.DIRTYPE), ("apt/link", tarfile.SYMTYPE),
             ("apt/link", tarfile.LNKTYPE), ("apt/pipe", tarfile.FIFOTYPE),
@@ -322,12 +334,35 @@ class PagesTemplate(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.stage()
         self.scope["LIMIT"] = 7
-        self.archive("index.html", "downloads/two")
+        self.archive("index.html", "apt/two")
         with self.assertRaisesRegex(ValueError, "容量"):
             self.scope["extract"](io.BytesIO(self.payload), self.site.parent / "budget")
 
+    def test_deploy_after_approval_rechecks_latest_and_snapshot(self):
+        deploy = PAGES.split("\n  deploy:")[1]
+        source = textwrap.dedent(deploy.split("python3 -I - <<'PY'\n")[1].split("\n          PY")[0])
+        parsed = ast.parse(source)
+        self.assertEqual(ast.unparse(parsed.body.pop()), "confirm(os.environ, public)")
+        scope = {}
+        exec(compile(parsed, "deploy", "exec"), scope)
+
+        def read(path):
+            if path == "latest":
+                return self.release
+            self.assertEqual(path, "25/assets?per_page=100")
+            return self.release["assets"]
+
+        scope["confirm"](self.env, read)
+        self.release["id"] = 26
+        with self.assertRaisesRegex(ValueError, "过期"):
+            scope["confirm"](self.env, read)
+        self.release["id"] = 25
+        self.release["assets"][-1]["digest"] = "sha256:" + "0"*64
+        with self.assertRaisesRegex(ValueError, "快照"):
+            scope["confirm"](self.env, read)
+
     def test_redirect_drops_api_token(self):
-        request = self.scope["Request"]("https://api.github.com/repos/fixture/downloads/releases/assets/4")
+        request = self.scope["Request"]("https://api.github.com/repos/fixture/downloads/releases/assets/65")
         request.add_unredirected_header("Authorization", "Bearer synthetic")
         redirect = self.scope["AssetRedirect"]().redirect_request
         redirected = redirect(request, None, 302, "found", {}, "https://release-assets.githubusercontent.com/a")

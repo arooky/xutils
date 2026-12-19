@@ -19,13 +19,14 @@ import tomllib
 import zipfile
 
 import ci
-from channels import linux, windows
+from channels import linux, reuse, windows
 
 p = ci.p
 verify = ci.module("verify-download")
 ROOT = ci.ROOT
 RELINK = "materials/encx/relink/"
 TOOLS = ci.versions.TOOLS
+SITE_LIMIT = 950_000_000
 SCHEMAS = {"diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex"}
 
 
@@ -204,7 +205,56 @@ def suite(root, out, version):
                 info.size = path.stat().st_size
                 with path.open("rb") as source:
                     archive.addfile(info, source)
-    save(out / "SHA256SUMS", checksums(out))
+
+
+def single_files(versions, suite_version):
+    """同一版单品在历史登记中的逻辑路径与本次分发位置。"""
+    paths = {}
+    for name, version in sorted(versions.items()):
+        win, tar, deb = reuse._names(name, version)
+        for logical in (win, tar):
+            paths[logical] = f"assets/{name}-{version}-{Path(logical).name}"
+        paths[deb] = "site/" + deb
+    meta = f"apt/pool/main/x/xutils-all_{suite_version}-1_all.deb"
+    paths[meta] = "site/" + meta
+    return paths
+
+
+def snapshot(site, output):
+    """在审核时固定签名后的 APT 源和静态首页，部署无需再签名或重建。"""
+    total = 0
+    with tarfile.open(output, "x", format=tarfile.USTAR_FORMAT) as archive:
+        for name, path in files(site):
+            if name != "index.html" and not name.startswith("apt/"):
+                raise ValueError(f"站点不应包含 {name}")
+            info = tarfile.TarInfo(p.safe_name(name))
+            info.size = path.stat().st_size
+            total += info.size
+            if total > SITE_LIMIT:
+                raise ValueError("Pages 内容超过本项目容量预算")
+            with path.open("rb") as source:
+                archive.addfile(info, source)
+    return total
+
+
+def attachments(target, version, fingerprint):
+    site, assets = target / "site", target / "assets"
+    versions = {t: ci.source_version(t) for t in TOOLS}
+    locations = single_files(versions, version)
+    # 生成渠道清单、完成同版复用后，再将单品从私有暂存目录移到正式附件。
+    for name, dest in locations.items():
+        if dest.startswith("assets/"):
+            (site / name).rename(target / dest)
+    meta = site / "downloads/xutils-all" / version / "windows-x64.zip"
+    meta.rename(assets / f"xutils-all-{version}-windows-x64.zip")
+    for folder in sorted((site / "downloads").rglob("*"), reverse=True):
+        folder.rmdir()
+    (site / "downloads").rmdir()
+    records = {name: p.sha((target / path).read_bytes()) for name, path in locations.items()}
+    save(target / "repo/registry.json", p.encoded(dict(version=version, fingerprint=fingerprint, files=records)))
+    size = snapshot(site, assets / f"xutils-{version}-apt-amd64.tar")
+    save(assets / "SHA256SUMS", checksums(assets))
+    return size
 
 
 def install_guide(config, repo, fingerprint):
@@ -296,25 +346,37 @@ def manuals(output, config, fingerprint, *, update=False):
         entries = [f"### {title}", "", "| 命令 | 用途 |", "| --- | --- |"]
         for name, description in group.items():
             v = ci.source_version(name)
-            base = f"{site}/downloads/{name}/{v}"
+            win = windows.asset_url(config, name, v, "windows-x64.zip")
+            tar = windows.asset_url(config, name, v, "linux-x64.tar.gz")
             entries.append(f"| [`{name}`](tools/{name}.md) | {description} |")
             rows.append(f'<tr><th scope="row"><a href="{repo}/blob/main/tools/{name}.md">{name}</a>'
                         f'<small>{v}</small></th><td>{html.escape(description)}</td>'
-                        f'<td><a href="{base}/windows-x64.zip" aria-label="{name} Windows ZIP">Windows</a>'
-                        f'<a href="{base}/linux-x64.tar.gz" aria-label="{name} Linux tar.gz">Linux</a></td></tr>')
+                        f'<td><a href="{win}" aria-label="{name} Windows ZIP">Windows</a>'
+                        f'<a href="{tar}" aria-label="{name} Linux tar.gz">Linux</a></td></tr>')
         sections.append("\n".join(entries))
     templates = ROOT / "docs/distribution"
     readme = (templates / "README.md.in").read_text("utf-8").replace("@COMMANDS@", "\n\n".join(sections))
     index = (templates / "index.html.in").read_text("utf-8").replace("@ROWS@", "\n".join(rows))
+    for marker, suffix in [("@WIN_SIZE@", "windows-x64.zip"), ("@LINUX_SIZE@", "linux-x64.tar.gz")]:
+        archive = output / "assets" / f"xutils-{version}-{suffix}"
+        index = index.replace(marker, f" · {archive.stat().st_size / 1_000_000:.1f} MB" if archive.is_file() else "")
     docs = {"repo/README.md": readme, "repo/INSTALL.md": install_guide(config, repo, fingerprint),
             "site/index.html": index, "RELEASE.md": release_notes(config, update)}
     for name, text in docs.items():
         text = text.replace("@REPO@", repo).replace("@SITE@", site).replace("@VERSION@", version)
-        if re.search(r"@[A-Z]+@", text):
+        if re.search(r"@[A-Z_]+@", text):
             raise ValueError(f"文档仍含模板标记 {name}")
         verify.portable.public_text(name, text.encode())
         save(output / name, text)
     save(output / "repo/LICENSE", (ROOT / "LICENSE").read_bytes())
+    if fingerprint is None:
+        # 单独保留能在文件管理器里直接打开的离线入口。绝不进入公开仓库、站点或附件。
+        local = (output / "site/index.html").read_text("utf-8")
+        local = (local.replace(f"{repo}/releases/download/xutils-v{version}/", "assets/")
+                 .replace(f"{repo}/blob/main/", "repo/")
+                 .replace(f"{repo}/releases/tag/xutils-v{version}", "RELEASE.md")
+                 .replace("</header>", "</header><p>本机预览，文件尚未发行。</p>"))
+        save(output / "预览.html", local)
 
 
 def production_input(root):
@@ -352,14 +414,15 @@ def assemble(args):
             production_input(root)
         registry_hash = args.registry_sha256
         callback = None
+        retained = {}
         if registry_hash:
-            from channels import reuse
             import publish
             raw = publish.download("https://raw.githubusercontent.com/" + config["repo"] +
                                    "/main/registry.json", registry_hash)
             registry = p.loads(raw)
-            reuse.restore(root, target, config, registry,
-                          lambda name, digest: publish.download(config["site_url"] + "/" + name, digest))
+            if args.production and registry["fingerprint"] != os.environ.get("XUTILS_APT_FINGERPRINT", "").upper():
+                raise ValueError("APT 公钥变更须单独安排轮换")
+            retained = reuse.prepare(root, target, config, registry, publish.download)
             callback = lambda: reuse.apply(root, target, config)
         from channels import privacy
         flagged = privacy.inspect_payloads(root, args.production)
@@ -368,19 +431,19 @@ def assemble(args):
         suite(root, target / "assets", args.date)
         windows.generate(root / "win-x64", target, config)
         with signing(args.production):
-            if callback:
-                linux.generate(root / "linux-x64", target, config, before_sign=callback)
-            else:
-                linux.generate(root / "linux-x64", target, config)
+            linux.generate(root / "linux-x64", target, config, before_sign=callback)
             fingerprint = os.environ["XUTILS_APT_FINGERPRINT"].upper()
         manuals(target, config, fingerprint if args.production else None, update=bool(registry_hash))
-        save(target / "site/downloads/SHA256SUMS", checksums(target / "site/downloads"))
-        sizes = sum(f.stat().st_size for _, f in files(target / "site"))
-        if sizes > 950_000_000:
-            raise ValueError("Pages 内容超过本项目容量预算")
+        # 新索引只列当前 31 包。上一版有变化的文件留给还持有旧索引的用户。
+        for name, digest in retained.items():
+            data = (root / "retained" / name).read_bytes()
+            if p.sha(data) != digest:
+                raise ValueError("保留的上一版软件包已变化")
+            save(target / "site" / name, data)
+        sizes = attachments(target, args.date, fingerprint)
         review = dict(version=args.date, origin=origin, repository=config["repo"], production=args.production,
                       input_sha256=args.sha256, registry_sha256=registry_hash, fingerprint=fingerprint, site_bytes=sizes,
-                      local_paths=flagged,
+                      local_paths=flagged, retained=retained,
                       files=digests(target))
         save(target / "review.json", p.encoded(review))
         target.rename(output)

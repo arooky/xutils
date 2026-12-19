@@ -1,27 +1,45 @@
 # xutils 分发
 
-本页前半部分说明当前流程。后半部分保留旧离线包的复验依据，不应用于新安装。
+从[安装指南](../user/install.md)看用户拿到的内容。这里说明维护者如何从同一组候选制作、核对和发布文件。下半部分仅保留早期离线包的复验依据。
 
-## 谁维护哪些文件
+## 文件放在哪里
 
-- 私有源码库的 [distribution.toml](../../distribution.toml) 记录源仓库编号、所有者编号和目标仓库。命令分组和一句话说明也在这里维护，工具版本来自各栈源码。私有首页的排版不参与发行。公共下载 URL、Scoop 清单和 APT 索引由脚本生成。GitHub 用户名变化时只需核对身份与目标仓库，已安装用户需按新地址迁移软件源。
-- 公共仓库预定为 arooky/xutils-releases。首页、许可证和 bucket 属于公共仓库。Pages 提供版本化单品、校验文件和 APT。GitHub Release 只有两个完整套件与一个 SHA256SUMS。GitHub 自动列出的源代码只对应分发仓库。WinGet 清单留在内部审核目录。
-- 版本化下载地址不得以相同版本替换不同内容。修复已发布程序时递增产品版本。套件的年、月、日不补零，每个编号只使用一次。安装入口见[用户手册](../user/install.md)。
+| 位置 | 内容 |
+| --- | --- |
+| 私有源码仓库 | 源码、工程测试、签名与发布脚本。[distribution.toml](../../distribution.toml) 维护仓库身份、命令分组和用途，版本来自源码 |
+| 私有审核目录 | 两端原件的来源、`review.json`、签名后文件的摘要、WinGet 待审清单。内部候选含应用源码，不能直接公开 |
+| 公开分发仓库 `arooky/xutils-releases` | 首页、安装说明、手册、Schema、许可、Scoop bucket 和当版文件登记。GitHub 自动打包的源码仅含这个分发仓库 |
+| 同一条正式 Release | 两个完整便携包与一份 `SHA256SUMS` 是三个主入口。另附每个命令的 Windows ZIP 和 Linux tar.gz、Scoop 套装依赖包、含下载页和已签名 APT 源的 `apt-amd64.tar` 快照。共 65 个附件 |
+| GitHub Pages | 静态下载页和 APT 源。单品链接直达相应日期的 Release。软件包索引仅列当前 30 个单品和元包，文件池另保留上一版被替换的包，最多 62 个。更早版本可从对应发行快照取得 |
+
+套件日期 `YYYY.M.D` 不补零，标签为 `xutils-v<日期>`。工具仍有自己的版本。同一工具版本的 Windows、Linux 和 DEB 三个原件一同复用，不能以同名文件替换不同内容。若程序、依赖或许可变化需要交付，先评估并递增相应工具版本。相同版本的共享 DLL 冲突、缺件或摘要错误都要阻止混装。
 
 ## 准备一次发行
 
-1. 只有明确授权后才在私仓 master [手动构建候选](ci.md#获取手动候选)。核对最终状态、运行 ID、提交与校验清单摘要。
-2. 本机使用与候选完全一致的干净主干。以只读环境变量 `XUTILS_ACTIONS_TOKEN` 授权 [candidate.py](../../scripts/candidate.py)。用 `python -B scripts/candidate.py --run <编号> --sha256 <摘要> --out <新目录>` 取得两个原始工件和解出的 `portable/`。脚本复核私仓、所有者、主干、工作流、运行、有效期、外层及内层摘要。内部 ZIP 含应用源码，不得直接上传到公开仓库。
-3. 先做[本机预览](../development/mise.md)。首发用[首版说明](../distribution/changes.md)。后续在 `docs/distribution/updates/<套件版本>.md` 写此次变化和迁移办法。[下载模板](../distribution/release.md.in)统一生成安装链接。检查仓库首页、用户手册、附件、渠道与[两平台说明](../distribution/)。
-4. 仅在受控 Linux 环境下使用专用 `GNUPGHOME` 和已核对的完整 `XUTILS_APT_FINGERPRINT`。在预览命令上追加 `--production --run <编号>`，输出到新的私有位置。脚本先只读复核运行元数据和本地原件，拒绝跨提交或有开发者路径的候选。正式签名不在 Actions 导入，签名只产生待审材料。
-5. 首次公开前展示完整内容、安装步骤和最终摘要，取得批准。在此之前不创建公开仓库、不上传、不部署也不向社区提交清单。
+1. 只有明确授权后才在私仓 master [手动构建候选](ci.md#获取手动候选)。在与候选完全一致的干净主干上，用只读 `XUTILS_ACTIONS_TOKEN` 执行 `python -B scripts/candidate.py --run <编号> --sha256 <候选清单摘要> --out <新目录>`。脚本核对私仓身份、工作流、运行结果、有效期、提交和内外层摘要。
+2. 首发核对[首版说明](../distribution/changes.md)。后续版本在 `docs/distribution/updates/<套件日期>.md` 写用户可见变化和迁移建议。用[发行模板](../distribution/release.md.in)生成说明，避免把旧版首发文案带入更新。
+3. 按[本机预览](../development/mise.md)准备新目录。首版无需网络。后续追加 `--registry-sha256 <上次发布时核准的登记摘要>`，将只读下载并验证上一版登记和需复用的文件。普通预览只使用临时测试密钥，打开 `预览.html` 可以直接浏览本地手册和附件。
+4. 正式签名仅在获准的受控 Linux 环境执行。使用权限为 0700 的专用 `GNUPGHOME` 和独立核对的完整 `XUTILS_APT_FINGERPRINT`。在同一准备命令上追加 `--production --run <编号>` 并换新目录。核对手动候选后，签名之前拒绝混合提交或含开发者路径的输入。签名只产生待审文件。更换公钥需另行安排轮换。
+5. 在 Linux 或 WSL 使用 Python 3.12+ 运行 `python3 -B scripts/publish.py check --stage <审核目录> --sha256 <review_sha256>`。从制作端独立取得审核摘要。此命令离线核对完整清单、站点快照、Scoop、APT 主指纹、两份签名、索引和实际 DEB。正式签名后对最终材料再做隔离安装。
+
+### 隔离验证
+
+- Windows 使用 `pwsh -NoProfile -File scripts/tests/scoop-lifecycle.ps1 -Stage <本版目录> -PreviousStage <含较低版本的目录>`。只使用本机可信 Scoop 副本和已核验的 Hashx 旧件。核对真实升级、30 个入口、卸载时保留指定工具和错误摘要拒绝。
+- 在 Ubuntu 普通用户下设置已核准的 `XUTILS_APT_FINGERPRINT`，运行 `bash scripts/tests/apt-lifecycle.sh <本版Linux便携包解压目录> <审核目录>/site --previous-payload <含旧版Recentx与Waitx的解压目录>`。使用断网命名空间和临时安装根。旧元包仅模拟依赖。无旧件时可省略最后一组选项，此时只验证合成升级，不能当作真实跨版证据。
+- 核验各目标系统上的实际程序、依赖、许可和重链材料。首次公开前向用户展示实际首页、安装和更新步骤、发行说明、附件及最终摘要，取得批准。在此之前不创建远端仓库、不上传、不部署、不向社区提交。
 
 ## 审核与正式发布
 
-使用 Python 3.12+。在受信环境执行 `publish.py check` 只读核验，`--stage` 指向解压后的 review 目录，`--sha256` 填写受信运行输出的 review_sha256。执行联网步骤前先检查本次增量说明、历史文件、签名指纹、仓库权限及用户确认。预览密钥永远不得用于正式发布。
+取得授权后，在公开仓库 main 的 `.github/workflows/pages.yml` 放置[站点工作流模板](../distribution/pages.yml.in)，将 `@REPO@` 替换为公开仓库名。Pages 使用 GitHub Actions 并限制 main 部署。设置目标仓库数字编号 `XUTILS_RELEASE_ID` 和完整签名指纹。使用只限该仓库的 `XUTILS_RELEASE_TOKEN`，上传与分发库提交需 Contents 写权限，请求部署另需 Actions 写权限。勿使用私仓令牌。
 
-取得确认后，在公开分发仓库 main 部署[站点工作流模板](../distribution/pages.yml.in)，把 `@REPO@` 替换为配置中的分发仓库名。路径为 `.github/workflows/pages.yml`。Pages 源选择 GitHub Actions，仅允许 main 部署。新仓库不包含私有历史。使用仅限分发仓库且具有 Contents、Actions 读写权限的短期令牌 XUTILS_RELEASE_TOKEN，固定 XUTILS_RELEASE_ID 和 XUTILS_APT_FINGERPRINT。不要传入源仓库令牌。
+以下动作均调用 [publish.py](../../scripts/publish.py)，沿用同一份 `--stage`、`--sha256` 和 `--approved arooky/xutils-releases@<日期>`。从第二步开始传入 `--release-id <草稿编号>`，这个编号和仓库编号不同。
 
-- `draft` 与 `finish` 均使用同一组 `--stage`、`--sha256`，另传 `--approved 分发仓库名@套件日期`。只接收正式签名的审核件，严禁修改审核件中的标志或指纹绕过检查。
-- `draft` 核对目标身份、模板、历史登记与容量，将三个附件和临时 pages-stage.tar 上传到同一个草稿，在主分支快进登记本次审批、签名指纹、草稿和站点摘要，再触发分发库站点工作流。同一时刻只接受一份待发布的审核件。此步骤会让站点对外可见。历史版本化文件按登记的 SHA256 从旧站补入，重用路径但哈希不同会停止。容量不足时停止并重新评估保留政策。
-- 核对部署结果后，`finish` 增加 `--draft-id`。它核对在线站点和草稿，删除中转附件，再更新公开首页、安装指南、bucket 和许可证，发布同一草稿。核对标签和附件后登记版本化文件、保存公钥指纹并结束占用。中途失败保留草稿，先核实阶段与文件，不能更改已发行的同版本资产。WinGet 仍须另行审核。
+| 动作 | 成功条件及中断恢复 |
+| --- | --- |
+| `draft` | 在指定仓库按标签查找或创建唯一草稿。先传校验清单，重试仅补缺件。此步不更新 main、不部署。遇到同名不同摘要、未完成的占位文件或其他草稿时停止人工核实 |
+| `finish` | 核对附件后，将首页、手册和本版登记一次快进写入分发库，正式发布这份草稿并核对标签。若写入后失去回执，原命令会核实已完成部分再续接。保留返回的登记摘要，供下一版使用 |
+| `scoop` | 在确认最新正式版后更新 bucket。已匹配时不重复提交 |
+| `site` | 先核对在线文件。缺失或有差异时只请求部署本版的签名快照。已存在未完成运行时不重复请求。派发前复核主干、模板和最新发行，审批后部署前再次确认最新版本和快照摘要 |
+| `verify` | 只读回验正式附件、标签与发行目标提交、Scoop 和在线站点。某一渠道失败只恢复该渠道，不能覆盖正式附件或移动标签 |
+
+Scoop 和站点可分别恢复。核对完成后再宣布渠道可用。WinGet 首发只保留本地清单，按实际需求另行选择工具和申请社区审核。保留失败记录，未执行或未通过的检查不得记为成功。

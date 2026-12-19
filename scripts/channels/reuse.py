@@ -1,4 +1,5 @@
 """复用已登记的同版单品。在私有暂存目录内核对双端原件，签名前回填。"""
+from datetime import date
 import io
 import os
 from pathlib import Path
@@ -121,27 +122,106 @@ def _save(path, data):
         f.write(data)
 
 
-def restore(payload_root, output, config, registry, fetch):
-    """只处理当前版本的三件完整登记。全部核验通过后再替换载荷。"""
-    if not registry:
-        return
-    cache = payload_root / 'reused'
-    cache.mkdir()
+def _manifests(payload_root, config):
     docs = {rid: p.loads(_file(payload_root / rid / 'versions.json').read_bytes()) for rid in (WIN, LINUX)}
     tools = sorted(config['descriptions'])
     for rid, doc in docs.items():
         if doc['platform'] != rid or [r['tool'] for r in doc['tools']] != tools:
             raise ValueError('双端工具集与配置不一致')
-    initial = docs[WIN]['indexSha256']
-    if initial != docs[LINUX]['indexSha256']:
+    if docs[WIN]['indexSha256'] != docs[LINUX]['indexSha256']:
         raise ValueError('初始候选索引不一致')
+    for win, linux_row in zip(docs[WIN]['tools'], docs[LINUX]['tools']):
+        version = win['version']
+        if not isinstance(version, str) or not re.fullmatch(p.SEMVER, version) or version != linux_row['version']:
+            raise ValueError('双端工具版本无效或不一致')
+    return docs
+
+
+def _checked(fetch, name, digest):
+    data = fetch(name, digest)
+    if not isinstance(data, bytes) or not 0 < len(data) <= p.LIMIT or p.sha(data) != digest:
+        raise ValueError(f'复用单品摘要或大小不符：{name}')
+    return data
+
+
+def _suite_date(version):
+    if not isinstance(version, str) or not re.fullmatch(r'[1-9][0-9]{3}\.[1-9][0-9]?\.[1-9][0-9]?', version):
+        raise ValueError('套件日期必须使用不补零的年.月.日')
+    try:
+        return date(*map(int, version.split('.')))
+    except ValueError as error:
+        raise ValueError('套件日期无效') from error
+
+
+def prepare(payload_root, output, config, registry, fetch):
+    """先核对上一版完整清单。复用同版单品，仅暂存被替换的 deb 供旧索引下载。"""
+    if (not isinstance(registry, dict) or set(registry) != {'version', 'fingerprint', 'files'}
+            or not isinstance(registry['fingerprint'], str) or not re.fullmatch('[A-F0-9]{40}', registry['fingerprint'])):
+        raise ValueError('上一版登记格式或签名指纹无效')
+    last, files = registry['version'], registry['files']
+    if _suite_date(last) >= _suite_date(config['suite_version']):
+        raise ValueError('新套件日期必须晚于上一版')
+    if not isinstance(files, dict) or len(files) != 3 * len(config['descriptions']) + 1:
+        raise ValueError('上一版登记未精确覆盖每个单品和元包')
+    versions = {}
+    for name, digest in files.items():
+        if not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('上一版文件名或摘要无效')
+        if name.startswith('downloads/') and name.count('/') == 3:
+            _, tool, version, _ = name.split('/')
+            if versions.setdefault(tool, version) != version:
+                raise ValueError('上一版登记包含同一工具的多个版本')
+    if versions.keys() != config['descriptions'].keys():
+        raise ValueError('上一版工具集与当前配置不一致')
+    meta = f'apt/pool/main/x/xutils-all_{last}-1_all.deb'
+    expected, keep = {meta}, {meta}
+    for row in _manifests(payload_root, config)[WIN]['tools']:
+        tool, version = row['tool'], row['version']
+        old = versions[tool]
+        names = _names(tool, old)
+        expected.update(names)
+        if tuple(map(int, version.split('.'))) < tuple(map(int, old.split('.'))):
+            raise ValueError(f'{tool} 版本不能从 {old} 回退到 {version}')
+        if version != old:
+            keep.add(names[2])
+    if expected != files.keys():
+        raise ValueError('上一版登记存在缺失、多余或错版文件')
+
+    previous = dict(config, suite_version=last)
+
+    def download(name, digest):
+        if name.startswith('downloads/'):
+            _, tool, version, suffix = name.split('/')
+            url = windows.asset_url(previous, tool, version, suffix)
+        else:
+            url = config['site_url'] + '/' + name
+        return fetch(url, digest)
+
+    retained = {name: files[name] for name in sorted(keep)}
+    target = p.no_links(payload_root / 'retained')
+    if target.exists():
+        raise ValueError('旧版 deb 保留目录必须是新目录')
+    with TemporaryDirectory(dir=payload_root) as tmp:
+        for name, digest in retained.items():
+            _save(Path(tmp) / 'retained' / name, _checked(download, name, digest))
+        restore(payload_root, output, config, files, download)
+        (Path(tmp) / 'retained').rename(target)
+    return retained
+
+
+def restore(payload_root, output, config, registry, fetch):
+    """只处理当前版本的三件完整登记。全部核验通过后再替换载荷。"""
+    if not registry:
+        return
+    docs = _manifests(payload_root, config)
+    initial = docs[WIN]['indexSha256']
+    cache = payload_root / 'reused'
+    cache.mkdir()
     dlls, hashes = {}, {}
     with TemporaryDirectory(dir=payload_root) as tmp:
         stage = Path(tmp)
-        for i, tool in enumerate(tools):
-            version = docs[WIN]['tools'][i]['version']
-            if docs[LINUX]['tools'][i]['version'] != version:
-                raise ValueError('双端工具版本不一致')
+        for i, row in enumerate(docs[WIN]['tools']):
+            tool, version = row['tool'], row['version']
             names = _names(tool, version)
             if not any(n in registry for n in names):
                 _bind_dlls(dlls, _single(payload_root / WIN, WIN, docs[WIN]['tools'][i]))
@@ -150,15 +230,17 @@ def restore(payload_root, output, config, registry, fetch):
                 raise ValueError(f'{tool} 同版单品登记不完整')
             for name in names:
                 digest = registry[name]
-                data = fetch(name, digest)
-                if len(data) > p.LIMIT or p.sha(data) != digest:
-                    raise ValueError(f'复用单品摘要或大小不符：{name}')
+                data = _checked(fetch, name, digest)
                 _save(cache / name, data)
                 hashes[name] = digest
             for rid, name in zip((WIN, LINUX), names[:2]):
                 current = docs[rid]['tools'][i]
                 expected = _single(payload_root / rid, rid, current)
-                files = _archive((cache / name).read_bytes(), expected, windows_zip=rid == WIN)
+                try:
+                    files = _archive((cache / name).read_bytes(), expected, windows_zip=rid == WIN)
+                except ValueError as error:
+                    raise ValueError(f'{tool} {version} 的 {rid} 原件与本次材料不符，'
+                                     f'请核对原件或对实际变更升版。{error}') from error
                 old = _previous(files, rid, current)
                 if files['LICENSE'].splitlines() != expected['LICENSE'].splitlines():
                     raise ValueError('复用单品项目许可不符')

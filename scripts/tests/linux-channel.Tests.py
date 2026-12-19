@@ -87,6 +87,9 @@ class ChannelTests(unittest.TestCase):
                             raw.replace(b'1.0.0-1', b'1.0.0-2'),
                             raw.replace(b'xutils-all', b'xutils-other'),
                             raw.replace(b'SHA256: ', b'SHA256: 0'),
+                            raw.replace(b'Size: ', b'Size: 9'),
+                            raw.replace(b'_all.deb', b'_amd64.deb'),
+                            raw.replace(b'Filename: pool', b'Filename: ../pool'),
                             raw + b'\n\n' + raw):
                 with self.assertRaises(ValueError):
                     linux.check_index(self.payload, changed)
@@ -105,6 +108,98 @@ class ChannelTests(unittest.TestCase):
             self.assertEqual(json.load(tar.extractfile('versions.json'))['tools'], [self.row])
         with self.assertRaises(FileExistsError):
             linux.archive(a, self.row, *args)
+
+
+@unittest.skipUnless(sys.platform == 'linux' and all(shutil.which(name) for name in
+                     ('gpg', 'gpgv', 'gpgconf', 'dpkg-scanpackages', 'dpkg-deb')), '需要 Linux、GPG 和 Debian 打包工具')
+class RepositoryTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        home = Path(temp.name)
+        cls.gpg = ['gpg', '--no-options', '--homedir', home, '--batch', '--no-tty',
+                   '--pinentry-mode', 'loopback', '--passphrase', '']
+        cls.addClassCleanup(linux.run, 'gpgconf', '--homedir', home, '--kill', 'all')
+        linux.run(*cls.gpg, '--quick-gen-key', 'xutils private test only <apt@example.invalid>', 'ed25519', 'sign', '1d')
+        keys = linux.run(*cls.gpg, '--with-colons', '--list-secret-keys').decode().splitlines()
+        cls.fingerprint = next(row.split(':')[9] for row in keys if row.startswith('fpr:'))
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        self.dist = self.repo / 'dists/stable'
+        self.pool = self.repo / 'pool/main/x'
+        self.pool.mkdir(parents=True)
+        tools = patch.object(linux, 'TOOLS', {'dnsx'})
+        tools.start()
+        self.addCleanup(tools.stop)
+        self.versions = {'dnsx': '1.0.0'}
+        self.suite = '2026.12.13'
+        config = dict(publisher='fixture', site_url='https://example.invalid', descriptions={'dnsx': '测试命令'})
+        linux.deb(self.pool, config, 'xutils-dnsx', '1.0.0-1',
+                  {'LICENSE': b'MIT', 'materials/dnsx/dependencies.json': b'{"needed":[]}'}, executable=b'never run')
+        linux.deb(self.pool, config, 'xutils-all', self.suite + '-1', {'LICENSE': b'MIT'},
+                  depends='xutils-dnsx (>= 1.0.0-1)')
+        linux.sign_repository(self.repo, (self.gpg, self.fingerprint), config)
+
+    def verify(self):
+        linux.verify_repository(self.repo, self.fingerprint, self.versions, self.suite)
+
+    def test_exact_identity_allows_retained_pool_but_rejects_stale_index(self):
+        self.verify()
+        (self.pool / 'xutils-dnsx_0.9.0-1_amd64.deb').write_bytes(b'old package, not indexed')
+        self.verify()
+        with self.assertRaisesRegex(ValueError, '版本'):
+            linux.verify_repository(self.repo, self.fingerprint, self.versions, '2026.12.14')
+        with self.assertRaisesRegex(ValueError, '依赖'):
+            linux.verify_repository(self.repo, self.fingerprint, {'dnsx': '1.0.1'}, self.suite)
+        with self.assertRaisesRegex(ValueError, '指纹'):
+            linux.verify_repository(self.repo, '0'*40, self.versions, self.suite)
+        keyring = self.repo / linux.KEYRING
+        keyring.write_bytes(keyring.read_bytes() * 2)
+        with self.assertRaisesRegex(ValueError, '公钥'):
+            self.verify()
+
+    def test_valid_but_unrelated_clearsign_is_rejected(self):
+        other = self.repo / 'other'
+        other.write_bytes((self.dist / 'Release').read_bytes().replace(b'Label: xutils', b'Label: different'))
+        linux.run(*self.gpg, '--yes', '--local-user', self.fingerprint, '--output', self.dist / 'InRelease',
+                  '--clearsign', other)
+        with self.assertRaisesRegex(ValueError, '明文'):
+            self.verify()
+
+    def test_binary_signed_message_cannot_replace_inrelease(self):
+        linux.run(*self.gpg, '--yes', '--local-user', self.fingerprint, '--output', self.dist / 'InRelease',
+                  '--sign', self.dist / 'Release')
+        with self.assertRaisesRegex(ValueError, '签名文件格式'):
+            self.verify()
+
+    def test_tampered_signatures_indices_and_package(self):
+        for name in ['InRelease', 'Release.gpg', 'main/binary-amd64/Packages', 'main/binary-amd64/Packages.gz',
+                     '../../pool/main/x/xutils-dnsx_1.0.0-1_amd64.deb']:
+            with self.subTest(name=name):
+                target = self.dist / name
+                original = target.read_bytes()
+                # 保持签名装甲格式，确认 gpgv 确实能拒绝错误签名。
+                if name in ('InRelease', 'Release.gpg'):
+                    pos = original.index(b'-----BEGIN PGP SIGNATURE-----')
+                    pos = original.index(b'\n\n', pos) + 2
+                    target.write_bytes(original[:pos] + (b'A' if original[pos] != 65 else b'B') + original[pos + 1:])
+                else:
+                    target.write_bytes(b'X' + original[1:])
+                with self.assertRaises(ValueError):
+                    self.verify()
+                target.write_bytes(original)
+
+    def test_inconsistent_gzip_with_matching_hash(self):
+        packages = (self.dist / 'main/binary-amd64/Packages').read_bytes()
+        other = linux.gzip.compress(packages + b'\n', mtime=0)
+        (self.dist / 'main/binary-amd64/Packages.gz').write_bytes(other)
+        release = linux.release_bytes(linux.formatdate(usegmt=True), packages, other)
+        with patch.object(linux, 'verify_signatures', return_value=release), self.assertRaisesRegex(ValueError, '两种索引'):
+            self.verify()
 
 
 if __name__ == '__main__':

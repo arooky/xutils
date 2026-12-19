@@ -17,7 +17,7 @@ class ChannelTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.payload = Path(temp.name) / "input"
         self.out = Path(temp.name) / "output"
-        self.config = dict(site_url="https://example.invalid/xutils", publisher="arooky",
+        self.config = dict(site_url="https://example.invalid/xutils", publisher="arooky", repo="arooky/xutils-releases",
                            license="MIT", suite_version="2026.12.13", descriptions={"pathx": "整理路径"})
         (self.payload / "bin").mkdir(parents=True)
         (self.payload / "LICENSE").write_text("MIT")
@@ -42,7 +42,8 @@ class ChannelTests(unittest.TestCase):
         bucket = self.out / "repo/bucket"
         package = self.out / "site/downloads/pathx/0.8.6/windows-x64.zip"
         sha = hashlib.sha256(package.read_bytes()).hexdigest()
-        url = self.config["site_url"] + "/downloads/pathx/0.8.6/windows-x64.zip"
+        base = "https://github.com/arooky/xutils-releases/releases/download/xutils-v2026.12.13/"
+        url = base + "pathx-0.8.6-windows-x64.zip"
         with zipfile.ZipFile(package) as z:
             self.assertEqual([n for n in z.namelist() if n.startswith("bin/")], ["bin/pathx.exe"])
             self.assertEqual(z.read("materials/pathx/licenses/source.txt"), b"license")
@@ -53,12 +54,30 @@ class ChannelTests(unittest.TestCase):
         suite = json.loads((bucket / "xutils-all.json").read_bytes())
         self.assertEqual(suite["depends"], ["xutils/pathx"])
         self.assertNotIn("bin", suite)
-        with zipfile.ZipFile(self.out / "site/downloads/xutils-all/2026.12.13/windows-x64.zip") as z:
+        meta = self.out / "site/downloads/xutils-all/2026.12.13/windows-x64.zip"
+        self.assertEqual(suite["architecture"]["64bit"], dict(
+            url=base + "xutils-all-2026.12.13-windows-x64.zip", hash=hashlib.sha256(meta.read_bytes()).hexdigest()))
+        with zipfile.ZipFile(meta) as z:
             self.assertEqual(sorted(z.namelist()), ["LICENSE", "README.zh-CN.md"])
         yaml = (self.out / "winget/manifests/a/arooky/pathx/0.8.6/arooky.pathx.yaml").read_text("utf8")
         for field in [f'InstallerUrl: "{url}"', f'InstallerSha256: "{sha.upper()}"',
                       "RelativeFilePath: bin\\pathx.exe", "PortableCommandAlias: pathx"]:
             self.assertIn(field, yaml)
+
+    def test_asset_url(self):
+        url = windows.asset_url(self.config, "pathx", "0.8.6", "linux-x64.tar.gz")
+        self.assertEqual(url, "https://github.com/arooky/xutils-releases/releases/download/"
+                              "xutils-v2026.12.13/pathx-0.8.6-linux-x64.tar.gz")
+        for config, name, version, suffix in [
+            (dict(repo="org/../source"), "pathx", "0.8.6", "windows-x64.zip"),
+            (dict(source_repo=self.config["repo"]), "pathx", "0.8.6", "windows-x64.zip"),
+            (dict(suite_version="latest"), "pathx", "0.8.6", "windows-x64.zip"),
+            ({}, "../pathx", "0.8.6", "windows-x64.zip"),
+            ({}, "pathx", "0.8.6/other", "linux-x64.tar.gz"),
+            ({}, "pathx", "0.8.6", "windows-x64.zip?from=latest"),
+        ]:
+            with self.subTest(config=config, name=name, version=version, suffix=suffix), self.assertRaises(ValueError):
+                windows.asset_url(self.config | config, name, version, suffix)
 
     def test_corrupt_or_private(self):
         for path in ["bin/pathx.exe", "materials/pathx/licenses/source.txt",

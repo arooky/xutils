@@ -2,6 +2,7 @@
 # 只对本地可信的渠道预览运行。用 Scoop 副本及 file: 链接，禁止写入持久环境。
 param(
     [Parameter(Mandatory)][string]$Stage,
+    [Parameter(Mandatory)][string]$PreviousStage,
     [string]$ScoopSource
 )
 $ErrorActionPreference = 'Stop'
@@ -10,18 +11,30 @@ if (!$ScoopSource) {
     $shim = (Get-Command scoop.ps1 -CommandType ExternalScript).Source
     $ScoopSource = Join-Path (Split-Path $shim -Parent) '..\apps\scoop\current'
 }
+foreach ($path in $Stage,$PreviousStage,$ScoopSource) {
+    $local = [uri][IO.Path]::GetFullPath($path)
+    if (!$local.IsFile -or $local.IsUnc -or [IO.DriveInfo]::new($local.LocalPath).DriveType -eq 'Network') {
+        throw '只使用本机目录'
+    }
+}
 $ScoopSource = (Resolve-Path -LiteralPath $ScoopSource).Path
 $Stage = (Resolve-Path -LiteralPath $Stage).Path
+$PreviousStage = (Resolve-Path -LiteralPath $PreviousStage).Path
 $sourceBucket = Join-Path $Stage 'repo\bucket'
 $sourceApps = @(Get-ChildItem $sourceBucket -Filter '*.json' -File |
     Where-Object BaseName -ne 'xutils-all' | Sort-Object BaseName | Select-Object -ExpandProperty BaseName)
-if ($sourceApps.Count -ne 30 -or $sourceApps -notcontains 'hashx') { throw '需要完整的 30 个工具' }
+if ($sourceApps.Count -ne 30 -or $sourceApps -notcontains 'hashx' -or $sourceApps -notcontains 'recentx') {
+    throw '需要完整的 30 个工具'
+}
 $parent = [IO.Path]::GetFullPath("$PSScriptRoot\..\..\.ci-local")
+if ((Test-Path -LiteralPath $parent) -and (Get-Item -LiteralPath $parent -Force).LinkType) {
+    throw '临时目录不能指向其他位置'
+}
 $root = Join-Path $parent ("scoop-" + [guid]::NewGuid().ToString('N').Substring(0, 12))
 $core = "$root\apps\scoop\current"
 $bucket = "$root\buckets\xutils\bucket"
 
-function Invoke-IsolatedScoop([string[]]$Arguments) {
+function Invoke-IsolatedScoop([string[]]$Arguments, [switch]$ExpectBadHash) {
     # 每次使用新进程。用只读别名隔离 Scoop 的注册表接口，保留原始安装和 shim 创建流程。
     $command = @'
 $ErrorActionPreference = 'Stop'
@@ -30,14 +43,25 @@ function Read-PrivatePath([string]$Name, [switch]$Global) {
     return $env:PATH
 }
 function Deny-PersistentWrite { throw '不允许写入任何持久变量' }
+function Deny-ExternalAccess { throw '只允许使用本地附件' }
+function Confirm-LocalAsset([uri]$Url) {
+    if (!$Url.IsFile -or $Url.IsUnc -or (Split-Path -LiteralPath $Url.LocalPath) -ne "$env:SCOOP\assets") {
+        throw '下载目标必须是隔离目录内的文件'
+    }
+    return $Url.AbsoluteUri
+}
 Set-Alias -Name Get-EnvVar -Value Read-PrivatePath -Option AllScope,ReadOnly
 Set-Alias -Name Set-EnvVar -Value Deny-PersistentWrite -Option AllScope,ReadOnly
+Set-Alias -Name handle_special_urls -Value Confirm-LocalAsset -Option AllScope,ReadOnly
+foreach ($method in 'Invoke-WebRequest','Invoke-RestMethod','Invoke-Git','Get-GitHubToken') {
+    Set-Alias -Name $method -Value Deny-ExternalAccess -Option AllScope,ReadOnly
+}
 $parameters = @($env:XUTILS_ARGUMENTS | ConvertFrom-Json)
 if ($parameters[0] -eq 'verify') {
     foreach ($name in $parameters[1..($parameters.Count - 1)]) {
         $installed = Get-Content "$env:SCOOP\buckets\xutils\bucket\$name.json" -Raw | ConvertFrom-Json
         $version = (& "$env:SCOOP\shims\$name.exe" --version) -join ' '
-        if ($LASTEXITCODE -ne 0 -or !$version.Contains($installed.version)) {
+        if ($LASTEXITCODE -ne 0 -or $version -notmatch ('(?<![\d.])' + [regex]::Escape($installed.version) + '(?![\d.])')) {
             throw "$name 入口版本不匹配 $version"
         }
     }
@@ -49,6 +73,7 @@ if ($parameters[0] -eq 'verify') {
     $start = [Diagnostics.ProcessStartInfo]::new("$PSHOME\pwsh.exe")
     $start.WorkingDirectory = $root
     $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $start.RedirectStandardError = $ExpectBadHash.IsPresent
     $start.Environment.Clear()
     foreach ($key in 'SystemRoot','WINDIR','ComSpec','PATHEXT','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') {
         $start.Environment[$key] = [Environment]::GetEnvironmentVariable($key)
@@ -60,24 +85,37 @@ if ($parameters[0] -eq 'verify') {
         SCOOP = $root; SCOOP_GLOBAL = "$root\global"; SCOOP_CACHE = "$root\cache"
         XDG_CONFIG_HOME = "$root\config"; GIT_CONFIG_GLOBAL = "$root\home\.gitconfig"
         GIT_CONFIG_NOSYSTEM = '1'; GIT_ALLOW_PROTOCOL = 'file'; POWERSHELL_TELEMETRY_OPTOUT = '1'
+        POWERSHELL_UPDATECHECK = 'Off'; PSModuleAnalysisCachePath = "$root\tmp\modules"
+        PSModulePath = "$PSHOME\Modules"; DOTNET_CLI_TELEMETRY_OPTOUT = '1'
         XUTILS_ARGUMENTS = (ConvertTo-Json -InputObject $Arguments -Compress)
     }
     foreach ($key in $settings.Keys) { $start.Environment[$key] = $settings[$key] }
     foreach ($arg in '-NoProfile','-NonInteractive','-Command',$command) { $start.ArgumentList.Add($arg) }
     $child = [Diagnostics.Process]::Start($start)
     try {
+        if ($ExpectBadHash) {
+            $output = $child.StandardOutput.ReadToEndAsync()
+            $errors = $child.StandardError.ReadToEndAsync()
+        }
         if (!$child.WaitForExit(120000)) { $child.Kill($true); $child.WaitForExit(); throw 'Scoop 测试超时' }
+        if ($ExpectBadHash) {
+            if (!$child.ExitCode -or ($output.Result + $errors.Result) -notmatch 'Hash check failed') {
+                throw 'Scoop 未按预期拒绝错误的 SHA256'
+            }
+            return
+        }
         if ($child.ExitCode) { throw "子进程 $($Arguments[0]) 退出 $($child.ExitCode)" }
     } finally {
         $child.Dispose()
     }
 }
 
-function Copy-LocalManifest([string]$Name, [switch]$Old) {
+function Copy-LocalManifest([string]$Name, [switch]$Old, [switch]$BadHash) {
     if ($Name -cnotmatch '^(xutils-all|[a-z][a-z0-9]{1,30})$' -or $Name -eq 'scoop') {
         throw "无效的应用 $Name"
     }
-    $json = Get-Content "$sourceBucket\$Name.json" -Raw
+    $source = if ($Old) { $PreviousStage } else { $Stage }
+    $json = Get-Content -LiteralPath "$source\repo\bucket\$Name.json" -Raw
     if (!(Test-Json -Json $json -SchemaFile "$ScoopSource\schema.json")) { throw "$Name 清单校验失败" }
     $manifest = $json | ConvertFrom-Json -AsHashtable
     $arch = $manifest.architecture.'64bit'
@@ -89,35 +127,48 @@ function Copy-LocalManifest([string]$Name, [switch]$Old) {
         if (($manifest.depends -join ',') -cne ($expected -join ',')) { throw '套装依赖不匹配' }
     } else {
         $allowed += 'bin'
-        if ($manifest.bin -cne "bin\$Name.exe") { throw "$Name 命令入口不匹配" }
+        if ($manifest.bin -isnot [string] -or $manifest.bin -cne "bin\$Name.exe") { throw "$Name 命令入口不匹配" }
     }
     if (($manifest.Keys | Where-Object { $_ -cnotin $allowed }) -or $manifest.architecture.Count -ne 1 -or
         $arch.Count -ne 2 -or !$arch.url -or !$arch.hash -or $version -notmatch '^\d+\.\d+\.\d+$') {
         throw "$Name 包含未授权的安装指令或结构异常"
     }
-    $zip = Join-Path $Stage "site\downloads\$Name\$version\windows-x64.zip"
+    $suite = (Get-Content -LiteralPath "$source\repo\bucket\xutils-all.json" -Raw | ConvertFrom-Json).version
+    $asset = "$Name-$version-windows-x64.zip"
+    if ($arch.url -isnot [string] -or $arch.hash -isnot [string] -or $suite -notmatch '^\d+\.\d+\.\d+$' -or
+        $arch.url -cnotmatch '^https://github\.com/[a-zA-Z0-9-]+/[\w.-]+/releases/download/' -or
+        !$arch.url.EndsWith("/releases/download/xutils-v$suite/$asset", [StringComparison]::Ordinal)) {
+        throw "$Name 下载地址未绑定套件发行版及附件版本"
+    }
+    $zip = Join-Path "$root\assets" $asset
+    Copy-Item -LiteralPath "$source\assets\$asset" -Destination $zip
     if ($arch.hash -ne (Get-FileHash -LiteralPath $zip).Hash) { throw "$Name 本地 SHA256 不匹配" }
     $arch.url = ([Uri]$zip).AbsoluteUri
-    if ($Old) { $manifest.version = '0.0.0' }
+    if ($BadHash) { $arch.hash = '0' * 64 }
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$bucket\$Name.json" -Encoding utf8
     return $version
 }
 
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
-    New-Item -ItemType Directory -Path $core,$bucket,"$root\shims","$root\tmp","$root\home" | Out-Null
+    New-Item -ItemType Directory -Path $core,$bucket,"$root\shims","$root\tmp","$root\home","$root\assets" | Out-Null
     foreach ($item in 'bin','lib','libexec','supporting','buckets.json','CHANGELOG.md') {
         Copy-Item -LiteralPath "$ScoopSource\$item" -Destination $core -Recurse
     }
     @{ last_update = [DateTime]::Now.ToString('o'); 'aria2-enabled' = $false } |
         ConvertTo-Json | Set-Content -LiteralPath "$root\config.json"
-    foreach ($name in ($sourceApps + 'xutils-all')) { $null = Copy-LocalManifest $name -Old:($name -eq 'hashx') }
-    # 同一实物模拟低版本记录，仅检查 Scoop 升级流程。升级后再通过全量套装检查全部入口。
+    foreach ($name in ($sourceApps + 'xutils-all')) { $null = Copy-LocalManifest $name }
+    $old = Copy-LocalManifest 'hashx' -Old
     Invoke-IsolatedScoop @('install','-u','xutils/hashx')
-    if (!(Test-Path "$root\apps\hashx\0.0.0\bin\hashx.exe")) { throw '未安装升级夹具' }
+    Invoke-IsolatedScoop @('verify','hashx')
+    $previous = (Get-FileHash -LiteralPath "$root\apps\hashx\$old\bin\hashx.exe").Hash
     $target = Copy-LocalManifest 'hashx'
+    if ([version]$old -ge [version]$target) { throw '需要比本版更早的 Hashx 附件' }
     Invoke-IsolatedScoop @('update','hashx')
-    if (!(Test-Path "$root\apps\hashx\$target\bin\hashx.exe")) { throw '未升级到目标版本' }
+    if ($previous -eq (Get-FileHash -LiteralPath "$root\apps\hashx\$target\bin\hashx.exe").Hash) {
+        throw '升级后程序仍是旧文件'
+    }
+    Invoke-IsolatedScoop @('verify','hashx')
     Invoke-IsolatedScoop @('install','-u','xutils/xutils-all')
     if (!(Test-Path "$root\apps\xutils-all\current\README.zh-CN.md")) { throw '未安装套装' }
     Invoke-IsolatedScoop (@('verify') + $sourceApps)
@@ -126,11 +177,16 @@ try {
     foreach ($name in $sourceApps) {
         if (!(Test-Path "$root\shims\$name.exe")) { throw "卸载套装时误删单品 $name" }
     }
-    Invoke-IsolatedScoop (@('uninstall') + $sourceApps)
+    Invoke-IsolatedScoop (@('uninstall') + @($sourceApps | Where-Object { $_ -ne 'recentx' }))
+    Invoke-IsolatedScoop @('verify','recentx')
+    Invoke-IsolatedScoop @('uninstall','recentx')
     if ((Get-ChildItem "$root\shims" -Force) -or (Get-ChildItem "$root\apps" -Exclude 'scoop' -Force)) {
         throw '卸载后残留单品或入口'
     }
-    Write-Output '离线 Scoop 测试通过，已验证单品安装、模拟低版本升级、套装安装、30 个命令入口与卸载。'
+    $null = Copy-LocalManifest 'hashx' -BadHash
+    Invoke-IsolatedScoop @('install','-u','xutils/hashx') -ExpectBadHash
+    if ((Test-Path "$root\apps\hashx\current") -or (Test-Path "$root\shims\hashx.exe")) { throw '错误包仍然生效' }
+    Write-Output "离线 Scoop 通过。Hashx $old 升级至 $target，30 个入口实跑，卸载保留 Recentx，错误摘要被拒绝。"
 } finally {
     if ((Resolve-Path -LiteralPath $root).Path -ne $root -or (Split-Path $root -Parent) -ne $parent -or
         (Get-Item -LiteralPath $root).LinkType) { throw "清理路径异常，保留 $root" }

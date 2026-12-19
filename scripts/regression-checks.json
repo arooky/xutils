@@ -582,10 +582,13 @@
       "platforms": [
         "linux"
       ],
-      "prerequisite": "Debian 打包工具",
+      "prerequisite": "Debian 打包工具与 GnuPG",
       "tools": [
         "dpkg-deb",
-        "dpkg-scanpackages"
+        "dpkg-scanpackages",
+        "gpg",
+        "gpgv",
+        "gpgconf"
       ],
       "inputs": {},
       "argv": [
@@ -598,7 +601,7 @@
     {
       "id": "delivery",
       "group": "合成回归",
-      "purpose": "分发文档、软件源和公开材料",
+      "purpose": "分发文档、软件源、受审附件与发行中断恢复",
       "trigger": "调整分发输入或模板",
       "platforms": [
         "windows",

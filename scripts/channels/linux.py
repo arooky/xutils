@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
+import zlib
 
 
 TOOLS = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'version-index.py'))['TOOLS']
@@ -131,19 +132,21 @@ def deb(pool, site, name, version, docs, *, executable=None, depends=None):
             dest = doc / ('copyright' if path == 'LICENSE' else path)
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
+        # dpkg-shlibdeps 按已有 DEBIAN 目录判定包根，须在扫描之前建立。
+        control = data / 'DEBIAN/control'
+        control.parent.mkdir(parents=True)
         if executable is not None:
             tool = name.removeprefix('xutils-')
             binary = data / 'usr/bin' / tool
             binary.parent.mkdir(parents=True)
             binary.write_bytes(executable)
+            binary.chmod(0o755)
             depends = runtime_dependencies(root, tool, docs)
             arch, description = 'amd64', site['descriptions'][tool]
             if not description.strip() or not description.isprintable():
                 raise ValueError('Debian 描述须为单行纯文本')
         else:
             arch, description = 'all', 'xutils 全部工具的依赖包'
-        control = data / 'DEBIAN/control'
-        control.parent.mkdir()
         fields = [
             f'Package: {name}', f'Version: {version}', f'Architecture: {arch}', 'Section: utils',
             'Priority: optional', f'Maintainer: {site["publisher"]} <{site["publisher"]}@users.noreply.github.com>',
@@ -164,13 +167,14 @@ def control_fields(paragraph):
     fields = {}
     for line in paragraph.split('\n'):
         key, sep, value = line.partition(': ')
-        if not sep or not key or key in fields or not value:
+        if (not sep or not re.fullmatch('[A-Za-z][A-Za-z0-9-]*', key) or not value or not value.isprintable()
+                or any(field.lower() == key.lower() for field in fields)):
             raise ValueError('APT 索引条目格式错误')
         fields[key] = value
     return fields
 
 
-def check_index(repo, packages):
+def check_index(repo, packages, versions=None, suite_version=None):
     entries = {}
     for part in packages.decode('utf-8').rstrip('\n').split('\n\n'):
         row = control_fields(part)
@@ -180,16 +184,37 @@ def check_index(repo, packages):
         entries[name] = row
     if set(entries) != {'xutils-all', *('xutils-' + t for t in TOOLS)}:
         raise ValueError('APT 索引包名集合不符')
-    # 对照实际 deb 的完整控制字段和文件摘要，防止 UTF-8 仍合法但文字被截断。
-    for path in (repo / 'pool').rglob('*.deb'):
+    # 制作新仓库时不允许漏包。复核公开站点时，pool 中可保留上一版供旧索引下载。
+    if versions is None and len(list((repo / 'pool').rglob('*.deb'))) != len(entries):
+        raise ValueError('APT 生成目录包含未索引的包')
+    for name, row in entries.items():
+        suite = name == 'xutils-all'
+        arch = 'all' if suite else 'amd64'
+        version = row.get('Version', '')
+        if not re.fullmatch(VERSION + '-1', version) or row.get('Architecture') != arch:
+            raise ValueError(f'APT 版本或架构错误：{name}')
+        if versions is not None:
+            requested = suite_version if suite else versions[name.removeprefix('xutils-')]
+            if version != requested + '-1':
+                raise ValueError(f'APT 版本与候选不符：{name}')
+            if suite and row.get('Depends') != suite_dependencies(versions):
+                raise ValueError('APT 套件必须依赖全部工具的当前版本或更高版本')
+        relative = f'pool/main/x/{name}_{version}_{arch}.deb'
+        path = repo / relative
+        if row.get('Filename') != relative or not path.is_file() or path.resolve() != path.absolute():
+            raise ValueError(f'APT 缺包或包路径错误：{name}')
+        # 先验证签名索引中的文件摘要，再由 dpkg 对照完整控制字段，包括中文描述。
+        with path.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        if row.get('SHA256') != digest or row.get('Size') != str(path.stat().st_size):
+            raise ValueError(f'APT 文件大小或摘要错误：{name}')
         original = run('dpkg-deb', '--field', path).decode('utf-8').rstrip('\n')
-        expected = control_fields(original)
-        expected.update(Filename=path.relative_to(repo).as_posix(), Size=str(path.stat().st_size),
-                        SHA256=hashlib.sha256(path.read_bytes()).hexdigest())
-        if entries.pop(expected['Package'], None) != expected:
+        if control_fields(original) != {k: v for k, v in row.items() if k not in ('Filename', 'Size', 'SHA256')}:
             raise ValueError(f'APT 索引与软件包不符：{path.name}')
-    if entries:
-        raise ValueError('APT 索引引用的软件包不存在')
+
+
+def suite_dependencies(versions):
+    return ', '.join(f'xutils-{tool} (>= {version}-1)' for tool, version in sorted(versions.items()))
 
 
 def package_index(repo):
@@ -204,6 +229,62 @@ def apt_source(config):
             f'Architectures: amd64\nSigned-By: /etc/apt/keyrings/{KEYRING}\n')
 
 
+def release_bytes(date, packages, compressed):
+    lines = ['Origin: xutils', 'Label: xutils', 'Suite: stable', 'Codename: stable',
+             f'Date: {date}', 'Architectures: amd64', 'Components: main', 'SHA256:']
+    for name, data in [('Packages', packages), ('Packages.gz', compressed)]:
+        lines.append(f' {hashlib.sha256(data).hexdigest()} {len(data)} main/binary-amd64/{name}')
+    return ('\n'.join(lines) + '\n').encode('ascii')
+
+
+def verify_signatures(repo, fingerprint):
+    if not re.fullmatch('[0-9A-F]{40}', fingerprint or ''):
+        raise ValueError('需要已核准的完整 APT 主密钥指纹')
+    dist = repo / 'dists/stable'
+    key = (repo / KEYRING).resolve()
+    release = (dist / 'Release').read_bytes()
+    # gpgv 也能验证二进制签名消息，APT 要求 InRelease 明文签署、Release.gpg 为装甲分离签名。
+    if (not (dist / 'InRelease').read_bytes().startswith(b'-----BEGIN PGP SIGNED MESSAGE-----\n')
+            or not (dist / 'Release.gpg').read_bytes().startswith(b'-----BEGIN PGP SIGNATURE-----\n')):
+        raise ValueError('APT 签名文件格式错误')
+    # 临时密钥目录只接纳指定公钥，不读取用户的公钥环、私钥或配置。
+    with TemporaryDirectory() as home:
+        try:
+            keys = run('gpg', '--no-options', '--homedir', home, '--batch', '--no-autostart',
+                       '--with-colons', '--show-keys', key).decode().splitlines()
+            if (sum(line.startswith('pub:') for line in keys) != 1 or any(line.startswith('sec:') for line in keys) or
+                    next((line.split(':')[9] for line in keys if line.startswith('fpr:')), None) != fingerprint):
+                raise ValueError('APT 公钥必须只有一个主密钥且指纹匹配')
+            verify = ['gpgv', '--homedir', home, '--keyring', key]
+            if run(*verify, '--output', '-', dist / 'InRelease') != release:
+                raise ValueError('APT InRelease 明文与 Release 不一致')
+            run(*verify, dist / 'Release.gpg', dist / 'Release')
+        except subprocess.CalledProcessError as error:
+            raise ValueError('APT 公钥、InRelease 或 Release.gpg 验证失败') from error
+    return release
+
+
+def verify_repository(repo, fingerprint, versions, suite_version):
+    """按受信任的指纹与版本核对签名、两种索引、元包及 30 个单品。全程离线。"""
+    if (set(versions) != TOOLS or not re.fullmatch(VERSION, suite_version)
+            or any(not re.fullmatch(VERSION, v) for v in versions.values())):
+        raise ValueError('APT 预期的工具集合或版本不完整')
+    repo = Path(repo)
+    release = verify_signatures(repo, fingerprint)
+    index = repo / 'dists/stable/main/binary-amd64'
+    plain, compressed = (index / 'Packages').read_bytes(), (index / 'Packages.gz').read_bytes()
+    issued = re.search(rb'(?m)^Date: ([^\r\n]+)$', release)
+    if not issued or release != release_bytes(issued[1].decode('ascii'), plain, compressed):
+        raise ValueError('APT Release 的仓库信息、索引摘要或大小不符')
+    try:
+        with gzip.open(io.BytesIO(compressed)) as stream:
+            if stream.read(len(plain) + 1) != plain:
+                raise ValueError('APT 两种索引内容不一致')
+    except (OSError, EOFError, zlib.error) as error:
+        raise ValueError('APT 压缩索引损坏') from error
+    check_index(repo, plain, versions, suite_version)
+
+
 def sign_repository(repo, signing, config):
     gpg, fingerprint = signing
     (repo / KEYRING).write_bytes(run(*gpg, '--export-options', 'export-minimal', '--export', fingerprint))
@@ -212,18 +293,15 @@ def sign_repository(repo, signing, config):
     index = dist / 'main/binary-amd64'
     index.mkdir(parents=True)
     packages = package_index(repo)
-    lines = ['Origin: xutils', 'Label: xutils', 'Suite: stable', 'Codename: stable',
-             f'Date: {formatdate(usegmt=True)}', 'Architectures: amd64', 'Components: main', 'SHA256:']
-    for path, data in [(index / 'Packages', packages), (index / 'Packages.gz', gzip.compress(packages, mtime=0))]:
-        path.write_bytes(data)
-        lines.append(f' {hashlib.sha256(data).hexdigest()} {len(data)} {path.relative_to(dist)}')
+    compressed = gzip.compress(packages, mtime=0)
+    (index / 'Packages').write_bytes(packages)
+    (index / 'Packages.gz').write_bytes(compressed)
     release = dist / 'Release'
-    release.write_text('\n'.join(lines) + '\n', encoding='ascii')
+    release.write_bytes(release_bytes(formatdate(usegmt=True), packages, compressed))
     for target, flags in [('InRelease', ['--clearsign']), ('Release.gpg', ['--armor', '--detach-sign'])]:
         run(*gpg, '--local-user', fingerprint, '--digest-algo', 'SHA256', '--output', dist / target,
             *flags, release)
-    run('gpgv', '--keyring', (repo / KEYRING).resolve(), dist / 'InRelease')
-    run('gpgv', '--keyring', (repo / KEYRING).resolve(), dist / 'Release.gpg', release)
+    verify_signatures(repo, fingerprint)
 
 
 def generate(payload: Path, out: Path, config: dict, *, before_sign=None) -> None:
@@ -234,15 +312,14 @@ def generate(payload: Path, out: Path, config: dict, *, before_sign=None) -> Non
     repo.mkdir(parents=True)
     pool = repo / 'pool/main/x'
     pool.mkdir(parents=True)
-    depends = []
+    versions = {row['tool']: row['version'] for row in rows}
     for row in rows:
         tool, version = row['tool'], row['version']
         executable, docs = files_for(payload, row)
         archive(site / 'downloads' / tool / version / 'linux-x64.tar.gz', row, executable, docs)
         deb(pool, config, 'xutils-' + tool, version + '-1', docs, executable=executable)
-        depends.append(f'xutils-{tool} (>= {version}-1)')
     deb(pool, config, 'xutils-all', config['suite_version'] + '-1',
-        {'LICENSE': (payload / 'LICENSE').read_bytes()}, depends=', '.join(depends))
+        {'LICENSE': (payload / 'LICENSE').read_bytes()}, depends=suite_dependencies(versions))
     if before_sign is not None:
         before_sign()
     sign_repository(repo, signing, config)

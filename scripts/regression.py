@@ -156,6 +156,8 @@ def ci_checks(paths):
         "scripts/channels/windows.py": "windows-channel reuse delivery",
         "scripts/channels/linux.py": "linux-channel reuse delivery",
         "scripts/channels/reuse.py": "reuse delivery",
+        "scripts/tests/scoop-lifecycle.ps1": "windows-channel delivery",
+        "scripts/tests/apt-lifecycle.sh": "linux-channel delivery reuse",
         "scripts/channels/privacy.py": "privacy delivery",
         "docs/distribution/pages.yml.in": "candidate delivery",
         "docs/user/install.md": "delivery",

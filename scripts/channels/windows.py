@@ -11,6 +11,17 @@ pkg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pkg)
 
 
+def asset_url(config, tool, version, suffix):
+    """两个平台共用同一条套件发行记录，附件名保留工具自身的版本。"""
+    repo, suite = config["repo"], config["suite_version"]
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*", repo)
+            or repo == config.get("source_repo") or not re.fullmatch(pkg.SEMVER, suite)
+            or not re.fullmatch(r"[a-z][a-z0-9]{1,30}|xutils-all", tool)
+            or not re.fullmatch(pkg.SEMVER, version) or suffix not in ("windows-x64.zip", "linux-x64.tar.gz")):
+        raise ValueError("发行仓库、附件名或版本无效")
+    return f"https://github.com/{repo}/releases/download/xutils-v{suite}/{tool}-{version}-{suffix}"
+
+
 def _files(payload, row):
     tool = row["tool"]
     exe = f"bin/{tool}.exe"
@@ -137,7 +148,7 @@ def generate(payload: Path, out: Path, config: dict) -> None:
     def emit(tool, version, description, files, **extra):
         relative = f"downloads/{tool}/{version}/windows-x64.zip"
         sha = _zip(out / "site" / relative, files)
-        url = config["site_url"] + "/" + relative
+        url = asset_url(config, tool, version, "windows-x64.zip")
         manifest = {"version": version, "description": description,
                     "homepage": config["site_url"], "license": config["license"],
                     "architecture": {"64bit": {"url": url, "hash": sha}}, **extra}

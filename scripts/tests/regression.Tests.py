@@ -100,6 +100,8 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(self.select(["scripts/candidate.py"]), ["delivery", "candidate"])
         self.assertEqual(self.select(["scripts/linux-x64.tsv"]), ["package-index-linux", "package-index"])
         self.assertEqual(self.select(["scripts/channels/windows.py"]), ["windows-channel", "delivery", "reuse"])
+        self.assertEqual(self.select(["scripts/tests/scoop-lifecycle.ps1"]), ["windows-channel", "delivery"])
+        self.assertEqual(self.select(["scripts/tests/apt-lifecycle.sh"]), ["linux-channel", "delivery", "reuse"])
 
     def test_policy_and_shared_inputs(self):
         for path, expected in {

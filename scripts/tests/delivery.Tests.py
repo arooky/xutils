@@ -1,9 +1,9 @@
 """只在临时目录和模拟远端测试发行，禁止触达真实仓库。"""
 from pathlib import Path
+import hashlib
 import re
 import shutil
 import sys
-import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -90,11 +90,28 @@ class Delivery(unittest.TestCase):
                     self.assertTrue((out / "repo/tools" / path.partition("#")[0]).is_file(), path)
                 version = d.ci.source_version(tool)
                 for platform in ("windows-x64.zip", "linux-x64.tar.gz"):
-                    self.assertEqual(site.count(f"/downloads/{tool}/{version}/{platform}"), 1)
+                    self.assertEqual(site.count(d.windows.asset_url(CFG, tool, version, platform)), 1)
                 self.assertIn(CFG["descriptions"][tool], home)
             self.assertEqual(len(list((out / 'repo/schemas').glob('*.json'))), 6)
             for page in (home, guide, notes, site):
                 self.assertNotRegex(page, r"@[A-Z]+@|<!-- private:|<!-- (scoop|downloads|apt) -->")
+
+    def test_offline_page_links_and_download_sizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            for suffix in ["windows-x64.zip", "linux-x64.tar.gz"]:
+                d.save(out / "assets" / f"xutils-{VERSION}-{suffix}", b"x" * 1200000)
+            d.manuals(out, CFG, None)
+            page = (out / "预览.html").read_text("utf-8")
+            self.assertEqual(page.count("1.2 MB"), 2)
+            self.assertIn("本机预览", page)
+            self.assertNotRegex(page, r'https?://|@[A-Z_]+@')
+            links = re.findall(r'href="([^"]+)"', page)
+            self.assertEqual(len(links), len(set(links)))
+            self.assertEqual(sum(url.startswith("assets/") for url in links), 63)
+            for name in ("repo/README.md", "repo/INSTALL.md", "RELEASE.md"):
+                self.assertIn(name, links)
+            self.assertNotIn("本机预览", (out / "site/index.html").read_text("utf-8"))
 
     def test_manuals_block_private_links_and_escaped_paths(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
@@ -172,84 +189,263 @@ class Delivery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "待发送的内容已变化"):
                 pub.checked(root, {"files": {"review.json": "b"*64}}, "review.json")
 
-    def test_previous_bytes_and_no_downgrade(self):
-        current = "downloads/whichx/1.2.10/linux-x64.tar.gz"
-        old = "downloads/whichx/1.2.9/linux-x64.tar.gz"
-        same, other = "a"*64, "b"*64
-        self.assertEqual(pub.retained({old: same}, {current: other}), {old: same})
-        self.assertEqual(pub.retained({current: same}, {current: same}), {})
-        for prev, new in [({current: same}, {current: other}), ({current: same}, {old: other}),
-                          ({"../secret": same}, {}), ({"downloads/xutils-all/2026.1.1/windows-x64.zip": same},
-                                                      {"downloads/xutils-all/2026.1.1/windows-x64.zip": same})]:
+    def test_remote_does_not_confuse_source_fork_or_unapproved_site(self):
+        target = dict(id=77, full_name=CFG["repo"], owner=dict(id=CFG["owner_id"]),
+                      visibility="public", default_branch="main", fork=False)
+        with patch.dict(pub.os.environ, {"XUTILS_RELEASE_ID": "77"}):
+            for change in (dict(id=CFG["source_id"]), dict(fork=True), dict(visibility="private"),
+                           dict(full_name=CFG["source_repo"]), dict(owner=dict(id=0)), dict(default_branch="staging")):
+                with patch.object(pub, "api", return_value=target | change) as get, self.assertRaisesRegex(
+                        ValueError, "分发仓库"):
+                    pub.remote(CFG)
+                get.assert_called_once_with(CFG["repo"])
+            rows = [target, {"object": {"sha": "a"*40}}, {"content": "e30="}]
+            with patch.object(pub, "api", side_effect=rows):
+                self.assertEqual(pub.remote(CFG), ("a"*40, b"{}"))
+            with patch.object(pub, "api", side_effect=rows), self.assertRaisesRegex(ValueError, "模板"):
+                pub.remote(CFG, deploying=True)
+
+    def test_public_redirects_have_no_credentials(self):
+        req = pub.Request("https://github.com/o/r/releases/download/v1/t.zip",
+                          headers={"Authorization": "Bearer synthetic"})
+        redirect = pub.PublicAsset().redirect_request
+        target = "https://release-assets.githubusercontent.com/a"
+        self.assertFalse(redirect(req, None, 302, "found", {}, target).has_header("Authorization"))
+        for url in ("https://example.invalid/", target.replace("https:", "http:"), target.replace(".com", ".com.evil")):
             with self.assertRaises(ValueError):
-                pub.retained(prev, new)
+                redirect(req, None, 302, "found", {}, url)
+        with self.assertRaises(ValueError):
+            redirect(pub.Request("https://github.com/no"), None, 302, "found", {}, target)
+
+    def test_previous_bytes_and_bounded_pool(self):
+        name, old = "downloads/tool/1.0.0/windows-x64.zip", pub.POOL + "xutils-t_1.0.0-1_amd64.deb"
+        previous = p.encoded(dict(files={name: "a", old: "b"}, fingerprint="f"))
+        current = p.encoded(dict(files={name: "a"}, fingerprint="f"))
+        info = dict(registry_sha256=p.sha(previous), retained={old: "b"})
+        self.assertFalse(pub.check_history(previous, current, info))
+        self.assertTrue(pub.check_history(current, current, info))
+        for before, after, ctx in [(previous, current, dict(info, retained={})),
+                                   (previous, current, dict(info, registry_sha256="wrong")),
+                                   (previous, current.replace(b'"f"', b'"g"'), info),
+                                   (previous, current.replace(b'"a"', b'"c"'), info)]:
+            with self.assertRaises(ValueError):
+                pub.check_history(before, after, ctx)
 
     def test_site_has_only_approved_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             d.save(root / "site/index.html", "ok")
+            d.save(root / "site/apt/example", "deb")
+            approved = d.digests(root / "site")
+            size = d.snapshot(root / "site", root / "site.tar")
+            pub.check_snapshot(root / "site.tar", approved, size)
+            with self.assertRaises(ValueError):
+                pub.check_snapshot(root / "site.tar", dict(approved, leak="0"), size)
+            with self.assertRaises(ValueError):
+                pub.check_snapshot(root / "site.tar", approved | {"index.html": "0"}, size)
+            with patch.object(d, "SITE_LIMIT", 1), self.assertRaisesRegex(ValueError, "容量"):
+                d.snapshot(root / "site", root / "big.tar")
             d.save(root / "site/private.txt", "no")
-            approved = {"index.html": p.sha(b"ok")}
-            old = "downloads/whichx/1.0.0/windows-x64.zip"
-            with patch.object(pub, "download", return_value=b"old"):
-                pub.pages_tar(root, root / "site.tar", approved, {old:p.sha(b"old")}, "https://example.invalid")
-            with tarfile.open(root / "site.tar") as archive:
-                self.assertEqual(archive.getnames(), [old, "index.html"])
-                self.assertTrue(all(item.isfile() for item in archive))
-            with patch.object(pub, "LIMIT", 1), self.assertRaisesRegex(ValueError, "容量"):
-                pub.pages_tar(root, root / "bad.tar", approved, {}, "")
+            with self.assertRaisesRegex(ValueError, "不应包含"):
+                d.snapshot(root / "site", root / "bad.tar")
 
-    def test_draft_finalize_without_network(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            for key in pub.assets(VERSION):
-                d.save(root / "assets" / key, key)
-            d.save(root / "site/index.html", "ok")
-            d.save(root / "repo/README.md", "说明")
-            d.save(root / "RELEASE.md", "说明")
-            info = dict(version=VERSION, files=d.digests(root), registry_sha256="", fingerprint="B"*40)
-            args = SimpleNamespace(action="draft", approved=CFG["repo"]+"@"+VERSION, sha256="1"*64, draft_id=5)
-            state, release, calls = {}, {}, []
-            def api(repo, endpoint, obj=None, *, method=None, attachment=None):
-                calls.append(endpoint)
-                if endpoint.startswith("/git/matching-refs/"):
-                    return []
-                if endpoint == "/releases":
-                    release.update(obj, id=5, assets=[], html_url="https://example.invalid")
-                    return release
-                if endpoint == "/releases/5":
-                    if obj:
-                        release.update(obj)
-                    return release
-                if endpoint.startswith("/releases/5/assets?name="):
-                    release["assets"].append(dict(id=10+len(release["assets"]), name=endpoint.split("=")[1],
-                                                  digest="sha256:"+p.sha(attachment)))
-                elif endpoint.startswith("/releases/assets/"):
-                    self.assertEqual("DELETE", method)
-                    self.assertEqual(pub.TRANSFER, release["assets"].pop()["name"])
-                elif endpoint.startswith("/git/ref/tags/"):
-                    return {"object": {"type": "commit", "sha": "a"*40}}
+    def test_public_tree_requires_regular_blob(self):
+        data = "中文".encode()
+        blob = hashlib.sha1(b"blob 6\0" + data, usedforsecurity=False).hexdigest()
+        for mode, truncated, result in (("100644", False, True), ("120000", False, False), ("100644", True, None)):
+            tree = dict(tree=[dict(path="README.md", mode=mode, sha=blob)], truncated=truncated)
+            with patch.object(pub, "api", side_effect=[{"tree": {"sha": "a"}}, tree]):
+                if truncated:
+                    with self.assertRaises(ValueError):
+                        pub.matches("o/r", "0", {"README.md": "中文"})
                 else:
-                    self.assertEqual("/actions/workflows/pages.yml/dispatches", endpoint)
-            def advance(repo, head, metadata, message):
-                if "release-state.json" in metadata:
-                    state.update(p.loads(metadata["release-state.json"]))
-                return "a"*40
-            with (patch("builtins.print"), patch.object(pub, "verify_production"), patch.object(pub, "api", side_effect=api),
-                  patch.object(pub, "advance", side_effect=advance), patch.object(pub, "download", return_value=b"ok"),
-                  patch.object(pub, "remote", return_value=("a"*40, {}, "", state))):
-                site = d.digests(root / "site")
-                pub.submit(args, root, info, CFG, site)
-                self.assertTrue(release["draft"])
-                self.assertEqual(len(release["assets"]), 4)
-                with self.assertRaisesRegex(ValueError, "另一批次"):
-                    pub.submit(SimpleNamespace(**(vars(args) | {"sha256": "2"*64})), root, info, CFG, site)
-                pub.submit(args, root, info, CFG, site)
-                self.assertEqual(calls.count("/releases"), 1)
-                args.action = "finish"
-                pub.submit(args, root, info, CFG, site)
-                self.assertFalse(release["draft"])
-                self.assertEqual({r["name"] for r in release["assets"]}, pub.assets(VERSION))
+                    self.assertIs(pub.matches("o/r", "0", {"README.md": "中文"}), result)
+
+
+class Recovery(unittest.TestCase):
+    """只模拟 GitHub 接口，保留实际审核、比对和续传控制流。"""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for name in pub.assets(VERSION) | {f"xutils-{VERSION}-apt-amd64.tar"} | {f"{n}.zip" for n in range(61)}:
+            d.save(self.root / "assets" / name, name)
+        d.save(self.root / "site/index.html", "ok")
+        d.save(self.root / "repo/README.md", "首页")
+        d.save(self.root / "repo/bucket/tool.json", "{}")
+        d.save(self.root / "repo/registry.json", "本次登记")
+        d.save(self.root / "RELEASE.md", "发行说明")
+        self.info = dict(version=VERSION, files=d.digests(self.root), registry_sha256="", fingerprint="B"*40)
+        self.release, self.uploaded, self.metadata = {}, [], {}
+        self.changes, self.dispatched, self.online, self.stop_at = [], 0, False, None
+        self.tag = None
+        self.pending = False
+        self.head = "a" * 40
+        for name, action in [("api", self.api), ("verify_production", lambda *args: None),
+                             ("remote", lambda c, **kwargs: (self.head, self.metadata.get("registry.json", "").encode())),
+                             ("advance", self.advance), ("download", self.download),
+                             ("matches", lambda r, h, m: m.items() <= self.metadata.items())]:
+            mock = patch.object(pub, name, side_effect=action)
+            mock.start()
+            self.addCleanup(mock.stop)
+        quiet = patch("builtins.print")
+        quiet.start()
+        self.addCleanup(quiet.stop)
+
+    def invoke(self, action, **options):
+        args = dict(action=action, approved=CFG["repo"] + "@" + VERSION, release_id=5)
+        pub.submit(SimpleNamespace(**(args | options)), self.root, self.info, CFG, d.digests(self.root / "site"))
+
+    def interrupt(self, name):
+        if self.stop_at == name:
+            self.stop_at = None
+            raise TimeoutError(name)
+
+    def api(self, repo, endpoint, obj=None, *, method=None, attachment=None):
+        self.assertEqual(repo, CFG["repo"])
+        if endpoint.startswith("/git/matching-refs/"):
+            return []
+        if endpoint == "/releases?per_page=100&page=1":
+            return [self.release.copy()] if self.release else []
+        if endpoint == "/releases":
+            self.assertFalse(self.release)
+            self.release.update(obj, id=5)
+            self.interrupt("create")
+        elif endpoint == "/releases/5/assets?per_page=100":
+            return self.uploaded
+        elif endpoint.startswith("/releases/5/assets?name="):
+            name = endpoint.split("=")[1]
+            self.assertTrue(self.release["draft"])
+            self.uploaded.append(dict(name=name, state="uploaded", digest="sha256:" + p.sha(attachment)))
+            self.interrupt("upload")
+        elif endpoint == "/releases/5":
+            self.assertEqual(method, "PATCH")
+            self.assertTrue(self.release["draft"])
+            self.release.update(obj)
+            self.tag = obj["target_commitish"]
+            self.interrupt("published")
+        elif endpoint.startswith("/git/ref/tags/"):
+            return {"object": {"type": "commit", "sha": self.tag}}
+        elif endpoint == "/actions/workflows/pages.yml/runs?branch=main&event=workflow_dispatch&per_page=100":
+            return {"workflow_runs": [{"status": "waiting" if self.pending else "completed"}]}
+        elif endpoint == "/actions/workflows/pages.yml/dispatches":
+            self.assertFalse(self.release["draft"])
+            self.assertEqual(obj["inputs"]["release_id"], "5")
+            self.assertEqual(obj["inputs"]["site_sha256"], self.info["files"][f"assets/xutils-{VERSION}-apt-amd64.tar"])
+            self.dispatched += 1
+            self.pending = True
+            self.interrupt("dispatch")
+        elif endpoint != "/releases/latest":
+            self.fail(f"意外请求 {endpoint}")
+        return self.release.copy()
+
+    def advance(self, repo, head, metadata, message):
+        self.metadata.update(metadata)
+        self.changes.append(message)
+        self.interrupt("commit")
+        return head
+
+    def download(self, url, digest):
+        if not self.online:
+            raise pub.HTTPError(url, 404, "未部署", {}, None)
+        self.assertEqual(digest, p.sha(b"ok"))
+
+    def test_resume_after_each_lost_response(self):
+        for stop, action in (("create", "draft"), ("upload", "draft"), ("commit", "finish"),
+                             ("published", "finish")):
+            if stop == "commit":
+                self.invoke("draft")
+                self.invoke("draft")
+                self.assertFalse(self.metadata)
+                self.assertEqual(len(self.uploaded), 65)
+                self.assertEqual(self.uploaded[0]["name"], "SHA256SUMS")
+            self.stop_at = stop
+            with self.assertRaisesRegex(TimeoutError, stop):
+                self.invoke(action)
+        self.invoke("finish")
+        self.invoke("draft")
+        self.assertFalse(self.release["draft"])
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.dispatched, 0)
+        self.assertNotIn("bucket/tool.json", self.metadata)
+        self.invoke("scoop")
+        self.invoke("scoop")
+        self.assertEqual(len(self.changes), 2)
+        self.invoke("site")
+        with self.assertRaises(pub.HTTPError) as caught:
+            self.invoke("verify")
+        caught.exception.close()
+        self.online = True
+        self.invoke("site")
+        self.invoke("verify")
+        self.assertEqual(self.dispatched, 1)
+        self.assertEqual(len(self.uploaded), 65)
+
+    def test_missing_conflicting_or_replaced_assets(self):
+        self.invoke("draft")
+        item = self.uploaded.pop()
+        with self.assertRaisesRegex(ValueError, "缺少附件"):
+            self.invoke("finish")
+        self.invoke("draft")
+        self.assertEqual(self.uploaded[-1], item)
+        for key, value in (("digest", "sha256:wrong"), ("state", "starter"), ("name", "other")):
+            self.uploaded[-1] = dict(item, **{key: value})
+            with self.assertRaisesRegex(ValueError, "拒绝覆盖"):
+                self.invoke("draft")
+        self.assertEqual(len(self.uploaded), 65)
+        self.assertFalse(self.metadata)
+
+    def test_verify_target_after_interruption_and_later_scoop_changes(self):
+        self.invoke("draft")
+        self.stop_at = "published"
+        with self.assertRaises(TimeoutError):
+            self.invoke("finish")
+        self.head = "b" * 40
+        self.invoke("finish")
+        self.tag = self.head
+        for action in ("finish", "scoop", "site", "verify"):
+            with self.assertRaisesRegex(ValueError, "正式标签"):
+                self.invoke(action)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.dispatched, 0)
+
+    def test_waiting_site_and_main_move(self):
+        self.invoke("draft")
+        self.invoke("finish")
+        self.stop_at = "dispatch"
+        with self.assertRaises(TimeoutError):
+            self.invoke("site")
+        self.invoke("site")
+        self.assertEqual(self.dispatched, 1)
+        self.pending = False
+        with patch.object(pub, "remote", side_effect=[(h * 40, "本次登记".encode()) for h in "ab"]):
+            with self.assertRaisesRegex(ValueError, "主干"):
+                self.invoke("site")
+        self.assertEqual(self.dispatched, 1)
+
+    def test_site_does_not_dispatch_after_bad_redirect_or_forbidden(self):
+        self.invoke("draft")
+        self.invoke("finish")
+        for reason in [ValueError("未知附件站点"), pub.HTTPError("test", 403, "无权访问", {}, None)]:
+            with patch.object(pub, "download", side_effect=reason), self.assertRaises(type(reason)):
+                self.invoke("site")
+        self.assertEqual(self.dispatched, 0)
+
+    def test_refuse_mixed_approval_and_early_deploy(self):
+        with self.assertRaisesRegex(ValueError, "批准"):
+            self.invoke("draft", approved="o/r@2026.1.1")
+        self.assertFalse(self.release)
+        self.invoke("draft")
+        for action in ("site", "scoop", "verify"):
+            with self.assertRaisesRegex(ValueError, "正式发行后"):
+                self.invoke(action)
+        with self.assertRaisesRegex(ValueError, "发行 ID"):
+            self.invoke("finish", release_id=6)
+        self.release["body"] = "未批准"
+        with self.assertRaisesRegex(ValueError, "发行身份"):
+            self.invoke("finish")
+        self.assertFalse(self.metadata)
+        self.assertEqual(self.dispatched, 0)
 
 
 if __name__ == "__main__":
