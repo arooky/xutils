@@ -251,6 +251,20 @@ def locate_external(tool, path_value=None):
     return None
 
 
+def valid_inventory(data):
+    """索引检查失败时也可能写出 JSON。在执行任何归档或 PATH 程序前检查完整性。"""
+    if (not isinstance(data, dict) or data.get('ok') is not True or data.get('issues') != []
+            or data.get('scope') not in ('source', 'full') or not isinstance(data.get('commit'), str)
+            or not re.fullmatch(r'[0-9a-f]{40}', data['commit'])):
+        return False
+    rows = data.get('tools')
+    return (isinstance(rows, list) and len(rows) == len(TOOLS)
+            and all(isinstance(row, dict) and isinstance(row.get('tool'), str)
+                    and isinstance(row.get('effectiveVersion'), str)
+                    and re.fullmatch(_module.VERSION, row['effectiveVersion']) for row in rows)
+            and {row['tool'] for row in rows} == TOOLS)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--inventory', type=Path, required=True)
@@ -259,6 +273,8 @@ def main():
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args()
     inventory = json.loads(a.inventory.read_text(encoding='utf-8-sig'))
+    if not valid_inventory(inventory):
+        p.error('请提供已通过核对的完整版本索引，停止探测本机程序')
     entries = json.loads(a.archives.read_text(encoding='utf-8-sig')) if a.archives else []
     archives = archive_audit(entries, inventory, a.git_dir)
     installed = installed_audit(inventory, archives)

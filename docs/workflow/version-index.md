@@ -14,13 +14,72 @@ python -B scripts/version-index.py --scope full
 
 ## 安装与归档
 
-[版本差异](../development/version-diff.md)可比较源码、平台分发和现有安装快照，无需执行本机工具。若需采集新快照，请先确认 PATH 和归档中的程序可信，再运行以下命令。
+[版本差异](../development/version-diff.md)可直接比较已有快照。采集新快照会运行本机程序，先确认 PATH 和所选归档可信。快照含本机路径和程序输出，请私存。下例在 Git 忽略的 `.ci-local/` 下分轮保存。目录已使用时，把该组示例中的 `01` 统一换成新编号。两个脚本都会创建输出文件的父目录，拒绝覆盖已有文件。索引即使检查失败也可能写出文件，只有退出 0 且 `ok=true` 时才继续。
+
+### 查本机安装版本
+
+新克隆无需标签。在仓库根目录用 PowerShell 运行。
 
 ```powershell
-python -B scripts/version-index.py --output repository.json
-python -B scripts/installed-status.py --inventory repository.json --output installed.json
+python -B scripts/version-index.py --scope source --output .ci-local/install-01/source.json
+if ($LASTEXITCODE -ne 0) { throw '源码索引失败' }
+python -B scripts/installed-status.py --inventory .ci-local/install-01/source.json --output .ci-local/install-01/installed.json
 ```
 
-`installed-status.py` 从绝对 PATH 条目中查找 30 个工具，仅对本机 PE 或 ELF 执行 `--version`。它会忽略空项、相对路径、别名、函数和脚本。宿主命令解析另用 `Get-Command -All` 或 `command -v` 核对。
+`installed-status.py` 从非空的绝对 PATH 条目中找程序，不解析别名和函数。只检查第一个匹配文件的文件头，Windows 要求以 `MZ` 开头，Linux 要求 ELF 标记。符合条件才执行 `--version`，遇到脚本会跳过该工具，不继续向后查找。用 `Get-Command -All <工具>` 或 `command -v <工具>` 另查实际 Shell 解析。
 
-要核验实物来源，另传 `--archives` 和 `--git-dir`，按交付来源说明准备归档清单和 Git 公共目录。归档还要实跑帮助和只读 JSON 示例。文件 SHA-256、实际构建提交和原始证据必须能相互印证。同版本的文件仍可能来自不同构建，本地标签也不能证明已发行。
+### 核实安装文件的来源
+
+使用与构建记录对应的仓库历史、标签和原件。先生成完整索引，同时创建本轮目录。
+
+```powershell
+python -B scripts/version-index.py --scope full --output .ci-local/archive-01/repository.json
+if ($LASTEXITCODE -ne 0) { throw '完整索引失败' }
+```
+
+按下面的结构准备 `.ci-local/archive-01/archives.json`。替换路径、版本和摘要，平台取 `windows` 或 `linux`。归档程序探测在临时工作目录中执行，`path` 请用绝对路径。构建提交未知时填空字符串，不能用标签目标或后补文档的提交代填。
+
+```json
+[
+  {
+    "tool": "whichx",
+    "platform": "windows",
+    "version": "0.7.3",
+    "path": "D:/archive/whichx.exe",
+    "sha256": "<实物的 64 位小写十六进制 SHA-256>",
+    "sourceCommit": "<实际构建的 40 位小写提交号>",
+    "evidencePaths": ["D:/archive/build.json"]
+  }
+]
+```
+
+`evidencePaths` 指向构建时保留的原始记录。下面是脚本能识别的一种结构。外层 `buildSha` 对应清单的 `sourceCommit`，同一条工件记录的文件名和 SHA-256 必须同时匹配。仅有便携包 `versions.json` 的 `sourceCommit` 和 `artifactSha256` 不能通过这项检查。没有原件时填 `"evidencePaths": []`，保留来源未证的结果，不要照样例补造记录。
+
+```json
+{
+  "buildSha": "<实际构建提交号>",
+  "artifacts": [
+    {"path": "bin/whichx.exe", "sha256": "<同一实物的 SHA-256>"}
+  ]
+}
+```
+
+```powershell
+$commonDir = git rev-parse --path-format=absolute --git-common-dir
+if ($LASTEXITCODE -ne 0) { throw '未取得 Git 公共目录' }
+python -B scripts/installed-status.py --inventory .ci-local/archive-01/repository.json --archives .ci-local/archive-01/archives.json --git-dir $commonDir --output .ci-local/archive-01/verified.json
+```
+
+脚本先核对文件摘要。原始 JSON 必须把同一工件的文件名、SHA-256 和实际构建提交关联起来，不能从无关记录拼接。构建提交须存在、为标签目标本身或其祖先，且当时源码声明的版本相符。原仓的构建提交要在原仓核实。对本平台归档还会运行版本、帮助和只读 JSON 探针，核对探测前后的文件摘要。每次探测限时 10 秒，身份通过只说明这些探针符合预期。
+
+### 判读结果
+
+| 字段 | 能确认什么 |
+|---|---|
+| `status` 为 `matches-source-version` 或 `version-drift` | 安装程序报出的版本与源码相同或不同。版本相同仍需查来源 |
+| `not-on-external-path` | 指定搜索范围未命中。磁盘其他位置仍可能有安装 |
+| `provenance` 为 `archive-match` | 安装文件与指定的有证归档 SHA-256 相同 |
+| `archive-mismatch` 或 `insufficient-evidence` | 前者与指定的有证归档不同，后者缺可比原件。两者均不能确认安装来源，也不足以断定文件损坏 |
+| 归档 `identity-verified-source-unproven` | 版本、帮助和 JSON 身份已核对，查 `sourceIssues`、`structuredBinding` 与 `sourceGit` 补证 |
+
+退出 0 仍可能有版本漂移、PATH 未命中、缺归档或来源未证。逐项查看 `tools` 和 `archives`。探测超时、无效版本响应、探测期间文件变化或本平台归档身份失败会导致非零退出。完整产品验收和远端发行另查对应记录。

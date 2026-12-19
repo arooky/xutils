@@ -175,6 +175,16 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(output.read_bytes(), b'existing')
 
+    def test_bad_inventory_stops_before_probing(self):
+        inventory = self.repo / 'inventory.json'
+        output = self.repo / 'installed.json'
+        for data in [dict(ok=False), dict(ok=True, scope='source', issues=[], tools=[])]:
+            inventory.write_text(json.dumps(data), encoding='utf-8')
+            result = subprocess.run([sys.executable, '-B', ROOT/'scripts/installed-status.py',
+                                     '--inventory', inventory, '--output', output], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(output.exists())
+
     def test_source_object_ancestor_and_version_are_separate(self):
         commit = self.git('rev-parse', 'HEAD')
         inventory = {'tools': [{'tool': 'hashx', 'tagCommit': commit, 'stack': 'cpp', 'effectiveSource': 'xutils-cpp/apps/hashx/CMakeLists.txt'}]}
@@ -304,6 +314,16 @@ class VersionTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
+    def test_probe_requires_a_complete_successful_inventory(self):
+        items = [dict(tool=t, effectiveVersion='0.1.2') for t in sorted(ins.TOOLS)]
+        data = dict(ok=True, commit='a'*40, scope='source', issues=[], tools=items)
+        self.assertTrue(ins.valid_inventory(data))
+        for change in (dict(ok=False), dict(commit=None), dict(commit='a'*7), dict(issues=['冲突'])):
+            self.assertFalse(ins.valid_inventory(data | change))
+        for change in (dict(tool=[]), dict(tool=items[1]['tool']), dict(effectiveVersion=1),
+                       dict(effectiveVersion='1.2'), dict(effectiveVersion={})):
+            self.assertFalse(ins.valid_inventory(data | dict(tools=[items[0] | change, *items[1:]])))
+
     def test_same_version_is_not_provenance(self):
         self.assertEqual(ins.provenance('a' * 64, 'hashx', []), ('insufficient-evidence', []))
         row = {'tool': 'hashx', 'platform': ins.PLATFORM, 'verified': True, 'sha256': 'b' * 64, 'path': '/archive/hashx'}
