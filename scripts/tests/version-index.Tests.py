@@ -1,9 +1,8 @@
-"""F09真实Git负例与安装分类回归；不执行PATH中的测试伪目标。"""
+"""实际 Git 提交的版本来源、附注标签与安装分类回归。"""
 import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,13 +25,14 @@ vi = load('vi', ROOT / 'scripts/version-index.py')
 ins = load('ins', ROOT / 'scripts/installed-status.py')
 
 
-class InspectTests(unittest.TestCase):
+class VersionTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='xutils-f09-')
+        self.temp = tempfile.TemporaryDirectory(prefix='xutils-versions-')
         self.repo = Path(self.temp.name)
-        self.git('init', '-b', 'master')
-        self.git('config', 'user.name', 'F09回归')
-        self.git('config', 'user.email', 'f09@example.invalid')
+        self.git('init', '-b', 'master', '--template=')
+        self.git('config', 'core.hooksPath', '.git/empty-hooks')
+        self.git('config', 'user.name', '版本回归')
+        self.git('config', 'user.email', 'versions@example.invalid')
         self.git('config', 'commit.gpgSign', 'false')
         self.git('config', 'tag.gpgSign', 'false')
         self.write('docs/tools/hashx.md', '# hashx\n\n> 状态：v0.13.0 本地验收\n\n## 历史\n版本：0.1.0\n')
@@ -40,7 +40,6 @@ class InspectTests(unittest.TestCase):
         self.write('docs/tools/timex.md', '# timex\n\n> 版本：v0.6.0 · 技术栈：C#\n')
         self.write('xutils-dotnet/src/Timex/Timex.csproj', '<Project><PropertyGroup><Version>0.6.0</Version></PropertyGroup></Project>')
         self.write('xutils-dotnet/src/Timex/Output/JsonOut.cs', 'const string ToolVersion = "0.6.0";')
-        self.write('README.md', '## 工具状态（夹具）\n\n| hashx | 描述 | C++ | — | v0.13.0 当前 |\n| timex | 描述 | C# | Go | v0.6.0 当前 |\n')
         self.commit()
         for t in ('hashx-v0.13.0', 'timex-v0.6.0'):
             self.git('tag', '-a', t, '-m', '回归标签')
@@ -60,204 +59,121 @@ class InspectTests(unittest.TestCase):
 
     def commit(self):
         self.git('add', '.')
-        self.git('commit', '-m', 'test: F09夹具')
+        self.git('commit', '-m', '测试版本声明')
+
+
+    def scoped_audit(self, scope='full', ref='HEAD'):
+        with patch.object(vi, 'TOOLS', {'hashx', 'timex'}):
+            return vi.audit(self.repo, ref, scope)
 
     def inspect(self, ref='HEAD'):
-        r = subprocess.run([os.environ.get('F09_PWSH', 'pwsh'), '-NoProfile', '-File', str(ROOT / 'scripts/agent-workflow.ps1'), '-RepoRoot', str(self.repo), '-Ref', ref], capture_output=True, timeout=60)
-        self.assertEqual(r.returncode, 0, r.stderr.decode('utf-8', errors='replace'))
-        return {r['tool']: r for r in json.loads(r.stdout.decode('utf-8-sig'))['tools']}
+        return {row['tool']: row for row in self.scoped_audit(ref=ref)['tools']}
 
-    def query(self, *args, expected=0, script=None, env=None):
-        command = [os.environ.get('F09_PWSH', 'pwsh'), '-NoProfile', '-File',
-                   str(script or ROOT / 'scripts/agent-workflow.ps1'), '-RepoRoot', str(self.repo), '-Ref', 'HEAD', *args]
-        result = subprocess.run(command, capture_output=True, timeout=60, env=env,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        self.assertEqual(result.returncode, expected, result.stderr.decode('utf-8'))
-        if expected:
-            return result
-        try:
-            text = result.stdout.decode('utf-8-sig', errors='strict')
-            return json.loads(text)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            # 失败原bytes与解码阶段必须可复查，不用替换字符将坏JSON伪装成功。
-            folder = Path(os.environ.get('T12_FAILURE_BYTES', tempfile.gettempdir()))
-            folder.mkdir(parents=True, exist_ok=True)
-            (folder / ('t12-' + type(error).__name__ + '.stdout.bin')).write_bytes(result.stdout)
-            raise
+    def test_readme_and_historical_table_are_not_inputs(self):
+        self.assertTrue(self.scoped_audit()['ok'])
+        self.write('README.md', '## 示例\n\n| hashx | 示例 | v0.0.1 |\n')
+        self.write('docs/workflow/baseline.md', '历史记录')
+        self.commit()
+        for scope in ('source', 'full'):
+            report = self.scoped_audit(scope)
+            self.assertTrue(report['ok'], report['issues'])
 
-    def runtime(self, tasks, schema=2):
-        path = self.repo / '.git/xutils-workflow/state.json'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({'schemaVersion': schema, 'tasks': tasks}, ensure_ascii=False), encoding='utf-8')
-        return path
+    def test_source_needs_no_master_or_tags(self):
+        self.git('branch', '-m', 'topic')
+        self.git('tag', '-d', 'hashx-v0.13.0', 'timex-v0.6.0')
+        source = self.scoped_audit('source')
+        self.assertTrue(source['ok'], source['issues'])
+        self.assertIsNone(source['masterCommit'])
+        self.assertFalse(source['fullIndexCertified'])
+        self.assertFalse(source['productDeliveryCertified'])
+        self.assertFalse(source['checks']['localTagsAndMaster'])
+        self.assertTrue(all('tagCommit' not in row for row in source['tools']))
+        with self.assertRaises(RuntimeError):
+            self.scoped_audit()
 
-    def task(self, task_id='a', stage='developing'):
-        return dict(taskId=task_id, batchId='fixture', tool='fixture', owner='中文 空格 \"反斜杠\\ 非BMP😀',
-                    stage=stage, kind='workflow', branch='codex/' + task_id,
-                    worktree=str(self.repo / '自有 空格😀'), coordinatorWorktree=str(self.repo / '自有 空格😀'),
-                    taskRecord=str(self.repo / '记录.md'), pending=None,
-                    token='不可输出SECRET', checks=[dict(id='gate', command='不可输出SECRET', evidencePath=str(self.repo / 'missing.log'))],
-                    review={'summary': '不可输出SECRET'}, recoveryHistory=['不可输出SECRET'],
-                    authorization='不可输出SECRET', env={'secret': '不可输出SECRET'})
+    def test_untracked_edits_and_git_refs_do_not_mix(self):
+        self.write('xutils-dotnet/src/Timex/Timex.csproj',
+                   '<Project><PropertyGroup><Version>0.7.0</Version></PropertyGroup></Project>')
+        self.assertEqual(vi.source_version('timex', self.repo), '0.7.0')
+        self.assertEqual(self.inspect()['timex']['effectiveVersion'], '0.6.0')
+        self.commit()
+        self.assertIn('构建版本与设计版本不一致', self.inspect()['timex']['sourceIssues'])
+        self.assertEqual(self.inspect('HEAD~1')['timex']['effectiveVersion'], '0.6.0')
+        with self.assertRaises(RuntimeError):
+            self.scoped_audit(ref='--help')
 
-    def test_query_default_full_and_versions_same_parser(self):
-        full = self.query()
-        self.assertEqual(full, self.query('-InspectScope', 'full'))
-        # 同夹具真实旧脚本full结果规范化相等，不只检查字段名。
-        legacy = self.repo / 'legacy'
-        legacy.mkdir()
-        for name in ('agent-workflow.ps1','agent-workflow-closeout.ps1'):
-            old = subprocess.check_output(['git','-C',str(ROOT),'show','1c0748cd:scripts/'+name])
-            (legacy/name).write_bytes(old)
-        self.assertEqual(self.query(script=legacy/'agent-workflow.ps1'), self.query())
+    def test_tool_set_and_unique_source(self):
+        self.write('docs/tools/extra.md', '> 状态：v1.2.3\n')
+        self.write('xutils-go/internal/hashx/core/report.go', 'Version = "0.13.0"')
+        self.commit()
+        report = self.scoped_audit('source')
+        self.assertFalse(report['ok'])
+        self.assertTrue(any('工具集合不一致' in issue for issue in report['issues']))
+        self.assertTrue(any('hashx' in issue and '仅有一个' in issue for issue in report['issues']))
+        with self.assertRaises(ValueError):
+            vi.source_version('hashx', self.repo)
 
-        self.assertNotIn('inspectScope', full)
-        self.assertEqual(set(full), {'ref','commit','masterCommit','repoRoot','commonDir','worktrees','dirty','remotes','toolchains','tools','runtimeExists','runtimeTasks','runtimeError','portableProofs','localStatus'})
-        versions = self.query('-InspectScope', 'versions')
-        self.assertEqual(versions['tools'], full['tools'])
-        self.assertEqual(set(versions), {'inspectScope','ref','commit','masterCommit','repoRoot','tools'})
-        self.assertIsInstance(versions['tools'], list)
-        self.assertEqual(versions['tools'][0]['verification'], '未复验')
-        self.assertEqual(versions['tools'][0]['remoteRelease'], '未验证')
-        # 零/一/多元素必须都是JSON数组，防止PowerShell管道解包改变模型。
-        for count in (1, 0):
-            self.git('rm', 'docs/tools/timex.md' if count else 'docs/tools/hashx.md')
+    def test_go_primary_and_duplicate_declarations(self):
+        for name in ('sizex', 'waitx'):
+            self.write(f'docs/tools/{name}.md', '> 版本：v0.2.0\n')
+            folder = '' if name == 'sizex' else name + '/'
+            self.write(f'xutils-go/internal/{folder}core/report.go',
+                       'const (\n Version = "0.2.0"\n)\n// Version = "0.1.1"\n')
+            self.assertEqual(vi.source_version(name, self.repo), '0.2.0')
+        self.commit()
+        for name in ('sizex', 'waitx'):
+            self.assertFalse(self.inspect()[name]['sourceIssues'])
+        path = 'xutils-go/internal/waitx/core/report.go'
+        for value in ('Version = "0.2.0"\nVersion = "0.2.1"\n', 'Version = "0.2"\n'):
+            self.write(path, value)
             self.commit()
-            result = self.query('-InspectScope', 'versions')
-            self.assertIsInstance(result['tools'], list)
-            self.assertEqual(len(result['tools']), count)
-            self.assertEqual(result['tools'], self.query()['tools'])
+            self.assertTrue(self.inspect()['waitx']['sourceIssues'])
+            with self.assertRaises(ValueError):
+                vi.source_version('waitx', self.repo)
 
-    def test_tasks_missing_corrupt_empty_runtime_are_distinct(self):
-        absent = self.query('-InspectScope', 'tasks', '-TaskId', 'unknown')
-        self.assertFalse(absent['runtimeExists'])
-        self.assertIsNone(absent['selection']['totalRuntimeTasks'])
-        self.assertIsNone(absent['selection']['selectedTaskCount'])
-        self.assertEqual(absent['selection']['notFoundTaskIds'], [])
-        self.assertFalse((self.repo / '.git/xutils-workflow').exists())
-        path = self.runtime({})
-        empty = self.query('-InspectScope', 'tasks', '-TaskId', 'unknown')
-        self.assertEqual(empty['selection']['notFoundTaskIds'], ['unknown'])
-        self.assertEqual(empty['selection']['totalRuntimeTasks'], 0)
-        self.assertEqual(empty['selection']['selectedTaskCount'], 0)
-        path.write_bytes(b'{broken')
-        bad = self.query('-InspectScope', 'tasks')
-        self.assertEqual(bad['localStatus'], 'runtime-invalid')
-        self.assertIsNotNone(bad['runtimeError'])
-        self.assertIsNone(bad['selection']['totalRuntimeTasks'])
-        self.assertIsNone(bad['selection']['selectedTaskCount'])
-        self.assertEqual(path.read_bytes(), b'{broken')
+    def test_cpp_injection_and_fallback(self):
+        cases = [
+            ('validcpp', '"0.1.0"', True, True, None),
+            ('driftcpp', '"0.0.9"', True, True, '版本来源不一致'),
+            ('nofallback', None, True, True, None),
+            ('badfallback', 'UNKNOWN_TOKEN', True, True, '版本来源无法提取'),
+            ('noinject', None, False, True, '实际注入关系'),
+            ('novalue', None, True, False, '无法确定构建版本'),
+        ]
+        for name, fallback, inject, value, _ in cases:
+            self.write(f'docs/tools/{name}.md', '> 版本目标：0.1.0\n')
+            macro = name.upper() + '_VERSION'
+            cmake = f'set({macro}_VALUE "0.1.0")\n' if value else ''
+            cmake += ('' if inject else '# ') + f'target_compile_definitions(app PRIVATE {macro}="${{{macro}_VALUE}}")\n'
+            self.write(f'xutils-cpp/apps/{name}/CMakeLists.txt', cmake)
+            guard = f'#define {macro} {fallback}' if fallback else (
+                f'#error 缺少版本注入\n// #define {macro} "0.0.1"\n/*\n#define {macro} "0.0.2"\n*/')
+            self.write(f'xutils-cpp/apps/{name}/src/version.hpp', f'#ifndef {macro}\n{guard}\n#endif\n')
+        self.commit()
+        rows = self.inspect()
+        for name, fallback, inject, value, problem in cases:
+            with self.subTest(name=name):
+                row = rows[name]
+                self.assertEqual(row['effectiveVersion'], '0.1.0' if inject and value else None)
+                definitions = [s['version'] for s in row['versionSources'] if s['role'] == 'fallback']
+                self.assertEqual(definitions, [] if not fallback else [None if name == 'badfallback' else fallback.strip('"')])
+                if problem:
+                    self.assertEqual(sum(problem in issue for issue in row['sourceIssues']), 1)
+                else:
+                    self.assertFalse(row['sourceIssues'])
 
-    def test_tasks_filters_whitelist_and_layers_v1_v2(self):
-        Path(self.task()['worktree']).mkdir()  # 真实残留目录，不能把不存在路径误断言成未清理。
-        for schema in (1, 2):
-            with self.subTest(schema=schema):
-                active = self.task('a')
-                active['closeout'] = dict(stage='claimed', pending={'command': '不可输出SECRET'},
-                                         checks=active['checks'], review=active['review'], recoveryHistory=['不可输出SECRET'], cleanupResources=[])
-                if schema == 2:
-                    active['protocolVersion'] = 2
-                released = self.task('b', 'released')
-                self.runtime({'b': released, 'a': active}, schema)
-                all_tasks = self.query('-InspectScope', 'tasks')
-                self.assertEqual([t['taskId'] for t in all_tasks['runtimeTasks']], ['a','b'])
-                selected = self.query('-InspectScope', 'tasks', '-TaskId', 'a')
-                self.assertEqual(selected['selection']['totalRuntimeTasks'], 2)
-                self.assertEqual(selected['selection']['selectedTaskCount'], 1)
-                task = selected['runtimeTasks'][0]
-                self.assertEqual(task['owner'], active['owner'])
-                self.assertIs(task['pending'], False)
-                self.assertIs(task['closeout']['pending'], True)
-                self.assertEqual(set(task['closeout']), {'stage','pending','deliveryProof','evidenceAvailability'})
-                self.assertNotIn('不可输出SECRET', json.dumps(selected, ensure_ascii=False))
-                self.assertEqual(task['deliveryProof']['status'], 'not-merged')
-                self.assertFalse(task['evidenceAvailability'][0]['originalAvailable'])
-                self.assertFalse(task['localCleanup']['verified'])  # b仍复用同路径，不凭筛选结果称可删。
-                self.assertEqual([t['taskId'] for t in self.query('-InspectScope','tasks','-ActiveOnly')['runtimeTasks']], ['a'])
-                self.assertEqual(len(self.query('-InspectScope','tasks','-ActiveOnly:$false')['runtimeTasks']), 2)
-                self.assertEqual(self.query('-InspectScope','tasks','-TaskId','A')['selection']['notFoundTaskIds'], ['A'])
-                self.assertNotIn('overall', selected)
-                self.assertNotIn('tools', selected)
-                self.assertNotIn('portableProofs', selected)
-
-    def test_selected_released_path_reuse_uses_unselected_active_identity(self):
-        reused = self.repo / '复用 空格😀'
-        self.git('worktree', 'add', '-b', 'codex/b', str(reused))
-        try:
-            old, current = self.task('a', 'released'), self.task('b')
-            for task in (old,current):
-                task.update(worktree=str(reused),coordinatorWorktree=str(reused))
-            self.runtime({'a':old,'b':current})
-            result = self.query('-InspectScope','tasks','-TaskId','a')
-            self.assertIsNone(result['runtimeError'])
-            cleanup = result['runtimeTasks'][0]['localCleanup']
-            self.assertTrue(cleanup['verified'])
-            self.assertTrue(cleanup['worktrees'][0]['reusedByOtherTask'])
-            self.assertTrue(cleanup['worktrees'][0]['attributedToOtherTask'])
-            self.assertEqual(cleanup['worktrees'][0]['classification'], 'reused-by-other-task')
-        finally:
-            self.git('worktree','remove',str(reused))
-
-    def test_query_invalid_combinations_exit_one(self):
-        for args in [('-InspectScope','bogus'), ('-InspectScope',''), ('-TaskId','a'),
-                     ('-InspectScope','versions','-ActiveOnly'), ('-InspectScope','tasks','-TaskId',''),
-                     ('-InspectScope','tasks','-TaskId',' a'), ('-InspectScope','tasks','-TaskId','a,b'),
-                     ('-InspectScope','tasks','-TaskId','a','-ActiveOnly:$false'),
-                     ('-Action','Claim','-InspectScope','full'), ('-Action','Update','-ActiveOnly:$false')]:
-            with self.subTest(args=args):
-                failed = self.query(*args, expected=1)
-                self.assertEqual(failed.stdout, b'')
-                self.assertTrue(failed.stderr)
-        self.assertEqual(self.query('-Action','inspect','-InspectScope','tasks')['inspectScope'], 'tasks')
-
-    def test_query_calls_do_not_collect_unrelated_or_unselected(self):
-        # 从真实文件AST载入实际函数，桩只作为禁止调用/选中调用记录，不另写查询实现。
-        driver = self.repo / 'scope-probe.ps1'
-        driver.write_text(r'''param([string]$RepoRoot,[string]$Ref,[string]$InspectScope,[string]$TaskId)
-$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
-$script:Utf8=[Text.UTF8Encoding]::new($false); [Console]::OutputEncoding=$script:Utf8
-$source=__SOURCE__
-. (Join-Path (Split-Path $source) 'agent-workflow-closeout.ps1')
-$tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
-foreach($f in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){ . ([scriptblock]::Create($f.Extent.Text)) }
-$script:Root=$RepoRoot;$script:Common=Join-Path $RepoRoot '.git';$script:Runtime=Join-Path $script:Common 'xutils-workflow';$script:StatePath=Join-Path $script:Runtime 'state.json';$script:ReadOnlyGitCache=@{};$script:MergeIndexMaster=$null;$script:MergeIndex=@{};$ActiveOnly=$false
-function Get-PortableProofs { throw '不得扫描portable' }
-function Get-Command { throw '不得扫描工具链' }
-if($InspectScope -eq 'versions') {
- function Read-State { throw '不得读runtime' }
- function Get-LocalCleanup { throw '不得读清理' }
- function Get-Worktrees { throw '不得读工作树' }
-} else {
- function Get-VersionTools { throw '不得读工具版本' }
- function Get-DeliveryState { param($Task) if($Task.taskId -cne 'a'){throw '未选任务证明被执行'}; @{status='selected-a'} }
- function Get-EvidenceAvailability { param($Task) if($Task.taskId -cne 'a'){throw '未选任务原件被执行'}; @() }
- function Get-LocalCleanup { param($Task) if($Task.taskId -cne 'a'){throw '未选任务清理被执行'}; @{total=$script:InspectionTasks.Count} }
-}
-Get-Inspection | ConvertTo-Json -Depth 30
-'''.replace('__SOURCE__', "'" + str(ROOT / 'scripts/agent-workflow.ps1').replace("'", "''") + "'"), encoding='utf-8')
-        self.runtime({'a':self.task('a'), 'b':self.task('b')})
-        self.assertEqual(len(self.query('-InspectScope','versions',script=driver)['tools']), 2)
-        selected = self.query('-InspectScope','tasks','-TaskId','a',script=driver)
-        self.assertIsNone(selected['runtimeError'])
-        self.assertEqual(selected['runtimeTasks'][0]['deliveryProof']['status'], 'selected-a')
-        self.assertEqual(selected['runtimeTasks'][0]['localCleanup']['total'], 2)
-
-    @unittest.skipUnless(os.name == 'nt', 'CP936宿主仅Windows，Linux另跑原生UTF8捕获')
-    def test_cp936_host_captures_real_utf8_subprocess_bytes(self):
-        # CP936仅限新Python宿主，整个链无console/codepage修改。
-        self.runtime({'a':self.task('a')})
-        driver = self.repo / 'cp936-host.py'
-        driver.write_text("import subprocess,json,sys\n"
-                          "r=subprocess.run(sys.argv[1:],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)\n"
-                          "open('cp936-stdout.bin','wb').write(r.stdout)\n"
-                          "assert r.returncode==0,r.stderr\n"
-                          "x=json.loads(r.stdout.decode('utf-8',errors='strict'))\n"
-                          "assert x['runtimeTasks'][0]['owner']==" + repr(self.task()['owner']) + "\n"
-                          "print('UTF8 JSON passed')\n", encoding='utf-8')
-        env=dict(os.environ, PYTHONIOENCODING='cp936:strict', PYTHONUTF8='0')
-        result=subprocess.run([sys.executable,str(driver),os.environ.get('F09_PWSH','pwsh'),'-NoProfile','-File',str(ROOT/'scripts/agent-workflow.ps1'),'-RepoRoot',str(self.repo),'-InspectScope','tasks'],cwd=self.repo,env=env,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=70)
-        self.assertEqual(result.returncode,0,result.stderr.decode('cp936',errors='strict'))
-        self.assertEqual(result.stdout.strip(),b'UTF8 JSON passed')
+    def test_cli_utf8_output_and_no_overwrite(self):
+        command = [sys.executable, '-B', ROOT/'scripts/version-index.py', '--repo', self.repo, '--scope', 'source']
+        env = dict(os.environ, PYTHONIOENCODING='cp936:strict', PYTHONUTF8='0')
+        result = subprocess.run(command, capture_output=True, env=env, timeout=30)
+        # 只有两项的夹具必须被完整工具集合检查拒绝。
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('工具集合不一致', json.loads(result.stdout.decode('utf-8'))['issues'][0])
+        output = self.repo/'已有报告.json'
+        output.write_bytes(b'existing')
+        result = subprocess.run([*command, '--output', output], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(output.read_bytes(), b'existing')
 
     def test_source_object_ancestor_and_version_are_separate(self):
         commit = self.git('rev-parse', 'HEAD')
@@ -278,19 +194,6 @@ Get-Inspection | ConvertTo-Json -Depth 30
         self.assertEqual(rows['timex']['designVersion'], '0.6.0')
         self.assertFalse(rows['hashx']['issues'])
         self.assertFalse(rows['timex']['issues'])
-
-    def test_readme_drift_and_missing_field(self):
-        self.write('README.md', '## 工具状态（夹具）\n\n| hashx | 描述 | C++ | — | v0.12.0 旧版 |\n')
-        self.commit()
-        rows = self.inspect()
-        self.assertIn('构建版本与 README 当前版本不一致', rows['hashx']['issues'])
-        self.assertIn('无法提取 README 当前版本', rows['timex']['issues'])
-
-    def test_duplicate_readme_row_is_rejected(self):
-        with (self.repo / 'README.md').open('a', encoding='utf-8') as f:
-            f.write('| hashx | 描述 | C++ | — | v0.12.0 重复旧版本 |\n')
-        self.commit()
-        self.assertIn('README 当前工具行重复', self.inspect()['hashx']['issues'])
 
     def test_header_conflict_and_parse_failure(self):
         self.write('docs/tools/hashx.md', '# hashx\n\n> 状态：v0.12.0 · 版本目标：0.13.0\n')
@@ -349,7 +252,6 @@ Get-Inspection | ConvertTo-Json -Depth 30
         old = self.inspect(historical)['timex']
         self.assertFalse(old['issues'], old['issues'])
         self.assertTrue(all('derivation' not in source for source in old['versionSources']))
-        self.complete_baseline()
         for scope in ('source', 'full'):
             report = self.scoped_audit(scope)
             self.assertTrue(report['ok'], report['issues'])
@@ -391,33 +293,7 @@ Get-Inspection | ConvertTo-Json -Depth 30
         self.assertTrue(any('独立版本字面量' in issue for issue in issues))
         self.assertTrue(any('版本来源不一致' in issue for issue in issues))
 
-    def complete_baseline(self):
-        self.write('docs/workflow/baseline.md', vi.render_baseline(list(self.inspect().values())))
-        self.commit()
-
-    def scoped_audit(self, scope='full'):
-        with patch.object(vi, 'TOOLS', frozenset(('hashx', 'timex'))):
-            return vi.audit(self.repo, 'HEAD', os.environ.get('F09_PWSH', 'pwsh'), scope)
-
-    def test_source_scope_without_tags_passes_but_default_full_still_fails(self):
-        self.complete_baseline()
-        self.assertTrue(self.scoped_audit()['ok'])
-        self.git('tag', '-d', 'hashx-v0.13.0', 'timex-v0.6.0')
-        source = self.scoped_audit('source')
-        self.assertTrue(source['ok'], source['issues'])
-        self.assertEqual(source['certificationScope'], 'source-consistency-only')
-        self.assertEqual(source['command'][source['command'].index('-InspectScope')+1], 'versions')
-        self.assertFalse(source['fullIndexCertified'])
-        self.assertFalse(source['productDeliveryCertified'])
-        self.assertFalse(source['checks']['localTagsAndMaster'])
-        self.assertFalse(source['checks']['deliveryBaseline'])
-        self.assertTrue(any('标签不存在' in issue for row in source['tools'] for issue in row['observedFullIndexIssues']))
-        full = self.scoped_audit()
-        self.assertFalse(full['ok'])
-        self.assertTrue(any('标签不存在' in issue for issue in full['issues']))
-
     def test_wrong_fallback_fails_both_scopes(self):
-        self.complete_baseline()
         self.write('xutils-cpp/apps/hashx/src/version.hpp', '#ifndef HASHX_VERSION\n#define HASHX_VERSION "0.12.0"\n#endif\n')
         self.commit()
         for scope in ('full', 'source'):
@@ -426,31 +302,8 @@ Get-Inspection | ConvertTo-Json -Depth 30
                 self.assertFalse(report['ok'])
                 self.assertTrue(any('fallback=0.12.0' in issue and '版本来源不一致' in issue for issue in report['issues']))
 
-    def test_source_scope_still_rejects_readme_drift(self):
-        self.write('README.md', '## 工具状态（夹具）\n\n| hashx | 描述 | C++ | — | v0.12.0 旧版 |\n| timex | 描述 | C# | Go | v0.6.0 当前 |\n')
-        self.commit()
-        self.assertFalse(self.scoped_audit('source')['ok'])
 
-
-class IndexAndInstallTests(unittest.TestCase):
-    def test_generated_current_table_keeps_eight_columns_and_history_separate(self):
-        row = {'tool': 'hashx', 'stack': 'cpp', 'effectiveVersion': '0.13.0',
-               'effectiveSource': 'xutils-cpp/apps/hashx/CMakeLists.txt', 'designVersion': '0.13.0',
-               'readmeVersion': '0.13.0', 'tag': 'hashx-v0.13.0', 'tagCommit': 'a' * 40,
-               'mergedIntoMaster': True}
-        table = vi.render_baseline([row])
-        self.assertFalse(vi.baseline_issues(table + '\n### 历史\n0.1.0\n', [row]))
-        self.assertEqual(len(table.splitlines()[-1].strip('|').split('|')), 8)
-        self.assertNotIn('验收通过', table)
-
-    def test_baseline_missing_and_drift(self):
-        row = {'tool': 'hashx', 'effectiveVersion': '0.13.0', 'tag': 'hashx-v0.13.0', 'tagCommit': 'a' * 40, 'mergedIntoMaster': True}
-        table = '## 版本与本地集成（当前交付索引）\n\n| hashx | C++ | 0.13.0 | 0.13.0 | 0.13.0 | `hashx-v0.13.0` | `' + 'a' * 40 + '` | 是 |\n\n### 历史\n0.1.0\n'
-        self.assertFalse(vi.baseline_issues(table, [row]))
-        self.assertTrue(vi.baseline_issues(table.replace('0.13.0', '0.12.0', 1), [row]))
-        self.assertTrue(vi.baseline_issues('', [row]))
-        self.assertTrue(vi.baseline_issues(table.replace('| 是 |', '| 否 |'), [row]))
-
+class InstallTests(unittest.TestCase):
     def test_same_version_is_not_provenance(self):
         self.assertEqual(ins.provenance('a' * 64, 'hashx', []), ('insufficient-evidence', []))
         row = {'tool': 'hashx', 'platform': ins.PLATFORM, 'verified': True, 'sha256': 'b' * 64, 'path': '/archive/hashx'}

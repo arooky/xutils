@@ -10,6 +10,7 @@ python scripts/regression.py list --profiles
 python scripts/regression.py run --profile local-cli --evidence .ci-local/versions-01
 python scripts/regression.py run --profile local-interfaces --input products=/path/to/bin --evidence .ci-local/interfaces-01
 python scripts/regression.py run --check resource-baselines --input products=/path/to/bin --input baseline=/path/to/previous --evidence .ci-local/resources-01
+python scripts/regression.py plan --check version-source
 python scripts/regression.py plan --profile cpp
 python scripts/regression.py plan --profile dotnet
 python scripts/regression.py run --profile repository --evidence .ci-local/repository-01
@@ -34,10 +35,8 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 
 | 检查 ID | 何时选择 | 实际证据 |
 |---|---|---|
-| version-index | 修改版本来源、标签解析或基线表 | 当前 SHA 的 30 工具索引与八列表 |
-| version-source、version-contract | 日常 CI 或源码/设计/README/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
-| script-catalog | 调整 scripts 清单或调用链 | Git 文件清单、冻结基线与关键调用点 |
-| workflow、workflow-closeout | 修改工作流脚本、v2 收尾或恢复逻辑 | 临时 Git 仓库中的真实协议操作。需要 Git、pwsh、可写临时目录及链接/联接能力 |
+| version-index | 修改版本来源或标签解析 | 当前 SHA 的 30 工具与附注标签 |
+| version-source、version-contract | 日常 CI 或源码/设计/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
@@ -66,7 +65,7 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 
 运行与复查仅在所有选中项通过且声明集合没有缺项时返回 0；集合预期不适用项单列，不伪造 passed；调用者显式选择不适用检查仍非零。未知/空集合、配置、报告、哈希异常均返回非零。JSON 结果写 stdout，运行进度与错误写 stderr。子检查内部的 SKIP、Go 公告层级和产品边界以原始报告为准；仅运行 go-parser 不会刷新真实扫描结论。
 
-新增可持续检查时，在[静态登记表](../../scripts/regression-checks.json)添加唯一 ID，填写用途、适用平台、前提、工具、输入类型、argv、触发建议、有界超时与结果契约，并明确哪些 profile 必须引用。默认日志在每个 ID 的证据子目录。`{python}` 使用当前解释器，`{evidence}` 展开为该检查的独占目录，具名输入通过 `--input 名称=路径` 传入，目录输入可附安全相对后缀。`result` 可声明相对 JSON 文件、成功字段及预期标量；`manifest: true` 要求子报告同时含本次源码 `sha` 和非空 `files` 相对原件/hash。选择能用退出码和证据明确判断结果的现有脚本；保留其原有验收条件。修改入口后运行 `python scripts/tests/regression.Tests.py`，修改清单时另运行 `python scripts/tests/script-catalog.Tests.py`。
+新增可持续检查时，在[静态登记表](../../scripts/regression-checks.json)添加唯一 ID，填写用途、适用平台、前提、工具、输入类型、argv、触发建议、有界超时与结果契约，并明确哪些 profile 必须引用。默认日志在每个 ID 的证据子目录。`{python}` 使用当前解释器，`{evidence}` 展开为该检查的独占目录，具名输入通过 `--input 名称=路径` 传入，目录输入可附安全相对后缀。`result` 可声明相对 JSON 文件、成功字段及预期标量；`manifest: true` 要求子报告同时含本次源码 `sha` 和非空 `files` 相对原件/hash。选择能用退出码和证据明确判断结果的现有脚本；保留其原有验收条件。修改入口后运行 `python scripts/tests/regression.Tests.py`。
 
 ## 实物与原生验收
 

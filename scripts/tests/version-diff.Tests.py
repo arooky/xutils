@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
@@ -58,6 +59,14 @@ class VersionDiffTests(unittest.TestCase):
             return result.stdout.decode() if text else json.loads(result.stdout)
         self.assertTrue(result.stderr)
         self.assertFalse(result.stdout)
+
+    def test_git_source_query(self):
+        from argparse import Namespace
+        args = Namespace(inventory=None, index=self.index, ref='HEAD~1', bundle=None,
+                         platform='win-x64', installed=None, tool=['whichx'])
+        with patch.object(diff.versions, 'audit', return_value=self.source) as audit:
+            self.assertTrue(diff.compare(args)['ok'])
+            audit.assert_called_once_with(HERE.parents[1], 'HEAD~1', scope='source')
 
     def test_index_only(self):
         report = self.invoke()

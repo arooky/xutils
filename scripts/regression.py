@@ -12,7 +12,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -280,13 +279,8 @@ def check_one(item, row, folder, inputs, source_sha):
     out, err = folder / "stdout.bin", folder / "stderr.bin"
     env = dict(os.environ, PYTHONOPTIMIZE="", PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
     try:
-        with contextlib.ExitStack() as stack:
-            # 两个协议演练按原契约保留含临时身份的仓库；放入本次独占临时目录。
-            if item["id"] in ("workflow", "workflow-closeout"):
-                scratch = stack.enter_context(tempfile.TemporaryDirectory(prefix="xreg-"))
-                env.update(TEMP=scratch, TMP=scratch, TMPDIR=scratch)
-            with out.open("xb") as stdout, err.open("xb") as stderr:
-                row["status"], row["exit_code"] = execute(row["argv"], item["timeout_seconds"], stdout, stderr, env)
+        with out.open("xb") as stdout, err.open("xb") as stderr:
+            row["status"], row["exit_code"] = execute(row["argv"], item["timeout_seconds"], stdout, stderr, env)
         if row["status"] == "passed":
             row["files"].update(child_result(item, folder, source_sha))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
@@ -318,6 +312,7 @@ def verify(directory):
             "汇总缺少来源或执行环境")
     names = [row["id"] for row in rows]
     require(len(set(names)) == len(names) and set(chosen) <= set(names), "汇总检查集合不完整")
+    # 旧版产品报告仅能复核当时选中的检查。只有带登记快照的报告能说明检查集合是否完整。
     items = None
     if report["schema"] == 3:
         snapshot = safe_file(directory, "catalog.json")

@@ -86,10 +86,10 @@ def probe(command, tool, version, issues):
     return checks
 
 
-def audit(repo, tools, binaries, pwsh):
+def audit(repo, tools, binaries):
     if Path(git(repo, "rev-parse", "--show-toplevel")).resolve() != repo:
         raise ValueError("--repo 需指向工作树根目录")
-    snapshot = INDEX["audit"](repo, "HEAD", pwsh, scope="source")
+    snapshot = INDEX["audit"](repo, scope="source")
     commit = snapshot["commit"]
     # 按工具采用源码诊断。全仓库索引的工具总数、交付和标签关系均不在此次范围内。
     rows = {row["tool"]: row for row in snapshot["tools"]}
@@ -105,8 +105,7 @@ def audit(repo, tools, binaries, pwsh):
         else:
             issues.extend(row["sourceIssues"])
             version = row["effectiveVersion"]
-            item.update(version=version, sources=row["versionSources"], readme=row["readmeVersion"],
-                        design=row["designVersion"])
+            item.update(version=version, sources=row["versionSources"], design=row["designVersion"])
             if row["stack"] != stack or not row["effectiveSource"]:
                 issues.append(f"缺少 {stack} 的有效构建版本来源")
             elif not version or not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", version):
@@ -115,7 +114,7 @@ def audit(repo, tools, binaries, pwsh):
                 source = Path(row["effectiveSource"])
                 try:
                     other = declarations(repo, commit, tool, source, version, issues)
-                    item["files"] = ["README.md", row["designPath"], source.as_posix(), other.as_posix()]
+                    item["files"] = [row["designPath"], source.as_posix(), other.as_posix()]
                 except (OSError, UnicodeError, RuntimeError) as error:
                     issues.append(f"版本来源读取失败，{error}")
                 if tool in binaries:
@@ -130,7 +129,7 @@ def audit(repo, tools, binaries, pwsh):
     return report
 
 
-def self_test(pwsh):
+def self_test():
     """临时 Git 夹具只保留测试需要的文件，不读取产品实物或安装目录。"""
     checks = []
 
@@ -141,7 +140,7 @@ def self_test(pwsh):
 
     with tempfile.TemporaryDirectory(prefix="xutils-versions-") as folder:
         repo = Path(folder).resolve()
-        git(repo, "init", "-b", "master", "--template=")
+        git(repo, "init", "-b", "test", "--template=")
 
         def write(path, text):
             file = repo / path
@@ -149,7 +148,7 @@ def self_test(pwsh):
             file.write_text(text, encoding="utf-8")
 
         def save():
-            git(repo, "add", "--", "README.md", "docs/tools", "xutils-go", "xutils-cpp")
+            git(repo, "add", "--", "docs/tools", "xutils-go", "xutils-cpp")
             git(repo, "-c", "user.name=版本回归", "-c", "user.email=test@example.invalid",
                 "-c", "core.hooksPath=.git/empty-hooks", "commit", "--no-gpg-sign", "-m", "本地夹具")
 
@@ -162,8 +161,6 @@ def self_test(pwsh):
                 'target_compile_definitions(hashx_core PUBLIC HASHX_VERSION="${HASHX_VERSION_VALUE}")\n'
         definition = '#define HASHX_VERSION "1.2.3"\ninline constexpr auto kToolName = "hashx";\n' \
                      'inline constexpr auto kToolVersion = HASHX_VERSION;\n'
-        readme = "## 工具状态\n| sizex | 示例 | v1.2.3 |\n| hashx | 示例 | v1.2.3 |\n"
-        write("README.md", readme)
         names = {"sizex", "hashx"}
         for name in names:
             write(f"docs/tools/{name}.md", "> 状态：v1.2.3 · 版本目标：1.2.3\n\n## 历史\n版本：0.0.1\n")
@@ -172,18 +169,17 @@ def self_test(pwsh):
         write(cmake, macro)
         write(header, definition)
         save()
-        good = audit(repo, names, {}, pwsh)
-        check("不需要标签且忽略历史", good["ok"] and len(good["tools"]) == 2)
+        good = audit(repo, names, {})
+        check("只凭当前提交核对版本，无需首页、主分支或标签", good["ok"] and len(good["tools"]) == 2)
         write(go, report + 'Version = "1.0.0"\n')
         write(help_file, '{"tool":"sizex","version":"1.0.0"}')
-        write("README.md", readme.replace("sizex | 示例 | v1", "sizex | 示例 | v2"))
         write("docs/tools/hashx.md", "> 状态：v1.2.3 · 版本目标：1.0.0\n")
         write(header, definition.replace("1.2.3", "0.1.0").replace("= HASHX_VERSION;", '= "1.2.3";'))
         write(cmake, macro.replace("hashx_core", "other_core"))
         save()
-        bad = audit(repo, names, {}, pwsh)
+        bad = audit(repo, names, {})
         check("源码冲突应拒绝", not bad["ok"])
-        for marker in ("Version 应唯一", "示例为", "README", "设计", "备用版本", "kToolVersion", "HASHX_VERSION 应唯一"):
+        for marker in ("Version 应唯一", "示例为", "设计", "备用版本", "kToolVersion", "HASHX_VERSION 应唯一"):
             check(marker, any(marker in issue for issue in bad["issues"]))
 
     for name, code, expected in [
@@ -203,7 +199,6 @@ def self_test(pwsh):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--repo", type=Path, help="本地工作树根目录，默认脚本所在仓库")
-    parser.add_argument("--pwsh", default="pwsh", help="PowerShell 7 路径")
     parser.add_argument("--tool", action="append", default=[], choices=sorted(TOOLS), help="只检查此工具，可重复")
     parser.add_argument("--binary", action="append", default=[], metavar="工具=路径", help="实物映射，可重复")
     parser.add_argument("--self-test", action="store_true", help="使用独立夹具核对正负例")
@@ -223,9 +218,9 @@ def main():
         parser.error("--tool 与 --binary 的工具范围必须一致")
     try:
         if args.self_test:
-            result = self_test(args.pwsh)
+            result = self_test()
         else:
-            result = audit((args.repo or ROOT).resolve(), tools or set(binaries) or TOOLS, binaries, args.pwsh)
+            result = audit((args.repo or ROOT).resolve(), tools or set(binaries) or TOOLS, binaries)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         result = {"ok": False, "issues": [str(error)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))

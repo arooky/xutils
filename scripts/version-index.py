@@ -1,125 +1,277 @@
-"""F09 仓库当前版本索引检查；读取指定 Git 提交，不写运行态、不构建产品。"""
+"""从 Git 提交核对各工具的版本声明，可另核本地附注标签及其来源。"""
 import argparse
 from datetime import datetime, timezone
+import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 
+ROOT = Path(__file__).resolve().parents[1]
 TOOLS = frozenset('diffline dnsx driftx emptyx encx envx exitx gitrecent gitwhy hashx headx jsoncheck kvx linex logx newerx ownx pathx pidofx portcheck proctree recentx retryx runx sizex timex urlx waitx watchfile whichx'.split())
+GENERATOR = 'xutils-dotnet/Directory.Build.targets'
+VERSION = r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'
 
 
-def render_baseline(rows):
-    """生成兼容的八列当前表草稿；不改写 baseline 或历史，不提升验收等级。"""
-    lines = ['## 版本与本地集成（当前交付索引）', '',
-             '| 工具 | 技术栈 | 源码版本及来源 | 设计版本 | 首页引用版本 | 本地附注标签 | 目标提交 | 已合入基线 |',
-             '|---|---|---|---|---|---|---|---|']
-    stacks = {'dotnet': 'C#', 'go': 'Go', 'cpp': 'C++'}
-    for row in sorted(rows, key=lambda r: r['tool']):
-        source = f"[{row['effectiveVersion']}](../../{row['effectiveSource']})"
-        design = f"[{row['designVersion']}](../tools/{row['tool']}.md)"
-        cells = [row['tool'], stacks.get(row['stack'], row['stack']), source, design,
-                 row['readmeVersion'], f"`{row['tag']}`", f"`{row['tagCommit']}`",
-                 '是' if row.get('mergedIntoMaster') else '否']
-        lines.append('| ' + ' | '.join(str(cell) for cell in cells) + ' |')
-    return '\n'.join(lines) + '\n'
-
-
-def baseline_issues(text, rows):
-    """只检查明确命名的当前表；后面的历史版本不参与当前比较。"""
-    section = re.search(r'^## 版本与本地集成（当前交付索引）\s*\n(.*?)(?=^###? |\Z)', text, re.M | re.S)
-    if not section:
-        return ['缺少当前交付索引表']
-    lines = section[1].splitlines()
-    issues = []
-    for row in rows:
-        matches = [line for line in lines if re.match(r'^\|\s*' + re.escape(row['tool']) + r'\s*\|', line)]
-        if len(matches) != 1:
-            issues.append(f"{row['tool']}：当前索引行缺失或重复")
-            continue
-        cells = [x.strip() for x in matches[0].strip('|').split('|')]
-        if len(cells) != 8:
-            issues.append(f"{row['tool']}：当前索引列数无效")
-            continue
-        versions = [re.search(r'(?<!\d)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)', cells[i]) for i in (2, 3, 4)]
-        if any(not v or v[1] != row['effectiveVersion'] for v in versions):
-            issues.append(f"{row['tool']}：当前索引版本缺失或漂移")
-        if cells[7] != ('是' if row.get('mergedIntoMaster') else '否'):
-            issues.append(f"{row['tool']}：当前索引合入状态不一致")
-        if cells[5].strip('`') != row['tag'] or cells[6].strip('`') != row['tagCommit']:
-            issues.append(f"{row['tool']}：当前索引标签或目标提交不一致")
-    table_names = [re.match(r'^\|\s*([a-z][a-z0-9]*)\s*\|', line)[1] for line in lines if re.match(r'^\|\s*([a-z][a-z0-9]*)\s*\|', line)]
-    if set(table_names) != {r['tool'] for r in rows}:
-        issues.append('当前索引工具集合不一致')
-    return issues
-
-
-def audit(repo, ref, pwsh, scope='full'):
-    if scope not in ('full', 'source'):
-        raise ValueError('未知版本索引范围')
-    script = Path(__file__).with_name('agent-workflow.ps1')
-    command = [pwsh, '-NoProfile', '-File', str(script), '-Action', 'Inspect', '-InspectScope', 'versions', '-RepoRoot', str(repo), '-Ref', ref]
-    result = subprocess.run(command, capture_output=True, timeout=120)
+def git(repo, *args, data=None):
+    result = subprocess.run(['git', '--no-optional-locks', '-C', str(repo), *args], input=data,
+                            env=dict(os.environ, GIT_NO_LAZY_FETCH='1'), capture_output=True, timeout=30)
     if result.returncode:
-        raise RuntimeError(result.stderr.decode('utf-8', errors='replace'))
-    inventory = json.loads(result.stdout.decode('utf-8-sig'))
-    rows = inventory['tools']
-    if scope == 'source':
-        # 使用Inspect的同一解析事实和源码阶段诊断，不复制版本解析、不按中文错误文本过滤。
-        if any(not isinstance(row.get('sourceIssues'), list) for row in rows):
-            raise ValueError('Inspect缺少显式源码阶段诊断，拒绝冒称source检查通过')
-        rows = [dict(row, issues=row['sourceIssues'],
-                     observedFullIndexIssues=row['issues']) for row in rows]
-    issues = [f"{r['tool']}：{issue}" for r in rows for issue in r['issues']]
-    if len(rows) != len(TOOLS) or {r['tool'] for r in rows} != TOOLS:
-        issues.append('仓库必须恰好包含约定的30个工具')
-    if scope == 'full':
-        baseline = subprocess.run(['git', '-C', str(repo), 'show', inventory['commit'] + ':docs/workflow/baseline.md'], capture_output=True, timeout=30)
-        if baseline.returncode:
-            issues.append('无法读取交付基线')
+        raise RuntimeError(result.stderr.decode('utf-8', 'replace').strip())
+    return result.stdout
+
+
+def blobs(repo, paths):
+    """按提交散列批量读取原文，不检出文件，也不运行构建脚本。"""
+    paths = list(paths)
+    if not paths:
+        return {}
+    stream = io.BytesIO(git(repo, 'cat-file', '--batch', data=''.join(p + '\n' for p in paths).encode()))
+    files = {}
+    for path in paths:
+        header = stream.readline().split()
+        if header[-1:] == [b'missing']:
+            continue
+        if len(header) != 3 or header[1] != b'blob':
+            raise ValueError(f'无法读取版本文件 {path}')
+        files[path] = stream.read(int(header[2])).decode('utf-8-sig')
+        if stream.read(1) != b'\n':
+            raise ValueError(f'文件不完整 {path}')
+    return files
+
+
+def paths_for(tool, projects):
+    for path in projects:
+        if Path(path).stem.lower() == tool:
+            yield 'dotnet', path
+    subdir = '' if tool == 'sizex' else tool + '/'
+    yield 'go', f'xutils-go/internal/{subdir}core/report.go'
+    yield 'cpp', f'xutils-cpp/apps/{tool}/CMakeLists.txt'
+
+
+def property_value(project, name):
+    values = [node.text for group in project.findall('PropertyGroup') for node in group.findall(name)
+              if 'Condition' not in group.attrib and 'Condition' not in node.attrib]
+    return values[0] if len(values) == len(project.findall('PropertyGroup/' + name)) == 1 else None
+
+
+def without_comments(text):
+    return re.sub(r'(?s:/\*.*?\*/)|//[^\n]*', ' ', text)
+
+
+def extract(tool, stack, text, issues):
+    if stack == 'dotnet':
+        try:
+            values = [property_value(ET.fromstring(text), 'Version')]
+        except ET.ParseError:
+            values = []
+    elif stack == 'go':
+        values = re.findall(r'(?m)^\s*Version\s*=\s*"([^"]+)"', without_comments(text))
+    else:
+        macro = tool.upper() + '_VERSION'
+        cmake = re.sub(r'#[^\n]*', '', text)
+        values = re.findall(rf'\bset\(\s*{macro}_VALUE\s+"([^"]+)"\s*\)', cmake)
+        injected = re.findall(rf'\btarget_compile_definitions\([^)]*\b{macro}="([^"]+)"', cmake)
+        if injected != ['${' + macro + '_VALUE}']:
+            issues.append('未核实 CMake 版本宏的实际注入关系')
+            values = []
+    if len(values) > 1:
+        issues.append('版本声明重复')
+    if not values or not re.fullmatch(VERSION, values[0] or ''):
+        issues.append('无法确定构建版本')
+        return None
+    return values[0]
+
+
+def source_version(tool, root=ROOT):
+    """读取工作树中的主构建声明，供构建和打包共用。"""
+    if tool not in TOOLS:
+        raise ValueError(f'未知工具 {tool}')
+    root = Path(root)
+    projects = (p.relative_to(root).as_posix() for p in (root/'xutils-dotnet/src').glob('*/*.csproj'))
+    inputs = [(stack, path) for stack, path in paths_for(tool, projects) if (root/path).is_file()]
+    if len(inputs) != 1:
+        raise ValueError(f'{tool} 应有且仅有一个构建来源')
+    stack, path = inputs[0]
+    issues = []
+    version = extract(tool, stack, (root/path).read_text(encoding='utf-8-sig'), issues)
+    if issues:
+        raise ValueError(f'{tool} {path} ' + '、'.join(issues))
+    return version
+
+
+def generated_constant(targets, version):
+    """只认项目现有的生成模板、编译输入与校验关系，不执行 MSBuild。"""
+    condition = "'$(XutilsGenerateToolVersion)' == 'true'"
+    try:
+        project = ET.fromstring(targets)
+        generate, = project.findall("Target[@Name='GenerateXutilsToolVersion']")
+        validate, = project.findall("Target[@Name='ValidateXutilsToolVersion']")
+        writer, = generate.findall('WriteLinesToFile')
+        compiler, = generate.findall('ItemGroup/Compile')
+        peek, = validate.findall('XmlPeek')
+        return bool(version and re.fullmatch(property_value(project, '_XutilsSemVerPattern'), version)
+                    and generate.get('Condition') == validate.get('Condition') == condition
+                    and 'CoreCompile' in generate.get('BeforeTargets', '').split(';')
+                    and 'ValidateXutilsToolVersion' in generate.get('DependsOnTargets', '').split(';')
+                    and property_value(generate, '_XutilsToolVersionFile') == '$(IntermediateOutputPath)Xutils.ToolVersion.g.cs'
+                    and writer.get('File') == compiler.get('Include') == '$(_XutilsToolVersionFile)'
+                    and writer.get('Lines') == 'namespace XUtils.Build { internal static class ToolVersion { internal const string Value = "$(Version)"%3B } }'
+                    and peek.get('XmlInputPath') == '$(MSBuildProjectFullPath)'
+                    and peek.get('Query') == '/Project/PropertyGroup[not(@Condition)]/Version[not(@Condition)]/text()'
+                    and {'XUTILS1101', 'XUTILS1102', 'XUTILS1103'} <= {e.get('Code') for e in validate.findall('Error')})
+    except (ET.ParseError, ValueError, TypeError, re.error):
+        return False
+
+
+def embedded_versions(tool, stack, path, version, files, issues):
+    if stack == 'cpp':
+        name = f'xutils-cpp/apps/{tool}/src/version.hpp'
+        pattern = rf'(?m)^[ \t]*#[ \t]*define[ \t]+{tool.upper()}_VERSION\b([^\n]*)'
+        values = re.findall(pattern, without_comments(files.get(name, '')))
+        if values:
+            match = re.fullmatch(r'"([^"]+)"', values[0].strip()) if len(values) == 1 else None
+            yield dict(path=name, role='fallback', version=match[1] if match else None)
+    elif stack == 'dotnet':
+        name = path.rsplit('/', 1)[0] + '/Output/JsonOut.cs'
+        code = without_comments(files.get(name, ''))
+        literals = re.findall(r'\bToolVersion\s*=\s*"([^"]+)"', code)
+        references = re.findall(r'\bToolVersion\s*=\s*global::XUtils\.Build\.ToolVersion\.Value\s*;', code)
+        try:
+            enabled = property_value(ET.fromstring(files[path]), 'XutilsGenerateToolVersion') == 'true'
+        except ET.ParseError:
+            enabled = False
+        if enabled or references:
+            verified = enabled and len(references) == 1 and generated_constant(files.get(GENERATOR, ''), version)
+            if not verified:
+                issues.append('未核实 .NET 构建期版本常量的实际生成关系')
+            yield dict(path=name, role='json', version=version if verified else None, derivation='build-constant',
+                       derivedFrom=path, generator=GENERATOR, verified=verified)
+            if literals:
+                issues.append('已启用生成版本但 JSON 仍包含独立版本字面量')
+                for value in literals:
+                    yield dict(path=name, role='json-literal', version=value)
         else:
-            issues += baseline_issues(baseline.stdout.decode('utf-8-sig'), rows)
-    return {'schemaVersion': 1, 'capturedAt': datetime.now(timezone.utc).isoformat(), 'commit': inventory['commit'],
-            'masterCommit': inventory['masterCommit'], 'command': command, 'tools': rows,
-            'scope': scope, 'certificationScope': 'source-consistency-only' if scope == 'source' else 'repository-version-index',
-            'checks': {'sourceConsistency': True, 'localTagsAndMaster': scope == 'full', 'deliveryBaseline': scope == 'full'},
-            'fullIndexCertified': scope == 'full' and not issues, 'productDeliveryCertified': False,
-            'buildConstantSources': [{'tool': row['tool'], 'source': source['path'], 'derivedFrom': source.get('derivedFrom'),
-                                      'generator': source.get('generator'), 'verified': source.get('verified')}
-                                     for row in rows for source in row.get('versionSources', [])
-                                     if source.get('derivation') == 'build-constant'],
-            'issues': issues, 'ok': not issues,
-            'limitations': (['仅校验当前30工具源码/设计/README/备用声明；未认证标签、master交付关系或交付表',
-                             '工具中的observedFullIndexIssues仅为Inspect观察值，不构成本范围认证'] if scope == 'source' else []) +
-                            ['源码与当前交付索引核对不等于产品重验收', '标签存在不等于远端Release或安装来源已确认']}
+            # 历史产品标签中的 JSON 使用显式常量，仍需核对其真实值。
+            yield dict(path=name, role='json', version=literals[0] if len(literals) == 1 else None)
+
+
+def inspect_source(tool, files, projects):
+    issues, sources = [], []
+    design = f'docs/tools/{tool}.md'
+    header = '\n'.join(line for line in files.get(design, '').splitlines()[:10] if line.startswith('>'))
+    versions = set(re.findall(rf'(?:版本(?:目标)?|状态)[：:][ \t]*v?({VERSION})(?![0-9A-Za-z.+-])', header))
+    design_version = next(iter(versions)) if len(versions) == 1 else None
+    if design_version is None:
+        issues.append('设计头部状态与版本目标不一致' if versions else '无法提取设计版本')
+    stack = path = version = None
+    inputs = [(stack, path) for stack, path in paths_for(tool, projects) if path in files]
+    if len(inputs) != 1:
+        issues.append('应有且仅有一个构建来源')
+    else:
+        stack, path = inputs[0]
+        version = extract(tool, stack, files[path], issues)
+        role = {'dotnet': 'project', 'go': 'constant', 'cpp': 'cmake'}[stack]
+        sources.append(dict(path=path, role=role, version=version))
+        for source in embedded_versions(tool, stack, path, version, files, issues):
+            sources.append(source)
+            if source['version'] is None:
+                issues.append(f"版本来源无法提取：{source['path']}")
+            elif version and source['version'] != version:
+                issues.append(f"版本来源不一致：{source['role']}={source['version']}，构建版本={version}")
+        if version and design_version and version != design_version:
+            issues.append('构建版本与设计版本不一致')
+    return dict(tool=tool, stack=stack, effectiveVersion=version, effectiveSource=path, designPath=design,
+                designVersion=design_version, versionSources=sources, sourceIssues=issues, issues=issues.copy())
+
+
+def inspect_tags(repo, master, rows):
+    refs = git(repo, 'for-each-ref', '--format=%(refname) %(objectname) %(objecttype) %(*objectname) %(*objecttype)', 'refs/tags')
+    tags = {name: fields for name, *fields in (line.split() for line in refs.decode('utf-8', 'replace').splitlines())}
+    merged = set(git(repo, 'for-each-ref', '--merged=' + master, '--format=%(objectname)', 'refs/tags').decode().splitlines())
+    inputs = {}
+    for row in rows:
+        version = row['effectiveVersion']
+        if not version:
+            continue
+        tag = row['tag'] = f"{row['tool']}-v{version}"
+        fields = tags.get('refs/tags/' + tag)
+        if not fields:
+            row['issues'].append('本地目标标签不存在或无法读取')
+        elif fields[1] != 'tag':
+            row['issues'].append('本地目标标签不是附注标签')
+        elif fields[3] != 'commit':
+            row['issues'].append('标签未指向提交')
+        else:
+            row.update(tagCommit=fields[2], mergedIntoMaster=fields[0] in merged)
+            if not row['mergedIntoMaster']:
+                row['issues'].append('本地目标标签未合入 master')
+            inputs[f"{row['tagCommit']}:{row['effectiveSource']}"] = row
+    contents = blobs(repo, inputs)
+    for path, row in inputs.items():
+        issues = []
+        number = extract(row['tool'], row['stack'], contents.get(path, ''), issues)
+        row['tagSourceVersion'] = number
+        if issues or number != row['effectiveVersion']:
+            row['issues'].append('目标标签中的构建版本不一致')
+
+
+def audit(repo, ref='HEAD', scope='full'):
+    if scope not in ('source', 'full'):
+        raise ValueError('未知版本索引范围')
+    commit = git(repo, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode().strip()
+    files = git(repo, 'ls-tree', '-r', '-z', '--name-only', commit, '--', 'docs/tools', 'xutils-dotnet',
+                'xutils-go/internal', 'xutils-cpp/apps').decode('utf-8', 'replace').split('\0')
+    projects = [p for p in files if re.fullmatch(r'xutils-dotnet/src/[A-Za-z0-9]+/[A-Za-z0-9]+\.csproj', p)]
+    tools = {Path(p).stem for p in files if re.fullmatch(r'docs/tools/[a-z0-9]+\.md', p)}
+    wanted = {GENERATOR}
+    for tool in tools:
+        wanted.update([f'docs/tools/{tool}.md', f'xutils-cpp/apps/{tool}/src/version.hpp'])
+        wanted.update(path for _, path in paths_for(tool, projects))
+    wanted.update(p.rsplit('/', 1)[0] + '/Output/JsonOut.cs' for p in projects)
+    contents = blobs(repo, (commit + ':' + path for path in wanted.intersection(files)))
+    sources = {name.split(':', 1)[1]: data for name, data in contents.items()}
+    rows = [inspect_source(tool, sources, projects) for tool in sorted(tools)]
+    master = None
+    if scope == 'full':
+        master = git(repo, 'rev-parse', '--verify', 'refs/heads/master^{commit}').decode().strip()
+        inspect_tags(repo, master, rows)
+    issues = [f"{row['tool']}：{issue}" for row in rows for issue in row['issues']]
+    if tools != TOOLS:
+        issues.append(f'工具集合不一致，缺少 {sorted(TOOLS - tools)}，多出 {sorted(tools - TOOLS)}')
+    return dict(schemaVersion=1, capturedAt=datetime.now(timezone.utc).isoformat(), commit=commit, masterCommit=master,
+                scope=scope, checks=dict(sourceConsistency=True, localTagsAndMaster=scope == 'full'),
+                fullIndexCertified=scope == 'full' and not issues, productDeliveryCertified=False,
+                buildConstantSources=[dict(tool=row['tool'], source=s['path'], derivedFrom=s['derivedFrom'],
+                                           generator=s['generator'], verified=s['verified'])
+                                      for row in rows for s in row['versionSources'] if s.get('derivation') == 'build-constant'],
+                tools=rows, issues=issues, ok=not issues)
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--repo', type=Path, default=Path('.'))
-    p.add_argument('--ref', default='HEAD')
-    p.add_argument('--pwsh', default='pwsh')
-    p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--scope', choices=('full', 'source'), default='full', help='默认完整索引；source仅认证源码版本一致性')
-    p.add_argument('--render-baseline', type=Path, help='另存八列当前表草稿，不改写历史；输出必须不存在')
-    a = p.parse_args()
-    if a.scope == 'source' and a.render_baseline:
-        p.error('source范围不能生成未认证的完整交付表')
-    report = audit(a.repo.resolve(), a.ref, a.pwsh, a.scope)
-    a.output.parent.mkdir(parents=True, exist_ok=True)
-    with a.output.open('x', encoding='utf-8') as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    if a.render_baseline:
-        if any(row['issues'] for row in report['tools']):
-            raise RuntimeError('源码/设计/标签未核实，拒绝生成当前表')
-        a.render_baseline.parent.mkdir(parents=True, exist_ok=True)
-        with a.render_baseline.open('x', encoding='utf-8') as f:
-            f.write(render_baseline(report['tools']))
-    print(json.dumps({'ok': report['ok'], 'scope': report['scope'], 'fullIndexCertified': report['fullIndexCertified'],
-                      'commit': report['commit'], 'tools': len(report['tools']), 'issues': report['issues']}, ensure_ascii=False))
-    return 0 if report['ok'] else 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo', type=Path, default=Path('.'))
+    parser.add_argument('--ref', default='HEAD')
+    parser.add_argument('--scope', choices=('full', 'source'), default='full', help='默认同时核对本地标签，source 只核对版本声明')
+    parser.add_argument('--output', type=Path, help='保存完整 JSON 到新文件，默认写入标准输出')
+    args = parser.parse_args()
+    try:
+        report = audit(args.repo.resolve(), args.ref, args.scope)
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            with args.output.open('x', encoding='utf-8') as stream:
+                json.dump(report, stream, ensure_ascii=False, indent=2)
+            report = dict(ok=report['ok'], scope=report['scope'], commit=report['commit'],
+                          tools=len(report['tools']), issues=report['issues'])
+        sys.stdout.buffer.write((json.dumps(report, ensure_ascii=False) + '\n').encode('utf-8'))
+        return 0 if report['ok'] else 1
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        sys.stderr.buffer.write(f'无法核对版本：{error}\n'.encode('utf-8'))
+        return 1
 
 
 if __name__ == '__main__':

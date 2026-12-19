@@ -76,7 +76,7 @@ def distribution(args):
 
 def compare(args):
     source = (package.loads(args.inventory.read_bytes()) if args.inventory else
-              versions.audit(SCRIPTS.parent, args.ref or 'HEAD', 'pwsh', scope='source'))
+              versions.audit(SCRIPTS.parent, args.ref or 'HEAD', scope='source'))
     sources = source_rows(source)
     kind, packages = distribution(args)
     snapshot = package.loads(args.installed.read_bytes()) if args.installed else None
@@ -123,7 +123,7 @@ def display(report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     src = parser.add_mutually_exclusive_group()
-    src.add_argument('--inventory', type=Path, help='已通过的 version-index.py JSON，跳过 Git 和 PowerShell')
+    src.add_argument('--inventory', type=Path, help='已通过的 version-index.py JSON，跳过 Git')
     src.add_argument('--ref', help='源码提交，默认 HEAD')
     dist = parser.add_mutually_exclusive_group()
     dist.add_argument('--index', type=Path, help='平台 TSV，默认取本脚本同目录')
@@ -136,7 +136,7 @@ def main():
     try:
         report = compare(args)
     except FileNotFoundError:
-        print('找不到输入文件、分发成员或 pwsh。', file=sys.stderr)
+        print('找不到输入文件、分发成员或 Git。', file=sys.stderr)
         return 4
     except PermissionError:
         print('没有读取权限。', file=sys.stderr)

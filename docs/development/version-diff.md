@@ -2,7 +2,7 @@
 
 ## 比较来源
 
-`scripts/version-diff.py` 回答指定平台的源码版本、分发版本与已探测安装版本有哪些差异。默认通过 `version-index.py` 的 source 范围检查当前仓库 HEAD，读取脚本旁该平台的 TSV。源码取已提交内容，分发清单取工作目录文件，两者可以来自不同批次。需要 Python 3.11+，现场读取源码还需 Git 与 PowerShell 7。
+`scripts/version-diff.py` 回答指定平台的源码版本、分发版本与已探测安装版本有哪些差异。默认通过 `version-index.py` 的 source 范围检查当前仓库 HEAD，读取脚本旁该平台的 TSV。源码取已提交内容，分发清单取工作目录文件，两者可以来自不同批次。需要 Python 3.11+，现场读取源码还需 Git。
 
 ```sh
 python scripts/version-diff.py --platform win-x64 --tool logx --tool driftx
@@ -11,7 +11,7 @@ python scripts/version-diff.py --inventory source.json --index linux-x64.tsv --p
 python scripts/version-diff.py --inventory source.json --bundle ./bundle --platform win-x64 --installed windows.json --tool whichx
 ```
 
-- `--inventory` 与 `--ref` 互斥。前者接受通过检查的完整 `version-index.py` JSON（source 或 full），无需现场 Git 或 PowerShell。版本索引可用 `python scripts/version-index.py --scope source --ref HEAD --output source.json` 生成。筛选 `--tool` 只缩小比较结果，不放宽索引检查。
+- `--inventory` 与 `--ref` 互斥。前者接受通过检查的完整 `version-index.py` JSON（source 或 full），无需现场 Git。版本索引可用 `python scripts/version-index.py --scope source --ref HEAD --output source.json` 生成。筛选 `--tool` 只缩小比较结果，不放宽索引检查。
 - `--index` 指定完整平台 TSV，只对照声明版本，不能证明 ZIP 已取得。互斥的 `--bundle` 使用现有分发校验器核对完整目录及哈希，只取指定平台当前包，排除历史包。它还能比较主程序实物 SHA-256。两种方式都不访问远端。
 - `--installed` 只读同平台已有 `installed-status.py` JSON。采集行为会执行 PATH 中的程序，请仅使用来源明确的隔离快照。差异脚本自身不调用安装程序或包内命令，不读取快照指向的路径，不输出路径和探测原文。省略该选项只做源码与分发两方比较。
 - 跨提交使用快照时，保留当时的基准提交与探测状态，重新按本次版本比较。快照可能过时，匹配不证明来源可信、已发布或交付通过。

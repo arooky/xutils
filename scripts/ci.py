@@ -921,15 +921,7 @@ def validate_collection(rows, sha):
 
 
 def source_version(tool):
-    """从产品版本单一声明读取；Sizex保留首个工具的共享core目录。"""
-    if tool in DOTNET:
-        return re.search(r'<Version>([^<]+)</Version>', DOTNET[tool].read_text(encoding='utf-8'))[1]
-    if tool in CPP:
-        source = (ROOT/'xutils-cpp/apps'/tool/'CMakeLists.txt').read_text(encoding='utf-8')
-        return re.search(r'_VERSION_VALUE "([^"]+)"', source)[1]
-    core = ROOT/'xutils-go/internal'/('core' if tool == 'sizex' else tool+'/core')
-    source = '\n'.join(x.read_text(encoding='utf-8') for x in core.glob('*.go') if not x.name.endswith('_test.go'))
-    return re.search(r'\bVersion\s*=\s*"(\d+\.\d+\.\d+)"', source)[1]
+    return module('version-index').source_version(tool, ROOT)
 
 
 def check_smoke(report):

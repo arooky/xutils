@@ -111,15 +111,14 @@
     {
       "id": "version-index",
       "group": "仓库事实",
-      "purpose": "版本、标签或八列基线漂移",
+      "purpose": "核对工具版本、设计文档和本地附注标签",
       "platforms": [
         "windows",
         "linux"
       ],
       "prerequisite": "完整 Git 历史、master 和产品标签",
       "tools": [
-        "git",
-        "pwsh"
+        "git"
       ],
       "inputs": {},
       "argv": [
@@ -133,81 +132,12 @@
         "{evidence}/index.json"
       ],
       "timeout_seconds": 180,
-      "trigger": "版本、基线或版本提取逻辑变更",
+      "trigger": "发版前核对标签或调整版本提取逻辑",
       "result": {
         "path": "index.json",
         "key": "ok",
         "equals": true
       }
-    },
-    {
-      "id": "script-catalog",
-      "group": "仓库事实",
-      "purpose": "脚本清单遗漏、重复及关键调用关系漂移",
-      "platforms": [
-        "windows",
-        "linux"
-      ],
-      "prerequisite": "完整 Git 历史含 T04 冻结基线",
-      "tools": [
-        "git"
-      ],
-      "inputs": {},
-      "argv": [
-        "{python}",
-        "scripts/tests/script-catalog.Tests.py"
-      ],
-      "timeout_seconds": 60,
-      "trigger": "增删脚本或调整调用关系",
-      "result": null
-    },
-    {
-      "id": "workflow",
-      "group": "合成回归",
-      "purpose": "任务认领、并发与恢复协议退化",
-      "platforms": [
-        "windows",
-        "linux"
-      ],
-      "prerequisite": "可创建临时 Git 仓库的目录",
-      "tools": [
-        "git",
-        "pwsh"
-      ],
-      "inputs": {},
-      "argv": [
-        "pwsh",
-        "-NoProfile",
-        "-File",
-        "scripts/tests/agent-workflow.Tests.ps1"
-      ],
-      "timeout_seconds": 900,
-      "trigger": "修改工作流脚本或请求接口",
-      "result": null
-    },
-    {
-      "id": "workflow-closeout",
-      "group": "合成回归",
-      "purpose": "双阶段证据、记录边界与释放协议退化",
-      "platforms": [
-        "windows",
-        "linux"
-      ],
-      "prerequisite": "临时 Git 仓库、目录链接或 Windows 联接",
-      "tools": [
-        "git",
-        "pwsh"
-      ],
-      "inputs": {},
-      "argv": [
-        "pwsh",
-        "-NoProfile",
-        "-File",
-        "scripts/tests/agent-workflow-closeout.Tests.ps1"
-      ],
-      "timeout_seconds": 900,
-      "trigger": "修改收尾协议或证据摘要",
-      "result": null
     },
     {
       "id": "release-package",
@@ -576,7 +506,7 @@
         "equals": true
       },
       "timeout_seconds": 180,
-      "prerequisite": "完整Git源码及本地master引用；不要求产品tag已推送",
+      "prerequisite": "当前提交的 Git 源码，允许浅克隆，无需分支或标签",
       "argv": [
         "{python}",
         "scripts/version-index.py",
@@ -592,21 +522,20 @@
       "inputs": {},
       "id": "version-source",
       "tools": [
-        "git",
-        "pwsh"
+        "git"
       ],
       "platforms": [
         "windows",
         "linux"
       ],
-      "purpose": "当前30工具源码/设计/README/备用声明一致性，不认证候选tag或交付",
+      "purpose": "核对当前提交的构建版本、设计文档和备用声明",
       "group": "仓库事实"
     },
     {
       "trigger": "索引/检查范围/日常版本门禁改动",
       "result": null,
       "timeout_seconds": 180,
-      "prerequisite": "Git、PowerShell7和可创建私有临时仓库的目录",
+      "prerequisite": "Git 和可创建临时仓库的目录",
       "argv": [
         "{python}",
         "scripts/tests/version-index.Tests.py"
@@ -614,8 +543,7 @@
       "inputs": {},
       "id": "version-contract",
       "tools": [
-        "git",
-        "pwsh"
+        "git"
       ],
       "platforms": [
         "windows",
@@ -674,8 +602,7 @@
       ],
       "prerequisite": "本机 Python 3、Git 和独立临时目录",
       "tools": [
-        "git",
-        "pwsh"
+        "git"
       ],
       "inputs": {},
       "argv": [
@@ -697,8 +624,7 @@
       ],
       "prerequisite": "本机 Python 3、Git 和独立临时目录",
       "tools": [
-        "git",
-        "pwsh"
+        "git"
       ],
       "inputs": {},
       "argv": [
@@ -899,9 +825,6 @@
       "trigger": "修改仓库索引、回归登记/入口、工作流或基础脚本",
       "checks": [
         "version-index",
-        "script-catalog",
-        "workflow",
-        "workflow-closeout",
         "release-package",
         "release-setup",
         "dotnet-preparation",
@@ -968,7 +891,6 @@
       "checks": [
         "version-source",
         "version-contract",
-        "script-catalog",
         "dotnet-checkout",
         "ci-contract",
         "release-package",

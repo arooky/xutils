@@ -20,7 +20,7 @@ python -B scripts/dev.py test whichx --dry-run
 
 1. [CLI 规范](../conventions.md)：唯一规范事实源，先理解命令、双流、退出码、JSON、版本与隔离规则。
 2. [工具设计入口](../user/tasks.md)：选择具体工具后打开它的设计文档，确认已批准范围、限制和验收条件；新工具使用[设计模板](../templates/tool-design-template.md)。
-3. 交付基线与[版本/安装审计](../workflow/version-index.md)：查当前提交、版本和验收事实，区分源码、包、安装。
+3. [版本与安装审计](../workflow/version-index.md)分别核实源码、标签、包和安装结果。
 4. [CI/CD 说明](../workflow/ci.md)与[工作流](../workflow/README.md)：了解本地与远端门禁、证据、独立分支/工作树及任务交接；分发包维护另见[分发说明](../workflow/distribution.md)。
 
 已有工具继续做什么、何时停止，见[维护目标与停止条件](maintenance.md)：按完整能力包填写代表任务、默认输出与资源接受条件，区分修复、候选和交付阶段。
@@ -48,7 +48,7 @@ C++ 本地构建、完整 CTest、检测器和发布冒烟命令见 [C++ 本地�
 
 ## 开发流程与资料分层
 
-合并时让标题说明实际变化。`Integrate` 请求可选填单行 `title`，如 `fix(whichx): 修正带空格路径的查找结果`。省略时采用本次验收范围最新的非合并提交标题，保留原提交类型与作用域。任务 ID 进入正文。协调归档和 v2 的 `scope=closeout` 会对尚未注明归档的标题追加“（归档）”。已合并的提交不会因恢复或重试改写。
+接手前核查 Git 和工作树。把修复、回归、相关设计与示例一起交付。分支隔离、测试复用、合入和标签见[开发与合入](../workflow/README.md)。
 
 - **用户资料**：[使用入口](../user/README.md)、[任务导航](../user/tasks.md)、[安装更新](../user/install.md)、[用户变更记录及条目格式](../../CHANGELOG.md)。
 - **开发依据**：[规范](../conventions.md)、[工具设计](../user/tasks.md)、[设计模板](../templates/tool-design-template.md)；不在导航页另造契约。
