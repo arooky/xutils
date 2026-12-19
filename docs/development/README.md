@@ -14,7 +14,7 @@ python -B scripts/dev.py test whichx --dry-run
 
 [开发任务与可选 mise 配置](mise.md)说明如何从任意目录调用、选定单品或技术栈、构建全套及生成本地预览。使用 mise 时可把前缀 `python -B scripts/dev.py` 换成 `mise run`。项目只声明 Python 和 Go 版本及开发工作目录，.NET SDK 准备与 C++ 依赖仍使用各自原有入口。
 
-主干推送和面向主干的 PR 按差异选择检查。需要双平台构建时，按[手动候选说明](../workflow/ci.md#获取手动候选)核对来源与校验值。候选不会自动发布。
+普通推送不运行 CI，面向 master 的 PR 按差异选择检查。需要双平台构建时，按[手动候选说明](../workflow/ci.md#获取手动候选)核对来源与校验值。候选不会自动发布。
 
 ## 推荐阅读顺序
 

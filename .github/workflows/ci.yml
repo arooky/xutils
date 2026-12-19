@@ -1,9 +1,7 @@
 name: 日常检查
-run-name: 检查 · ${{ github.event.pull_request.title || github.event.head_commit.message || github.sha }}
+run-name: 检查 · ${{ github.event.pull_request.title }}
 
 on:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
 
@@ -11,8 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: xutils-pr-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check:

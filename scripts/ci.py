@@ -1059,29 +1059,23 @@ def check_commits(base, head='HEAD'):
             raise ValueError(f'{short} 请用 Conventional Commits 写清中文变更，例如 fix(whichx): 修复空路径解析')
 
 
-def changed_paths(event, document, sha):
-    """PR 比较平台检出的合并结果与基线。首次推送分支从默认分支的共同祖先比较。"""
+def changed_paths(document, sha):
+    """比较 PR 的实际合并结果与主干基线，单独验证提交者的标题。"""
     def git(*args):
         return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, timeout=60)
 
     if not re.fullmatch('[0-9a-f]{40}', sha) or git('rev-parse', 'HEAD').stdout.strip() != sha.encode():
         raise ValueError('检出提交与事件 SHA 不符')
-    base = document['pull_request']['base']['sha'] if event == 'pull_request' else document.get('before')
-    if base == '0'*40:
-        branch = document['repository']['default_branch']
-        if document['ref'] == 'refs/heads/' + branch:
-            return None
-        ancestor = git('merge-base', 'refs/remotes/origin/' + branch, sha)
-        if ancestor.returncode:
-            return None
-        base = ancestor.stdout.decode().strip()
+    pr = document['pull_request']
+    if pr['base']['ref'] != 'master':
+        raise ValueError('只检查面向 master 的 PR')
+    base = pr['base']['sha']
     if not isinstance(base, str) or not re.fullmatch('[0-9a-f]{40}', base):
         raise ValueError('缺少合法的变更基线')
     diff = git('diff', '--no-renames', '--name-only', '-z', base, sha, '--')
     if diff.returncode:
-        # 强推时，旧对象可能已不可达。无法确认边界时覆盖三个栈。
-        return None
-    target = document['pull_request'].get('head', {}).get('sha', sha) if event == 'pull_request' else sha
+        raise ValueError('无法核实 PR 差异基线，停止检查')
+    target = pr['head']['sha']
     if not isinstance(target, str) or not re.fullmatch('[0-9a-f]{40}', target):
         raise ValueError('缺少合法的提交范围')
     check_commits(base, target)
@@ -1131,11 +1125,11 @@ def test_affected(targets):
 
 
 def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
-                  certification='contract', paths=(), run_id='local'):
+                  certification='contract', paths=()):
     full = event == 'workflow_dispatch'
     pr = event == 'pull_request'
-    if event not in ('push', 'pull_request', 'workflow_dispatch'):
-        raise ValueError('不支持的触发事件')
+    if not (pr or full):
+        raise ValueError('只允许 PR 检查和手动候选')
     if certification != ('candidate' if full else 'contract'):
         raise ValueError('只有手动运行可选择完整候选')
     if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not (
@@ -1143,6 +1137,8 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
         raise ValueError('只接受 master 或 PR 合并结果，不接受标签')
     if pr and not (head_repository and head_ref and re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository)):
         raise ValueError('PR 缺少真实 head 仓库或分支')
+    if pr and paths is None:
+        raise ValueError('缺少 PR 差异基线')
     targets = set() if full else affected_tools(paths)
     if not targets <= versions.TOOLS:
         raise ValueError('定向选择包含未登记产品')
@@ -1155,10 +1151,10 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
         raise ValueError('完整候选缺少工程检查')
     return dict(event=event, ref=ref, scope=scope, full=full, checks=checks,
                 label='、'.join(sorted(targets)) if len(targets) <= 4 else f'{len(targets)} 个相关工具',
-                concurrencyGroup=f'xutils-candidate-{ref}' if full else f'xutils-ci-{event}-{ref if pr else run_id}',
+                concurrencyGroup=f'xutils-candidate-{ref}' if full else f'xutils-pr-{ref}',
                 cancelInProgress=pr, targets=sorted(targets), platforms=platforms,
                 dotnet=full or bool(targets.intersection(DOTNET)), go=full or bool(targets & GO),
-                cpp=full or bool(targets & CPP), fallback=paths is None)
+                cpp=full or bool(targets & CPP))
 
 
 def summary(text):
@@ -1346,17 +1342,16 @@ def main(argv=None):
     elif args.command == 'affected':
         test_affected(json.loads(os.environ['TARGETS']))
     elif args.command in ('route', 'plan'):
-        event = os.environ.get('GITHUB_EVENT_NAME', 'push')
+        event = os.environ.get('GITHUB_EVENT_NAME')
         document = read(os.environ['GITHUB_EVENT_PATH']) if os.environ.get('GITHUB_EVENT_PATH') else {}
         head = document.get('pull_request', {}).get('head', {})
         paths = ()
         ref = os.environ['GITHUB_REF']
-        if event in ('push', 'pull_request') and not ref.startswith('refs/tags/'):
-            paths = changed_paths(event, document, os.environ['GITHUB_SHA'])
+        if event == 'pull_request':
+            paths = changed_paths(document, os.environ['GITHUB_SHA'])
         value = pipeline_plan(event, ref, os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
                               head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
-                              certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths,
-                              run_id=os.environ.get('GITHUB_RUN_ID', 'local'))
+                              certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths)
         print(json.dumps(value, ensure_ascii=False), flush=True)
         if args.command == 'route' and args.check:
             if value['full']:

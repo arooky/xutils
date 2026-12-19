@@ -1,0 +1,12 @@
+#!/bin/sh
+# 私有源码仓只同步分支。本地预览标签可能指向带有自动发行逻辑的旧提交。
+while read -r local_ref local_oid remote_ref remote_oid
+do
+    case "$local_ref:$remote_ref" in
+        refs/tags/*:*) ;;
+        *:refs/heads/*) continue ;;
+    esac
+    printf '拒绝推送 %s → %s。xutils 源码仓只同步分支，标签保留在本地。\n' "$local_ref" "$remote_ref" >&2
+    exit 1
+done
+exit 0

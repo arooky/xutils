@@ -94,11 +94,15 @@ class Contract(unittest.TestCase):
         daily = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
         manual = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         setup = (ROOT/'.github/actions/toolchain/action.yml').read_text(encoding='utf-8')
-        self.assertEqual({p.name for p in (ROOT/'.github/workflows').glob('*.yml')}, {'ci.yml', 'candidate.yml'})
-        self.assertIn("push:\n    branches: [master]", daily)
-        self.assertIn("pull_request:\n    branches: [master]", daily)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", daily)
-        self.assertNotIn('workflow_dispatch', daily)
+        workflows = ROOT/'.github/workflows'
+        self.assertEqual({p.name for p in workflows.iterdir() if p.suffix in ('.yml', '.yaml')},
+                         {'ci.yml', 'candidate.yml'})
+        self.assertEqual(daily.split('\non:\n', 1)[1].split('\npermissions:', 1)[0].strip(),
+                         'pull_request:\n    branches: [master]')
+        self.assertEqual(manual.split('\non:\n', 1)[1].split('\npermissions:', 1)[0].strip(),
+                         'workflow_dispatch:')
+        self.assertIn('group: xutils-pr-${{ github.ref }}', daily)
+        self.assertIn('cancel-in-progress: true', daily)
         self.assertNotIn('artifact@', daily)
         self.assertIn("if: steps.route.outputs.scope == 'affected'", daily)
         self.assertIn('TARGETS: ${{ steps.route.outputs.targets }}', daily)
@@ -268,7 +272,7 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '源码声明'):
             ci.validate_collection(bad, sha)
 
-    def test_real_git_push_pr_first_push_and_unreachable_base(self):
+    def test_real_pr_diff_rename_and_unreachable_base(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(ci, 'ROOT', Path(temp)):
             root = Path(temp)
             def git(*args):
@@ -281,19 +285,20 @@ class Contract(unittest.TestCase):
             (root/old).write_bytes(b'package main\n')
             git('add', '.'); git('commit', '-qm', '变更前')
             base = git('rev-parse', 'HEAD')
-            git('update-ref', 'refs/remotes/origin/master', base)
             (root/new).parent.mkdir(parents=True)
             (root/old).rename(root/new)
             git('add', '-A'); git('commit', '-qm', 'refactor(urlx): 移入独立命令目录')
             head = git('rev-parse', 'HEAD')
-            initial = dict(before='0'*40, repository=dict(default_branch='master'), ref='refs/heads/topic')
-            for event, doc in [('push', dict(before=base)), ('push', initial),
-                               ('pull_request', dict(pull_request=dict(base=dict(sha=base))))]:
-                paths = ci.changed_paths(event, doc, head)
-                self.assertEqual(set(paths), {old, new})
-                self.assertEqual(ci.affected_tools(paths), {'urlx', 'retryx'})
-            self.assertIsNone(ci.changed_paths('push', dict(before='b'*40), head))
-            self.assertIsNone(ci.changed_paths('push', dict(initial, ref='refs/heads/master'), head))
+            def diff(before, sha):
+                pr = dict(base=dict(ref='master', sha=before), head=dict(sha=head))
+                return ci.changed_paths(dict(pull_request=pr), sha)
+            paths = diff(base, head)
+            self.assertEqual(set(paths), {old, new})
+            self.assertEqual(ci.affected_tools(paths), {'urlx', 'retryx'})
+            with self.assertRaisesRegex(ValueError, '基线'):
+                diff('b'*40, head)
+            with self.assertRaisesRegex(ValueError, 'master'):
+                ci.changed_paths(dict(pull_request=dict(base=dict(ref='topic'))), head)
             ci.check_commits(base, head)
             for subject in ('跨产品重命名', 'merge(x): 集成任务', 'docs: 记录验收结果',
                             'fix: incorrect format', 'feat(envx): 集成任务 123'):
@@ -306,24 +311,49 @@ class Contract(unittest.TestCase):
                 ci.check_commits(base)
             for before, sha in [('--output=wrong', head), (base, base), (base, '--help')]:
                 with self.assertRaises(ValueError):
-                    ci.changed_paths('push', dict(before=before), sha)
+                    diff(before, sha)
 
-    def test_push_router_uses_real_run_ids_for_consecutive_diffs(self):
-        plans = []
-        for run, after, paths in [('51', 'b'*40, ['xutils-go/cmd/retryx/main.go']),
-                                  ('52', 'c'*40, ['docs/user/README.md'])]:
-            stream = io.StringIO()
-            with (changed_environment(GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/master',
-                                      GITHUB_REPOSITORY='owner/xutils', GITHUB_SHA=after,
-                                      GITHUB_EVENT_PATH=None, GITHUB_OUTPUT=None, CERTIFICATION='contract',
-                                      GITHUB_RUN_ID=run),
-                  patch.object(ci, 'changed_paths', return_value=paths),
-                  contextlib.redirect_stdout(stream)):
-                ci.main(['route'])
-            plan = json.loads(stream.getvalue())
-            self.assertEqual(plan['concurrencyGroup'], f'xutils-ci-push-{run}')
-            plans.append(plan)
-        self.assertEqual([p['scope'] for p in plans], ['affected', 'contract'])
+    def test_router_rejects_push_before_diff_or_build(self):
+        for ref in ('refs/heads/master', 'refs/heads/topic', 'refs/tags/whichx-v0.7.3'):
+            with (self.subTest(ref=ref),
+                  changed_environment(GITHUB_EVENT_NAME='push', GITHUB_REF=ref,
+                                      GITHUB_EVENT_PATH=None, GITHUB_OUTPUT=None),
+                  patch.object(ci, 'changed_paths') as changes, patch.object(ci, 'contract_checks') as checks):
+                with self.assertRaisesRegex(ValueError, '只允许 PR'):
+                    ci.main(['route', '--check'])
+                changes.assert_not_called()
+                checks.assert_not_called()
+
+    def test_pre_push_allows_branches_but_rejects_tags_and_mixed_updates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            target = repo/'sink.git'
+            env = dict(os.environ, GIT_ALLOW_PROTOCOL='file', GIT_TERMINAL_PROMPT='0')
+
+            def git(*args, reject=False):
+                result = subprocess.run(
+                    ['git', '-c', 'user.name=CI Test', '-c', 'user.email=ci@example.invalid',
+                     '-c', 'commit.gpgsign=false', '-c', 'tag.gpgSign=false',
+                     '-c', 'core.hooksPath=' + (ROOT/'scripts/git-hooks').as_posix(), *args],
+                    cwd=repo, env=env, capture_output=True, timeout=30)
+                if reject:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('拒绝推送'.encode(), result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+
+            git('init', '-q', '-b', 'master')
+            git('init', '--bare', '-q', str(target))
+            git('commit', '--allow-empty', '-qm', 'test(ci): 建立本地推送夹具')
+            git('tag', '-a', 'demo-v0.1.0', '-m', '开发预览')
+            git('push', '--follow-tags', str(target), 'master', reject=True)
+            self.assertEqual(git('ls-remote', '--refs', str(target)), b'')
+            git('push', '--no-follow-tags', str(target), 'master')
+            git('push', '--tags', str(target), reject=True)
+            git('push', str(target), 'HEAD:refs/tags/test', reject=True)
+            self.assertEqual(git('ls-remote', '--refs', str(target)).split(),
+                             [git('rev-parse', 'HEAD').strip(), b'refs/heads/master'])
 
     def test_candidate_absent_tag_not_forged(self):
         obj = fixtures.PackageTests()
@@ -676,47 +706,41 @@ class CommandDiagnostics(unittest.TestCase):
 
 
 class PipelinePlanning(unittest.TestCase):
-    def plan(self, event='push', ref='refs/heads/master', **kwargs):
-        return ci.pipeline_plan(event, ref, 'owner/xutils', **kwargs)
+    def plan(self, **kwargs):
+        return ci.pipeline_plan('pull_request', 'refs/pull/12/merge', 'owner/xutils',
+                                head_repository='owner/xutils', head_ref='feature', **kwargs)
 
-    def test_pushes_preserve_each_diff_and_pr_only_supersedes_same_pr(self):
-        code = self.plan(run_id='101', paths=['xutils-go/cmd/sizex/main.go'])
-        docs = self.plan(run_id='102', paths=['README.md'])
+    def test_only_same_pr_can_replace_its_previous_check(self):
+        code = self.plan(paths=['xutils-go/cmd/sizex/main.go'])
+        docs = self.plan(paths=['README.md'])
         self.assertEqual((code['targets'], docs['targets']), (['sizex'], []))
-        self.assertFalse(code['cancelInProgress'])
-        self.assertNotEqual(code['concurrencyGroup'], docs['concurrencyGroup'])
-        pr = self.plan('pull_request', 'refs/pull/12/merge', head_repository='owner/xutils', head_ref='feature')
-        again = self.plan('pull_request', 'refs/pull/12/merge', run_id='105',
-                          head_repository='owner/xutils', head_ref='feature')
-        self.assertTrue(pr['cancelInProgress'])
-        self.assertEqual(pr['concurrencyGroup'], again['concurrencyGroup'])
-        manual = self.plan('workflow_dispatch', certification='candidate')
-        self.assertFalse(manual['cancelInProgress'])
-        fork = self.plan('pull_request', 'refs/pull/13/merge', head_repository='fork/xutils', head_ref='feature')
-        self.assertEqual(len({x['concurrencyGroup'] for x in (code, docs, pr, manual, fork)}), 5)
+        self.assertTrue(code['cancelInProgress'])
+        self.assertEqual(code['concurrencyGroup'], 'xutils-pr-refs/pull/12/merge')
+        self.assertEqual(code['concurrencyGroup'], docs['concurrencyGroup'])
+        fork = ci.pipeline_plan('pull_request', 'refs/pull/13/merge', 'owner/xutils',
+                                head_repository='fork/xutils', head_ref='feature')
+        self.assertNotEqual(code['concurrencyGroup'], fork['concurrencyGroup'])
         self.assertEqual(fork['scope'], 'contract')
         with self.assertRaisesRegex(ValueError, 'head'):
-            self.plan('pull_request', 'refs/pull/13/merge')
+            ci.pipeline_plan('pull_request', 'refs/pull/13/merge', 'owner/xutils')
 
     def test_full_routes_cannot_fall_back_or_be_cancelled_by_light_route(self):
-        full = self.plan('workflow_dispatch', certification='candidate')
-        self.assertTrue(full['full'])
-        self.assertNotEqual(self.plan()['concurrencyGroup'], full['concurrencyGroup'])
-        master = self.plan(ref='refs/heads/master')
-        self.assertEqual((master['scope'], master['full']), ('contract', False))
-        candidate = self.plan('workflow_dispatch', 'refs/heads/master', certification='candidate')
+        def manual(ref, certification='candidate'):
+            return ci.pipeline_plan('workflow_dispatch', ref, 'owner/xutils', certification=certification)
+        candidate = manual('refs/heads/master')
         self.assertTrue(candidate['full'])
-        self.assertNotEqual(master['concurrencyGroup'], candidate['concurrencyGroup'])
+        self.assertNotEqual(self.plan()['concurrencyGroup'], candidate['concurrencyGroup'])
         with self.assertRaises(ValueError):
-            self.plan('workflow_dispatch', 'refs/heads/master')
+            manual('refs/heads/master', 'contract')
         self.assertFalse(candidate['cancelInProgress'])
         self.assertEqual({row['rid'] for row in candidate['platforms']}, {'linux-x64', 'win-x64'})
         self.assertTrue(all(candidate[s] for s in ('go', 'dotnet', 'cpp')))
         for ref in ('refs/heads/dev', 'refs/tags/pathx-v0.1.0'):
             with self.assertRaises(ValueError):
-                self.plan(ref=ref)
+                ci.pipeline_plan('pull_request', ref, 'owner/xutils',
+                                 head_repository='owner/xutils', head_ref='feature')
             with self.assertRaises(ValueError):
-                self.plan('workflow_dispatch', ref, certification='candidate')
+                manual(ref)
         for invalid in ('release', 'portable', 'candidate'):
             with self.assertRaises(ValueError):
                 self.plan(certification=invalid)
@@ -742,9 +766,8 @@ class PipelinePlanning(unittest.TestCase):
                 self.assertEqual(set(plan['targets']), expected)
                 self.assertEqual(plan['scope'], 'affected' if expected else 'contract')
                 self.assertEqual(plan['platforms'], [dict(os='ubuntu-24.04', rid='linux-x64')])
-        fallback = self.plan(paths=None)
-        self.assertTrue(fallback['fallback'])
-        self.assertEqual(set(fallback['targets']), all_tools)
+        with self.assertRaisesRegex(ValueError, '基线'):
+            self.plan(paths=None)
 
     def test_affected_execution_only_uses_registered_projects(self):
         for targets in ([], ['--help'], ['nonexistent'], {}, 'go', [5]):
