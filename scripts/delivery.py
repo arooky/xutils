@@ -25,7 +25,7 @@ p = ci.p
 verify = ci.module("verify-download")
 ROOT = ci.ROOT
 RELINK = "materials/encx/relink/"
-TOOLS = ci.module("version-index").TOOLS
+TOOLS = ci.versions.TOOLS
 SCHEMAS = {"diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex"}
 
 
@@ -332,6 +332,14 @@ def assemble(args):
     config = configuration(args.date)
     if args.registry_sha256 and not re.fullmatch("[a-f0-9]{64}", args.registry_sha256):
         raise ValueError("历史登记摘要必须是 SHA256")
+    if bool(args.run) != args.production:
+        raise ValueError("正式签名必须指定手动候选运行编号，预览无需该参数")
+    origin = None
+    if args.production:
+        import candidate
+        origin = candidate.verify(args.portable, args.run, args.sha256)
+        # 获取候选的只读凭据不传给签名、打包或校验子进程。
+        os.environ.pop("XUTILS_ACTIONS_TOKEN", None)
     output = args.out.absolute()
     if output.exists() or output.is_symlink():
         raise ValueError("目标必须是新目录")
@@ -370,7 +378,7 @@ def assemble(args):
         sizes = sum(f.stat().st_size for _, f in files(target / "site"))
         if sizes > 950_000_000:
             raise ValueError("Pages 内容超过本项目容量预算")
-        review = dict(version=args.date, repository=config["repo"], production=args.production,
+        review = dict(version=args.date, origin=origin, repository=config["repo"], production=args.production,
                       input_sha256=args.sha256, registry_sha256=registry_hash, fingerprint=fingerprint, site_bytes=sizes,
                       local_paths=flagged,
                       files=digests(target))
@@ -388,11 +396,12 @@ def main():
     parser.add_argument("--date", required=True, help="套件日期，例如 2026.12.13")
     parser.add_argument("--sha256", required=True, help="独立核对过的内部 SHA256SUMS 文件摘要")
     parser.add_argument("--registry-sha256", default="", help="后续发行从分发仓库校验并复用历史单品")
-    parser.add_argument("--production", action="store_true", help="仅受保护环境可用正式密钥签名，仍不联网发布")
+    parser.add_argument("--run", help="正式签名前只读核实的私仓手动候选编号")
+    parser.add_argument("--production", action="store_true", help="仅受控本地环境可用正式密钥签名，不发布")
     args = parser.parse_args()
     if os.name == "nt":
-        if args.production:
-            raise ValueError("正式签名须在受保护的 Linux 环境内运行")
+        if args.production or args.run:
+            raise ValueError("正式签名须在受控的 Linux 环境内运行")
         def wsl(path):
             return subprocess.check_output(["wsl.exe", "--exec", "wslpath", "-a", "-u",
                                             str(path.absolute())], text=True, timeout=20).strip()

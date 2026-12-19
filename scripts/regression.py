@@ -119,6 +119,78 @@ def catalog(path=CATALOG):
     return checks, profiles
 
 
+def ci_checks(paths):
+    """从 Git 差异选取无需产品实物的检查。候选、未知基线和未知工程路径使用完整集合。"""
+    checks, profiles = catalog()
+    full = next(p["checks"] for p in profiles if p["id"] == "ci-contract")
+    if paths is None:
+        return full
+
+    # 同一个测试文件也可能提供其他用例的夹具。共享打包器、工作流和调度器改动直接走完整集合。
+    dependencies = {
+        ".gitattributes": "dotnet-checkout package-index-win package-index-linux",
+        "mise.toml": "dev", "scripts/dev.py": "dev",
+        "global.json": "dotnet-checkout dotnet-preparation ci-contract",
+        "scripts/dotnet-sdk.json": "dotnet-checkout dotnet-preparation ci-contract",
+        "scripts/dotnet-toolchain.py": "dotnet-preparation dev",
+        "scripts/go-quality.json": "go-parser ci-contract dev",
+        "scripts/go-quality.py": "go-parser", "scripts/cpp-quality.py": "cpp-contract",
+        "scripts/version-index.py": "version-source version-contract cli-versions cli-versions-self dev verify-download delivery",
+        "scripts/installed-status.py": "version-contract",
+        "scripts/source-backup.py": "source-backup-contract",
+        "scripts/export-evidence.py": "evidence-archive-contract",
+        "scripts/execution-boundaries.py": "execution-boundaries-contract",
+        "scripts/urlx-fuzz.py": "urlx-fuzz-contract",
+        "scripts/tests/release-package.Tests.py": "release-package ci-contract",
+        "scripts/tests/portable-release.Tests.py": "portable-release verify-download package-index",
+        "scripts/check-portable.py": "portable-release verify-download ci-contract",
+        "scripts/portable-release.py": "portable-release verify-download package-index ci-contract delivery candidate",
+        "scripts/verify-download.py": "verify-download",
+        "scripts/package-index.py": "package-index-win package-index-linux package-index",
+        "scripts/win-x64.tsv": "package-index-win package-index",
+        "scripts/linux-x64.tsv": "package-index-linux package-index",
+        "distribution.toml": "delivery candidate windows-channel linux-channel reuse",
+        "scripts/candidate.py": "candidate delivery",
+        "scripts/delivery.py": "delivery candidate dev",
+        "scripts/publish.py": "delivery candidate",
+        "scripts/channels/windows.py": "windows-channel reuse delivery",
+        "scripts/channels/linux.py": "linux-channel reuse delivery",
+        "scripts/channels/reuse.py": "reuse delivery",
+        "scripts/channels/privacy.py": "privacy delivery",
+        "docs/distribution/pages.yml.in": "candidate delivery",
+        "docs/user/install.md": "delivery",
+    }
+    selected = set()
+    for path in paths:
+        if path in dependencies:
+            selected.update(dependencies[path].split())
+        elif path.startswith(("docs/distribution/", "docs/user/tools/", "docs/schemas/")):
+            selected.add("delivery")
+        elif path.startswith("docs/tools/") and path.endswith(".md"):
+            selected.add("version-source")
+        elif path.endswith((".md", "/.gitignore", "/.gitkeep")) or path in (
+                ".gitignore", "ai-cli-inspira.pdf"):
+            continue
+        elif path.startswith(("xutils-dotnet/", "xutils-go/", "xutils-cpp/")):
+            selected.add("version-source")
+            if path.startswith(("xutils-go/", "xutils-cpp/")):
+                selected.add("cli-versions")
+            if path.endswith((".csproj", ".props", ".targets", ".slnx", "/nuget.config")):
+                selected.update(("dotnet-checkout", "dotnet-preparation", "version-contract", "dev", "ci-contract"))
+            elif path.endswith(("/go.mod", "/go.sum", "/go.work", "/go.work.sum")):
+                selected.update(("go-parser", "dev", "ci-contract"))
+            elif path.endswith(("/CMakeLists.txt", ".cmake", "/CMakePresets.json", "/vcpkg.json", "/vcpkg-configuration.json")):
+                selected.update(("cpp-contract", "dev", "ci-contract"))
+        elif path in ("scripts/smoke.ps1", "samples/generate.ps1") or path.startswith("scripts/smoke/"):
+            selected.add("ci-contract")
+        elif path.startswith("scripts/tests/"):
+            direct = [c["id"] for c in checks if not c["inputs"] and path in c["argv"]]
+            selected.update(direct or full)
+        else:
+            selected.update(full)
+    return [key for key in full if key in selected] + sorted(selected.difference(full))
+
+
 def selection(checks, profiles, requested, names, system):
     items = {item["id"]: item for item in checks}
     groups = {item["id"]: item for item in profiles}

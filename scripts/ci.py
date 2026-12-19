@@ -44,6 +44,7 @@ def module(name):
 
 
 p = module('release-package')
+versions = module('version-index')
 d = module('binary-dependencies')
 
 
@@ -921,7 +922,7 @@ def validate_collection(rows, sha):
 
 
 def source_version(tool):
-    return module('version-index').source_version(tool, ROOT)
+    return versions.source_version(tool, ROOT)
 
 
 def check_smoke(report):
@@ -938,6 +939,8 @@ def affected_tools(paths):
         return all_tools
     chosen = set()
     for path in paths:
+        if path.endswith('.md'):
+            continue
         stack, area, folder, *_ = (path + '///').split('/')
         if path in ('samples/generate.ps1', 'scripts/smoke.ps1') or path.startswith('scripts/smoke/'):
             if path.startswith('scripts/smoke/cases/') and Path(path).stem in all_tools:
@@ -1009,7 +1012,7 @@ def test_affected(targets):
     if not isinstance(targets, list) or not targets or any(not isinstance(t, str) for t in targets):
         raise ValueError('定向测试缺少明确产品')
     selected = set(targets)
-    if not selected <= module('version-index').TOOLS or not selected <= set(DOTNET) | GO | CPP:
+    if not selected <= versions.TOOLS or not selected <= set(DOTNET) | GO | CPP:
         raise ValueError('定向测试包含未登记产品')
 
     def run(*args, cwd=ROOT):
@@ -1036,56 +1039,136 @@ def test_affected(targets):
         run('ctest', '--preset', 'default', '--no-tests=error', *pattern, cwd=here)
 
 
-GATE_SCOPES = ('contract', 'affected', 'candidate')
-
-
-def expected_jobs(scope):
-    if scope not in GATE_SCOPES:
-        raise ValueError('未知门禁范围')
-    full = 'success' if scope == 'candidate' else 'skipped'
-    return dict(contract='success', build='skipped' if scope == 'contract' else 'success',
-                packages=full, consumer=full)
-
-
 def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
                   certification='contract', paths=(), run_id='local'):
+    full = event == 'workflow_dispatch'
+    pr = event == 'pull_request'
     if event not in ('push', 'pull_request', 'workflow_dispatch'):
         raise ValueError('不支持的触发事件')
-    if certification not in ('contract', 'candidate') or (event != 'workflow_dispatch' and certification != 'contract'):
+    if certification != ('candidate' if full else 'contract'):
         raise ValueError('只有手动运行可选择完整候选')
-    pattern = 'refs/pull/[0-9]+/merge' if event == 'pull_request' else 'refs/heads/.+'
-    if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not re.fullmatch(pattern, ref):
-        raise ValueError('只接受分支或 PR 的合并引用')
-    concurrency_ref = run_id if event == 'push' else ref
-    if event == 'pull_request':
-        if not head_repository or not head_ref or not re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository):
-            raise ValueError('PR缺少真实head仓库或分支')
-    full = certification == 'candidate'
-    targets = affected_tools(paths) if event != 'workflow_dispatch' else set()
-    if not targets <= module('version-index').TOOLS:
+    if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not (
+            re.fullmatch(r'refs/pull/[0-9]+/merge', ref) if pr else ref == 'refs/heads/master'):
+        raise ValueError('只接受 master 或 PR 合并结果，不接受标签')
+    if pr and not (head_repository and head_ref and re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository)):
+        raise ValueError('PR 缺少真实 head 仓库或分支')
+    targets = set() if full else affected_tools(paths)
+    if not targets <= versions.TOOLS:
         raise ValueError('定向选择包含未登记产品')
     scope = 'candidate' if full else 'affected' if targets else 'contract'
     platforms = [dict(os='ubuntu-24.04', rid='linux-x64')]
     if full:
         platforms.append(dict(os='windows-2025', rid='win-x64'))
-    return dict(format=2, event=event, ref=ref, scope=scope, full=full,
-                concurrencyGroup=f'xutils-ci-{event}-{concurrency_ref}-{certification}',
-                cancelInProgress=event == 'pull_request', expectedJobs=expected_jobs(scope),
-                targets=sorted(targets), platforms=platforms,
+    checks = module('regression').ci_checks(None if full else paths)
+    if full and not checks:
+        raise ValueError('完整候选缺少工程检查')
+    return dict(event=event, ref=ref, scope=scope, full=full, checks=checks,
+                label='、'.join(sorted(targets)) if len(targets) <= 4 else f'{len(targets)} 个相关工具',
+                concurrencyGroup=f'xutils-candidate-{ref}' if full else f'xutils-ci-{event}-{ref if pr else run_id}',
+                cancelInProgress=pr, targets=sorted(targets), platforms=platforms,
                 dotnet=full or bool(targets.intersection(DOTNET)), go=full or bool(targets & GO),
-                cpp=full or bool(targets & CPP), fallback=paths is None,
-                coverage={'contract':'脚本契约', 'affected':'脚本契约和 Linux 受影响产品测试',
-                          'candidate':'双平台完整候选构建、66包、真实坏包阻断及独立消费'}[scope],
-                gaps=['云端未接入Go race/govulncheck', '云端未接入Linux ASan+UBSan'])
+                cpp=full or bool(targets & CPP), fallback=paths is None)
 
 
-def pipeline_gate(scope, results):
-    expected = expected_jobs(scope)
-    if set(results) != set(expected) or any(
-            not isinstance(results[key], dict) or results[key].get('result') != value
-            for key, value in expected.items()):
-        raise ValueError('所选路由必需作业状态不符：'+str(dict(scope=scope, expected=expected, actual=results)))
-    return dict(ok=True, scope=scope, fullCertification=scope == 'candidate', expectedJobs=expected)
+def summary(text):
+    print(text, flush=True)
+    if os.environ.get('GITHUB_STEP_SUMMARY'):
+        with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+            stream.write(text + '\n')
+
+
+def check_docs(paths):
+    """只检查改动过的说明文档的本地目标。模板、包内链接由发行测试核对。"""
+    from urllib.parse import unquote, urlsplit
+    count = 0
+    for path in paths or ():
+        if (not path.endswith(('.md', '.mdc')) or path.startswith(('docs/distribution/', 'docs/workflow/batches/',
+                                                                  'docs/workflow/reviews/'))):
+            continue
+        source = ROOT / path
+        if not source.is_file() or source.is_symlink():
+            continue
+        text = re.sub(r'(?ms)^(\x60{3,}|~{3,}).*?^\1\s*$', '', source.read_text('utf-8-sig'))
+        for link in re.findall(r'\]\(([^)\s]+)\)', text):
+            url = urlsplit(link)
+            if url.scheme or url.netloc or not url.path:
+                continue
+            target = (source.parent / unquote(url.path)).resolve()
+            if not target.is_relative_to(ROOT) or not target.exists():
+                raise ValueError(f'本地链接失效 {path} → {link}')
+            count += 1
+    return count
+
+
+def contract_checks(plan, paths):
+    count = check_docs(paths)
+    targets = '双平台全部工具' if plan['full'] else '、'.join(plan['targets']) or '无产品构建'
+    summary(f"### 本次范围\n\n{targets}，核对 {count} 个变更文档链接。")
+    if not plan['checks']:
+        return
+    evidence = ROOT / '.ci-contract'
+    tests = ['--profile', 'ci-contract'] if plan['full'] else ['--check', *plan['checks']]
+    # regression.run 在退出前校验报告与原件，非零和未执行的必需项必须传递给工作流。
+    result = subprocess.run([sys.executable, '-B', 'scripts/regression.py', 'run', *tests,
+                             '--evidence', str(evidence)], cwd=ROOT)
+    report = (evidence/'report.json').read_bytes()
+    rows = p.loads(report)
+    if rows['selected'] != plan['checks']:
+        raise ValueError('执行的工程检查与选择范围不符')
+    selected = {r['id']: r for r in rows['checks'] if r['id'] in plan['checks']}
+    for name in plan['checks']:
+        row = selected[name]
+        summary(f"- {name} · {row['status']}")
+        if row['status'] != 'passed':
+            print(f"{name} | {row.get('reason', '')}", file=sys.stderr)
+            for stream in ('stderr.bin', 'stdout.bin'):
+                log = evidence/name/stream
+                if log.exists():
+                    for line in log.read_bytes()[-3500:].decode('utf-8', 'replace').splitlines():
+                        print(f'{name} | {line}', file=sys.stderr)
+    summary(f"\n检查报告 SHA256 `{p.sha(report)}`")
+    result.check_returncode()
+    if any(row['status'] != 'passed' for row in selected.values()):
+        raise ValueError('必要工程检查未通过')
+
+
+def pipeline_gate(results, digest):
+    jobs = ('contract', 'build', 'packages', 'consumer')
+    if set(results) != set(jobs) or any(not isinstance(results[job], dict)
+                                        or results[job].get('result') != 'success' for job in jobs):
+        raise ValueError('候选必要作业未全部成功')
+    if not re.fullmatch('[0-9a-f]{64}', digest):
+        raise ValueError('候选缺少校验清单摘要')
+    return dict(ok=True, run=os.environ.get('GITHUB_RUN_ID'), sha=os.environ.get('GITHUB_SHA'), sha256=digest)
+
+
+def usage():
+    """统计只读，缺失用量不改变候选的作业结论。展示观测值，避免推断账户账单。"""
+    from datetime import datetime
+
+    def get(path):
+        repo, run = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID']
+        if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or not run.isdigit():
+            raise ValueError('无法确定本次运行')
+        request = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/runs/{run}/{path}?per_page=100')
+        request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response)
+
+    try:
+        jobs = get('jobs')['jobs']
+        artifacts = get('artifacts')['artifacts']
+        lines = ['### 候选资源用量（不含本汇总作业）']
+        for job in jobs:
+            if job['started_at'] and job['completed_at']:
+                seconds = (datetime.fromisoformat(job['completed_at']) - datetime.fromisoformat(job['started_at'])).total_seconds()
+                lines.append(f"- {job['name']} · {seconds:.0f} 秒")
+        size = sum(a['size_in_bytes'] for a in artifacts)
+        lines.append(f"- {len(artifacts)} 份工件共 {size:,} 字节。保留 24 小时估算 {size*24/2**30:.2f} GiB·小时。")
+        lines.append('这是当次运行的观测值。计费分钟、累计存储和剩余额度以账户账单为准。')
+        summary('\n'.join(lines))
+    except (KeyError, ValueError, TypeError, OSError) as exc:
+        print(f'::warning::无法读取本轮资源统计（{type(exc).__name__}），请从运行页面核对。')
 
 
 def cache_keys(identity):
@@ -1144,13 +1227,13 @@ def main(argv=None):
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
     negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
     negative.add_argument('--bundle', type=Path, help='将复验通过的完整分发保存到输入旁的新目录')
-    sub.add_parser('route')
+    sub.add_parser('route').add_argument('--check', action='store_true', help='执行选中的文档和脚本检查')
     sub.add_parser('affected', help='只测试本次改动选中的工具')
     sub.add_parser('plan', help='只读输出事件调用计划')
     cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
     cache.add_argument('--output', type=Path, required=True)
-    gate = sub.add_parser('gate', help='按所选路由严格核对必需作业状态')
-    gate.add_argument('--scope', choices=GATE_SCOPES, required=True)
+    sub.add_parser('gate', help='核对完整候选的必要作业和摘要')
+    sub.add_parser('usage', help='只读汇总本次候选资源消耗')
     args = parser.parse_args(argv)
     if args.command == 'build':
         Build(args.output, performance_mode=args.performance_mode).execute()
@@ -1158,12 +1241,12 @@ def main(argv=None):
         aggregate(args.inputs, args.output)
     elif args.command == 'tamper-check':
         tamper_check(args.inputs, args.output, bundle=args.bundle)
+    elif args.command == 'usage':
+        usage()
     elif args.command == 'gate':
-        value = pipeline_gate(args.scope, json.loads(os.environ['RESULTS']))
-        print(json.dumps(value, ensure_ascii=False))
-        if os.environ.get('GITHUB_STEP_SUMMARY'):
-            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
-                stream.write('\n验证范围：'+args.scope+'；完整候选通过：'+str(value['fullCertification'])+'。\n')
+        value = pipeline_gate(json.loads(os.environ['RESULTS']), os.environ['SUMS_SHA'])
+        summary(f"### 双平台候选通过\n\n运行 `{value['run']}`，提交 `{value['sha']}`。"
+                f"\n\nSHA256SUMS 的 SHA256 为 `{value['sha256']}`。请在工件过期前获取并在本地复核。")
     elif args.command == 'affected':
         test_affected(json.loads(os.environ['TARGETS']))
     elif args.command in ('route', 'plan'):
@@ -1178,11 +1261,21 @@ def main(argv=None):
                               head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
                               certification=os.environ.get('CERTIFICATION', 'contract'), paths=paths,
                               run_id=os.environ.get('GITHUB_RUN_ID', 'local'))
-        print(json.dumps(value, ensure_ascii=False))
+        print(json.dumps(value, ensure_ascii=False), flush=True)
+        if args.command == 'route' and args.check:
+            if value['full']:
+                import tomllib
+                cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
+                repo = document['repository']
+                if (repo['full_name'] != cfg['source_repo'] or repo['id'] != cfg['source_id'] or
+                        repo['owner']['id'] != cfg['owner_id'] or repo['private'] is not True or repo['fork'] or
+                        os.environ['GITHUB_RUN_ATTEMPT'] != '1'):
+                    raise ValueError('请从私有主仓 master 发起新的手动候选，不能混用重跑工件')
+            contract_checks(value, paths)
         if args.command == 'route' and os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
-                for key in ('scope', 'full', 'targets', 'platforms', 'dotnet', 'go', 'cpp'):
-                    item = value[key] if key == 'scope' else json.dumps(value[key], separators=(',', ':'))
+                for key in ('scope', 'label', 'targets', 'platforms', 'dotnet', 'go', 'cpp'):
+                    item = value[key] if key in ('scope', 'label') else json.dumps(value[key], separators=(',', ':'))
                     print(f'{key}={item}', file=stream)
     else:
         value = cache_plan()

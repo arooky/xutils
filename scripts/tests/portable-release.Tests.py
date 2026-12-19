@@ -1,5 +1,7 @@
 """用微型 PE/ELF 夹具验证便携包，不运行程序。"""
 import importlib.util
+import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -167,6 +169,7 @@ class CheckPortableTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('detached', cls.root/'check-portable.py')
         cls.checker = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.checker)
+        cls.consumer = portable.local_script('consume-distribution')
 
     def test_offline_and_native_probes(self):
         def probe(args, **kwargs):
@@ -189,6 +192,147 @@ class CheckPortableTests(unittest.TestCase):
             self.assertEqual({(Path(c.args[0][0]).stem, c.args[0][1]) for c in run.call_args_list},
                              {(tool, flag) for tool in portable.TOOLS for flag in ('--version', '--help')})
             self.assertFalse(Path(run.call_args.args[0][0]).exists())
+
+    def native_inputs(self, rid):
+        """保留原生索引，另附汇总作业给出的单平台 ZIP 与不可改写的双端校验表。"""
+        folder = Path(tempfile.mkdtemp(dir=self.root))
+        native, portable_dir = folder/'bundle', folder/'portable'
+        native.mkdir()
+        portable_dir.mkdir()
+        index = p.loads((self.bundle/'index.json').read_bytes())
+        rows = [r for r in index['artifacts'] if r['platform'] == rid]
+        for row in rows:
+            target = native/row['package']
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes((self.bundle/row['package']).read_bytes())
+        for name in ('release-package.py', 'consume-distribution.py', 'check-portable.py'):
+            data = (ROOT/'scripts'/name).read_bytes()
+            (native/name).write_bytes(data)
+            index['companions'][name] = p.sha(data)
+        (native/'LICENSE').write_bytes((self.bundle/'LICENSE').read_bytes())
+        index.update(artifacts=rows, currentPackages=30, historicalFixtures=3,
+                     verifierSha256=index['companions']['release-package.py'])
+        (native/'index.json').write_bytes(p.encoded(index))
+        sums = {**index['companions'], 'index.json': p.sha(p.encoded(index)),
+                **{r['package']: r['sha256'] for r in rows}}
+        (native/'SHA256SUMS').write_bytes(''.join(f'{v}  {k}\n' for k, v in sums.items()).encode())
+        for name in ('SHA256SUMS', f'xutils-portable-{rid}.zip'):
+            (portable_dir/name).write_bytes((self.output/name).read_bytes())
+        pins = dict(native_only=True, smoke=True, index_sha256=p.sha((self.bundle/'index.json').read_bytes()),
+                    sums_sha256=p.sha((self.output/'SHA256SUMS').read_bytes()))
+        return native, portable_dir, pins
+
+    def test_native_only_detached(self):
+        for rid in sorted(p.PLATFORMS):
+            bundle, directory, pins = self.native_inputs(rid)
+            before = (bundle/'index.json').read_bytes()
+            self.assertNotEqual(p.sha(before), pins['index_sha256'])
+            with (self.subTest(platform=rid), patch.object(self.checker.p, 'current_platform', return_value=rid),
+                  patch.object(self.checker, 'probe') as probe, patch.object(sys, 'argv', [
+                      'check-portable.py', '--bundle', str(bundle), '--portable', str(directory),
+                      '--native-only', '--smoke', '--index-sha256', pins['index_sha256'],
+                      '--sums-sha256', pins['sums_sha256']]), patch('builtins.print') as output):
+                self.checker.main()
+                report = p.loads(output.call_args.args[0])
+                self.assertEqual(report['aggregateIndexSha256'], pins['index_sha256'])
+                self.assertEqual(report['checkedPlatforms'], [rid])
+                self.assertEqual((report['currentPackages'], report['historicalPackages']), (30, 3))
+                self.assertEqual((report['nativeTools'], report['probes']), (30, 60))
+                self.assertEqual({t['tool'] for t in probe.call_args.args[1]}, portable.TOOLS)
+                self.assertEqual((bundle/'index.json').read_bytes(), before)
+                with self.assertRaises(ValueError):
+                    self.checker.check(bundle, self.output)
+                with self.assertRaises(ValueError):
+                    self.checker.check(bundle, self.output, **pins)
+                self.assertEqual(probe.call_count, 1)
+
+    def test_native_only_requires_original_pins_and_both_checksum_rows(self):
+        bundle, directory, pins = self.native_inputs(p.current_platform())
+        sums = directory/'SHA256SUMS'
+        original = sums.read_bytes()
+        first, last = original.splitlines(keepends=True)
+        with patch.object(self.checker, 'probe') as probe:
+            for override in (dict(index_sha256=None), dict(sums_sha256=None), dict(smoke=False),
+                             dict(index_sha256=p.sha((bundle/'index.json').read_bytes())), dict(sums_sha256='0'*64)):
+                with self.subTest(override=override), self.assertRaises(ValueError):
+                    self.checker.check(bundle, directory, **(pins | override))
+            for bad in (first, first + first, last + first, first + last.rstrip(), original + b'\n',
+                        original.replace(b'  ', b' '), original.replace(b'linux-x64', b'../linux-x64')):
+                sums.write_bytes(bad)
+                with self.subTest(sums=bad), self.assertRaisesRegex(ValueError, 'SHA256SUMS'):
+                    self.checker.check(bundle, directory, **(pins | dict(sums_sha256=p.sha(bad))))
+            probe.assert_not_called()
+
+    def test_native_only_rejects_foreign_bundle_and_tampering(self):
+        rid = p.current_platform()
+        other, = p.PLATFORMS - {rid}
+        bundle, directory, pins = self.native_inputs(rid)
+        foreign, other_dir, _ = self.native_inputs(other)
+        with patch.object(self.checker, 'probe') as probe:
+            with self.assertRaisesRegex(ValueError, '平台'):
+                self.checker.check(foreign, directory, **pins)
+            with self.assertRaisesRegex(ValueError, '平台'):
+                self.consumer.verify_inputs(p, foreign, True)
+            with self.assertRaises(ValueError):
+                self.consumer.verify_inputs(p, bundle, False)
+            for folder in ('historical-upgrade-fixtures', 'packages'):
+                source = next((bundle/folder).glob('*.zip'))
+                data = source.read_bytes()
+                source.write_bytes(data + b'changed')
+                with self.subTest(folder=folder), self.assertRaisesRegex(ValueError, 'hash'):
+                    self.checker.check(bundle, directory, **pins)
+                with self.assertRaisesRegex(ValueError, 'hash'):
+                    self.consumer.verify_inputs(p, bundle, True)
+                source.write_bytes(data)
+            archive = next(directory.glob('*.zip'))
+            original = p.sha(archive.read_bytes())
+            archive.write_bytes(next(other_dir.glob('*.zip')).read_bytes())
+            with self.assertRaisesRegex(ValueError, 'SHA256SUMS'):
+                self.checker.check(bundle, directory, **pins)
+            sums = directory/'SHA256SUMS'
+            sums.write_bytes(sums.read_bytes().replace(original.encode(), p.sha(archive.read_bytes()).encode()))
+            with self.assertRaisesRegex(ValueError, '便携包'):
+                self.checker.check(bundle, directory, **(pins | dict(sums_sha256=p.sha(sums.read_bytes()))))
+            probe.assert_not_called()
+
+    def test_native_consumer_real_transactions_with_synthetic_processes(self):
+        # 运行随包校验器的安装、幂等、故障及回退，绝不启动夹具程序。
+        rid = p.current_platform()
+        bundle, _, _ = self.native_inputs(rid)
+        # 安装树包含完整摘要目录，避免在 Windows 的深层沙盒临时路径下越过 MAX_PATH。
+        tmp = tempfile.TemporaryDirectory(dir=Path.cwd() if os.name == 'nt' and len(tempfile.gettempdir()) > 90 else None)
+        self.addCleanup(tmp.cleanup)
+        work = Path(tmp.name)/'private'
+        output = bundle.parent/'report.json'
+
+        def run(command, **options):
+            exe = Path(command[0])
+            self.assertTrue(exe.is_relative_to(work))
+            env = options['env']
+            self.assertNotIn('XUTILS_FIXTURE_PRIVATE', env)
+            self.assertNotIn('LD_PRELOAD', env)
+            self.assertEqual(env['PATH'], str(work/'path-poison'))
+            if exe.parent.name.startswith('missing-') or 'LD_LIBRARY_PATH' in env:
+                return subprocess.CompletedProcess(command, 1, b'', b'expected failure')
+            version = '0.1.0' if exe.read_bytes().endswith(b'0.1.0') else '1.2.3'
+            text = (p.encoded(dict(tool=exe.stem, version=version)) if '--json' in command
+                    else f'{exe.stem} {version}'.encode())
+            return subprocess.CompletedProcess(command, 0, text, b'')
+
+        args = ['consume-distribution.py', '--bundle', str(bundle), '--work', str(work), '--output', str(output), '--native-only']
+        with (patch.object(sys, 'argv', args), patch.dict(os.environ, XUTILS_FIXTURE_PRIVATE='private'),
+              patch.object(self.consumer.platform, 'platform', return_value='fixture'),
+              patch.object(self.consumer.subprocess, 'run', side_effect=run), patch('builtins.print')):
+            self.consumer.main()
+        report = p.loads(output.read_bytes())
+        self.assertTrue(report['ok'] and report['pathPoisonNotExecuted'])
+        self.assertEqual((report['currentPackages'], report['historicalPackages'], report['nativeTools']), (30, 3, 30))
+        self.assertEqual(report['checkedPlatforms'], [rid])
+        self.assertEqual(len(report['verified']), 33)
+        self.assertEqual({r['tool'] for r in report['installed']}, portable.TOOLS)
+        self.assertEqual({r['tool'] for r in report['upgrades']}, {'whichx', 'retryx', 'proctree'})
+        self.assertTrue(all(r['rollback'] and r['failedInstallUnchanged'] and r['userFilePreserved'] for r in report['upgrades']))
+        self.assertNotEqual(report['dependencyFailure']['exitCode'], 0)
 
     def test_tampered_zip_even_with_new_checksums(self):
         for i, name in enumerate(['../extra', 'extra', 'bin/envx.exe', 'versions.json',

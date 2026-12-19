@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -74,6 +75,63 @@ def cli(root, *args):
     return subprocess.run([sys.executable, str(root / "scripts/regression.py"), *map(str, args)],
                           cwd=root.parent, capture_output=True, timeout=40,
                           env=dict(os.environ, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1"))
+
+
+class CiSelection(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        runner = runpy.run_path(str(RUNNER))
+        cls.select = staticmethod(runner["ci_checks"])
+        checks, profiles = runner["catalog"]()
+        cls.checks = {c["id"]: c for c in checks}
+        cls.full = next(p["checks"] for p in profiles if p["id"] == "ci-contract")
+
+    def test_daily_scope(self):
+        self.assertEqual(self.select([]), [])
+        self.assertEqual(self.select(["README.md", "docs/user/README.md", "AGENTS.md", ".gitignore"]), [])
+        self.assertEqual(self.select(["docs/tools/hashx.md"]), ["version-source"])
+        self.assertEqual(self.select(["xutils-dotnet/src/Pathx/Program.cs"]), ["version-source"])
+        self.assertEqual(self.select(["xutils-go/internal/cliio/io.go", "xutils-cpp/apps/hashx/src/main.cpp"]),
+                         ["version-source", "cli-versions"])
+        self.assertEqual(self.select(["docs/user/install.md", "docs/distribution/README.md.in",
+                                      "docs/user/tools/linex.md", "docs/schemas/linex-output.schema.json"]), ["delivery"])
+        self.assertEqual(self.select(["scripts/tests/dev.Tests.py", "mise.toml"]), ["dev"])
+        self.assertEqual(self.select(["scripts/tests/candidate.Tests.py"]), ["candidate"])
+        self.assertEqual(self.select(["scripts/candidate.py"]), ["delivery", "candidate"])
+        self.assertEqual(self.select(["scripts/linux-x64.tsv"]), ["package-index-linux", "package-index"])
+        self.assertEqual(self.select(["scripts/channels/windows.py"]), ["windows-channel", "delivery", "reuse"])
+
+    def test_policy_and_shared_inputs(self):
+        for path, expected in {
+            "global.json": "dotnet-checkout dotnet-preparation",
+            "xutils-dotnet/Directory.Build.targets": "version-contract dotnet-preparation",
+            "scripts/go-quality.json": "go-parser dev", "xutils-cpp/vcpkg.json": "cpp-contract",
+            "scripts/version-index.py": "version-contract version-source cli-versions-self verify-download",
+            "scripts/tests/portable-release.Tests.py": "portable-release package-index verify-download",
+            "docs/distribution/pages.yml.in": "candidate delivery",
+        }.items():
+            with self.subTest(path=path):
+                selected = self.select([path])
+                self.assertLessEqual(set(expected.split()), set(selected))
+                self.assertLess(set(selected), set(self.full))
+        for path in ["scripts/regression.py", "scripts/regression-checks.json", "scripts/new-check.py",
+                     ".github/workflows/ci.yml", ".github/actions/toolchain/action.yml"]:
+            self.assertEqual(self.select([path]), self.full)
+
+    def test_full_contract_contains_offline_guards(self):
+        self.assertEqual(self.select(None), self.full)
+        for name in ("portable-release", "dev", "verify-download", "windows-channel", "linux-channel",
+                     "delivery", "reuse", "privacy", "candidate", "package-index"):
+            self.assertIn(name, self.full)
+            self.assertIn(f"scripts/tests/{name}.Tests.py", self.checks[name]["argv"])
+        for platform in ("win", "linux"):
+            name = "package-index-" + platform
+            self.assertIn(name, self.full)
+            self.assertEqual(self.checks[name]["argv"][1:], ["scripts/package-index.py", "--platform", platform + "-x64"])
+        for name in self.full:
+            self.assertIn("linux", self.checks[name]["platforms"])
+            self.assertEqual(self.checks[name]["inputs"], {})
+            self.assertNotIn("scripts/regression.py", self.checks[name]["argv"])
 
 
 class RunnerContract(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""仅依赖同目录可信 release-package.py，独立比对完整分发包与两份便携 ZIP。"""
+"""逐件比对可信分发目录和便携 ZIP。原生消费只加载本平台的包，使用汇总作业固定的两项摘要。"""
 import argparse
 import hashlib
 import importlib.util
@@ -97,10 +97,9 @@ def check_zip(archive, platform, rows, bundle, index_sha, license_data, extract)
 def probe(root, tools):
     cwd = root/'empty'
     cwd.mkdir()
-    env = dict(os.environ, PATH=str(cwd), HOME=str(root), USERPROFILE=str(root),
-               TMP=str(root), TEMP=str(root), TMPDIR=str(root))
-    for key in ('LD_LIBRARY_PATH', 'LD_PRELOAD', 'LD_AUDIT'):
-        env.pop(key, None)
+    # 不向程序转交宿主的凭据、语言运行时或动态加载配置。
+    env = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'LANG', 'LC_ALL') if key in os.environ}
+    env.update(PATH=str(cwd), HOME=str(root), USERPROFILE=str(root), TMP=str(root), TEMP=str(root), TMPDIR=str(root))
     for row in tools:
         exe = root/row['executable']
         for flag in ('--version', '--help'):
@@ -114,93 +113,90 @@ def probe(root, tools):
                 raise ValueError(f"{row['tool']} {flag} 验收失败，退出码 {result.returncode}{detail}")
 
 
-def check(bundle, portable, smoke=False):
+def check(bundle, portable, smoke=False, *, native_only=False, index_sha256=None, sums_sha256=None):
+    native = p.current_platform() if smoke else None
+    pins = (index_sha256, sums_sha256)
+    if native_only:
+        if not smoke or not all(re.fullmatch('[0-9a-f]{64}', value or '') for value in pins):
+            raise ValueError('本机验收必须实跑，并固定汇总索引和 SHA256SUMS 的 SHA-256')
+    elif any(value is not None for value in pins):
+        raise ValueError('仅本机验收接受外部汇总摘要')
+
     bundle, portable = p.no_links(bundle), p.no_links(portable)
+    names = {rid: f'xutils-portable-{rid}.zip' for rid in sorted(p.PLATFORMS)}
+    selected = [native] if native_only else list(names)
+    if {path.name for path in portable.iterdir()} != {names[rid] for rid in selected} | {'SHA256SUMS'}:
+        raise ValueError('便携目录与待验平台不符')
+    checksums = p.no_links(portable/'SHA256SUMS').read_bytes()
+    if native_only and p.sha(checksums) != sums_sha256:
+        raise ValueError('SHA256SUMS 与汇总作业的摘要不符')
+    # 本机只下载一份 ZIP，校验表仍须原样包含两个固定名称、顺序和完整 LF 行。
+    lines = checksums.splitlines(keepends=True)
+    if len(lines) != len(names):
+        raise ValueError('SHA256SUMS 必须包含两份便携 ZIP')
+    expected = {}
+    for name, line in zip(names.values(), lines):
+        if not re.fullmatch(rb'[0-9a-f]{64}  ' + re.escape(name.encode()) + rb'\n', line):
+            raise ValueError('SHA256SUMS 内容或格式不符')
+        expected[name] = line[:64].decode()
+
     raw = p.no_links(bundle/'index.json').read_bytes()
     p.no_links(bundle/'SHA256SUMS')
     for name in p.loads(raw)['companions']:
         p.no_links(bundle/p.safe_name(name))
-    index = p.verify_bundle(bundle)
+    index = p.verify_bundle(bundle, current=30, historical=3) if native_only else p.verify_bundle(bundle)
     license_data = (bundle/'LICENSE').read_bytes()
-    if (index['format'] != 1 or raw != (bundle/'index.json').read_bytes() or not license_data.strip()
-            or p.sha(license_data) != index['companions']['LICENSE']):
-        raise ValueError('完整包索引或许可不符')
+    if (type(index['format']) is not int or index['format'] != 1 or raw != (bundle/'index.json').read_bytes()
+            or not license_data.strip() or p.sha(license_data) != index['companions']['LICENSE']):
+        raise ValueError('分发索引或许可不符')
     current = [row for row in index['artifacts'] if not row['historical']]
-    if (len({(r['tool'], r['version']) for r in current}) != 30 or any(
-            r['package'] != f"packages/{r['tool']}-{r['version']}-{r['platform']}.zip" for r in current)):
-        raise ValueError('当前包身份或路径不完整')
-    names = {platform: f'xutils-portable-{platform}.zip' for platform in sorted(p.PLATFORMS)}
-    if {path.name for path in portable.iterdir()} != set(names.values()) | {'SHA256SUMS'}:
-        raise ValueError('便携目录须恰好包含两个 ZIP 和 SHA256SUMS')
-    checksums = p.no_links(portable/'SHA256SUMS').read_bytes()
-    native = p.current_platform() if smoke else None
+    history = [row for row in index['artifacts'] if row['historical']]
+    for row in index['artifacts']:
+        folder = 'historical-upgrade-fixtures' if row['historical'] else 'packages'
+        if row['platform'] not in selected or row['package'] != f"{folder}/{row['tool']}-{row['version']}-{row['platform']}.zip":
+            raise ValueError('分发包平台或路径不符')
+    if len({(r['tool'], r['version']) for r in current}) != 30:
+        raise ValueError('当前工具或版本不完整')
+    if native_only and {r['tool'] for r in history} != {'whichx', 'retryx', 'proctree'}:
+        raise ValueError('本机三栈历史夹具不完整')
+
+    # 原生工件的索引只有 33 项。ZIP 中记录的是原始 66 项汇总索引的摘要。
+    aggregate_sha = index_sha256 if native_only else p.sha(raw)
     tools = []
-    sums = []
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary).resolve()
-        for platform, name in names.items():
+        for platform in selected:
+            name = names[platform]
             rows = sorted((r for r in current if r['platform'] == platform), key=lambda r: r['tool'])
             destination = root/'bin' if platform == native else None
             if destination:
                 destination.mkdir()
             with p.no_links(portable/name).open('rb') as stream:
-                sums.append(hashlib.file_digest(stream, 'sha256').hexdigest() + '  ' + name + '\n')
+                if hashlib.file_digest(stream, 'sha256').hexdigest() != expected[name]:
+                    raise ValueError('SHA256SUMS 与便携 ZIP 不符：' + name)
                 stream.seek(0)
                 if stream.read(4) != b'PK\x03\x04' or stream.seek(-22, 2) < 0 or stream.read(4) != b'PK\x05\x06':
                     raise ValueError('ZIP 前后存在额外内容或结构无效')
                 with zipfile.ZipFile(stream) as archive:
-                    checked = check_zip(archive, platform, rows, bundle, p.sha(raw), license_data, destination)
+                    checked = check_zip(archive, platform, rows, bundle, aggregate_sha, license_data, destination)
                     if destination:
                         tools = checked
-        if checksums != ''.join(sums).encode():
-            raise ValueError('SHA256SUMS 与两份便携 ZIP 不符')
         if smoke:
             probe(root, tools)
-    return dict(ok=True, currentPackages=len(current), nativePlatform=native, nativeTools=len(tools), probes=2*len(tools))
-
-
-def restore_native(bundle, native_root):
-    """只从两个同轮原生工件恢复清单里的 ZIP。校验程序和索引始终来自汇总工件。"""
-    bundle, native_root = p.no_links(bundle), p.no_links(native_root)
-    index = p.loads(p.no_links(bundle/'index.json').read_bytes())
-    expected = {}
-    for row in index['artifacts']:
-        rid = row['platform']
-        name = p.safe_name(row['package'])
-        folder = 'historical-upgrade-fixtures' if row['historical'] else 'packages'
-        if (rid not in p.PLATFORMS or name in expected or name.count('/') != 1 or
-                name != f"{folder}/{row['tool']}-{row['version']}-{rid}.zip"):
-            raise ValueError('汇总索引的平台或包路径无效')
-        expected[name] = (rid, row['sha256'])
-    if len(expected) != 66:
-        raise ValueError('汇总索引须含 66 个包')
-    with tempfile.TemporaryDirectory(dir=bundle) as tmp:
-        staged = Path(tmp)
-        for folder in ('packages', 'historical-upgrade-fixtures'):
-            if p.no_links(bundle/folder).exists():
-                raise ValueError('不能覆盖已有的原生包目录')
-            (staged/folder).mkdir()
-        for name, (rid, digest) in expected.items():
-            source = p.no_links(native_root/('native-'+rid)/name)
-            data = source.read_bytes()
-            if p.sha(data) != digest:
-                raise ValueError('原生工件与汇总索引的包摘要不符')
-            with (staged/name).open('xb') as stream:
-                stream.write(data)
-        for item in list(staged.iterdir()):
-            item.rename(bundle/item.name)
+    return dict(ok=True, checkedPlatforms=selected, currentPackages=len(current), historicalPackages=len(history),
+                nativePlatform=native, nativeTools=len(tools), probes=2*len(tools), aggregateIndexSha256=aggregate_sha)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bundle', type=Path, required=True, help='可信完整分发目录')
-    parser.add_argument('--portable', type=Path, required=True, help='两份 ZIP 和 SHA256SUMS 所在目录')
+    parser.add_argument('--bundle', type=Path, required=True, help='可信分发目录')
+    parser.add_argument('--portable', type=Path, required=True, help='便携 ZIP 和完整 SHA256SUMS 所在目录')
     parser.add_argument('--smoke', action='store_true', help='另在临时目录运行本机平台全部程序的版本和帮助')
-    parser.add_argument('--native-root', type=Path, help='从本轮 native-* 工件还原完整包目录')
+    parser.add_argument('--native-only', action='store_true', help='只核验本机 30 个当前包、3 个历史包与一份便携 ZIP，必须实跑')
+    parser.add_argument('--index-sha256', help='汇总作业的双平台 index.json 摘要')
+    parser.add_argument('--sums-sha256', help='汇总作业的双平台便携 SHA256SUMS 摘要')
     args = parser.parse_args()
-    if args.native_root:
-        restore_native(args.bundle, args.native_root)
-    print(json.dumps(check(args.bundle, args.portable, args.smoke)))
+    print(json.dumps(check(**vars(args))))
 
 
 if __name__ == '__main__':

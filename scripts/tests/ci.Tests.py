@@ -84,54 +84,52 @@ class Contract(unittest.TestCase):
             self.assertEqual(ci.execution_origin(), dict(execution='github-actions', runUrl='https://github.com/owner/repo/actions/runs/123'))
 
     def test_workflow_routing_and_release_barrier(self):
-        text = (ROOT/'.github/workflows/ci.yml').read_text()
-        self.assertIn('permissions:\n  contents: read', text)
-        self.assertEqual(text.count('permissions:'), 1)
-        self.assertIn("push:\n    branches: ['**']", text)
-        self.assertIn('python scripts/ci.py gate --scope', text)
-        self.assertIn("if: needs.contract.outputs.full == 'true'", text)
-        self.assertIn("if: needs.contract.outputs.scope == 'affected'", text)
-        self.assertIn('python scripts/ci.py affected', text)
-        self.assertIn('TARGETS: ${{ needs.contract.outputs.targets }}', text)
-        self.assertIn('fromJSON(needs.contract.outputs.platforms)', text)
-        self.assertIn('needs: [contract, build, packages, consumer]', text)
-        self.assertIn("group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.certification || 'contract' }}", text)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
-        self.assertLess(text.index("foreach ($key in 'TMP', 'TEMP', 'TMPDIR')"), text.index('bootstrap-vcpkg.bat'))
-        self.assertIn("Join-Path $env:RUNNER_TEMP 'xutils-tmp'", text)
-        for forbidden in ('contents: write', 'tags:', 'resume_tag', 'failure_control', 'FAILURE_CONTROL',
-                          'codex/f10-ci-negative-', 'staged-release', 'publish-', 'gh release',
-                          'github.token', '--clobber', 'continue-on-error:', '\n  release:', 'run-name:'):
-            self.assertNotIn(forbidden, text)
-        self.assertEqual(text.count('actions/checkout@'), text.count('persist-credentials: false'))
-        for guard in ('delivery.Tests.py', 'windows-channel.Tests.py', 'linux-channel.Tests.py',
-                      'verify-download.Tests.py', 'package-index.Tests.py', 'dev.Tests.py'):
-            self.assertIn('scripts/tests/'+guard, text)
-        consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
-        for forbidden in ('actions/checkout@', 'setup-go@', 'setup-dotnet@', 'actions/cache@'):
-            self.assertNotIn(forbidden, consumer)
+        daily = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        manual = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
+        setup = (ROOT/'.github/actions/toolchain/action.yml').read_text(encoding='utf-8')
+        self.assertEqual({p.name for p in (ROOT/'.github/workflows').glob('*.yml')}, {'ci.yml', 'candidate.yml'})
+        self.assertIn("push:\n    branches: [master]", daily)
+        self.assertIn("pull_request:\n    branches: [master]", daily)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", daily)
+        self.assertNotIn('workflow_dispatch', daily)
+        self.assertNotIn('artifact@', daily)
+        self.assertIn("if: steps.route.outputs.scope == 'affected'", daily)
+        self.assertIn('TARGETS: ${{ steps.route.outputs.targets }}', daily)
+        self.assertIn('python scripts/ci.py affected', daily)
+        self.assertIn('on:\n  workflow_dispatch:', manual)
+        self.assertNotIn('  push:', manual)
+        self.assertNotIn('  pull_request:', manual)
+        self.assertIn('needs: [contract, build, packages, consumer]', manual)
+        self.assertIn('python scripts/ci.py gate', manual)
+        self.assertIn('python scripts/ci.py usage', manual)
+        for workflow in (daily, manual):
+            self.assertIn('run-name:', workflow)
+            self.assertIn('contents: read', workflow)
+            self.assertIn('python scripts/ci.py route --check', workflow)
+            self.assertIn('uses: ./.github/actions/toolchain', workflow)
+            self.assertEqual(workflow.count('actions/checkout@'), workflow.count('persist-credentials: false'))
+            for forbidden in ('contents: write', 'tags:', 'resume_tag', 'failure_control', 'gh release',
+                              '--clobber', 'continue-on-error:', 'secrets.', 'XUTILS_APT_', 'publish.py'):
+                self.assertNotIn(forbidden, workflow)
+        self.assertLess(setup.index("foreach ($key in 'TMP', 'TEMP', 'TMPDIR')"), setup.index('bootstrap-vcpkg.bat'))
+        self.assertIn("Join-Path $env:RUNNER_TEMP 'xutils-tmp'", setup)
+        self.assertIn("go-version: '"+ci.read(ROOT/'scripts/go-quality.json')['goVersion'][2:]+"'", setup)
 
-    def test_contract_evidence_upload_matches_generated_directory(self):
-        text = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
-        contract = text.split('  contract:', 1)[1].split('  build:', 1)[0]
-        producer = next(line for line in contract.splitlines()
-                        if 'run: python scripts/regression.py run --profile ci-contract ' in line)
-        directory = producer.split('--evidence ', 1)[1].split()[0].rstrip('/')
-        uploads = [step for step in contract.split('      - ')
-                   if 'uses: actions/upload-artifact@' in step and 'name: ci-contract-evidence' in step]
-        self.assertEqual(len(uploads), 1)
-        upload = uploads[0]
-        path = next(line.strip().split(': ', 1)[1] for line in upload.splitlines()
-                    if line.strip().startswith('path: ')).rstrip('/')
-        self.assertEqual(path, directory)
-        self.assertIn('python scripts/regression.py verify --evidence '+directory, contract)
-        self.assertIn("if: always() && steps.route.outputs.full == 'true'", upload)
-        self.assertIn('GITHUB_STEP_SUMMARY', contract)
-        self.assertIn('if-no-files-found: error', upload)
-        # 本地测试不执行 artifact 上传，须另守住隐藏目录与上传默认排除之间的边界。
-        if any(part.startswith('.') for part in Path(path).parts):
-            self.assertIn('          include-hidden-files: true', upload.splitlines(),
-                          '隐藏证据目录必须显式包含')
+    def test_only_required_payloads_cross_jobs(self):
+        manual = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
+        steps = [s for s in manual.split('      - ') if 'uses: actions/upload-artifact@' in s]
+        self.assertEqual(len(steps), 3)
+        for step in steps:
+            self.assertIn('retention-days: 1', step)
+            self.assertIn('if-no-files-found: error', step)
+            self.assertNotIn('evidence/', step)
+        consumer = manual.split('  consumer:', 1)[1].split('  required:', 1)[0]
+        for forbidden in ('actions/checkout@', 'setup-go@', 'setup-dotnet@', 'actions/cache@', 'pattern:'):
+            self.assertNotIn(forbidden, consumer)
+        self.assertIn('name: native-${{ matrix.rid }}', consumer)
+        self.assertIn('name: portable-${{ matrix.rid }}', consumer)
+        self.assertEqual(consumer.count('actions/download-artifact@'), 2)
+        self.assertLess(consumer.index('sha(manifest)'), consumer.index('check-portable.py'))
 
     def test_known_history_is_distinct_and_three_stacks(self):
         self.assertEqual(set(ci.HISTORY), {'whichx', 'retryx', 'proctree'})
@@ -148,27 +146,20 @@ class Contract(unittest.TestCase):
                     ci.pipeline_plan(event, ref, 'owner/xutils')
 
     def test_portable_is_built_and_consumed_on_both_platforms(self):
-        text = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
-        self.assertIn("go-version: '"+ci.read(ROOT/'scripts/go-quality.json')['goVersion'][2:]+"'", text)
-        self.assertNotIn("github.ref == 'refs/heads/master' ||", text)
+        text = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         packages = text.split('  packages:', 1)[1].split('  consumer:', 1)[0]
-        self.assertNotIn('ci.py aggregate', packages)
         self.assertLess(packages.index('ci.py tamper-check'), packages.index('portable-release.py'))
+        self.assertLess(packages.index('check-portable.py'), packages.index('upload-artifact@'))
         self.assertIn('--output tamper-evidence --bundle bundle', packages)
+        for rid in ci.p.PLATFORMS:
+            self.assertIn(f'portable/xutils-portable-{rid}.zip', packages)
+        self.assertIn('portable/SHA256SUMS', packages)
+        self.assertNotIn('distribution-index', text)
         consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
-        self.assertIn('check-portable.py', consumer)
-        self.assertIn('--smoke', consumer)
-        self.assertIn('name: distribution-index', packages)
-        self.assertNotIn('path: bundle/', packages)
-        self.assertIn('name: distribution-index', consumer)
-        self.assertIn('pattern: native-*', consumer)
-        self.assertIn('--native-root "${{ runner.temp }}/native"', consumer)
-        self.assertIn('name: portable-release\n          path: portable/', packages)
-        self.assertIn('name: portable-release', consumer)
-        self.assertIn('consume-distribution.py', consumer)
-        self.assertIn('os: ubuntu-24.04', consumer)
-        self.assertIn('os: windows-2025', consumer)
-        self.assertIn('if-no-files-found: error', consumer)
+        for marker in ('check-portable.py', '--smoke', '--index-sha256', '--sums-sha256', 'consume-distribution.py'):
+            self.assertIn(marker, consumer)
+        self.assertEqual(consumer.count('--native-only'), 2)
+        self.assertEqual(text.count('fromJSON(needs.contract.outputs.platforms)'), 2)
 
     def test_smoke_requires_pass_per_product(self):
         cases = [dict(command=x+' -V', status='PASS') for x in set(ci.DOTNET)|ci.GO|ci.CPP]
@@ -313,7 +304,7 @@ class Contract(unittest.TestCase):
                   contextlib.redirect_stdout(stream)):
                 ci.main(['route'])
             plan = json.loads(stream.getvalue())
-            self.assertEqual(plan['concurrencyGroup'], f'xutils-ci-push-{run}-contract')
+            self.assertEqual(plan['concurrencyGroup'], f'xutils-ci-push-{run}')
             plans.append(plan)
         self.assertEqual([p['scope'] for p in plans], ['affected', 'contract'])
 
@@ -668,7 +659,7 @@ class CommandDiagnostics(unittest.TestCase):
 
 
 class PipelinePlanning(unittest.TestCase):
-    def plan(self, event='push', ref='refs/heads/feature', **kwargs):
+    def plan(self, event='push', ref='refs/heads/master', **kwargs):
         return ci.pipeline_plan(event, ref, 'owner/xutils', **kwargs)
 
     def test_pushes_preserve_each_diff_and_pr_only_supersedes_same_pr(self):
@@ -682,7 +673,7 @@ class PipelinePlanning(unittest.TestCase):
                           head_repository='owner/xutils', head_ref='feature')
         self.assertTrue(pr['cancelInProgress'])
         self.assertEqual(pr['concurrencyGroup'], again['concurrencyGroup'])
-        manual = self.plan('workflow_dispatch')
+        manual = self.plan('workflow_dispatch', certification='candidate')
         self.assertFalse(manual['cancelInProgress'])
         fork = self.plan('pull_request', 'refs/pull/13/merge', head_repository='fork/xutils', head_ref='feature')
         self.assertEqual(len({x['concurrencyGroup'] for x in (code, docs, pr, manual, fork)}), 5)
@@ -699,24 +690,24 @@ class PipelinePlanning(unittest.TestCase):
         candidate = self.plan('workflow_dispatch', 'refs/heads/master', certification='candidate')
         self.assertTrue(candidate['full'])
         self.assertNotEqual(master['concurrencyGroup'], candidate['concurrencyGroup'])
-        self.assertFalse(self.plan('workflow_dispatch', 'refs/heads/master')['full'])
+        with self.assertRaises(ValueError):
+            self.plan('workflow_dispatch', 'refs/heads/master')
         self.assertFalse(candidate['cancelInProgress'])
         self.assertEqual({row['rid'] for row in candidate['platforms']}, {'linux-x64', 'win-x64'})
         self.assertTrue(all(candidate[s] for s in ('go', 'dotnet', 'cpp')))
-        for label in ('build', 'package'):
-            plan = self.plan(ref='refs/heads/codex/f10-ci-negative-'+label)
-            self.assertEqual(plan['scope'], 'contract')
+        for ref in ('refs/heads/dev', 'refs/tags/pathx-v0.1.0'):
+            with self.assertRaises(ValueError):
+                self.plan(ref=ref)
+            with self.assertRaises(ValueError):
+                self.plan('workflow_dispatch', ref, certification='candidate')
         for invalid in ('release', 'portable', 'candidate'):
             with self.assertRaises(ValueError):
                 self.plan(certification=invalid)
-        for invalid in ('release', 'portable'):
-            with self.assertRaises(ValueError):
-                ci.pipeline_gate(invalid, {})
 
     def test_product_filter_and_shared_inputs(self):
         all_tools = set(ci.DOTNET) | ci.GO | ci.CPP
         for path, expected in [
-            ('README.md', set()), ('docs/tools/hashx.md', set()),
+            ('README.md', set()), ('docs/tools/hashx.md', set()), ('xutils-dotnet/shared/XUtils.Cli/README.md', set()),
             ('xutils-dotnet/src/Whichx/App.cs', {'whichx'}),
             ('xutils-dotnet/tests/Gitwhy.ProbeHelper/Program.cs', {'gitwhy'}),
             ('xutils-dotnet/shared/XUtils.Cli/io.cs', set(ci.DOTNET)),
@@ -733,7 +724,6 @@ class PipelinePlanning(unittest.TestCase):
                 plan = self.plan(paths=[path])
                 self.assertEqual(set(plan['targets']), expected)
                 self.assertEqual(plan['scope'], 'affected' if expected else 'contract')
-                self.assertEqual(plan['expectedJobs']['build'], 'success' if expected else 'skipped')
                 self.assertEqual(plan['platforms'], [dict(os='ubuntu-24.04', rid='linux-x64')])
         fallback = self.plan(paths=None)
         self.assertTrue(fallback['fallback'])
@@ -765,56 +755,103 @@ class PipelinePlanning(unittest.TestCase):
                 ci.test_affected(['retryx'])
             self.assertEqual(run.call_count, 1)
 
-    def test_every_gate_scope_through_real_cli(self):
-        for scope in ('contract', 'affected', 'candidate'):
-            for status in ('success', 'failure'):
-                with self.subTest(scope=scope, status=status):
-                    jobs = {name:dict(result=result) for name, result in ci.expected_jobs(scope).items()}
-                    jobs['contract'] = dict(result=status)
-                    env = dict(os.environ, RESULTS=json.dumps(jobs))
-                    env.pop('GITHUB_STEP_SUMMARY', None)
-                    p = subprocess.run([sys.executable,'-B',str(ROOT/'scripts/ci.py'),'gate','--scope',scope],
-                                       capture_output=True,env=env,timeout=20)
-                    if status == 'success':
-                        self.assertEqual(p.returncode, 0, p.stderr)
-                        self.assertEqual(json.loads(p.stdout)['fullCertification'], scope == 'candidate')
-                    else:
-                        self.assertEqual(p.returncode, 1)
-
     def test_required_gate_rejects_all_wrong_and_missing_states(self):
-        for scope, event, options in [('contract', 'push', {}), ('affected', 'push', dict(paths=['global.json'])),
-                                      ('candidate', 'workflow_dispatch', dict(certification='candidate'))]:
-            good = {key:dict(result=value) for key, value in self.plan(event, **options)['expectedJobs'].items()}
-            self.assertEqual(ci.pipeline_gate(scope, good)['fullCertification'], scope == 'candidate')
+        good = {key: dict(result='success') for key in ('contract', 'build', 'packages', 'consumer')}
+        digest = '9' * 64
+        self.assertTrue(ci.pipeline_gate(good, digest)['ok'])
+        for invalid in ('', 'x' * 64, digest[:-1]):
             with self.assertRaises(ValueError):
-                ci.pipeline_gate(scope, dict(good, release=dict(result='success')))
-            for key in good:
-                for state in ('success', 'failed', 'cancelled', 'skipped', 'pending', None):
-                    if state == good[key]['result']:
-                        continue
-                    bad = copy.deepcopy(good); bad[key]['result'] = state
-                    with self.subTest(scope=scope, key=key, state=state), self.assertRaises(ValueError):
-                        ci.pipeline_gate(scope, bad)
-                bad = copy.deepcopy(good); del bad[key]
-                with self.assertRaises(ValueError):
-                    ci.pipeline_gate(scope, bad)
+                ci.pipeline_gate(good, invalid)
+        with self.assertRaises(ValueError):
+            ci.pipeline_gate(dict(good, release=dict(result='success')), digest)
+        for key in good:
+            for state in ('failure', 'cancelled', 'skipped', 'pending', None):
+                bad = copy.deepcopy(good)
+                bad[key]['result'] = state
+                with self.subTest(key=key, state=state), self.assertRaises(ValueError):
+                    ci.pipeline_gate(bad, digest)
+            bad = copy.deepcopy(good)
+            del bad[key]
+            with self.assertRaises(ValueError):
+                ci.pipeline_gate(bad, digest)
 
     def test_real_cli_routing_and_gate_propagate_failure(self):
-        environment = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/feature',
-                           GITHUB_REPOSITORY='owner/xutils', CERTIFICATION='candidate')
+        environment = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/master',
+                           GITHUB_REPOSITORY='owner/xutils', CERTIFICATION='candidate', SUMS_SHA='a'*64)
         for key in ('GITHUB_OUTPUT', 'GITHUB_STEP_SUMMARY', 'GITHUB_EVENT_PATH'):
             environment.pop(key, None)
         planned = subprocess.run([sys.executable, str(ROOT/'scripts/ci.py'), 'plan'], env=environment,
                                  capture_output=True, timeout=30)
         self.assertEqual(planned.returncode, 0, planned.stderr)
-        value = json.loads(planned.stdout)
-        self.assertTrue(value['full'])
-        results = {key:dict(result=result) for key, result in value['expectedJobs'].items()}
-        for state, expected in (('success', 0), ('skipped', 1), ('failed', 1), ('cancelled', 1)):
+        self.assertTrue(json.loads(planned.stdout)['full'])
+        results = {key:dict(result='success') for key in ('contract', 'build', 'packages', 'consumer')}
+        for state, expected in (('success', 0), ('skipped', 1), ('failure', 1), ('cancelled', 1)):
             results['consumer']['result'] = state
-            checked = subprocess.run([sys.executable, str(ROOT/'scripts/ci.py'), 'gate', '--scope', 'candidate'],
+            checked = subprocess.run([sys.executable, str(ROOT/'scripts/ci.py'), 'gate'],
                                      env=dict(environment, RESULTS=json.dumps(results)), capture_output=True, timeout=30)
             self.assertEqual(checked.returncode == 0, expected == 0, checked.stderr)
+            self.assertEqual(b'a'*64 in checked.stdout, expected == 0)
+
+    def test_document_only_route_and_bad_links(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)):
+            (ci.ROOT/'README.md').write_text('[用法](usage.md)\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '链接'):
+                ci.check_docs(['README.md'])
+            (ci.ROOT/'usage.md').write_text('# 用法', encoding='utf-8')
+            self.assertEqual(ci.check_docs(['README.md']), 1)
+            with patch.object(ci.subprocess, 'run') as run, patch.object(ci, 'summary'):
+                ci.contract_checks(dict(targets=[], checks=[], full=False), ['README.md'])
+                run.assert_not_called()
+
+    def test_only_source_master_can_start_candidate(self):
+        import tomllib
+        cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
+        good = dict(id=cfg['source_id'], owner=dict(id=cfg['owner_id']),
+                    full_name=cfg['source_repo'], private=True, fork=False)
+        with (changed_environment(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/master',
+                                  CERTIFICATION='candidate', GITHUB_EVENT_PATH='fixture',
+                                  GITHUB_OUTPUT=None, GITHUB_RUN_ATTEMPT='1'),
+              patch.object(ci, 'contract_checks') as checks, patch('builtins.print')):
+            for changes in ({'id': 1}, {'owner':{'id':1}}, {'fork':True}, {'private':False}, {'full_name':'copy/x'}):
+                with patch.object(ci, 'read', return_value={'repository': good | changes}), self.assertRaises(ValueError):
+                    ci.main(['route', '--check'])
+            with patch.object(ci, 'read', return_value={'repository':good}):
+                with changed_environment(GITHUB_RUN_ATTEMPT='2'), self.assertRaises(ValueError):
+                    ci.main(['route', '--check'])
+                checks.assert_not_called()
+                ci.main(['route', '--check'])
+                self.assertTrue(checks.call_args.args[0]['full'])
+
+    def test_contract_report_missing_or_skipped_check_is_fatal(self):
+        with (tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)),
+              patch.object(ci.subprocess, 'run') as run, patch.object(ci, 'summary'), patch('builtins.print')):
+            folder = ci.ROOT/'.ci-contract'
+            folder.mkdir()
+            plan = dict(targets=[], checks=['delivery'], full=False)
+            for selected, state in [([], 'passed'), (['delivery'], 'not-run'), (['delivery'], 'missing')]:
+                ci.write(folder/'report.json', dict(selected=selected, checks=[dict(id='delivery', status=state)]))
+                with self.assertRaises(ValueError):
+                    ci.contract_checks(plan, [])
+            ci.write(folder/'report.json', dict(selected=['delivery'], checks=[dict(id='delivery', status='passed')]))
+            run.return_value = subprocess.CompletedProcess([], 1)
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci.contract_checks(plan, [])
+
+    def test_usage_is_diagnostic_and_never_a_gate(self):
+        jobs = dict(jobs=[dict(name='Linux', started_at='2026-12-19T08:00:00Z',
+                               completed_at='2026-12-19T08:03:00Z')])
+        artifacts = dict(artifacts=[dict(size_in_bytes=2**28)])
+        with (changed_environment(GITHUB_REPOSITORY='owner/xutils', GITHUB_RUN_ID='123', GH_TOKEN='fixture'),
+              patch.object(ci.urllib.request, 'urlopen', side_effect=[io.BytesIO(json.dumps(x).encode())
+                                                                    for x in (jobs, artifacts)]),
+              patch.object(ci, 'summary') as summary):
+            ci.usage()
+            self.assertIn('180 秒', summary.call_args.args[0])
+            self.assertIn('6.00 GiB', summary.call_args.args[0])
+        with (patch.object(ci.urllib.request, 'urlopen', side_effect=OSError),
+              patch('builtins.print') as output):
+            ci.usage()
+            self.assertIn('::warning::', output.call_args.args[0])
 
     def test_dotnet_publish_keeps_aot_and_omits_windows_native_pdb_paths(self):
         build = ci.Build.__new__(ci.Build)
@@ -849,7 +886,7 @@ class PipelinePlanning(unittest.TestCase):
                 keys = ci.cache_keys(changed)
                 self.assertTrue(all(key not in cache for key in keys.values()))
         self.assertTrue(all(key not in {} for key in original.values()))
-        workflow = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        workflow = (ROOT/'.github/actions/toolchain/action.yml').read_text(encoding='utf-8')
         self.assertNotIn('restore-keys:', workflow)
         self.assertNotIn('cache-hit', workflow)  # 命中与否从不跳过restore/build/认证。
         self.assertIn('clear;files,', workflow)
@@ -1012,7 +1049,7 @@ class PerformanceModes(unittest.TestCase):
         with patch.object(ci, 'Build') as build:
             ci.main(['build', '--output', 'synthetic-output'])
         build.assert_called_once_with(Path('synthetic-output'), performance_mode='strict')
-        text = (ROOT/'.github/workflows/ci.yml').read_text()
+        text = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         self.assertEqual(text.count('--performance-mode hosted-report'), 1)
 
     def test_hosted_mode_requires_actual_declared_hosted_environment(self):
@@ -1258,35 +1295,29 @@ class PackageTamperControlTests(unittest.TestCase):
             self.assertNotEqual(report['tamper']['originalPackageSha256'], report['tamper']['badPackageSha256'])
 
     def check_detached(self, output, inputs, root):
-        native, metadata = root/'native', root/'index'
-        native.mkdir()
-        metadata.mkdir()
+        # 按工作流实际使用的清单校验片段验证篡改和附加脚本在执行前被拒绝。
+        import textwrap
+        source = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
+        code = textwrap.dedent(source.split('shell: python', 1)[1].split('run: |', 1)[1].split('      - name:', 1)[0])
         for rid in ci.p.PLATFORMS:
-            shutil.copytree(inputs/rid/'bundle', native/('native-'+rid))
-        workflow = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
-        paths = workflow.split('name: distribution-index', 1)[1].split('if-no-files-found:', 1)[0]
-        for line in paths.splitlines():
-            if line.strip().startswith('bundle/'):
-                for file in output.glob(line.strip().removeprefix('bundle/')):
-                    self.assertTrue(file.is_file())
-                    shutil.copyfile(file, metadata/file.name)
-        self.assertEqual({x.name for x in metadata.iterdir()}, {x.name for x in output.iterdir() if x.is_file()})
-        spec = importlib.util.spec_from_file_location('detached_check', metadata/'check-portable.py')
-        checker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(checker)
-        self.assertEqual(Path(checker.p.__file__), metadata/'release-package.py')
-        row = ci.read(output/'index.json')['artifacts'][0]
-        source = native/('native-'+row['platform'])/row['package']
-        original = source.read_bytes()
-        source.write_bytes(original+b'changed')
-        with self.assertRaisesRegex(ValueError, '包摘要不符'):
-            checker.restore_native(metadata, native)
-        self.assertFalse((metadata/'packages').exists())
-        source.write_bytes(original)
-        checker.restore_native(metadata, native)
-        self.assertEqual(checker.p.verify_bundle(metadata), ci.p.verify_bundle(output))
-        with self.assertRaisesRegex(ValueError, '不能覆盖'):
-            checker.restore_native(metadata, native)
+            folder = root / rid
+            native = folder / 'bundle'
+            shutil.copytree(inputs/rid/'bundle', native)
+            digest = ci.p.sha((native/'SHA256SUMS').read_bytes())
+            def verify():
+                with changed_environment(NATIVE_SHA=digest, RUNNER_TEMP=str(folder)):
+                    exec(code, {})
+            verify()
+            (native/'extra.py').write_bytes(b'unknown')
+            with self.assertRaises(SystemExit):
+                verify()
+            (native/'extra.py').unlink()
+            (native/'check-portable.py').write_bytes(b'changed')
+            with self.assertRaises(SystemExit):
+                verify()
+            (native/'SHA256SUMS').write_bytes(b'changed')
+            with self.assertRaises(SystemExit):
+                verify()
 
     def test_bad_acceptance_or_unrelated_failure_never_passes_control(self):
         real_run = subprocess.run

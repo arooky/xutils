@@ -1,4 +1,5 @@
 # 公开仓库和源码仓库分开。工具版本由源码提供。
+source_repo = "arooky/xutils"
 source_id = 1475782594
 owner_id = 89308775
 repo = "arooky/xutils-releases"

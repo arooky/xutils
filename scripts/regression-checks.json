@@ -499,6 +499,241 @@
       "inputs": {}
     },
     {
+      "id": "portable-release",
+      "group": "合成回归",
+      "purpose": "整套便携包的文件、依赖和校验值",
+      "trigger": "打包或解包逻辑变动",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/portable-release.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "dev",
+      "group": "合成回归",
+      "purpose": "开发入口的工具选择和离线参数",
+      "trigger": "调整 mise 或开发命令",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/dev.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "verify-download",
+      "group": "合成回归",
+      "purpose": "下载件的摘要、平台和工具版本",
+      "trigger": "调整下载件验证逻辑",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/verify-download.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "windows-channel",
+      "group": "合成回归",
+      "purpose": "Windows 单品清单、依赖和许可",
+      "trigger": "调整 Windows 软件包",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/windows-channel.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "linux-channel",
+      "group": "合成回归",
+      "purpose": "Debian 软件包、APT 索引和签名输入",
+      "trigger": "调整 Linux 软件包",
+      "platforms": [
+        "linux"
+      ],
+      "prerequisite": "Debian 打包工具",
+      "tools": [
+        "dpkg-deb",
+        "dpkg-scanpackages"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/linux-channel.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "delivery",
+      "group": "合成回归",
+      "purpose": "分发文档、软件源和公开材料",
+      "trigger": "调整分发输入或模板",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/delivery.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "reuse",
+      "group": "合成回归",
+      "purpose": "复用相同版本时拒绝错误来源或内容变化",
+      "trigger": "调整包复用策略",
+      "platforms": [
+        "linux"
+      ],
+      "prerequisite": "Debian 打包工具",
+      "tools": [
+        "dpkg-deb"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/reuse.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "privacy",
+      "group": "合成回归",
+      "purpose": "拒绝携带个人路径的发行材料",
+      "trigger": "调整隐私检查",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/privacy.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "candidate",
+      "group": "合成回归",
+      "purpose": "候选来源、完整性和发布权限",
+      "trigger": "调整候选及公开流程",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/candidate.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "package-index-win",
+      "group": "合成回归",
+      "purpose": "Windows 单品索引格式和唯一性",
+      "trigger": "调整 Windows 索引",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/package-index.py",
+        "--platform",
+        "win-x64"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "package-index-linux",
+      "group": "合成回归",
+      "purpose": "Linux 单品索引格式和唯一性",
+      "trigger": "调整 Linux 索引",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/package-index.py",
+        "--platform",
+        "linux-x64"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "package-index",
+      "group": "合成回归",
+      "purpose": "单品索引的更新和异常输入",
+      "trigger": "调整单品索引检查",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12 及以上",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/package-index.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
       "trigger": "日常CI及任何版本声明/文档版本改动",
       "result": {
         "key": "ok",
@@ -886,7 +1121,7 @@
       ]
     },
     {
-      "trigger": "分支push、PR或默认手动运行",
+      "trigger": "完整候选执行全部项目，日常检查按文件依赖选取",
       "id": "ci-contract",
       "checks": [
         "version-source",
@@ -897,13 +1132,27 @@
         "release-setup",
         "runner-contract",
         "cpp-contract",
-        "go-parser"
+        "go-parser",
+        "cli-versions",
+        "cli-versions-self",
+        "dotnet-preparation",
+        "portable-release",
+        "dev",
+        "verify-download",
+        "windows-channel",
+        "linux-channel",
+        "delivery",
+        "reuse",
+        "privacy",
+        "candidate",
+        "package-index-win",
+        "package-index-linux",
+        "package-index"
       ],
       "limitations": [
-        "仅脚本与解析器契约；未运行三栈完整产品构建、AOT、双平台消费",
-        "Go race/govulncheck及LinuxASan+UBSan尚未接入云端；本机产品改动仍按go/cpp集合验收"
+        "只验证源码声明、检查器和合成输入。产品的原生构建、实物消费、漏洞扫描和运行时检测须另行执行。"
       ],
-      "purpose": "日常CI脚本契约，明确不证明产品完整认证"
+      "purpose": "验证版本、工具链、打包和分发脚本"
     },
     {
       "id": "execution-boundaries",

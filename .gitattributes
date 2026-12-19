@@ -19,3 +19,7 @@
 /docs/distribution/** text eol=lf
 /distribution.toml text eol=lf
 /mise.toml text eol=lf
+
+# 双平台脱源码校验逐字节核对许可与随包的消费脚本。
+/LICENSE text eol=lf
+/.github/actions/**/*.yml text eol=lf

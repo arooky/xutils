@@ -1,0 +1,90 @@
+name: 准备产品工具链
+description: 仅安装选中的技术栈，依赖缓存不包含产品和构建树
+inputs:
+  dotnet:
+    description: 启用 .NET
+    default: 'true'
+  go:
+    description: 启用 Go
+    default: 'true'
+  cpp:
+    description: 启用 C++
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: 限制依赖目录和工具链选择
+      shell: pwsh
+      run: |
+        "NUGET_PACKAGES=$env:GITHUB_WORKSPACE/.ci-cache/nuget" >> $env:GITHUB_ENV
+        "VCPKG_BINARY_SOURCES=clear;files,$env:GITHUB_WORKSPACE/.ci-cache/vcpkg-binary,readwrite" >> $env:GITHUB_ENV
+        "VCPKG_DISABLE_METRICS=1" >> $env:GITHUB_ENV
+        "GOTOOLCHAIN=local" >> $env:GITHUB_ENV
+        "DOTNET_NOLOGO=1" >> $env:GITHUB_ENV
+        "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> $env:GITHUB_ENV
+    - uses: actions/setup-dotnet@v6
+      if: inputs.dotnet == 'true'
+      with:
+        dotnet-version: '10.0.115'
+    - uses: actions/setup-go@v7
+      if: inputs.go == 'true'
+      with:
+        go-version: '1.27.5'
+        cache-dependency-path: xutils-go/go.sum
+    - name: 恢复 Linux 原生依赖和补全测试命令
+      if: runner.os == 'Linux'
+      shell: pwsh
+      run: |
+        sudo apt-get update
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $deps = @('zsh', 'fish')
+        if ('${{ inputs.cpp }}' -eq 'true') {
+          $deps += @('build-essential', 'clang', 'zlib1g-dev', 'ninja-build', 'cmake', 'pkg-config', 'zip', 'unzip', 'autoconf', 'automake', 'libtool', 'python3')
+        }
+        sudo apt-get install -y @deps
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - name: 准备 MSVC x64 子进程环境
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        if (-not $vs) { throw '没有合法可用的VS C++工具链' }
+        & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+        Get-ChildItem Env: | Where-Object { $_.Name -in @('PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSINSTALLDIR') } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+        # cvtres 会把临时文件名写入静态库。避免默认用户目录进入重链材料。
+        $scratch = Join-Path $env:RUNNER_TEMP 'xutils-tmp'
+        New-Item -ItemType Directory -Path $scratch -Force | Out-Null
+        foreach ($key in 'TMP', 'TEMP', 'TMPDIR') { "$key=$scratch" >> $env:GITHUB_ENV }
+    - name: 从官方固定 vcpkg 基线恢复
+      if: inputs.cpp == 'true'
+      shell: pwsh
+      run: |
+        $baseline = (Get-Content -Raw xutils-cpp/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+        $root = Join-Path $env:RUNNER_TEMP 'xutils-vcpkg'
+        git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        git -C $root checkout --detach $baseline
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics } else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+    - name: 采集实际工具链与锁定输入的精确缓存身份
+      id: cache
+      if: inputs.cpp == 'true' || inputs.dotnet == 'true'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force .ci-cache/nuget, .ci-cache/vcpkg-binary | Out-Null
+        python scripts/ci.py cache-plan --output "${{ runner.temp }}/cache-plan.json"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    - name: 恢复精确环境的 NuGet 包（每次仍恢复和审计）
+      if: inputs.dotnet == 'true'
+      uses: actions/cache@v6
+      with:
+        path: .ci-cache/nuget
+        key: ${{ steps.cache.outputs.nugetKey }}
+    - name: 恢复精确环境的 vcpkg ABI 归档
+      if: inputs.cpp == 'true'
+      uses: actions/cache@v6
+      with:
+        path: .ci-cache/vcpkg-binary
+        key: ${{ steps.cache.outputs.vcpkgKey }}

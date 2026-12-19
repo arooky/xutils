@@ -1,0 +1,199 @@
+name: 双平台候选
+run-name: 双平台候选 · ${{ github.ref_name }} · ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xutils-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  contract:
+    name: 核对主干与全部工程检查
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      platforms: ${{ steps.route.outputs.platforms }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - id: route
+        env:
+          CERTIFICATION: candidate
+        run: python scripts/ci.py route --check
+
+  build:
+    name: 原生测试与构建 · ${{ matrix.rid }}
+    needs: contract
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.contract.outputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/toolchain
+      - name: 三栈完整测试、原生 Release 与历史升级夹具
+        run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build" --performance-mode hosted-report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.rid }}
+          path: ${{ runner.temp }}/xutils-build/bundle/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  packages:
+    name: 验证来源、阻断篡改并生成便携包
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      index: ${{ steps.pin.outputs.index }}
+      sums: ${{ steps.pin.outputs.sums }}
+      native-linux-x64: ${{ steps.pin.outputs.native-linux-x64 }}
+      native-win-x64: ${{ steps.pin.outputs.native-win-x64 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-win-x64
+          path: inputs/win-x64/bundle
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-linux-x64
+          path: inputs/linux-x64/bundle
+      - name: 同轮原包、真实坏包和干净原件复验
+        run: python scripts/ci.py tamper-check --inputs inputs --output tamper-evidence --bundle bundle
+      - name: 从已验原包生成两份 ZIP 并逐项对照
+        run: |
+          python scripts/portable-release.py --bundle bundle --output portable
+          python scripts/check-portable.py --bundle bundle --portable portable
+      - name: 绑定本轮汇总索引、校验文件和原生目录
+        id: pin
+        shell: bash
+        run: |
+          hash() { sha256sum "$1" | cut -d' ' -f1; }
+          echo "index=$(hash bundle/index.json)" >> "$GITHUB_OUTPUT"
+          echo "sums=$(hash portable/SHA256SUMS)" >> "$GITHUB_OUTPUT"
+          for rid in linux-x64 win-x64; do
+            echo "native-$rid=$(hash "inputs/$rid/bundle/SHA256SUMS")" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portable-win-x64
+          path: |
+            portable/xutils-portable-win-x64.zip
+            portable/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: portable-linux-x64
+          path: |
+            portable/xutils-portable-linux-x64.zip
+            portable/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  consumer:
+    name: 隔离安装、实跑与升级回退 · ${{ matrix.rid }}
+    needs: [contract, packages]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.contract.outputs.platforms) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      NATIVE_SHA: ${{ needs.packages.outputs[format('native-{0}', matrix.rid)] }}
+      INDEX_SHA: ${{ needs.packages.outputs.index }}
+      SUMS_SHA: ${{ needs.packages.outputs.sums }}
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-${{ matrix.rid }}
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@v8
+        with:
+          name: portable-${{ matrix.rid }}
+          path: ${{ runner.temp }}/portable
+      - name: 运行随包程序前先独立核对清单和全部原件
+        shell: python
+        run: |
+          import hashlib, os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"]) / "bundle"
+          def sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+          manifest = root / "SHA256SUMS"
+          if sha(manifest) != os.environ["NATIVE_SHA"]:
+              raise SystemExit("原生目录校验清单已变化")
+          expected = {name: digest for digest, name in (s.split("  ", 1) for s in manifest.read_text("utf-8").splitlines())}
+          actual = {p.relative_to(root).as_posix(): sha(p) for p in root.rglob("*") if p.is_file() and p != manifest}
+          if not actual or actual != expected:
+              raise SystemExit("随包程序或原件身份不符")
+      - name: 比对本平台 ZIP 并实跑 30 个程序
+        shell: pwsh
+        run: python -I -B "$env:RUNNER_TEMP/bundle/check-portable.py" --bundle "$env:RUNNER_TEMP/bundle" --portable "$env:RUNNER_TEMP/portable" --native-only --smoke --index-sha256 "$env:INDEX_SHA" --sums-sha256 "$env:SUMS_SHA"
+      - name: 离仓消费与三栈真实升级回退
+        shell: pwsh
+        run: python -I -B "$env:RUNNER_TEMP/bundle/consume-distribution.py" --native-only --bundle "$env:RUNNER_TEMP/bundle" --work "$env:RUNNER_TEMP/xutils-consumer" --output "$env:RUNNER_TEMP/consumer.json"
+
+  required:
+    name: 确认候选与用量
+    needs: [contract, build, packages, consumer]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - name: 核对全部必需作业
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          SUMS_SHA: ${{ needs.packages.outputs.sums }}
+        run: python scripts/ci.py gate
+      - name: 记录本轮已结束作业时长与工件占用
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/ci.py usage

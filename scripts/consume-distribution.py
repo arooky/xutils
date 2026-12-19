@@ -1,4 +1,4 @@
-"""从已复制离仓的完整分发目录验证当前/历史/差量旧包、30工具及真实跨版事务。"""
+"""离仓验证分发包，安装本机 30 个工具，检查真实升级、失败保护与回退。"""
 import argparse
 import importlib.util
 import json
@@ -32,6 +32,25 @@ def pin_inputs(p, bundle, manager):
     return {path: p.sha(path.read_bytes()) for path in paths}
 
 
+def verify_inputs(p, bundle, native_only):
+    if not native_only:
+        return p.verify_bundle(bundle)
+    native = p.current_platform()
+    index = p.verify_bundle(bundle, current=30, historical=3)
+    if type(index.get('format')) is not int or index['format'] != 1:
+        raise ValueError('本机候选索引格式不符')
+    history = set()
+    for row in index['artifacts']:
+        folder = 'historical-upgrade-fixtures' if row['historical'] else 'packages'
+        if row['platform'] != native or row['package'] != f"{folder}/{row['tool']}-{row['version']}-{native}.zip":
+            raise ValueError('候选包平台或路径与本机不符')
+        if row['historical']:
+            history.add(row['tool'])
+    if history != {'whichx', 'retryx', 'proctree'}:
+        raise ValueError('本机三栈历史夹具不完整')
+    return index
+
+
 def setup_mode(p, index, manager_hash, full_setup):
     if full_setup:
         return 'full-requested'
@@ -45,7 +64,8 @@ def setup_mode(p, index, manager_hash, full_setup):
 
 class ManagerChecks:
     """仅在本轮私有副本内复用首验的唯一 current；所有事务都经过真实管理 CLI。"""
-    def __init__(self, p, bundle, manager, index, pins, probe, full_setup):
+    def __init__(self, p, bundle, manager, index, pins, probe, full_setup, native_only=False):
+        self.native_only = native_only
         self.p, self.bundle, self.manager = p, bundle, manager
         self.index, self.pins, self.probe = index, pins, probe
         self.native = {x['tool']: x for x in index['artifacts'] if x['platform'] == p.SYSTEM and not x['historical']}
@@ -91,7 +111,7 @@ class ManagerChecks:
         if self.report['mode'] == 'representative':
             for name in self.index['companions']:
                 self.p.no_links(self.bundle / name)
-        if self.p.verify_bundle(self.bundle) != self.index:
+        if verify_inputs(self.p, self.bundle, self.native_only) != self.index:
             raise ValueError('离仓验收期间分发索引改变')
         self.check_inputs()
         self.report.update(bundleUnmodified=True, finalBundleVerified=True)
@@ -109,6 +129,7 @@ def verify_artifact(p, bundle, entry, *, check_current):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle',type=Path,required=True)
+    parser.add_argument('--native-only', action='store_true', help='只接受本机 30 个当前包与三栈的 3 个历史包')
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--manager',type=Path,help='复制可信管理器离仓验收，同版用代表性 setup 和逐件 install，异版逐次 setup')
@@ -124,14 +145,15 @@ def main():
     spec=importlib.util.spec_from_file_location('package',bundle/'release-package.py')
     p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
     pins=pin_inputs(p,bundle,manager)
-    index=p.verify_bundle(bundle)
+    index=verify_inputs(p,bundle,a.native_only)
     if p.sha((bundle/'release-package.py').read_bytes())!=index['verifierSha256']:raise ValueError('随包校验器hash不符')
     report=dict(system=platform.platform(),machine=platform.machine(),platform=p.SYSTEM,sourceBundle=str(a.bundle),
                 privateWork=str(a.work),indexSha256=pins[bundle/'index.json'],verified=[],installed=[],upgrades=[],probes=[],ok=False)
     # 即使中途失败，也保留此前实跑双流和状态。
     def save():a.output.write_bytes(p.encoded(report))
-    environment=os.environ.copy()
-    environment.pop('LD_LIBRARY_PATH',None);environment.pop('LD_PRELOAD',None)
+    # 只给子进程提供系统所需的基本环境。故意污染路径以暴露错误的命令查找。
+    environment = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'LANG', 'LC_ALL') if key in os.environ}
+    environment.update(HOME=str(a.work), USERPROFILE=str(a.work), TMPDIR=str(a.work), TEMP=str(a.work), TMP=str(a.work))
     poison=a.work/'path-poison';poison.mkdir()
     marker=a.work/'unexpected-path-execution'
     for tool in {x['tool'] for x in index['artifacts']}|{'git','dotnet'}:
@@ -151,7 +173,7 @@ def main():
         row=dict(command=command,exitCode=r.returncode,stdout=r.stdout.decode('utf-8-sig',errors='replace'),stderr=r.stderr.decode('utf-8-sig',errors='replace'))
         report['probes'].append(row);save();return row
     if manager:
-        checks=ManagerChecks(p,bundle,manager,index,pins,probe,a.full_setup)
+        checks=ManagerChecks(p,bundle,manager,index,pins,probe,a.full_setup,a.native_only)
         report['manager']=checks.report
     def identity(root,entry):
         state=checks.run('status',root,entry['tool']) if manager else p.current(root,entry['tool'])
@@ -166,7 +188,7 @@ def main():
     def snapshot(root):return {x.relative_to(root).as_posix():p.sha(x.read_bytes()) for x in root.rglob('*') if x.is_file()}
     try:
         for entry in index['artifacts']:
-            verify_artifact(p,bundle,entry,check_current=bool(manager and checks.report['mode']=='representative'))
+            verify_artifact(p,bundle,entry,check_current=a.native_only or bool(manager and checks.report['mode']=='representative'))
             report['verified'].append(dict(package=entry['package'],sha256=entry['sha256'],ok=True));save()
         native=[x for x in index['artifacts'] if x['platform']==p.SYSTEM and not x['historical']]
         if len(native)!=30:raise ValueError('本平台必须30工具')
@@ -268,7 +290,9 @@ def main():
             if negative['exitCode']==0:raise ValueError('无效系统依赖未失败')
             report['dependencyFailure']=dict(kind='显式私有LD_LIBRARY_PATH注入无效libstdc++，不移除系统文件；原安装不变',exitCode=negative['exitCode'])
         if manager:checks.finish()
-        report.update(ok=True,currentPackages=60,historicalPackages=6,nativeTools=30,
+        report.update(ok=True, currentPackages=sum(not row['historical'] for row in index['artifacts']),
+                      historicalPackages=sum(row['historical'] for row in index['artifacts']),
+                      checkedPlatforms=sorted({row['platform'] for row in index['artifacts']}), nativeTools=len(native),
                       deltaUpgradeTools=[new['tool'] for old,new in delta_pairs],
                       transactionalApplicability='30工具同一无产品分支安装器；三栈历史代表与差量每工具真实旧包升级回退分别列出，不宣称全部30工具各自跨版',pathPoisonNotExecuted=True)
         save()

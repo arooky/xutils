@@ -50,7 +50,7 @@ class StrategyTests(unittest.TestCase):
         p = m.policy(ROOT)
         self.assertEqual(p['sdk'], '10.0.115')
         self.assertEqual(p['runtime'], '10.0.15')
-        self.assertIn("dotnet-version: '"+p['sdk']+"'", (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8'))
+        self.assertIn("dotnet-version: '"+p['sdk']+"'", (ROOT/'.github/actions/toolchain/action.yml').read_text(encoding='utf-8'))
 
     def test_unknown_nonempty_directory_rejected(self):
         self.ctx.root.mkdir()

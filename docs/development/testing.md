@@ -29,7 +29,7 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | dotnet | .NET 产品源码检出属性、公共构建输入、版本生成或工具链策略 | 真实 Git 检出与合成工程的 SDK 生成/增量/配置拒绝；显式提供固定 SDK host 和已存在的任务缓存目录，两平台各跑。不等于完整 solution、产品 AOT、smoke 或发布认证 |
 | go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
 | cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
-| ci-contract | 日常 CI 执行器、工作流路由、缓存隔离和脚本契约 | 当前30工具源码版本一致性、版本真实负例、.NET Git 检出、F10 回归、安装安全事务、脚本清单、runner/C++ 驱动及 Go 解析器自检；不需要 .NET SDK，不执行全模块/全 C++ 产品。完整候选与正式发布另按 F10 路由，云端尚未接入 Go race/govulncheck 或 Linux sanitizer，F10 云端活动继续停止 |
+| ci-contract | 候选或公共编排修改 | 版本、打包、篡改、路由、来源和渠道的工程回归。日常按依赖选取子集，见[检查范围](../workflow/ci.md) |
 
 共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
 

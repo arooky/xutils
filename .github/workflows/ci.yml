@@ -1,50 +1,27 @@
-name: 开发检查与候选构建
+name: 日常检查
+run-name: 检查 · ${{ github.event.pull_request.title || github.event.head_commit.message || github.sha }}
 
 on:
   push:
-    branches: ['**']
+    branches: [master]
   pull_request:
-  workflow_dispatch:
-    inputs:
-      certification:
-        description: 'contract 只检查脚本契约，candidate 构建并验收双平台完整候选'
-        type: choice
-        options: [contract, candidate]
-        default: contract
+    branches: [master]
 
 permissions:
   contents: read
 
 concurrency:
-  # 每次 push 只覆盖自己的差异。只有同一 PR 的新版合并结果可取代旧版。
-  group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}-${{ inputs.certification || 'contract' }}
+  group: xutils-ci-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  DOTNET_NOLOGO: '1'
-  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
-  PYTHONUTF8: '1'
-  PYTHONIOENCODING: utf-8
-  NUGET_PACKAGES: ${{ github.workspace }}/.ci-cache/nuget
-  # 仅依赖ABI归档；不缓存产品、构建树、vcpkg_installed或分发包。
-  VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.ci-cache/vcpkg-binary,readwrite
-  GOTOOLCHAIN: local
-  VCPKG_DISABLE_METRICS: '1'
-  CERTIFICATION: ${{ inputs.certification || 'contract' }}
-
 jobs:
-  contract:
-    name: 核对脚本契约与变更范围
+  check:
+    name: 核对变更与相关测试
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    outputs:
-      scope: ${{ steps.route.outputs.scope }}
-      full: ${{ steps.route.outputs.full }}
-      targets: ${{ steps.route.outputs.targets }}
-      platforms: ${{ steps.route.outputs.platforms }}
-      dotnet: ${{ steps.route.outputs.dotnet }}
-      go: ${{ steps.route.outputs.go }}
-      cpp: ${{ steps.route.outputs.cpp }}
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,293 +30,17 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      - name: 为同源只读版本解析准备本地 master 引用
-        shell: pwsh
-        run: |
-          git show-ref --verify --quiet refs/heads/master
-          if ($LASTEXITCODE -ne 0) {
-            git branch master refs/remotes/origin/master
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-      - name: 选出受影响的产品和测试平台
+      - name: 按差异检查文档、版本与工程脚本
         id: route
-        run: python scripts/ci.py route
-      - run: python scripts/regression.py run --profile ci-contract --evidence .ci-contract
-      - run: python scripts/regression.py verify --evidence .ci-contract
-      - name: 便携发行与篡改阻断测试
-        run: python -B scripts/tests/portable-release.Tests.py
-      - name: 核对开发入口、下载件和渠道交付保护
-        run: |
-          python -B scripts/tests/dev.Tests.py
-          python -B scripts/tests/verify-download.Tests.py
-          python -B scripts/tests/windows-channel.Tests.py
-          python -B scripts/tests/linux-channel.Tests.py
-          python -B scripts/tests/delivery.Tests.py
-          python -B scripts/tests/reuse.Tests.py
-          python -B scripts/tests/privacy.Tests.py
-          python -B scripts/tests/release-workflow.Tests.py
-      - name: 只读核对历史单品清单兼容性
-        run: |
-          python -B scripts/package-index.py --platform win-x64
-          python -B scripts/package-index.py --platform linux-x64
-          python -B scripts/tests/package-index.Tests.py
-      - name: 将校验摘要保存在作业日志和运行摘要中
-        if: always()
-        shell: bash
-        run: |
-          if test -f .ci-contract/report.json; then
-            python - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
-          import hashlib, json, pathlib
-          raw = pathlib.Path(".ci-contract/report.json").read_bytes()
-          print("## CI 契约检查")
-          for row in json.loads(raw)["checks"]:
-              if row["status"] != "not-run":
-                  print("-", row["id"], row["status"])
-          print("\n报告 SHA256", hashlib.sha256(raw).hexdigest())
-          PY
-          fi
-      - name: 完整源码路线保全契约原件
-        if: always() && steps.route.outputs.full == 'true'
-        uses: actions/upload-artifact@v7
+        run: python scripts/ci.py route --check
+      - uses: ./.github/actions/toolchain
+        if: steps.route.outputs.scope == 'affected'
         with:
-          name: ci-contract-evidence
-          path: .ci-contract/
-          # 契约原件位于隐藏目录，上传时须显式包含。
-          include-hidden-files: true
-          if-no-files-found: error
-          retention-days: 1
-
-  build:
-    name: ${{ needs.contract.outputs.full == 'true' && '测试并构建完整候选' || '测试受影响的工具' }}（${{ matrix.rid }}）
-    needs: contract
-    if: needs.contract.outputs.scope == 'affected' || needs.contract.outputs.full == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.contract.outputs.platforms) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - uses: actions/setup-dotnet@v6
-        if: needs.contract.outputs.dotnet == 'true'
-        with:
-          dotnet-version: '10.0.115'
-      - uses: actions/setup-go@v7
-        if: needs.contract.outputs.go == 'true'
-        with:
-          go-version: '1.27.5'
-          cache-dependency-path: xutils-go/go.sum
-      - name: 恢复 Linux 原生依赖和补全测试命令
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $deps = @('zsh', 'fish')
-          if ('${{ needs.contract.outputs.cpp }}' -eq 'true') {
-            $deps += @('build-essential', 'clang', 'zlib1g-dev', 'ninja-build', 'cmake', 'pkg-config', 'zip', 'unzip', 'autoconf', 'automake', 'libtool', 'python3')
-          }
-          sudo apt-get install -y @deps
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: 准备 MSVC x64 子进程环境
-        if: runner.os == 'Windows'
-        run: |
-          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (-not $vs) { throw '没有合法可用的VS C++工具链' }
-          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          Get-ChildItem Env: | Where-Object { $_.Name -in @('PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSINSTALLDIR') } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
-          # cvtres 会把临时文件名写入静态库。避免默认用户目录进入重链材料。
-          $scratch = Join-Path $env:RUNNER_TEMP 'xutils-tmp'
-          New-Item -ItemType Directory -Path $scratch -Force | Out-Null
-          foreach ($key in 'TMP', 'TEMP', 'TMPDIR') { "$key=$scratch" >> $env:GITHUB_ENV }
-      - name: 从官方固定 vcpkg 基线恢复
-        if: needs.contract.outputs.cpp == 'true'
-        run: |
-          $baseline = (Get-Content -Raw xutils-cpp/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
-          $root = Join-Path $env:RUNNER_TEMP 'xutils-vcpkg'
-          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          git -C $root checkout --detach $baseline
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics } else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-      - name: 采集实际工具链与锁定输入的精确缓存身份
-        id: cache
-        if: needs.contract.outputs.cpp == 'true' || needs.contract.outputs.dotnet == 'true'
-        run: |
-          New-Item -ItemType Directory -Force .ci-cache/nuget, .ci-cache/vcpkg-binary | Out-Null
-          python scripts/ci.py cache-plan --output "${{ runner.temp }}/cache-plan.json"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: 恢复精确环境的 NuGet 包（每次仍恢复和审计）
-        if: needs.contract.outputs.dotnet == 'true'
-        uses: actions/cache@v6
-        with:
-          path: .ci-cache/nuget
-          key: ${{ steps.cache.outputs.nugetKey }}
-      - name: 恢复精确环境的 vcpkg ABI 归档
-        if: needs.contract.outputs.cpp == 'true'
-        uses: actions/cache@v6
-        with:
-          path: .ci-cache/vcpkg-binary
-          key: ${{ steps.cache.outputs.vcpkgKey }}
-      - name: 按产品或共享代码范围运行 Linux 测试
-        if: needs.contract.outputs.scope == 'affected'
+          dotnet: ${{ steps.route.outputs.dotnet }}
+          go: ${{ steps.route.outputs.go }}
+          cpp: ${{ steps.route.outputs.cpp }}
+      - name: 测试 ${{ steps.route.outputs.label }}
+        if: steps.route.outputs.scope == 'affected'
         env:
-          TARGETS: ${{ needs.contract.outputs.targets }}
+          TARGETS: ${{ steps.route.outputs.targets }}
         run: python scripts/ci.py affected
-      - name: 三栈完整测试、原生 Release/AOT、来源与独立打包
-        if: needs.contract.outputs.full == 'true'
-        run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build" --performance-mode hosted-report
-      - name: 上传平台当前包与历史源码夹具
-        if: needs.contract.outputs.full == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: native-${{ matrix.rid }}
-          path: ${{ runner.temp }}/xutils-build/bundle/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
-      - name: 保留成功与失败命令双流证据
-        if: always() && needs.contract.outputs.full == 'true'
-        uses: actions/upload-artifact@v7
-        with:
-          name: build-evidence-${{ matrix.rid }}
-          path: |
-            ${{ runner.temp }}/xutils-build/evidence/
-            ${{ runner.temp }}/xutils-build/build.json
-            ${{ runner.temp }}/cache-plan.json
-            xutils-dotnet/tests/**/TestResults/*.trx
-          if-no-files-found: warn
-          retention-days: 1
-
-  packages:
-    name: 阻断篡改并生成便携包
-    needs: [contract, build]
-    if: needs.contract.outputs.full == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@v8
-        with:
-          name: native-win-x64
-          path: inputs/win-x64/bundle
-      - uses: actions/download-artifact@v8
-        with:
-          name: native-linux-x64
-          path: inputs/linux-x64/bundle
-      - name: 同轮真实包篡改阻断与干净输入复验
-        run: python scripts/ci.py tamper-check --inputs inputs --output tamper-evidence --bundle bundle
-      - name: 保全真实坏包子进程双流与hash证据
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: package-tamper-evidence
-          path: tamper-evidence/
-          if-no-files-found: error
-          retention-days: 1
-      - name: 生成每个平台的便携 ZIP 和校验和
-        run: python -B scripts/portable-release.py --bundle bundle --output portable
-      - uses: actions/upload-artifact@v7
-        with:
-          name: portable-release
-          path: portable/
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1
-      - name: 将审核所需的候选摘要写入本次运行
-        shell: bash
-        run: |
-          digest="$(sha256sum portable/SHA256SUMS | cut -d' ' -f1)"
-          printf '## 内部候选 portable-release\n\n运行 ID `%s`，提交 `%s`\n\nSHA256SUMS 的 SHA256 为 `%s`\n\n请等待双平台消费检查和最终门禁通过。\n' \
-            "$GITHUB_RUN_ID" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
-        with:
-          # 66 个原生 ZIP 已在 native-* 中，只上传经复验的汇总索引和消费程序。
-          name: distribution-index
-          path: |
-            bundle/index.json
-            bundle/SHA256SUMS
-            bundle/*.py
-            bundle/LICENSE
-            bundle/README.zh-CN.md
-          if-no-files-found: error
-          retention-days: 1
-
-  consumer:
-    name: 脱离源码验证安装与回退（${{ matrix.rid }}）
-    needs: [contract, packages]
-    if: needs.contract.outputs.full == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-2025
-            rid: win-x64
-          - os: ubuntu-24.04
-            rid: linux-x64
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    steps:
-      # 无checkout、无三栈setup、无构建缓存；只运行已下载分发材料。
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - uses: actions/download-artifact@v8
-        with:
-          name: distribution-index
-          path: ${{ runner.temp }}/bundle
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: native-*
-          path: ${{ runner.temp }}/native
-      - uses: actions/download-artifact@v8
-        with:
-          name: portable-release
-          path: ${{ runner.temp }}/portable
-      - name: 下载件与分发原件逐项比对，本机解压运行三十个程序
-        run: python -B "${{ runner.temp }}/bundle/check-portable.py" --bundle "${{ runner.temp }}/bundle" --portable "${{ runner.temp }}/portable" --native-root "${{ runner.temp }}/native" --smoke
-      - name: 脱源码消费、全工具运行及三栈真实升级回退
-        shell: pwsh
-        run: python "${{ runner.temp }}/bundle/consume-distribution.py" --bundle "${{ runner.temp }}/bundle" --work "${{ runner.temp }}/xutils-consumer" --output "${{ runner.temp }}/consumer.json"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: consumer-evidence-${{ matrix.rid }}
-          path: ${{ runner.temp }}/consumer.json
-          if-no-files-found: error
-          retention-days: 1
-
-  required:
-    name: 确认所选检查全部通过
-    needs: [contract, build, packages, consumer]
-    if: always()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-      - name: 严格核对所选路由的全部预期状态
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-          SCOPE: ${{ needs.contract.outputs.scope }}
-        run: python scripts/ci.py gate --scope "$SCOPE"
