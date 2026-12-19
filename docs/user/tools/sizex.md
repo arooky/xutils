@@ -38,7 +38,7 @@ printf '%s\n' demo . | sizex --json -
 
 ## 在当前会话启用补全
 
-选择当前使用的 Shell。以下命令会加载由本机 sizex 生成的脚本，请先确认程序来源可信。
+先确认本机的 sizex 来源可信。按当前 Shell 选择一段命令。可先单独运行 `sizex --completion bash`、`sizex --completion zsh` 或 `sizex --completion pwsh` 查看脚本内容。
 
 ```bash
 source <(sizex --completion bash)
@@ -52,7 +52,8 @@ source <(sizex --completion zsh)
 ```
 
 ```powershell
-sizex --completion pwsh | Out-String | Invoke-Expression
+$xutilsCompletion = sizex --completion pwsh
+if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n")) }
 ```
 
 输入 `sizex --top-files 3 --top-by a` 后按 Tab 可补成 `allocated`。单独的 `--` 之后不再提示选项。补全脚本不会在按 Tab 时运行 sizex。

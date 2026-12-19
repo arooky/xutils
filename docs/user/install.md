@@ -1,84 +1,132 @@
 # 安装 xutils
 
-[Windows](#windows) · [Ubuntu](#ubuntu) · [便携包](#便携包)
+[Windows · Scoop](#windows) · [Ubuntu · APT](#ubuntu) · [便携包](#便携包) · [排错](#排错)
 
-`xutils-all` 一次安装 30 个命令。安装后直接运行各个命令，例如 `recentx --help`。每个工具有自己的版本号。
+只用一两个命令就按名称安装。需要全部 30 个命令时，安装 `xutils-all`。不想添加软件源，可以直接下载[便携包](#便携包)。
+
+安装后直接运行 `recentx --help`。用 `recentx --version` 查看这个工具的版本，套件的日期版本单独计算。
 
 <!-- private:start -->
-> 首次公开发行前，软件源尚未开放。添加软件源的步骤随发行版生成。已有离线包可直接看[便携包](#便携包)。
+> 首次公开发行前，下载和软件源尚未开放。以下命令供查阅，已有离线包可直接看[便携包](#便携包)。
 <!-- private:end -->
 
 ## Windows
 
-适用于 Windows 11 x64。需要 [Scoop](https://scoop.sh/) 和 [Git](https://git-scm.com/downloads/win)。部分工具还需 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+适用于 Windows 11 x64。需要 [Scoop](https://scoop.sh/) 和 [Git](https://git-scm.com/downloads/win)。部分命令还需要 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 
-首次安装时，在 PowerShell 中添加名为 `xutils` 的软件源。
+首次使用时，在 PowerShell 中添加 `xutils` 软件源。
 
 <!-- scoop -->
-安装整套工具。
+**安装**　任选一种。命令前的 `xutils/` 指定软件源。
+
+```powershell
+scoop install xutils/recentx xutils/sizex
+```
 
 ```powershell
 scoop install xutils/xutils-all
 ```
 
-**更新**　先刷新软件源，再更新当前用户安装的 xutils 工具。
+**更新**　先运行 `scoop update` 刷新软件源。只更新一个命令用 `scoop update recentx`。更新当前用户从这个源安装的全部工具，用下面的命令。它会跳过全局安装、锁定版本和其他带状态标记的程序。
 
 ```powershell
-scoop update
 $apps = @(scoop list |
     Where-Object { $_.Source -eq 'xutils' -and -not $_.Info } |
     Select-Object -ExpandProperty Name)
 if ($apps.Count) { scoop update @apps }
 ```
 
-列表会跳过全局安装、已锁定版本和其他带状态标记的程序。
+**卸载**　删除一个命令用 `scoop uninstall sizex`。单独运行 `scoop uninstall xutils-all` 只会删除套件入口，已安装的命令都会保留。
 
-**卸载**　`scoop uninstall xutils-all` 会保留各个命令。要连同工具一起卸载，先按更新示例获取 `$apps`，运行 `$apps` 查看名单，确认后再运行 `scoop uninstall @apps`。
+要保留 `recentx` 并移除其他命令，先列出待删除项。要全部移除，把第一行改为 `$keep = @()`。
+
+```powershell
+$keep = @('recentx')
+$remove = @(scoop list |
+    Where-Object { $_.Source -eq 'xutils' -and -not $_.Info -and $_.Name -notin $keep } |
+    Select-Object -ExpandProperty Name)
+$remove
+```
+
+核对名单后，在同一窗口运行 `if ($remove.Count) { scoop uninstall @remove }`。带状态标记和全局安装的程序仍需单独处理。
 
 ## Ubuntu
 
-适用于 Ubuntu 24.04 和 26.04（amd64）。
+适用于 Ubuntu 24.04 和 26.04（amd64）。包名带 `xutils-` 前缀，命令名不带。
 
 <!-- apt -->
 <!-- private:start -->
-正式签名后，发行仓库的安装指南会提供公钥指纹和添加软件源的命令。
+正式签名后，这里会提供添加 APT 软件源的命令和公钥指纹。
 <!-- private:end -->
 
-添加软件源后，安装整套工具。
+**安装**　首次添加软件源成功后，按需安装几个命令，或安装整套。
+
+```bash
+sudo apt install xutils-recentx xutils-sizex
+```
 
 ```bash
 sudo apt install xutils-all
 ```
 
-**更新**　工具会随系统更新。也可以单独升级整套 xutils。
+**更新**　先运行 `sudo apt update`。更新一个命令用 `sudo apt install --only-upgrade xutils-recentx`。已安装整套时，下面的命令会把套件和不满足新版最低版本要求的依赖一起升级。
 
 ```bash
-sudo apt update
 sudo apt install --only-upgrade xutils-all
 ```
 
-**卸载**　`sudo apt remove xutils-all` 会保留各个命令。清理依赖前，用 `sudo apt-mark manual xutils-recentx` 将需要保留的工具标为手动安装。再用 `apt -s autoremove` 查看待移除的依赖。列表可能包含其他软件，确认后再运行 `sudo apt autoremove`。
+**卸载**　删除一个命令用 `sudo apt remove xutils-sizex`。整套依赖该命令时，APT 也会移除 `xutils-all`，请先看提示。
 
-## 按需安装
+只移除套件入口用 `sudo apt remove xutils-all`。如果以后清理依赖时还想保留 `recentx`，先把它标为手动安装，再预览清理范围。
 
-只需要部分命令时，添加软件源后直接按名称安装。下表以 `recentx` 和 `sizex` 为例。
+```bash
+sudo apt-mark manual xutils-recentx
+sudo apt remove xutils-all
+apt -s autoremove
+```
 
-| 操作 | Windows · Scoop | Ubuntu · APT |
-| --- | --- | --- |
-| 安装 | `scoop install xutils/recentx xutils/sizex` | `sudo apt install xutils-recentx xutils-sizex` |
-| 更新 | `scoop update` 后运行 `scoop update recentx sizex` | `sudo apt update` 后运行 `sudo apt install --only-upgrade xutils-recentx xutils-sizex` |
-| 卸载 | `scoop uninstall recentx sizex` | `sudo apt remove xutils-recentx xutils-sizex` |
-
-Ubuntu 的包名带 `xutils-` 前缀，命令名不带。卸载套装所依赖的工具时，APT 也可能移除 `xutils-all`。
+预览可能列出其他软件。确认所有条目都可以删除后再运行 `sudo apt autoremove`。手动安装的工具需逐个指定包名删除。
 
 ## 便携包
 
 <!-- downloads -->
-1. Windows 选 `.zip`，Ubuntu 选 `.tar.gz`。对照同一下载页的 `SHA256SUMS` 核对文件。单个工具的校验记录按命令名、版本和平台区分。
-2. 完整解压到空目录。保留 `bin` 下的 DLL 和 Linux 程序的执行权限。把 `bin` 加入用户的 `PATH`，就可以在任意目录运行这些命令。
-3. 更新时将新版解压到新目录，改用新版的 `bin`。卸载时从 `PATH` 移除对应目录，再删除解压的文件。
+Windows 选 `.zip`，Ubuntu 选 `.tar.gz`。从同一发行版下载对应的 `SHA256SUMS`，和压缩包放在同一个空目录中。校验可以发现文件损坏，请另行确认下载来源可信。
 
-`gitrecent` 和 `gitwhy` 需要 Git。Windows 上如提示缺少 `VCRUNTIME140` 或 `MSVCP140`，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+### 校验 SHA256
+
+在下载目录里运行下方命令。按提示输入 `SHA256SUMS` 中对应的文件名，清单里如有路径也要照抄。核对时请看清工具名、版本和平台。校验失败请停止解压，核实来源和版本后重新下载。
+
+**Windows · PowerShell**
+
+```powershell
+$name = Read-Host '清单中的文件名'
+$file = Split-Path -Leaf $name
+$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file -ErrorAction Stop).Hash
+$rows = @(Get-Content -LiteralPath .\SHA256SUMS -ErrorAction Stop |
+    Where-Object { ($_ -split '  ', 2)[1] -ceq $name })
+if ($rows.Count -ne 1 -or $rows[0] -ne "$hash  $name") { throw 'SHA256 校验失败' }
+"校验通过  $file"
+```
+
+**Ubuntu · Bash**
+
+```bash
+(
+  set -eu
+  read -r -p '清单中的文件名 ' name
+  hash=$(awk -v name="$name" '$2 == name {print $1}' SHA256SUMS)
+  [[ $hash =~ ^[a-fA-F0-9]{64}$ ]] || { echo '未找到唯一的 SHA256' >&2; exit 1; }
+  printf '%s  %s\n' "$hash" "${name##*/}" | sha256sum --check -
+)
+```
+
+### 运行、更新和卸载
+
+1. 校验通过后完整解压到空目录。Windows 保留 `bin` 内的 DLL，Ubuntu 保留程序的执行权限。在解压目录里运行 `.\bin\recentx.exe --help` 或 `./bin/recentx --help`。
+2. 想从任意位置运行命令，可将解压目录下的 `bin` 加入用户的 `PATH`。更新时先将新版解压到另一目录，试用后切换 `PATH`。需要回退时切回旧目录。
+3. 卸载时移除自己添加的 `PATH` 项，再删除对应的解压目录。只想保留某个命令时，先下载并验证该命令的独立包，避免遗漏依赖。
+
+`gitrecent` 和 `gitwhy` 需要 Git。Windows 如提示缺少 `VCRUNTIME140` 或 `MSVCP140`，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
 
 ## 排错
 

@@ -18,13 +18,16 @@ gitrecent -- README.md
 
 ## 把历史触及的文件交给其他工具
 
-```sh
+在 Bash 中运行。后两条分别需要安装 sizex 和 hashx，使用 `pipefail` 可发现上游命令失败。
+
+```bash
+set -o pipefail
 gitrecent --files-only
 gitrecent --files-only --existing -0 | sizex --read0 -
 gitrecent --files-only --existing -0 | hashx hash --files0-from -
 ```
 
-用支持原始字节管道的 shell 执行，例如 Bash。第一条命令按触及次数从多到少列出路径，同名只列一次。路径相对调用时的当前目录，跨盘时是绝对路径。可加 `--range base..topic`（换为已有引用）或 `--extensions cs,md` 缩小范围。路径带换行时须用 `-0` 或 `--zero`，以 NUL 结束每条记录。文件名恰好是 `-` 时用 `./-` 避免下游误读。空清单不写任何字节，hashx 会把空输入判为无效（退出 3）。
+第一条 gitrecent 命令按触及次数从多到少列出路径，同名只列一次。路径相对调用时的当前目录，跨盘时是绝对路径。可加 `--range base..topic`（换为已有引用）或 `--extensions cs,md` 缩小范围。路径带换行时须用 `-0` 或 `--zero`，以 NUL 结束每条记录。文件名恰好是 `-` 时用 `./-` 避免下游误读。空清单不写任何字节，hashx 会把空输入判为无效（退出 3）。
 
 默认保留已删路径，改名按 Git 日志列名，旧名也可能出现。对同一文件先修改再还原也会列出。`--existing` 只保留工作树中现为普通文件的历史路径，跳过目录、链接和特殊文件。它会包含同名重建的文件，未触及的未跟踪文件不会出现。下游读取当前内容。检查文件类型时权限不足会退出 5，查询后文件仍可能变化。使用管道时也要检查上游退出状态。
 

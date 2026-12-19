@@ -1,40 +1,51 @@
 # 使用 xutils
 
-先从[按任务找工具](tasks.md)选择命令。每个工具可以独立运行。**首次公开发行尚未完成，公开下载和软件源暂不可用。** 已有离线包时，可按[便携包说明](install.md#便携包)核对并运行。
+xutils 包含 30 个独立命令，可以按需安装，也可以整套安装。直接调用工具名，无需在前面加 `xutils`。
 
-[Windows 安装](install.md#windows) · [Ubuntu 安装](install.md#ubuntu) · [便携包](install.md#便携包)
+[按任务找工具](tasks.md) · [Windows 安装](install.md#windows) · [Ubuntu 安装](install.md#ubuntu) · [便携包](install.md#便携包) · [更新与卸载](install.md)
+
+> 首次公开发行前，公开下载和软件源尚未开放。已有离线包时，先按便携包说明核对文件，再把解压目录中的 `bin` 加到当前终端的 `PATH`。
 
 ## 第一次运行
 
-安装整套工具后，可在 Bash 或 PowerShell 7.4 及以上版本中查看下载目录里最近修改的文件及其大小。
+在 Bash 或 PowerShell 7.4 及以上版本中，按已安装的工具任选一个例子。下面的命令都可以离线运行，无需准备文件。
 
 ```sh
-recentx --type file --top 10 -0 "$HOME/Downloads" | sizex --read0 -
+pathx normalize 'draft/../report.csv'
 ```
 
-如果下载目录在别处，请换成实际路径。使用便携包时，先将解压目录下的 `bin` 加入用户的 `PATH`。
-
-如果装了 `pathx`，可用以下示例试试默认输出和 JSON 输出。
+[pathx](tools/pathx.md) 将 `draft/..` 这段往返路径消去，输出 `report.csv`。它只整理路径字符串，不会创建或重命名文件。
 
 ```sh
-pathx normalize 'docs/../README.md'
-pathx normalize 'docs/../README.md' --json
+exitx 124
 ```
 
-第一条命令输出 `README.md`。它只整理路径字符串，不要求文件存在，也不会重命名文件。第二条以 JSON 返回同一结果。
+[exitx](tools/exitx.md) 列出 `124` 的常见含义，例如等待超时。查询本身成功，退出码为 `0`。
 
-使用 `<工具> -h` 查看常用参数。有子命令时，可继续查看 `<工具> <子命令> -h`。完整内置参考的入口依工具而定，例如 `whichx man`、`pathx man`，也有工具使用 `--man`。各工具短手册末尾附完整参数、限制、JSON 和退出码参考。
+## 从一条链接中提取主机名
 
-## 输出与脚本
+先看 [urlx](tools/urlx.md) 如何在本机拆分地址。单引号能防止 shell 把 `&` 当作控制符。这个命令不会访问网站。
 
-默认输出供人阅读。需要结构化结果时使用 `--json`。标准输出放结果，标准错误放提示和诊断。解析 JSON 时请分开保存两条输出流。可用 `--no-color` 禁用颜色，工具也会识别 `NO_COLOR` 和非终端输出。使用 `--quiet` 或 `--dry-run` 前先确认对应工具支持。
+```sh
+urlx --json 'https://example.org/docs?q=hello&lang=zh'
+```
 
-退出码 `0` 表示成功。检查或比较类工具的 `1` 也可能表示条件不成立或存在差异。常见错误包括 `2` 用法错误、`3` 输入无效、`4` 资源不存在、`5` 权限不足、`124` 超时。其他取值请查该工具手册和[退出码规范](../conventions.md#2-退出码)。
+在输出的 `result` 对象中找到 `host`。如果只想要主机名，把输出交给 [jsoncheck](tools/jsoncheck.md) 读取这个字段。
 
-## 接着做什么
+```sh
+urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result/host -
+```
 
-- [路径与文件](tasks.md#路径与文件)包含体积、内容和最近变化的查询方法。
-- [文本与配置](tasks.md#文本与配置)介绍配置检查和日志处理。
-- [跨工具练习](task-chains.md)提供六组可以复现的任务。
-- 命令找不到、版本不符或中文显示异常时，请先看[排错](install.md#排错)。
-- 需要构建或修改工具时，请看[开发导航](../development/README.md)。
+结果是 JSON 字符串 `"example.org"`，包含引号。末尾的 `-` 让 `jsoncheck` 从管道读入数据。实际地址中可能有账号或令牌，分享输出前请先核对。
+
+## 放进脚本前
+
+- 用 `--help` 查看参数和示例，用 `--version` 核对实际运行的工具版本。
+- 用 `--json` 获取结构化结果。诊断信息写入标准错误，解析时请与标准输出分开。多条结果的格式见各工具手册。
+- 退出码 `0` 通常表示成功。`1` 的含义取决于命令，例如 [diffline](tools/diffline.md) 用它表示两份文本有差异。检查单条命令时，在 Bash 里紧接着读取 `$?`，在 PowerShell 里读取 `$LASTEXITCODE`。管道最后一条命令成功，仍要留意上游是否出错。
+
+## 常见任务
+
+[路径与文件](tasks.md#路径与文件) · [文本与配置](tasks.md#文本与配置) · [进程与网络](tasks.md#进程与网络) · [执行与环境检查](tasks.md#执行与环境检查) · [Git 查询](tasks.md#git-查询)
+
+遇到找不到命令、版本不符或中文乱码，请看[安装与排错](install.md#排错)。在源码仓库中还可运行[六个跨工具练习](task-chains.md)，需要 Python 3 和 Git。

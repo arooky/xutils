@@ -1,26 +1,27 @@
 # xutils · Ubuntu 24.04 和 26.04（amd64）
 
-完整解压 tar.gz 文件，保留执行权限。30 个命令都在 `bin` 中，可以直接运行。
+完整解压 tar.gz 文件。30 个命令都在 `bin` 目录里，保留程序的执行权限。第一次运行前，请用发行页的 `SHA256SUMS` 核对压缩包。
 
-## 试用
+## 在 Bash 中试用
 
-假设解压目录为 `$HOME/Tools/xutils`。在 Bash 中列出最大的 5 个程序，再检查本说明的文本编码和换行格式。
+先进入解压后包含本文件的目录，列出 `bin` 中最大的 5 个文件，再查看本说明的编码和换行格式。
 
 ```bash
-root="$HOME/Tools/xutils"
-"$root/bin/sizex" --top-files 5 "$root/bin"
-"$root/bin/encx" "$root/README.zh-CN.md"
+./bin/sizex --top-files 5 ./bin
+./bin/encx ./README.zh-CN.md
 ```
 
-要在当前终端直接输入命令名，运行以下两行。退出此 Shell 后，这项设置自动失效。
+想从其他目录直接输入命令名，可以临时修改当前终端的 PATH。退出当前 Shell 后失效。
 
 ```bash
-export PATH="$HOME/Tools/xutils/bin:$PATH"
+export PATH="$PWD/bin:$PATH"
 sizex --help
 ```
 
 ## 更新和卸载
 
-将新版解压到空目录，改用新版的 `bin`。如果在 Shell 配置中设置了 PATH，请同步更改。卸载时移除自己添加的 PATH 项，再删除解压目录。
+校验新版压缩包后解压到新目录，试用后将 PATH 切换到新的 `bin`。用 `type -a sizex` 查看命令来自哪个目录，运行 `sizex --version` 核对版本。卸载时从 Shell 配置移除自己添加的 PATH 项，再删除对应的解压目录。
+
+## 依赖与许可
 
 `gitrecent` 和 `gitwhy` 需要 Git。工具版本见 `versions.json`，项目许可见 `LICENSE`，第三方许可和系统依赖见 `materials`。

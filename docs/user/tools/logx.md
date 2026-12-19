@@ -127,7 +127,7 @@ recentx 的精确上界不含端点，logx 的精确上界含端点。只写日�
 
 ## 在当前会话启用补全
 
-确认本机 logx 来源可信后，按所用的 Shell 选择一条。Zsh 需先加载 `compinit`。
+确认本机 logx 来源可信后，按当前 Shell 选择一段命令。可先单独运行 `logx --completion bash`、`logx --completion zsh` 或 `logx --completion pwsh` 查看脚本内容。Zsh 需先加载 `compinit`。
 
 ```bash
 source <(logx --completion bash)
@@ -138,7 +138,8 @@ source <(logx --completion zsh)
 ```
 
 ```powershell
-logx --completion pwsh | Out-String | Invoke-Expression
+$xutilsCompletion = logx --completion pwsh
+if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n")) }
 ```
 
 输入 `logx --level er` 再按 Tab 可补成 `error`。脚本不会在补全时执行 logx。

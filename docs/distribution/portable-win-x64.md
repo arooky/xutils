@@ -1,28 +1,29 @@
 # xutils · Windows 11 x64
 
-完整解压 ZIP，保留 `bin` 中的 DLL。30 个命令都在 `bin` 中，可以直接运行。
+完整解压 ZIP。30 个命令都在 `bin` 目录里，保留同目录的 DLL。第一次运行前，请用发行页的 `SHA256SUMS` 核对压缩包。
 
-## 试用
+## 在 PowerShell 中试用
 
-假设解压目录为 `$HOME\Tools\xutils`。在 PowerShell 中列出最大的 5 个程序或库，再检查本说明的文本编码和换行格式。
+先进入解压后包含本文件的目录，列出 `bin` 中最大的 5 个文件，再查看本说明的编码和换行格式。
 
 ```powershell
-$root = "$HOME\Tools\xutils"
-& "$root\bin\sizex.exe" --top-files 5 "$root\bin"
-& "$root\bin\encx.exe" "$root\README.zh-CN.md"
+.\bin\sizex.exe --top-files 5 .\bin
+.\bin\encx.exe .\README.zh-CN.md
 ```
 
-要在当前窗口直接输入命令名，运行以下两行。关闭窗口后，这项设置自动失效。
+想从其他目录直接输入命令名，可以临时修改当前窗口的 PATH。关闭窗口后失效。
 
 ```powershell
-$env:Path = "$HOME\Tools\xutils\bin;$env:Path"
+$env:Path = "$(Resolve-Path -LiteralPath .\bin);$env:Path"
 sizex --help
 ```
 
 ## 更新和卸载
 
-将新版解压到空目录，改用新版的 `bin`。如果手动设置了用户 PATH，请同步更改。卸载时移除自己添加的 PATH 项，再删除解压目录。
+校验新版 ZIP 后解压到新目录，试用后将 PATH 切换到新的 `bin`。用 `Get-Command sizex -All` 查看当前命令来自哪个目录，运行 `sizex --version` 核对版本。卸载时从用户 PATH 移除自己添加的目录，再删除对应的解压文件夹。
 
-部分命令需要 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。`gitrecent` 和 `gitwhy` 需要 Git。
+## 依赖与许可
 
-工具版本见 `versions.json`。项目许可见 `LICENSE`，第三方许可和依赖见 `materials`。Encx 的重链说明见 [materials/encx/relink](materials/encx/relink/README.zh-CN.md)。
+`gitrecent` 和 `gitwhy` 需要 Git。缺少 `VCRUNTIME140` 或 `MSVCP140` 时，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
+
+工具版本见 `versions.json`，项目许可见 `LICENSE`，第三方许可和依赖见 `materials`。另见 [Encx 重链说明](materials/encx/relink/README.zh-CN.md)。

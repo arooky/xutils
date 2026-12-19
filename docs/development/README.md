@@ -50,6 +50,6 @@ C++ 本地构建、完整 CTest、检测器和发布冒烟命令见 [C++ 本地�
 
 接手前核查 Git 和工作树。把修复、回归、相关设计与示例一起交付。分支隔离、测试复用、合入和标签见[开发与合入](../workflow/README.md)。
 
-- **用户资料**：[使用入口](../user/README.md)、[任务导航](../user/tasks.md)、[安装更新](../user/install.md)、[用户变更记录及条目格式](../../CHANGELOG.md)。
+- **用户资料**：[使用入口](../user/README.md)、[任务导航](../user/tasks.md)、[安装更新](../user/install.md)、[工具更新记录](../../CHANGELOG.md)。
 - **开发依据**：[规范](../conventions.md)、[工具设计](../user/tasks.md)、[设计模板](../templates/tool-design-template.md)；不在导航页另造契约。
 - **维护与历史**：[工作流索引](../workflow/README.md)、批次记录、阶段评估。历史判断不自动等于当前产品状态。

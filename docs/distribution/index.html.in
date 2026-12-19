@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>xutils @VERSION@ · 选择工具</title>
+<style>
+:root{color-scheme:light dark;--ink:#172633;--muted:#536577;--line:#d6dfe5;--paper:#fff;--link:#006657;--tint:#eff6f5}
+@media(prefers-color-scheme:dark){:root{--ink:#eef6f6;--muted:#b1c2cb;--line:#31434c;--paper:#101b20;--link:#79e3cf;--tint:#1b3337}}
+body{max-width:62rem;margin:0 auto;padding:2.5rem 1.25rem 4rem;background:var(--paper);color:var(--ink);font:1rem/1.65 system-ui,sans-serif}
+a{color:var(--link);text-underline-offset:.22em}a:hover{text-decoration-thickness:2px}
+header,nav{display:flex;align-items:baseline;flex-wrap:wrap;gap:.55rem 1.3rem}header{justify-content:space-between}h1{margin:0;font:bold 2.2rem monospace;letter-spacing:-.05em}
+small{font:normal .86rem monospace;color:var(--muted);letter-spacing:0}
+h2{font-size:1.35rem;margin:2rem 0 .6rem}p{margin:.6rem 0 1rem}
+input{background:var(--paper);color:inherit;width:100%;font:inherit;padding:.65rem .9rem;border:1px solid var(--muted);border-radius:.35rem;box-sizing:border-box}
+table{border-collapse:collapse;width:100%;margin-top:1.2rem}td,th{text-align:left;padding:.85rem .65rem;border-bottom:1px solid var(--line)}
+thead{background:var(--tint)}th[scope]{font:600 1rem monospace}th small{display:block;margin-top:.4rem}
+td a{display:inline-block;margin:.2rem .9rem .2rem 0}tbody tr:hover{background:var(--tint)}
+@media(max-width:38rem){body{font-size:.94rem;padding:1.4rem .9rem}td,th{padding:.8rem .35rem}td:last-child{width:5rem}td a{margin-right:0}}
+</style>
+<main>
+<header><h1>xutils <small>@VERSION@</small></h1>
+<nav><a href="@REPO@/blob/main/INSTALL.md">安装与更新</a><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav></header>
+<h2>整套下载</h2>
+<nav><a href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-windows-x64.zip">Windows x64 · ZIP</a>
+<a href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-linux-x64.tar.gz">Linux x64 · tar.gz</a>
+<a href="@REPO@/releases/download/xutils-v@VERSION@/SHA256SUMS">整套校验和</a></nav>
+<h2>单个工具</h2>
+<p>点命令名看用法，点平台下载便携包。支持 Windows 11 和 Ubuntu 24.04、26.04 的 x64 系统。<a href="downloads/SHA256SUMS">单品校验和</a></p>
+<label hidden id="filter">查找命令或用途<input type="search" placeholder="例如，日志、端口、hashx"></label>
+<table><thead><tr><th scope="col">命令</th><th scope="col">用途</th><th scope="col">下载</th></tr></thead>
+<tbody>
+@ROWS@
+</tbody></table>
+<p hidden id="empty" role="status">没有匹配的命令，试试更短的关键词。</p>
+</main>
+<script>
+const filter = document.querySelector('#filter')
+filter.hidden = false
+filter.querySelector('input').addEventListener('input', event => {
+  const term = event.target.value.trim().toLowerCase()
+  for (const row of document.querySelectorAll('tbody tr')) {
+    row.hidden = !row.textContent.toLowerCase().includes(term)
+  }
+  document.querySelector('#empty').hidden = !!document.querySelector('tbody tr:not([hidden])')
+})
+</script>
+</html>

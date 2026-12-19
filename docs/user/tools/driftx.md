@@ -54,7 +54,7 @@ driftx check --use-snapshot-scope states.json
 
 ## 不生成快照，直接核对项目要求
 
-在项目中保存 UTF-8 文件 `requirements.json`。下面要求能找到 git、变量 CI 非空，并且 PATH 不含过期的构建目录。可按实际平台替换目录，Windows 路径在 JSON 中可写成 `C:/build/old`。
+在项目中保存 UTF-8 文件 `requirements.json`。下面要求能找到 git、变量 CI 非空，并且 PATH 不含过期的构建目录。把 `/opt/build/old` 换成要排查的 PATH 条目。Windows 路径在 JSON 字符串中可用正斜杠。
 
 ```json
 {
@@ -80,7 +80,7 @@ driftx verify --json requirements.json
 driftx verify --probe-version requirements.json
 ```
 
-只会对有版本条件的内置工具执行固定版本查询，每个最多 1 秒。版本按首个非空输出行精确比较，不支持范围。规则文件无权提供程序路径或自定义参数。探测子进程仍可读取本机环境。工具名单和错误状态见[命令参考](../../tools/driftx.md)。
+只会对有版本条件的内置工具执行固定版本查询，每个最多 1 秒。版本按首个非空输出行精确比较，不支持范围。规则文件无权提供程序路径或自定义参数。探测子进程仍可读取本机环境。用 `driftx verify --help` 查看参数和退出码。
 
 ## 使用提示
 

@@ -25,7 +25,8 @@ p = ci.p
 verify = ci.module("verify-download")
 ROOT = ci.ROOT
 RELINK = "materials/encx/relink/"
-TOOLS = set(ci.DOTNET) | ci.GO | ci.CPP
+TOOLS = ci.module("version-index").TOOLS
+SCHEMAS = {"diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex"}
 
 
 def configuration(version):
@@ -36,11 +37,22 @@ def configuration(version):
             or len(version.split(".")[0]) != 4):
         raise ValueError("无效发行身份或日期，请用不补零的 年.月.日")
     date(*(int(i) for i in version.split(".")))
-    rows = re.findall(r"^\| (\w+) \| ([^|]+) \| v([\d.]+) \|", (ROOT / "README.md").read_text("utf-8"), re.M)
-    if len(rows) != 30 or {t: v for t, _, v in rows} != {t: ci.source_version(t) for t in TOOLS}:
-        raise ValueError("首页版本表与源代码不一致")
+    groups = conf["tools"]
+    descriptions = {}
+    if not groups or not all(isinstance(group, dict) and group for group in groups.values()):
+        raise ValueError("缺少命令分组")
+    for group, tools in groups.items():
+        for tool, text in tools.items():
+            if tool in descriptions:
+                raise ValueError(f"命令重复登记 {tool}")
+            if any(not isinstance(x, str) or not x.strip() or not x.isprintable() or
+                   any(c in x for c in "|<>[]") for x in (group, text)):
+                raise ValueError(f"命令说明须为单行纯文本 {tool}")
+            descriptions[tool] = text
+    if set(descriptions) != TOOLS or set(ci.DOTNET) | ci.CPP | ci.GO != TOOLS:
+        raise ValueError("命令目录、版本索引与项目源码不符")
     return dict(conf, publisher=owner, suite_version=version,
-                site_url=f"https://{owner}.github.io/{name}", descriptions={t: d for t, d, _ in rows})
+                site_url=f"https://{owner}.github.io/{name}", descriptions=descriptions)
 
 
 def save(path, value):
@@ -222,32 +234,87 @@ def install_guide(config, repo, fingerprint):
     return re.sub(r"\n{3,}", "\n\n", guide).rstrip() + "\n"
 
 
-def manuals(output, config, fingerprint):
+def schema_strings(value):
+    if isinstance(value, dict):
+        if "$ref" in value and not value["$ref"].startswith("#"):
+            raise ValueError("公开 Schema 不允许依赖外部文件")
+        for key, item in value.items():
+            yield key
+            yield from schema_strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from schema_strings(item)
+    elif isinstance(value, str):
+        yield value
+
+
+def public_manuals(repo):
+    for name in sorted(TOOLS):
+        path = ROOT / f"docs/user/tools/{name}.md"
+        text = path.read_text(encoding="utf-8").rstrip()
+        text = text.replace(f"[完整参数、结果与退出码](../../tools/{name}.md)", f"参数见 `{name} --help`")
+        text = text.replace("[按任务找工具](../tasks.md)", "[全部命令](../README.md#命令一览)")
+        text = text.replace("../install.md", "../INSTALL.md").replace("../../schemas/", "../schemas/")
+        allowed = {f"{t}.md" for t in TOOLS} | {"../README.md#命令一览", "../INSTALL.md"}
+        allowed.update(f"../schemas/{t}-output.schema.json" for t in SCHEMAS)
+        if set(re.findall(r"\]\(([^)]+)\)", text)) - allowed:
+            raise ValueError(f"手册含未公开的链接 {name}")
+        verify.portable.public_text(path.name, text.encode())
+        save(repo / "tools" / path.name, text + "\n")
+    for name in sorted(SCHEMAS):
+        path = ROOT / f"docs/schemas/{name}-output.schema.json"
+        data = path.read_bytes()
+        doc = p.loads(data)
+        if verify.portable.evidence.secret_values(doc):
+            raise ValueError("公开 Schema 含敏感字段")
+        # 在解码后检查所有键和值。正则的 JSON 转义反斜杠并非网络路径。
+        verify.portable.public_text("schema.txt", "\n".join(schema_strings(doc)).encode())
+        save(repo / "schemas" / path.name, data)
+
+
+def release_notes(config, update):
+    version = config["suite_version"]
+    repo = "https://github.com/" + config["repo"]
+    folder = ROOT / "docs/distribution"
+    path = folder / (f"updates/{version}.md" if update else "changes.md")
+    if not path.is_file() or not (changes := path.read_text("utf-8").strip()):
+        raise ValueError(f"请补充本次面向用户的更新说明 {path.name}")
+    if update and "首个公开版本" in changes:
+        raise ValueError("更新说明不能沿用首发文案")
+    notes = (folder / "release.md.in").read_text("utf-8").replace("@HIGHLIGHTS@", changes)
+    return (notes.replace("@TAG@", f"{repo}/blob/xutils-v{version}")
+            .replace("@DOWNLOAD@", f"{repo}/releases/download/xutils-v{version}")
+            .replace("@SITE@", config["site_url"]).replace("@VERSION@", version))
+
+
+def manuals(output, config, fingerprint, *, update=False):
     version, site = config["suite_version"], config["site_url"]
     repo = "https://github.com/" + config["repo"]
-    links = []
-    for name, description in sorted(config["descriptions"].items()):
-        v = ci.source_version(name)
-        base = f"{site}/downloads/{name}/{v}"
-        links.append(f'<tr><th>{name}</th><td>{v}</td><td>{html.escape(description)}</td>'
-                     f'<td><a href="{base}/windows-x64.zip">Windows</a> · '
-                     f'<a href="{base}/linux-x64.tar.gz">Linux</a></td></tr>')
-    readme = (ROOT / "docs/distribution/README.md.in").read_text(encoding="utf-8")
-    notes = (ROOT / "docs/distribution/changes.md").read_text(encoding="utf-8")
-    save(output / "repo/README.md", readme.replace("@SITE@", site).replace("@REPO@", repo))
-    save(output / "repo/INSTALL.md", install_guide(config, repo, fingerprint))
+    public_manuals(output / "repo")
+    rows, sections = [], []
+    for title, group in config["tools"].items():
+        entries = [f"### {title}", "", "| 命令 | 用途 |", "| --- | --- |"]
+        for name, description in group.items():
+            v = ci.source_version(name)
+            base = f"{site}/downloads/{name}/{v}"
+            entries.append(f"| [`{name}`](tools/{name}.md) | {description} |")
+            rows.append(f'<tr><th scope="row"><a href="{repo}/blob/main/tools/{name}.md">{name}</a>'
+                        f'<small>{v}</small></th><td>{html.escape(description)}</td>'
+                        f'<td><a href="{base}/windows-x64.zip" aria-label="{name} Windows ZIP">Windows</a>'
+                        f'<a href="{base}/linux-x64.tar.gz" aria-label="{name} Linux tar.gz">Linux</a></td></tr>')
+        sections.append("\n".join(entries))
+    templates = ROOT / "docs/distribution"
+    readme = (templates / "README.md.in").read_text("utf-8").replace("@COMMANDS@", "\n\n".join(sections))
+    index = (templates / "index.html.in").read_text("utf-8").replace("@ROWS@", "\n".join(rows))
+    docs = {"repo/README.md": readme, "repo/INSTALL.md": install_guide(config, repo, fingerprint),
+            "site/index.html": index, "RELEASE.md": release_notes(config, update)}
+    for name, text in docs.items():
+        text = text.replace("@REPO@", repo).replace("@SITE@", site).replace("@VERSION@", version)
+        if re.search(r"@[A-Z]+@", text):
+            raise ValueError(f"文档仍含模板标记 {name}")
+        verify.portable.public_text(name, text.encode())
+        save(output / name, text)
     save(output / "repo/LICENSE", (ROOT / "LICENSE").read_bytes())
-    save(output / "RELEASE.md", notes.replace("@REPO@", repo).replace("@SITE@", site)
-         .replace("@DOWNLOAD@", f"{repo}/releases/download/xutils-v{version}").replace("@VERSION@", version))
-    save(output / "site/index.html", f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>xutils · 工具下载</title>
-<style>body{{max-width:64rem;margin:3rem auto;padding:0 1rem;font:16px/1.6 system-ui}}
-a{{color:#1559a5}}td,th{{text-align:left;padding:.6rem;border-bottom:1px solid #ddd}}</style>
-<h1>xutils · {version}</h1><p>每行提供一个命令的便携包。需要全部 30 个命令，请下载整套工具。</p>
-<p><a href="{repo}/blob/main/INSTALL.md">安装与更新</a> · <a href="{repo}/releases/latest">整套下载</a> ·
-<a href="downloads/SHA256SUMS">校验和</a></p><table><thead><tr><th>命令</th><th>版本</th>
-<th>用途</th><th>下载（x64）</th></tr></thead><tbody>{''.join(links)}</tbody></table></html>
-""")
 
 
 def production_input(root):
@@ -298,7 +365,7 @@ def assemble(args):
             else:
                 linux.generate(root / "linux-x64", target, config)
             fingerprint = os.environ["XUTILS_APT_FINGERPRINT"].upper()
-        manuals(target, config, fingerprint if args.production else None)
+        manuals(target, config, fingerprint if args.production else None, update=bool(registry_hash))
         save(target / "site/downloads/SHA256SUMS", checksums(target / "site/downloads"))
         sizes = sum(f.stat().st_size for _, f in files(target / "site"))
         if sizes > 950_000_000:

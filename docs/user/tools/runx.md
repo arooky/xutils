@@ -46,7 +46,7 @@ runx compare run-demo run-here --json
 
 ## 用离线报告解释差异
 
-如果两次执行都叫 `git`，可以核对当时的 PATH 和命令查找结果。需要提前在两次执行各自的环境中保存报告。以下是前次的示例，后次改用 `after-path.json` 和 `right.json`，并使用新的文件名，避免覆盖已有资料。
+这个例子还需要 driftx 和 whichx。如果两次执行的命令都是 `git`，可以核对当时的 PATH 和查找结果。请提前在两次执行各自的环境中保存报告。以下是前次的示例，后次改用 `after-path.json` 和 `right.json`，并使用新的文件名，避免覆盖已有资料。
 
 ```sh
 driftx snapshot --scope path before-path.json

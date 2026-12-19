@@ -42,7 +42,9 @@ def inspect(root, digest):
     require(actual == info["files"], "审核后文件发生变化")
     require({f.name for f in (root / "assets").iterdir()} == assets(info["version"]), "附件必须为双端套件和校验文件")
     expected_repo = {"README.md", "INSTALL.md", "LICENSE"} | {f"bucket/{n}.json" for n in d.TOOLS | {"xutils-all"}}
-    require(set(d.digests(root / "repo")) == expected_repo, "公开仓库只能写入首页、安装指南、许可和软件清单")
+    expected_repo.update(f"tools/{n}.md" for n in d.TOOLS)
+    expected_repo.update(f"schemas/{n}-output.schema.json" for n in d.SCHEMAS)
+    require(set(d.digests(root / "repo")) == expected_repo, "公开仓库包含未经确认的文件或缺少手册、许可和软件清单")
     for path in (root / "assets", root / "site/downloads"):
         sums = "".join(f"{v}  {k}\n" for k, v in d.digests(path).items() if k != "SHA256SUMS")
         require((path / "SHA256SUMS").read_bytes() == sums.encode(), "下载校验清单不匹配")

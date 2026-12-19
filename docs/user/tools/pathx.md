@@ -10,7 +10,7 @@ pathx normalize 资料/临时/../说明.txt
 
 ## 把规范化的文件名交给其他命令
 
-在 Linux 的练习目录里执行下列命令。目录至少含一个普通文件，名称均为 UTF-8。
+先安装 hashx，再在 Linux 的练习目录里用 Bash 执行。目录至少含一个普通文件，名称均为 UTF-8。
 
 ~~~bash
 set -o pipefail

@@ -1,0 +1,12 @@
+@HIGHLIGHTS@
+
+### 安装与下载
+
+[用 Scoop 或 APT 安装、更新和卸载](@TAG@/INSTALL.md) · [按命令下载](@SITE@/)
+
+| 平台 | 整套便携包 |
+| --- | --- |
+| Windows 11 x64 | [xutils-@VERSION@-windows-x64.zip](@DOWNLOAD@/xutils-@VERSION@-windows-x64.zip) |
+| Ubuntu 24.04、26.04 amd64 | [xutils-@VERSION@-linux-x64.tar.gz](@DOWNLOAD@/xutils-@VERSION@-linux-x64.tar.gz) |
+
+用 [SHA256SUMS](@DOWNLOAD@/SHA256SUMS) 核对下载的文件。完整解压后，从 `bin` 目录运行命令。

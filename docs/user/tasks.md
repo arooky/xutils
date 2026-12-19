@@ -10,7 +10,7 @@
 | 中文路径能否正确显示 | `pathx normalize 资料/临时/../说明.txt` | [pathx](tools/pathx.md) 去掉中间的临时目录，保留“资料”和“说明.txt”。分隔符依平台而定，不会创建文件。 |
 | 能否看懂地址中的参数 | `urlx 'https://example.org/docs?q=hello&lang=zh'` | [urlx](tools/urlx.md) 分开显示地址各部分。此操作不会发起连接。请用 PowerShell 或 POSIX Shell 保留单引号。 |
 
-遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。版本见[首页索引](../../README.md#工具状态30-个独立工具)。
+遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。用命令的 `--version` 查看本机版本，更新内容见[变更记录](../../CHANGELOG.md)。
 
 ## 需要多个工具时
 

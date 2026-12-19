@@ -1,45 +1,49 @@
 # xutils
 
-xutils 包含 30 个命令行工具，用于查找文件、分析日志、排查进程和检查开发环境。每个命令都能单独安装，也能用管道组合。
+查哪个程序占着端口，找出最近改动的大文件，或从一行 JSON 里取值。xutils 提供 30 个独立的命令，能单独安装，也能用管道组合。
 
-[安装与更新](INSTALL.md) · [下载整套工具](@REPO@/releases/latest) · [按命令下载](@SITE@/)
+[安装与更新](INSTALL.md) · [下载整套工具](@REPO@/releases/latest) · [下载单个命令](@SITE@/) · [命令一览](#命令一览)
 
-## 用法
+## 先试一个命令
 
-**查看下载目录里最近修改的 10 个文件及其大小**
+[添加软件源](INSTALL.md)后，按需安装。也可以下载便携包，完整解压后将 `bin` 加入 PATH。
+
+| 系统 | 只装 recentx | 安装整套 |
+| --- | --- | --- |
+| Windows 11 x64 | `scoop install xutils/recentx` | `scoop install xutils/xutils-all` |
+| Ubuntu 24.04、26.04 amd64 | `sudo apt install xutils-recentx` | `sudo apt install xutils-all` |
+
+在项目目录里找最近修改的五个文件。
 
 ```sh
-recentx --type file --top 10 -0 "$HOME/Downloads" | sizex --read0 -
+recentx --type file --top 5 .
 ```
 
-`recentx` 按修改时间选出文件，`sizex` 显示每个文件的大小和路径。示例适用于 Bash 或 PowerShell 7.4 及以上版本。
+再装上 `sizex`，就能同时看到每个文件占了多少空间。下面的管道用空字符分隔文件名，适用于 Bash 和 PowerShell 7.4 及以上版本。
 
-| 想查什么 | 命令 |
+```sh
+recentx --type file --top 5 -0 . | sizex --read0 -
+```
+
+## 常用操作
+
+| 想做什么 | 运行 |
 | --- | --- |
-| 哪个进程在监听 8080 端口 | `ownx 8080` |
-| 当前这条命令由谁启动 | `proctree --name proctree --ancestors` |
-| 退出码 124 是什么意思 | `exitx 124` |
+| 整理路径，得到 `report.csv` | `pathx normalize 'draft/../report.csv'` |
+| 看退出码 124 的常见含义 | `exitx 124` |
 
-用 `--help` 查看参数和示例。需要在脚本中读取结果时，加上 `--json`，例如 `ownx --json port 8080`。
+也可以把一个命令输出的 JSON 交给另一个命令。下面从网址里取出主机名，输出 `"example.org"`。网址只在本机解析。
 
-## 安装
+```sh
+urlx --json 'https://example.org/docs?q=hello' | jsoncheck --get /result/host -
+```
 
-| 系统 | 安装整套工具 |
-| --- | --- |
-| Windows 11 x64 | [添加 Scoop 软件源](INSTALL.md#windows)，运行 `scoop install xutils/xutils-all` |
-| Ubuntu 24.04、26.04 x64 | [添加 APT 软件源](INSTALL.md#ubuntu)，运行 `sudo apt install xutils-all` |
+每个命令都有 `--help` 和 `--version`。在脚本里用 `--json` 读取结构化结果，退出码用于判断命令是否成功。
 
 ## 命令一览
 
-| 用途 | 命令 |
-| --- | --- |
-| 查找文件、比较时间和大小 | `recentx` `sizex` `emptyx` `newerx` `watchfile` |
-| 识别文件类型、校验内容 | `headx` `hashx` `encx` |
-| 比较文本、统计行数、筛选日志 | `diffline` `linex` `logx` |
-| 检查配置和开发环境 | `jsoncheck` `kvx` `driftx` `envx` `pathx` `whichx` |
-| 查询进程和资源占用 | `ownx` `pidofx` `proctree` |
-| 解析地址、查询 DNS 和检查端口 | `urlx` `dnsx` `portcheck` |
-| 运行命令、计时、等待和重试 | `runx` `timex` `waitx` `retryx` `exitx` |
-| 查看 Git 历史和代码归属 | `gitrecent` `gitwhy` |
+点击命令名查看用法、示例和限制。
 
-[MIT 许可](LICENSE)
+@COMMANDS@
+
+[更新与卸载](INSTALL.md) · [各版下载和变更](@REPO@/releases) · [MIT 许可](LICENSE)

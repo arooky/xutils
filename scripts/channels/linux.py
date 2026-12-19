@@ -137,7 +137,9 @@ def deb(pool, site, name, version, docs, *, executable=None, depends=None):
             binary.parent.mkdir(parents=True)
             binary.write_bytes(executable)
             depends = runtime_dependencies(root, tool, docs)
-            arch, description = 'amd64', f'xutils 独立命令行工具 {tool}'
+            arch, description = 'amd64', site['descriptions'][tool]
+            if not description.strip() or not description.isprintable():
+                raise ValueError('Debian 描述须为单行纯文本')
         else:
             arch, description = 'all', 'xutils 全部工具的依赖包'
         control = data / 'DEBIAN/control'

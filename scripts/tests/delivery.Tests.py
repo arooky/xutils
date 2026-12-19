@@ -1,6 +1,7 @@
 """只在临时目录和模拟远端测试发行，禁止触达真实仓库。"""
 from pathlib import Path
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -77,9 +78,75 @@ class Delivery(unittest.TestCase):
             self.assertIn(f"/blob/xutils-v{VERSION}/INSTALL.md", notes)
             site = (out / "site/index.html").read_text("utf-8")
             self.assertIn("/blob/main/INSTALL.md", site)
-            self.assertEqual(site.count("windows-x64.zip"), 30)
+            self.assertIn("首个公开版本", notes)
+            self.assertLess(guide.index("--with-colons"), guide.index("sudo install"))
+            self.assertLess(guide.index("gpgv --keyring"), guide.index("sudo install"))
+            self.assertIn('[[ "$primary" == ' + repr("A"*40), guide)
+            for tool in d.TOOLS:
+                self.assertEqual(home.count(f"](tools/{tool}.md)"), 1)
+                manual = (out / "repo" / "tools" / (tool + ".md")).read_text("utf-8")
+                self.assertNotIn("../../", manual)
+                for path in re.findall(r"\]\(([^)]+)\)", manual):
+                    self.assertTrue((out / "repo/tools" / path.partition("#")[0]).is_file(), path)
+                version = d.ci.source_version(tool)
+                for platform in ("windows-x64.zip", "linux-x64.tar.gz"):
+                    self.assertEqual(site.count(f"/downloads/{tool}/{version}/{platform}"), 1)
+                self.assertIn(CFG["descriptions"][tool], home)
+            self.assertEqual(len(list((out / 'repo/schemas').glob('*.json'))), 6)
             for page in (home, guide, notes, site):
                 self.assertNotRegex(page, r"@[A-Z]+@|<!-- private:|<!-- (scoop|downloads|apt) -->")
+
+    def test_manuals_block_private_links_and_escaped_paths(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+            user = d.ROOT / "docs/user"
+            shutil.copytree(d.ci.ROOT / "docs/user/tools", user / "tools")
+            page = user / "tools/pathx.md"
+            original = page.read_text("utf-8")
+            page.write_text(original + "[私仓](../../tools/pathx.md)", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "未公开的链接"):
+                d.public_manuals(d.ROOT / "out1")
+            page.write_text(original, encoding="utf-8")
+            schemas = d.ROOT / "docs/schemas"
+            shutil.copytree(d.ci.ROOT / "docs/schemas", schemas)
+            for i, bad in enumerate((b'{"description":"C:\\u005cUsers\\u005cdeveloper"}',
+                                     b'{"$ref":"https://example.org/external"}',
+                                     b'{"password": "secret"}')):
+                (schemas / "sizex-output.schema.json").write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    d.public_manuals(d.ROOT / f"bad-{i}")
+
+    def test_catalog_ignores_private_readme_and_rejects_invalid_metadata(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+            config = Path(folder) / "distribution.toml"
+            original = (d.ci.ROOT / "distribution.toml").read_text("utf-8")
+            config.write_text(original, encoding="utf-8")
+            self.assertEqual(d.configuration(VERSION), CFG)
+            (d.ROOT / "README.md").write_text("# 换个版式\n| whichx | 不可信版本 | v9.9.9 |", encoding="utf-8")
+            self.assertEqual(d.configuration(VERSION), CFG)
+            for bad in (original.replace("whichx =", "extra ="),
+                        original + '\n[tools.duplicate]\nwhichx = "重复"\n',
+                        original.replace('whichx = "', 'whichx = "\\nPackage: wrong')):
+                config.write_text(bad, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    d.configuration(VERSION)
+
+    def test_updates_require_their_own_notes_and_keep_downloads(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+            docs = d.ROOT / "docs/distribution"
+            (docs / "updates").mkdir(parents=True)
+            shutil.copyfile(d.ci.ROOT / "docs/distribution/release.md.in", docs / "release.md.in")
+            with self.assertRaisesRegex(ValueError, "更新说明"):
+                d.release_notes(CFG, True)
+            update = docs / "updates" / (VERSION + ".md")
+            update.write_text("首个公开版本", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "首发"):
+                d.release_notes(CFG, True)
+            change = "修复了路径含空格时的显示问题。"
+            update.write_text(change, encoding="utf-8")
+            notes = d.release_notes(CFG, True)
+            self.assertIn(change, notes)
+            self.assertNotIn("首个公开版本", notes)
+            self.assertIn(f"/releases/download/xutils-v{VERSION}/SHA256SUMS", notes)
 
     def test_guide_does_not_advertise_a_test_key(self):
         guide = d.install_guide(CFG, "https://example.org/test", None)

@@ -47,23 +47,21 @@ ownx --json --explain port 8080
 
 ## 在当前会话加载静态补全
 
-按正在使用的 Shell 选一段。先确认输出文件名空闲，检查脚本后再加载。Zsh 需要先初始化 `compinit`。
+确认本机 ownx 来源可信后，按当前 Shell 选择一段命令。可先单独运行 `ownx --completion bash`、`ownx --completion zsh` 或 `ownx --completion pwsh` 查看脚本内容。Zsh 需要先初始化 `compinit`。
 
 ```bash
-ownx --completion bash > ownx.bash
-source ./ownx.bash
+source <(ownx --completion bash)
 ```
 
 ```zsh
 autoload -Uz compinit
 compinit -D
-ownx --completion zsh > ownx.zsh
-source ./ownx.zsh
+source <(ownx --completion zsh)
 ```
 
 ```powershell
-ownx --completion pwsh > ownx.ps1
-. ./ownx.ps1
+$xutilsCompletion = ownx --completion pwsh
+if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n")) }
 ```
 
 生成脚本时只能单独使用 `--completion`。加载后输入 `ownx soc` 并按 Tab，可补成 `ownx socket`。脚本只提供子命令、选项和 Shell 名，不读取进程或服务，不安装到配置文件。`--` 后停止提供 ownx 候选。

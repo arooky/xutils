@@ -1,26 +1,32 @@
 <details>
 <summary>首次安装时添加 APT 软件源</summary>
 
-在 Bash 中运行以下命令。需要 `curl`、`gpg` 和 `sudo`。脚本核对公钥指纹后才会写入系统配置。
+需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。先从独立可信渠道确认主密钥的完整指纹为 `@FINGERPRINT@`。无法确认时请停止。下面的命令核对唯一主密钥和软件源签名，成功后才写入系统配置。
 
 ```bash
 (
   set -euo pipefail
-  key=$(mktemp)
-  trap 'rm -f "$key"' EXIT
-  curl -fsSL @SITE@/apt/xutils.gpg -o "$key"
-  primary=$(gpg --batch --show-keys --with-colons "$key" |
-    awk -F: '$1 == "pub" {p=1} $1 == "fpr" && p {print $10; p=0}')
-  [[ -n "$primary" && "$primary" == '@FINGERPRINT@' ]] || {
-    echo "无法确认 xutils 公钥，已停止安装。" >&2
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  curl -fsSL --proto '=https' @SITE@/apt/xutils.gpg -o "$tmp/xutils.gpg"
+  primary=$(gpg --no-options --homedir "$tmp" --batch --with-colons --show-keys "$tmp/xutils.gpg" |
+    awk -F: '$1 == "pub" {n++; main=1} $1 == "sub" {main=0}
+      $1 == "fpr" && main {print $10; main=0}
+      END {if (n != 1) exit 1}')
+  [[ "$primary" == '@FINGERPRINT@' ]] || {
+    echo '主密钥指纹不符，已停止安装。' >&2
     exit 1
   }
-  sudo install -Dm644 "$key" /etc/apt/keyrings/xutils.gpg
+  curl -fsSL --proto '=https' @SITE@/apt/dists/stable/InRelease -o "$tmp/InRelease"
+  gpgv --keyring "$tmp/xutils.gpg" "$tmp/InRelease"
+  sudo install -Dm644 "$tmp/xutils.gpg" /etc/apt/keyrings/xutils.gpg
   sudo tee /etc/apt/sources.list.d/xutils.sources >/dev/null <<'EOF'
 @SOURCES@
 EOF
-  sudo apt update
+  sudo apt update -o APT::Update::Error-Mode=any
 )
 ```
+
+如命令报错，请先确认网络、系统时间和发行版指纹。不要跳过签名检查或继续安装。
 
 </details>
