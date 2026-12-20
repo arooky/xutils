@@ -262,6 +262,36 @@ class VersionTests(unittest.TestCase):
         self.assertIsNone(status['ancestor'])
         self.assertFalse(status['ok'])
 
+    def test_archive_requires_successful_nonblank_help_even_with_source_binding(self):
+        artifact = self.repo / 'hashx'
+        artifact.write_bytes(b'synthetic artifact, never executed')
+        commit = self.git('rev-parse', 'HEAD')
+        evidence = self.repo / 'build.json'
+        evidence.write_text(json.dumps(dict(buildSha=commit, path=artifact.name, sha256=ins.sha256(artifact))))
+        entry = dict(tool='hashx', platform=ins.PLATFORM, version='0.13.0', path=str(artifact),
+                     sha256=ins.sha256(artifact), sourceCommit=commit, evidencePaths=[str(evidence)])
+        inventory = dict(tools=[dict(tool='hashx', tagCommit=commit, stack='cpp',
+                                     effectiveSource='xutils-cpp/apps/hashx/CMakeLists.txt')])
+        model = dict(tool='hashx', version='0.13.0', ok=False, error=dict(code='invalid_option', message='无效选项'))
+        for help_probe, accepted in [
+            (dict(exitCode=0, stdout=' \t用法\r\n'), True),
+            (dict(exitCode=0, stdout=''), False),
+            (dict(exitCode=0, stdout=' \t\r\n\u3000', stderr='用法'), False),
+            (dict(exitCode=1, stdout='用法'), False),
+            (dict(exitCode=124, timedOut=True), False),
+        ]:
+            with self.subTest(help_probe=help_probe):
+                responses = dict(versionProbe=dict(exitCode=0, stdout='hashx 0.13.0\n'), helpProbe=help_probe,
+                                 jsonProbe=dict(exitCode=2, stdout=json.dumps(model)))
+                with patch.object(ins, 'native', return_value=True), \
+                        patch.object(ins, 'identity_probes', return_value=responses):
+                    row = ins.archive_audit([entry], inventory, self.repo / '.git')[0]
+                self.assertTrue(row['sourceBound'] and row['sameBinary'])
+                self.assertEqual(row['identityOk'], accepted)
+                self.assertEqual(row['verified'], accepted)
+                self.assertEqual(row['status'], 'identity-verified' if accepted else 'identity-check-failed')
+                self.assertEqual(row['helpProbe'], help_probe)
+
     def test_source_ignores_historical_comment_but_rejects_duplicate_declaration(self):
         source = 'xutils-cpp/apps/hashx/CMakeLists.txt'
         declaration = ('set(HASHX_VERSION_VALUE "0.13.0")\n'

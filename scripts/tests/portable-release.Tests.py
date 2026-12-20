@@ -315,9 +315,16 @@ class CheckPortableTests(unittest.TestCase):
             if exe.parent.name.startswith('missing-') or 'LD_LIBRARY_PATH' in env:
                 return subprocess.CompletedProcess(command, 1, b'', b'expected failure')
             version = '0.1.0' if exe.read_bytes().endswith(b'0.1.0') else '1.2.3'
-            text = (p.encoded(dict(tool=exe.stem, version=version)) if '--json' in command
-                    else f'{exe.stem} {version}'.encode())
-            return subprocess.CompletedProcess(command, 0, text, b'')
+            if '--json' in command:
+                # 固定探针既有成功查询，也有预期的查找失败、无效输入、缺失文件和用法错误。
+                code = {'pathx': 0, 'urlx': 0, 'exitx': 0, 'whichx': 1, 'dnsx': 3,
+                        'portcheck': 3, 'driftx': 4, 'runx': 4, 'sizex': 4}.get(exe.stem, 2)
+                error = None if code == 0 else dict(code='fixture_error', message='预期的探针错误')
+                model = dict(tool=exe.stem, version=version, ok=code == 0, error=error)
+                return subprocess.CompletedProcess(command, code, p.encoded(model), b'')
+            self.assertIn(command[1:], (['--version'], ['--help']))
+            text = f'{exe.stem} {version}' if '--version' in command else f'用法 {exe.stem}'
+            return subprocess.CompletedProcess(command, 0, text.encode(), b'')
 
         args = ['consume-distribution.py', '--bundle', str(bundle), '--work', str(work), '--output', str(output), '--native-only']
         with (patch.object(sys, 'argv', args), patch.dict(os.environ, XUTILS_FIXTURE_PRIVATE='private'),

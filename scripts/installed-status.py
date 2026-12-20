@@ -184,7 +184,7 @@ def archive_audit(entries, inventory=None, git_dir=None):
             row['jsonVersion'] = None
         row['sameBinary'] = sha256(path) == row['actualSha256'] and row.get('stagedSha256', row['actualSha256']) == row['actualSha256']
         row['identityOk'] = (row['sameBinary'] and row['actualVersion'] == entry['version'] and
-                             row['helpProbe']['exitCode'] == 0 and bool(row['helpProbe'].get('stdout')) and
+                             _probes.valid_help_probe(row['helpProbe']) and
                              _probes.valid_json_probe(row['jsonProbe'], entry['tool'], entry['version']))
         if not row['identityOk']:
             row['status'] = 'identity-check-failed'

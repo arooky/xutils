@@ -18,6 +18,13 @@ SAFE={'pathx':['normalize','.','--json'],'whichx':['resolve','f11-definitely-mis
       'gitwhy':['--json'],'sizex':['f11-missing-input','--json']}
 
 
+def valid_help_probe(response):
+    """帮助须正常退出且标准输出含有非空白文本。"""
+    output = response.get('stdout')
+    return (type(response.get('exitCode')) is int and response['exitCode'] == 0
+            and not response.get('timedOut') and isinstance(output, str) and bool(output.strip()))
+
+
 def valid_json_probe(response, tool, version):
     """核对固定安全探针的结果；正常查询与故意错误的输入各按其契约判定。"""
     expected = {'pathx': 0, 'urlx': 0, 'exitx': 0, 'whichx': 1,
@@ -201,7 +208,7 @@ def main():
         if p.sha(exe.read_bytes())!=entry['artifactSha256']:raise ValueError('安装实物hash不符')
         version=probe(exe,['--version']);help=probe(exe,['--help']);machine=probe(exe,SAFE.get(entry['tool'],['--json','--f11-invalid-option']))
         if (version['exitCode']!=0 or version['stdout'].strip()!=entry['tool']+' '+entry['version'] or
-                help['exitCode']!=0 or not help['stdout'].strip() or
+                not valid_help_probe(help) or
                 not valid_json_probe(machine,entry['tool'],entry['version'])):raise ValueError('本平台实物身份不符')
         return dict(tool=entry['tool'],version=entry['version'],artifactSha256=entry['artifactSha256'],executable=str(exe),ok=True)
     def snapshot(root):return {x.relative_to(root).as_posix():p.sha(x.read_bytes()) for x in root.rglob('*') if x.is_file()}

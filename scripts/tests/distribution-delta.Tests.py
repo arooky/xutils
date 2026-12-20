@@ -31,6 +31,15 @@ def fake_binary(platform):
 
 
 class ProbeIdentityTests(unittest.TestCase):
+    def test_help_requires_text_and_success_without_timeout(self):
+        valid = dict(exitCode=0, stdout=' \t用法\r\n')
+        self.assertTrue(consumer.valid_help_probe(valid))
+        for response in (dict(exitCode=0), valid | dict(stdout=None), valid | dict(stdout=''),
+                         valid | dict(stdout='\t\r\n\u3000'), valid | dict(exitCode=False),
+                         valid | dict(exitCode=1), valid | dict(timedOut=True)):
+            with self.subTest(response=response):
+                self.assertFalse(consumer.valid_help_probe(response))
+
     def test_error_probe_rejects_empty_or_whitespace_diagnostics(self):
         for field in ('code', 'message'):
             for value in ('', ' \t\r\n'):
@@ -224,6 +233,12 @@ class DeltaPackaging(unittest.TestCase):
         self.assertFalse(work.exists())
 
     def test_consumer_rejects_failed_json_identity_and_preserves_exit_code(self):
+        self.assert_rejected_identity(b'usage\n', 1)
+
+    def test_consumer_rejects_blank_help_with_expected_json_error(self):
+        self.assert_rejected_identity(b' \t\r\n', 2)
+
+    def assert_rejected_identity(self, help_stdout, json_exit):
         from unittest.mock import patch
         work = self.root / 'json-identity'
         report = self.root / 'json-identity-report.json'
@@ -236,11 +251,11 @@ class DeltaPackaging(unittest.TestCase):
                 if command[1:] == ['--version']:
                     return subprocess.CompletedProcess(command, 0, (tool + ' 0.2.0\n').encode(), b'')
                 if command[1:] == ['--help']:
-                    return subprocess.CompletedProcess(command, 0, b'usage\n', b'')
+                    return subprocess.CompletedProcess(command, 0, help_stdout, b'')
                 self.assertEqual(command[1:], ['--json', '--f11-invalid-option'])
                 model = dict(tool=tool, version='0.2.0', ok=False,
-                             error=dict(code='failed', message='错误码与固定输入不符'))
-                return subprocess.CompletedProcess(command, 1, json.dumps(model).encode(), b'original error')
+                             error=dict(code='failed', message='无效选项'))
+                return subprocess.CompletedProcess(command, json_exit, json.dumps(model).encode(), b'original error')
             return real_run(command, *args, **kwargs)
 
         with patch.object(sys, 'argv', args), patch.object(subprocess, 'run', fake_probe):
@@ -250,7 +265,8 @@ class DeltaPackaging(unittest.TestCase):
         self.assertFalse(partial['ok'])
         self.assertEqual(partial['installed'], [])
         self.assertEqual(len(partial['probes']), 3)
-        self.assertEqual(partial['probes'][-1]['exitCode'], 1)
+        self.assertEqual(partial['probes'][1]['stdout'], help_stdout.decode())
+        self.assertEqual(partial['probes'][-1]['exitCode'], json_exit)
         self.assertEqual(partial['probes'][-1]['stderr'], 'original error')
 
     def test_unchanged_zip_bytes_reused(self):
