@@ -13,9 +13,19 @@ python scripts/tests/task-chains.py --bin ./bin --group D01 --group D06 --output
 
 ## D01 提交前检查文件
 
-1. 在临时 Git 仓库准备两个本地提交。用 `gitrecent --files-only --net --range HEAD~1..HEAD --existing -0` 找出仍存在的净变化文件。
-2. 将同一份 NUL 清单分别送给 `encx --files0-from - --json` 和 `linex --files0-from - --json`。先确认每份输入都是预期的 UTF-8 文本，再看总行数。
-3. 无效的提交范围应阻止后续检查。这里比较的是两个已提交端点，读取的是当前磁盘上的内容。用于下一次提交前的复核时，另行检查暂存、未暂存和未跟踪的文件。清单中的路径也可能敏感。
+在仓库根目录按来源选择一条命令。下面生成的清单用 NUL 分隔，适合程序读取。要在终端查看状态和路径，可去掉 `--files-only --existing -0`。
+
+```sh
+gitrecent --staged --renames --files-only --existing -0
+gitrecent --unstaged --files-only --existing -0
+gitrecent --untracked --files-only --existing -0
+```
+
+第一条查看暂存区，改名只交出新路径。第二条查看已跟踪文件在暂存后发生的变化。第三条列出没有被忽略的未跟踪文件。三条都只保留当前存在的普通文件。需要核对删除项时，用 `gitrecent --staged --status D --json` 查看原路径。
+
+脚本先等 Gitrecent 成功退出，再把同一份原始字节分别交给 `encx --files0-from - --json` 和 `linex --files0-from - --json`。两个工具都读取**磁盘当前内容**。练习把一行文字暂存后改成三行，同一路径出现在前两份清单里，两次都应读到三行。要检查即将提交的字节，需另行读取索引内容。
+
+练习也保留两个已提交端点的对照。用 `gitrecent --files-only --net --range HEAD~1..HEAD --existing -0` 找出仍存在的净变化文件。空清单应得到零个文件。无效范围或同时指定两个来源时，脚本不会启动下游。清单中的路径也可能敏感。
 
 只查看新增项时给两条 Gitrecent 调用都加 `--status A`。练习将结构化变更路径与给下游使用的 NUL 路径逐项对照。
 

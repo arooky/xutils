@@ -78,6 +78,8 @@ class Chain:
             raise Blocked('未找到本机 Git')
         self.env['PATH'] = str(Path(self.git).absolute().parent)
         self.invoke('git', 'init', '-q', '-b', 'daily')
+        self.write('remove.txt', '待删除\n')
+        self.write('rename.txt', '原名\n')
         for index in (1, 2):
             self.write('app source.txt', f'第 {index} 版\n下一行\n')
             if index == 2:
@@ -86,19 +88,61 @@ class Chain:
             self.invoke('git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
                         'commit', '-qm', f'demo-{index}')
         flags = ('--files-only', '--net', '--existing', '-0', '--range')
-        self.upstream_failure('gitrecent', *flags, 'missing..HEAD', code=3)
-        raw = self.invoke('gitrecent', *flags, 'HEAD~1..HEAD')
+        for options, code in [((*flags, 'missing..HEAD'), 3),
+                              (('--staged', '--unstaged', '--files-only', '-0'), 2)]:
+            self.phase = '上游负例'
+            start = len(self.steps)
+            self.file_list(options, {}, code=code)
+            require(len(self.steps) == start + 1, '错误清单启动了下游检查')
+        self.phase = '正常链路'
+        self.file_list((*flags, 'HEAD~1..HEAD'), {'app source.txt': 2, '中文.txt': 1})
         selected = self.machine('gitrecent', '--net', '--range', 'HEAD~1..HEAD', '--status', 'A')
         added = self.invoke('gitrecent', *flags, 'HEAD~1..HEAD', '--status', 'A')
         require([c['path'] for c in selected['changes']] == ['中文.txt']
                 and added == '中文.txt\0'.encode(), '结构化变化与实际清单不一致')
-        expected = ['app source.txt', '中文.txt']
-        require(raw == ''.join(p + '\0' for p in expected).encode(), '净变化清单不完整')
+        for source in ('staged', 'unstaged', 'untracked'):
+            self.file_list(('--' + source, '--files-only', '-0'), {})
+
+        self.write('app source.txt', '索引\n')
+        self.invoke('git', 'add', '--', 'app source.txt')
+        self.invoke('git', 'mv', 'rename.txt', 'new name.txt')
+        self.invoke('git', 'rm', '-q', '--', 'remove.txt')
+        self.write('app source.txt', '磁盘\r\n第二行\r\n第三行')
+        self.write('中文.txt', '仅工作树\n第二行\n')
+        self.write('未跟踪 文件.txt', '新文件\n')
+        require(self.invoke('git', 'show', ':app source.txt') == '索引\n'.encode(), '索引样本错误')
+        cases = [
+            ('staged', ('--renames',), [('M', 'app source.txt'), ('R', 'new name.txt'), ('D', 'remove.txt')],
+             {'app source.txt': 3, 'new name.txt': 1}),
+            ('unstaged', (), [('M', 'app source.txt'), ('M', '中文.txt')], {'app source.txt': 3, '中文.txt': 2}),
+            ('untracked', (), [('?', '未跟踪 文件.txt')], {'未跟踪 文件.txt': 1}),
+        ]
+        for source, options, changes, files in cases:
+            args = ('--' + source, *options)
+            result = self.machine('gitrecent', *args)
+            require(result['source'] == source and result['change_count'] == len(changes)
+                    and [(c['status'], c['path']) for c in result['changes']] == changes, '变更来源或状态不符')
+            if source == 'staged':
+                rename = result['changes'][1]
+                require(rename['old_path'] == 'rename.txt' and rename['similarity'] == 100, '未识别改名')
+                deleted = self.invoke('gitrecent', *args, '--status', 'D', '--files-only', '-0')
+                require(deleted == b'remove.txt\0', '未保留删除前的路径')
+            self.file_list((*args, '--existing', '--files-only', '-0'), files)
+
+    def file_list(self, args, expected, code=0):
+        raw = self.invoke('gitrecent', *args, code=code)
+        if self.steps[-1]['exitCode']:
+            require(not raw, '失败时输出了部分路径')
+            return
+        require(raw == ''.join(p + '\0' for p in expected).encode(), 'NUL 清单与预期路径不符')
         encoded = self.machine('encx', '--files0-from', '-', data=raw)['files']
-        require([f['path'] for f in encoded] == expected and
-                all(f['ok'] and f['valid_utf8'] and not f['binary'] for f in encoded), '清单包含非 UTF-8 文本')
+        require([f['path'] for f in encoded] == list(expected) and
+                all(f['ok'] and f['valid_utf8'] and not f['binary']
+                    and f['size'] == (self.cwd / f['path']).stat().st_size for f in encoded),
+                '未按原始清单检查磁盘文本')
         lines = self.machine('linex', '--files0-from', '-', data=raw)
-        require(lines['files'] == 2 and lines['lines'] == 3 and not lines['errors'], '文件数或行数错误')
+        require(lines['files'] == len(expected) and lines['lines'] == sum(expected.values()) and not lines['errors']
+                and {f['path']: f['lines'] for f in lines['items']} == expected, '磁盘文件或逐文件行数错误')
 
     def build(self):
         artifact = b'{"version":2,"ok":true}\n'
