@@ -37,11 +37,33 @@ gitrecent --untracked --files-only --existing -0
 
 ## D03 排查运行环境
 
-用 `runx --context --out record -- …` 启动一次受控程序，读取记录中的平台和程序路径来源。用 `driftx verify --json requirements.json` 检查所需程序和 PATH 条目，再用 `whichx` 核对本次查找结果。最后把 `runx output record --stream stdout --raw` 的字节交给 `logx --input-format jsonl --stats --group-by service --top 1 - --json`。
+用 `runx --context --out record -- …` 启动一次受控程序，读取记录中的平台和程序路径来源。用 `driftx verify --json requirements.json` 检查所需程序和 PATH 条目，再用 `whichx` 核对本次查找结果。脚本从 `runx output record --stream stdout --raw` 取出原始日志，先用 Jsoncheck 确认服务名为字符串，再用 Logx 统计，并单列没有时间的命中。
 
 损坏或缺失记录会阻止后续分析。程序查找只说明当前环境，不能证明过去启动的是同一份程序。日志、命令参数和工作目录均可能含敏感信息，记录只放在私有目录。练习只运行自建命令，不执行记录中的内容。
 
-练习还用 `jsoncheck --quality` 统计日志字段问题，用 Logx 逐项核对无时间命中。另用同名命令记录、两份 Whichx 结果与一份 Driftx 差异报告运行 `runx compare`。两次解析一致，变量状态发生变化，两个结论可以同时成立。原始报告仍可能含路径和变量名，应按私有数据管理。
+### 查找顺序变了，实际运行的程序也变了吗
+
+脚本把 Whichx 和 Jsoncheck 分别复制到两个私有目录，使用同一个临时文件名。两次运行之间只反转子进程 PATH 的目录顺序。每次都采集 Driftx 快照、`whichx -a --json` 查找结果，并用 Runx 记录同名程序的 `--version` 输出。先核对实际输出来自哪一个工具，再比较记录。
+
+```sh
+runx compare left right --byte-diff --drift-report path-delta.json --which-before left-choice.json --which-after right-choice.json --json
+```
+
+这条命令使用练习中生成的文件。输出不同返回 1。两份版本输出从偏移 0 开始不同，标准错误相同，对应的 `byte_diff.first_changed_offset` 为 null。查看 `result.diagnostics` 下的 `drift.path_reordered` 和 `resolution.selected_changed`，本例两者均为 true。另一个对照只改变环境变量状态，查找结果保持一致。原始报告可能含路径和变量名，应按私有数据管理。
+
+### 确认日志质量后再统计
+
+将下面的规则保存为 UTF-8 文件 `rules.json`。按 [Jsoncheck 手册](tools/jsoncheck.md) 准备含 `msg`、`service` 和数字 `status` 的四行 `requests.jsonl`。在 Bash 或 PowerShell 7 中用 `&&` 确保检查失败时不会启动统计。
+
+```json
+{"schema":"jsoncheck.rules.v1","assertions":["string:/service","number:/status"]}
+```
+
+```sh
+jsoncheck --input-format jsonl --quality --rules rules.json requests.jsonl && logx --input-format jsonl --stats --group-by service --group-with status --top 1 --json requests.jsonl
+```
+
+两条命令读取同一份日志。脚本保存输入字节并分别写入两个程序的标准输入，避免中途换文件。规则文件与内联断言应给出相同的结果。去掉 `--top 1`，应依次看到 api/503 两次、api/200 一次、web/503 一次。只取第一组时，`result.stats.by_pair.omitted` 为 2，表示未展示的命中次数。缺键、null、类型不符、坏行或非法规则都会阻止后续统计。
 
 ## D04 盘点清理候选
 

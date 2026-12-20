@@ -48,6 +48,9 @@ class Chain:
         result = subprocess.run([program, *args], cwd=self.cwd, env=self.env,
                                 capture_output=True, input=data, timeout=20)
         self.steps.append(dict(phase=self.phase, tool=name, exitCode=result.returncode, expected=code))
+        if name == 'logx' and '--group-with' in args:
+            with (self.cwd / '统计调用').open('ab') as marker:
+                marker.write(b'+')
         if name in ('ownx', 'pidofx', 'proctree') and result.returncode == 5:
             raise Blocked('系统拒绝观察本次练习进程')
         require(result.returncode == code, '退出码不符合预期')
@@ -179,13 +182,13 @@ class Chain:
         require(Path(selected).samefile(sys.executable) and Path(context['executable_path']).samefile(selected),
                 '当前解析命令与受控执行记录不符')
         raw = self.invoke('runx', 'output', 'record', '--stream', 'stdout', '--raw')
+        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--assert', 'string:/service',
+                     '-', data=raw)
         report = self.machine('logx', '--input-format', 'jsonl', '--stats', '--group-by', 'service',
                               '--top', '1', '-', data=raw)
         field = report['stats']['by_field']
         require(field['groups'] == [dict(type='string', value='api', count=2)]
                 and field['omitted'] == 1 and report['matched'] == 3, '日志分组或匹配计数错误')
-        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--assert', 'string:/service',
-                     '-', data=raw)
         periods = ('--compare-window', '2026-01-01/2026-01-02', '--compare-window', '2026-01-02/2026-01-03')
         compared = self.machine('logx', '--input-format', 'jsonl', '--stats', *periods, '-', data=raw)
         require(compared['stats']['comparison']['untimed'] == 3, '不能为无时间记录推定日期')
@@ -206,6 +209,97 @@ class Chain:
                 '环境差异和相同解析结果未分开报告')
         self.phase = '下游负例'
         self.machine('logx', '--input-format', 'jsonl', '-', data=raw + b'!\n', code=3)
+        self.shadowing()
+        self.quality()
+
+    def shadowing(self):
+        self.phase = '同名程序遮蔽'
+        suffix = '.exe' if os.name == 'nt' else ''
+        name = 'local-probe' + suffix
+        dirs = [self.cwd / '甲 目录', self.cwd / '乙 目录']
+        for folder, tool in zip(dirs, ('whichx', 'jsoncheck')):
+            folder.mkdir()
+            source = self.bin / (tool + suffix)
+            require(source.is_file() and not source.is_symlink() and source.resolve().parent == self.bin,
+                    '同名程序来源无效')
+            shutil.copy(source, folder / name)
+        for side, order, tool in [('left', dirs, 'whichx'), ('right', dirs[::-1], 'jsoncheck')]:
+            self.env['PATH'] = os.pathsep.join(map(str, order))
+            self.invoke('driftx', 'snapshot', '--scope', 'path', side + '-path.json')
+            lookup = self.invoke('whichx', '-a', '--json', name)
+            self.write(side + '-choice.json', lookup)
+            choice = json.loads(lookup)['result']
+            require(Path(choice['selected']).samefile(order[0] / name)
+                    and [Path(c['path']) for c in choice['candidates']] == [d / name for d in order],
+                    '查找候选与私有 PATH 顺序不一致')
+            self.invoke('runx', '--context', '--out', side, '--', name, '--version')
+            output = self.invoke('runx', 'output', side, '--stream', 'stdout', '--raw')
+            require(output == self.invoke(tool, '--version'), '执行记录没有命中预期程序')
+        delta = self.invoke('driftx', 'diff', '--scope', 'path', 'left-path.json', 'right-path.json',
+                            '--json', code=1)
+        self.write('path-delta.json', delta)
+        result = self.machine('runx', 'compare', 'left', 'right', '--byte-diff', '--drift-report', 'path-delta.json',
+                              '--which-before', 'left-choice.json', '--which-after', 'right-choice.json',
+                              code=1, hidden=(b'local-probe', b'whichx ', b'jsoncheck '))
+        drift = result['diagnostics']['drift']
+        lookup = result['diagnostics']['resolution']
+        require(drift['path_reordered'] and drift['path_changed'] and not drift['identical']
+                and drift['path_added'] == drift['path_removed'] == 0, '没有识别 PATH 的纯顺序变化')
+        require(lookup['selected_changed'] and not result['argv_changed'] and result['stdout']['content_changed']
+                and result['stdout']['byte_diff']['first_changed_offset'] == 0
+                and not result['stderr']['content_changed'] and result['stderr']['byte_diff']['first_changed_offset'] is None
+                and all(lookup[k]['candidate_count'] == 2 and lookup[k]['path_index'] == 1
+                        for k in ('before', 'after')), '未识别遮蔽导致的选中路径变化')
+
+    def quality(self):
+        self.phase = '质量检查阻断'
+        raw = (Path(__file__).resolve().parents[2] / 'xutils-go/internal/logx/cli/testdata/requests.jsonl').read_bytes()
+        require(raw.endswith(b'\n') and all('msg' in json.loads(line) for line in raw.splitlines()),
+                '日志样本缺少消息或换行')
+        rules = dict(schema='jsoncheck.rules.v1', assertions=['string:/service', 'number:/status'])
+        self.write('质量 规则.json', json.dumps(rules))
+        self.write('bad-rules.json', json.dumps({**rules, 'extra': 'hidden-rule'}))
+        check = ('--input-format', 'jsonl', '--quality')
+        marker = self.cwd / '统计调用'
+
+        def process(data, code, path='质量 规则.json'):
+            report = self.machine('jsoncheck', *check, '--rules', path, '-', data=data, code=code,
+                                  hidden=(b'hidden-rule', b'hidden-msg'))
+            if self.steps[-1]['exitCode']:
+                return report
+            inline = self.machine('jsoncheck', *check, '--assert', 'string:/service', '--assert', 'number:/status',
+                                  '-', data=data)
+            require(report == inline and report['records'] == report['valid'] == 4, '两种规则检查结果不符')
+            args = ('--input-format', 'jsonl', '--stats', '--group-by', 'service', '--group-with', 'status')
+            expected = [dict(values=[dict(type='string', value=s), dict(type='number', value=n)], count=c)
+                        for s, n, c in [('api', '503', 2), ('api', '200', 1), ('web', '503', 1)]]
+            for top, flags in [(None, ()), (1, ('--top', '1'))]:
+                stats = self.machine('logx', *args, *flags, '-', data=data)
+                pair = stats['stats']['by_pair']
+                require(stats['matched'] == 4 and pair['fields'] == ['service', 'status']
+                        and pair['distinct'] == 3 and pair['top'] == top and pair['groups'] == expected[:top]
+                        and pair['omitted'] == (2 if top else 0), '双字段排名或未展示命中数不符')
+
+        for bad, problem in [(b'{"msg":"hidden-msg","service":"api"}', 'missing'),
+                             (b'{"msg":"ok","service":"api","status":null}', 'null'),
+                             (b'{"msg":"ok","service":"api","status":"503"}', 'string'), (b'!', 'invalid_json')]:
+            start = len(self.steps)
+            report = process(raw + bad + b'\r\n', 1)
+            require(report['records'] == 5 and report['valid'] == 4 and report['invalid'] == 1
+                    and len(self.steps) == start + 1 and not marker.exists(), '坏记录仍触发了统计或汇总错误')
+            status = report['pointers'][1]
+            require(status['pointer'] == '/status' and status['missing'] == int(problem == 'missing')
+                    and report['invalid_json'] == int(problem == 'invalid_json')
+                    and status['type_mismatches'] == int(problem in ('null', 'string'))
+                    and all(status['types'][k] == int(problem == k) for k in ('null', 'string')),
+                    '字段缺失、类型不符和语法错误未区分')
+        start = len(self.steps)
+        require(process(raw, 3, 'bad-rules.json') is None and len(self.steps) == start + 1
+                and not marker.exists(), '非法规则仍触发了统计')
+        self.phase = '质量检查后统计'
+        process(raw, 0)
+        require(marker.read_bytes() == b'++' and [s['tool'] for s in self.steps[start + 1:]] ==
+                ['jsoncheck', 'jsoncheck', 'logx', 'logx'], '质量检查与统计调用顺序不符')
 
     def inventory(self):
         payload = b'candidate\n'
