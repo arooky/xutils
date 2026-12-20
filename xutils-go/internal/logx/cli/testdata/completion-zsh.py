@@ -53,6 +53,7 @@ try:
         ("logx --buck", "logx --bucket"),
         ("logx --compare-w", "logx --compare-window"),
         ("logx --group-b", "logx --group-by"),
+        ("logx --group-w", "logx --group-with"),
         ("logx --top", "logx --top"),
         ("logx --complet", "logx --completion"),
         ("logx --completion z", "logx --completion zsh"),

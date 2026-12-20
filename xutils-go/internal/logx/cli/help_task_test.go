@@ -29,13 +29,13 @@ func TestHelpTaskLayersAndCompleteOptions(t *testing.T) {
 	for _, item := range definitions {
 		counts[item[1]]++
 	}
-	for _, name := range strings.Fields("input-format time-field level-field message-field exclude level since until contains regex after-context before-context context follow idle-timeout timeout json quiet verbose no-color help version field stats bucket compare-window group-by top completion") {
+	for _, name := range strings.Fields("input-format time-field level-field message-field exclude level since until contains regex after-context before-context context follow idle-timeout timeout json quiet verbose no-color help version field stats bucket compare-window group-by group-with top completion") {
 		if counts[name] != 1 {
 			t.Errorf("--%s 选项定义次数=%d", name, counts[name])
 		}
 	}
-	if len(definitions) != 29 {
-		t.Errorf("完整选项应为29，得到%d", len(definitions))
+	if len(definitions) != 30 {
+		t.Errorf("完整选项应为30，得到%d", len(definitions))
 	}
 	for _, phrase := range []string{`(default "text")`, `(default "time")`, `(default "level")`, `(default "msg")`, "单独的 -", "不发现新文件", "前上下文窗口", "私有临时磁盘", "累计结果", "124"} {
 		if !strings.Contains(out, phrase) {

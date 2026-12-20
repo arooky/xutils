@@ -54,7 +54,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.11.1", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
-    "logx": ("0.11.3", "0.15.0", 14),
+    "logx": ("0.11.3", "0.16.0", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
@@ -586,6 +586,41 @@ def verify_structure(original, run):
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "logx":
+            anchor = "    Invoke-Case -Name 'JSONL 标准字段与级别过滤' -Exe $Logx -Expect 0"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '跟随总时限显式为空' -Exe $Logx -Expect 3 `
+        -CliArgs @('-f','--timeout=','--idle-timeout','500ms','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input' -and $o.error.message.Contains('--timeout')
+        }
+    Invoke-Case -Name '非跟随误用空闲时限' -Exe $Logx -Expect 2 `
+        -CliArgs @('--idle-timeout=','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+    Invoke-Case -Name 'JSONL 服务与状态组合排名' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--top','1','--json','-') `
+        -StdIn @('{"service":"api","status":503,"msg":"重试"}','{"service":"api","status":503,"msg":"重试"}',
+                 '{"service":"api","status":200,"msg":"完成"}','{"service":"web","status":503,"msg":"重试"}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $p = $o.result.stats.by_pair
+            $g = $p.groups[0]
+            $o.ok -and $o.result.matched -eq 4 -and $p.fields[0] -ceq 'service' -and $p.fields[1] -ceq 'status' -and
+                $p.top -eq 1 -and $p.distinct -eq 3 -and $p.omitted -eq 2 -and $p.groups.Count -eq 1 -and $g.count -eq 2 -and
+                $g.values[0].type -ceq 'string' -and $g.values[0].value -ceq 'api' -and
+                $g.values[1].type -ceq 'number' -and $g.values[1].value -is [string] -and $g.values[1].value -ceq '503'
+        }
+    Invoke-Case -Name 'JSONL 双字段不与时间桶混用' -Exe $Logx -Expect 2 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--bucket','5m','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
             anchor = "    Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0"
             assert expected_chunk.count(anchor) == 1
             extra = r"""    Invoke-Case -Name 'JSONL 原始级别分组' -Exe $Logx -Expect 0 `

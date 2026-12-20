@@ -8,6 +8,37 @@ if ($needLogx) {
     $logxApp = Join-Path $LogxDir 'app.log'
 
     $structured = Join-Path $Fixtures 'logx-jsonl'
+    Invoke-Case -Name '跟随总时限显式为空' -Exe $Logx -Expect 3 `
+        -CliArgs @('-f','--timeout=','--idle-timeout','500ms','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input' -and $o.error.message.Contains('--timeout')
+        }
+    Invoke-Case -Name '非跟随误用空闲时限' -Exe $Logx -Expect 2 `
+        -CliArgs @('--idle-timeout=','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+    Invoke-Case -Name 'JSONL 服务与状态组合排名' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--top','1','--json','-') `
+        -StdIn @('{"service":"api","status":503,"msg":"重试"}','{"service":"api","status":503,"msg":"重试"}',
+                 '{"service":"api","status":200,"msg":"完成"}','{"service":"web","status":503,"msg":"重试"}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $p = $o.result.stats.by_pair
+            $g = $p.groups[0]
+            $o.ok -and $o.result.matched -eq 4 -and $p.fields[0] -ceq 'service' -and $p.fields[1] -ceq 'status' -and
+                $p.top -eq 1 -and $p.distinct -eq 3 -and $p.omitted -eq 2 -and $p.groups.Count -eq 1 -and $g.count -eq 2 -and
+                $g.values[0].type -ceq 'string' -and $g.values[0].value -ceq 'api' -and
+                $g.values[1].type -ceq 'number' -and $g.values[1].value -is [string] -and $g.values[1].value -ceq '503'
+        }
+    Invoke-Case -Name 'JSONL 双字段不与时间桶混用' -Exe $Logx -Expect 2 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--bucket','5m','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
     Invoke-Case -Name 'JSONL 标准字段与级别过滤' -Exe $Logx -Expect 0 `
         -CliArgs @('--input-format','jsonl','--level','warn','--json',(Join-Path $structured 'app.jsonl')) `
         -Validate { param($r) $o = $r.StdOut | ConvertFrom-Json; $o.result.matched -eq 1 -and $o.result.events[0].message -ceq '重试' }
@@ -73,7 +104,7 @@ if ($needLogx) {
     Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.15.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.16.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
         -CliArgs @('--help') `
@@ -91,7 +122,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
-                $o.version -eq '0.15.0' -and $null -eq $o.error -and
+                $o.version -eq '0.16.0' -and $null -eq $o.error -and
                 $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2 -and
                 $r.StdOut -notmatch '"contains":' -and $r.StdOut -notmatch '"regex":' -and
                 $r.StdOut -notmatch '"role"' -and $r.StdOut -notmatch 'before_context' -and $r.StdOut -notmatch 'after_context'
@@ -103,7 +134,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.contains -eq 'connection refused' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.contains -eq 'connection refused' -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 $msgs.Count -eq 1 -and $msgs[0] -eq 'connection refused'
         }
@@ -114,7 +145,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.regex -eq '^connection (refused|reset)' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.regex -eq '^connection (refused|reset)' -and
                 $r.StdOut -notmatch '"contains":' -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 $msgs.Count -eq 1 -and $msgs[0] -eq 'connection refused'
@@ -147,7 +178,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $roles = @($o.result.events | ForEach-Object { $_.role })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and
                 $o.result.before_context -eq 1 -and $o.result.after_context -eq 1 -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 @($o.result.events).Count -eq 3 -and
@@ -182,7 +213,7 @@ if ($needLogx) {
             $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
             $roles = @($o | ForEach-Object { @($_.result.events)[0].role })
             $matched = @($o | ForEach-Object { $_.result.matched })
-            @($o | Where-Object { -not $_.ok -or $_.version -ne '0.15.0' -or $_.result.before_context -ne 1 -or $_.result.after_context -ne 1 -or @($_.result.events).Count -ne 1 }).Count -eq 0 -and
+            @($o | Where-Object { -not $_.ok -or $_.version -ne '0.16.0' -or $_.result.before_context -ne 1 -or $_.result.after_context -ne 1 -or @($_.result.events).Count -ne 1 }).Count -eq 0 -and
                 $roles[0] -eq 'context' -and $roles[1] -eq 'match' -and $roles[2] -eq 'context' -and
                 $matched[0] -eq 0 -and $matched[1] -eq 1 -and $matched[2] -eq 1
         }
@@ -203,7 +234,7 @@ if ($needLogx) {
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
             $paths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.matched -eq 9 -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.matched -eq 9 -and
                 $msgs[0] -eq 'started' -and $msgs[1] -eq 'worker up' -and
                 $msgs[-1] -eq 'worker done' -and
                 $paths[0] -eq $logxApp -and $paths[1] -eq $logxWorker
@@ -226,7 +257,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.matched -eq 1 -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.matched -eq 1 -and
                 $msgs[0] -eq 'recent-in-window'
         }
 
@@ -244,8 +275,8 @@ if ($needLogx) {
             $o1 = $lines[0] | ConvertFrom-Json
             $o2 = $lines[1] | ConvertFrom-Json
             $o1.ok -eq $true -and $o2.ok -eq $true -and
-                $o1.tool -eq 'logx' -and $o1.version -eq '0.15.0' -and
-                $o2.version -eq '0.15.0' -and
+                $o1.tool -eq 'logx' -and $o1.version -eq '0.16.0' -and
+                $o2.version -eq '0.16.0' -and
                 @($o1.result.events).Count -eq 1 -and @($o2.result.events).Count -eq 1
         }
 
@@ -269,7 +300,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $evPaths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.matched -gt 0 -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.matched -gt 0 -and
                 ($evPaths | Where-Object { $_ -like '*app.log' }).Count -ge 1
         }
 
@@ -292,7 +323,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $child = @($o.result.events)[1]
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and
                 @($o.result.events)[0].message -eq 'parent' -and
                 $child.message -eq '    child ' -and $child.raw -eq '    child ' -and
                 $child.message.EndsWith(' ')
@@ -303,7 +334,7 @@ if ($needLogx) {
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and $o.result.regex -eq ' $' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and $o.result.regex -eq ' $' -and
                 $o.result.matched -eq 1 -and @($o.result.events).Count -eq 1 -and
                 @($o.result.events)[0].message -eq '    child '
         }
@@ -315,7 +346,7 @@ if ($needLogx) {
             $lines = @($r.StdOut -split "(`r`n|`n)" | Where-Object { $_.Trim() -ne '' })
             if ($lines.Count -ne 1) { return $false }
             $o = $lines[0] | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and
                 $o.result.matched -eq 1 -and $o.result.regex -eq ' $' -and
                 @($o.result.events)[0].message -eq '    child '
         }

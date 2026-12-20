@@ -1,0 +1,6 @@
+扫描	4
+命中	4
+级别	unknown	4
+来源	"requests.jsonl"	4
+字段组合	"service"	"status"	展示 1/3 组	未展示 2 次命中
+分组	string	"api"	number	503	2

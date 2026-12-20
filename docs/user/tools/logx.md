@@ -85,6 +85,28 @@ logx --input-format jsonl --stats --group-by service --top 1 --json api.jsonl
 logx --input-format jsonl --stats --group-by service events/stdout
 ```
 
+## 按服务和状态一起统计
+
+将下面四行保存为 UTF-8 文件 `requests.jsonl`。
+
+```jsonl
+{"service":"api","status":503,"msg":"重试"}
+{"service":"api","status":503,"msg":"重试"}
+{"service":"api","status":200,"msg":"完成"}
+{"service":"web","status":503,"msg":"重试"}
+```
+
+```sh
+logx --input-format jsonl --stats --group-by service --group-with status requests.jsonl
+logx --input-format jsonl --stats --group-by service --group-with status --top 1 --json requests.jsonl
+```
+
+第一条列出三个组合。api 的 503 出现两次，api 的 200 和 web 的 503 各一次。第二条只保留最常见的组合。在 `result.stats.by_pair` 中，`fields` 给出列顺序，`groups[0].values` 依次为字符串 api 和数字原文 503，`count` 为 2。`distinct` 为 3，`omitted` 为 2，表示还有两次命中未展示。将文件名换成 `-` 可从管道读取。
+
+两列都按上面的单字段规则区分类型和值。同次数先比较第一列，再比较第二列。`--top` 对所有组合统一排名。键名按原样读取，逗号和点都可用。请给两个不同的键，各用一次 `--group-by` 和 `--group-with`。重复指定 `--group-by` 仍返回 2。组合统计不支持跟随、时间桶和时段比较。
+
+最多统计 65536 个不同组合，所有组合两列的值合计最多 4 MiB。同一服务出现在不同状态中时，每个组合都要计算服务名所占字节。超限或日志格式错误会返回 3，整次统计无结果。两个字段的值都会显示，请避开敏感信息。
+
 ## 每五分钟有多少条日志
 
 准备 UTF-8 文件 `timed.jsonl`。
@@ -151,6 +173,8 @@ if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n"
 输入 `logx --level er` 再按 Tab 可补成 `error`。脚本不会在补全时执行 logx。
 
 ## 使用提示
+
+跟随文件时可用 `logx -f --idle-timeout 500ms app.log`，读到末尾且半秒没有新数据就成功退出。用 `--timeout 5s` 限制总时长，到期返回 124。两种时限都要传正时长，未启用跟随时使用会返回 2。若脚本里的时限、级别或起止时间变量为空，请省略对应选项。显式传空值会在读取前返回 3。`--field key=` 仍可匹配空字符串。
 
 没有匹配时先检查原文和大小写。输入是结构化日志时，先确认每行是不是一个完整 JSON 对象。
 

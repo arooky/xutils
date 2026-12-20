@@ -21,38 +21,47 @@ type Filter struct {
 	re          *regexp.Regexp
 }
 
-// ParseFilter 解析 --level / --since / --until。给定 now 后纯函数，不读墙钟。
+// FilterOptions 用显式设置标记区分空值和未指定的筛选条件。
+type FilterOptions struct {
+	Level, Since, Until          string
+	LevelSet, SinceSet, UntilSet bool
+}
+
+// ParseFilter 供以空串表示未指定的内部调用使用。
 func ParseFilter(level, since, until string, now time.Time) (Filter, *Error) {
+	return FilterOptions{Level: level, Since: since, Until: until}.Parse(now)
+}
+
+// Parse 按原有优先级解析级别、起点、终点。给定 now 后不读墙钟。
+func (o FilterOptions) Parse(now time.Time) (Filter, *Error) {
 	var f Filter
-	if strings.TrimSpace(level) != "" {
-		canon, rank, err := CanonicalLevel(level)
+	if o.LevelSet || o.Level != "" {
+		canon, rank, err := CanonicalLevel(o.Level)
 		if err != nil {
 			return Filter{}, err
 		}
 		f.HasLevel = true
 		f.LevelName = canon
 		f.MinRank = rank
-	} else if level != "" {
-		return Filter{}, &Error{Code: CodeInvalidInput, Message: "--level 不能为空"}
 	}
 
-	if strings.TrimSpace(since) != "" {
-		t, err := ParseTimeWindow(since, false, now)
+	if strings.TrimSpace(o.Since) != "" {
+		t, err := ParseTimeWindow(o.Since, false, now)
 		if err != nil {
 			return Filter{}, err
 		}
 		f.Since = &t
-	} else if since != "" {
+	} else if o.SinceSet || o.Since != "" {
 		return Filter{}, &Error{Code: CodeInvalidInput, Message: "--since 不能为空"}
 	}
 
-	if strings.TrimSpace(until) != "" {
-		t, err := ParseTimeWindow(until, true, now)
+	if strings.TrimSpace(o.Until) != "" {
+		t, err := ParseTimeWindow(o.Until, true, now)
 		if err != nil {
 			return Filter{}, err
 		}
 		f.Until = &t
-	} else if until != "" {
+	} else if o.UntilSet || o.Until != "" {
 		return Filter{}, &Error{Code: CodeInvalidInput, Message: "--until 不能为空"}
 	}
 

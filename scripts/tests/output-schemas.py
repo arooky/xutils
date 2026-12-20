@@ -175,6 +175,31 @@ def contract(tool, executable, schemas, cwd):
         check(stats["distinct"] == 2 and stats["omitted"] == 1 and len(stats["groups"]) == 1, "分组及未展示条数")
         stats["groups"][0]["count"] = 0
         reject(grouped)
+        requests = (Path(__file__).resolve().parents[2] /
+                    "xutils-go/internal/logx/cli/testdata/requests.jsonl").read_text(encoding="utf-8")
+        pair = run(*common, "--stats", "--group-by", "service", "--group-with", "status",
+                   "--top", "1", "-", text=requests)
+        pairs = pair["result"]["stats"]["by_pair"]
+        check(pairs["fields"] == ["service", "status"] and pairs["distinct"] == 3
+              and pairs["omitted"] == 2 and pairs["top"] == 1 and pair["result"]["matched"] == 4
+              and "by_field" not in pair["result"]["stats"] and pairs["groups"] == [
+                  {"values": [{"type": "string", "value": "api"}, {"type": "number", "value": "503"}], "count": 2}
+              ], "双字段排名或未展示命中数")
+        broken = deepcopy(pair)
+        broken["result"]["stats"]["by_pair"]["fields"] = ["service", "service"]
+        reject(broken)
+        broken = deepcopy(pair)
+        broken["result"]["stats"]["by_pair"]["groups"][0]["values"][1]["value"] = 503
+        reject(broken)
+        broken = deepcopy(pair)
+        broken["result"]["stats"]["by_pair"]["groups"][0]["count"] = 0
+        reject(broken)
+        pairs["groups"][0]["values"].pop()
+        reject(pair)
+        run(*common, "--stats", "--group-by", "service", "--group-by", "level", "-", text=data, code=2)
+        run(*common, "--level=", "-", text=data, code=3)
+        run("--json", "-f", "--timeout=", "-", text=requests, code=3, lines=1)
+        run("--json", "--idle-timeout=", "-", text=requests, code=2)
         line = run(*common, "-f", "-", text=data, lines=2)
         damaged = deepcopy(line)
         damaged["result"]["events"][0]["line"] = 0

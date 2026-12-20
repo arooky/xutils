@@ -40,6 +40,17 @@ func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
 			return err
 		}
 	}
+	if pair := r.Stats.ByPair; pair != nil {
+		if _, err := fmt.Fprintf(w, "字段组合\t%q\t%q\t展示 %d/%d 组\t未展示 %d 次命中\n", pair.Fields[0], pair.Fields[1], len(pair.Groups), pair.Distinct, pair.Omitted); err != nil {
+			return err
+		}
+		for _, row := range pair.Groups {
+			a, b := row.Values[0], row.Values[1]
+			if _, err := fmt.Fprintf(w, "分组\t%s\t%s\t%s\t%s\t%d\n", a.Type, groupValue(a.Type, a.Value), b.Type, groupValue(b.Type, b.Value), row.Count); err != nil {
+				return err
+			}
+		}
+	}
 	if timeline := r.Stats.ByTime; timeline != nil {
 		if _, err := fmt.Fprintf(w, "时间桶\t每 %d 秒（UTC）\t无时间 %d 次命中\n", timeline.Seconds, timeline.Untimed); err != nil {
 			return err

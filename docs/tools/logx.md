@@ -1,10 +1,31 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.15.0 两段时间差异统计 · 技术栈：Go · 版本目标：0.15.0
+> 状态：v0.16.0 JSONL 双字段统计 · 技术栈：Go · 版本目标：0.16.0
 
-[日常用法与示例](../user/tools/logx.md) · 当前交付版本
+[日常用法与示例](../user/tools/logx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.16.0 哪些服务和状态组合最常见
+
+`logx --input-format jsonl --stats --group-by service --group-with status --top 1 --json requests.jsonl` 按两列的组合做一次全局排名。使用[四行样本](../user/tools/logx.md#按服务和状态一起统计)，全部结果依次是 api/503 两次、api/200 一次、web/503 一次。只取第一组时 `result.stats.by_pair` 为
+
+```json
+{"fields":["service","status"],"top":1,"distinct":3,"omitted":2,"groups":[{"values":[{"type":"string","value":"api"},{"type":"number","value":"503"}],"count":2}]}
+```
+
+- 本机 PowerShell 7.7 对照 `Get-Content requests.jsonl | ConvertFrom-Json | Group-Object service,status` 默认按组名列出三组及其成员，次数为 1、2、1。坏行 `!` 在转换时报错。`'{}','{"status":null}' | ConvertFrom-Json | Group-Object status` 将两条归为一组。Logx 需要区分缺键和 null，保留原始数字写法，扫描出错不交付部分结果。用独立选项指定第二个键，保留含逗号的字面键和原先重复 `--group-by` 返回 2 的行为。
+- 仅静态 JSONL，必须有 `--stats` 和一个 `--group-by`。两键按选项角色定序，与传参先后无关。不能与跟随、时间桶或两窗比较同用。组合不当、缺参数、重复分组选项或重复 `--top` 返回 2（`usage_error`）。任一键为空、两键相同或 N 不是 1..65536 的 ASCII 十进制整数返回 3（`invalid_input`）。读取前校验。允许筛选和上下文，沿用含端点的时间窗。跨文件只计直接命中，重复路径重复计，单独的 `-` 读 stdin。
+- 两个键都是区分大小写的顶层字面键。复用 Go 标准库解码和单字段分类，重复键取最后一个值。按顺序用两个独立的（类型，值）作为可比较的键。字符串含空串按解码结果，数字按原文，布尔按 true 或 false 文本。缺失、null、数组、对象各按类型归组，值写 JSON null，不比较容器内容。无需额外依赖或拼接分隔符。
+- 双字段只增加 `by_pair`，不输出 `by_field`。两项 `values` 与 `fields` 一一对应。按命中数降序，同数依次按第一列类型、值、第二列类型、值的 UTF-8 字节升序。默认 `top` 为 null，列全部组。指定 N 不扩展并列。截取前有 `distinct` 组，未展示组的命中之和为 `omitted`，加上已展示次数等于 `matched`。无命中成功，组列表为 `[]`。人类轨沿用字段、类型和值的转义规则，逐行列两列和次数。`-q` 只显示总命中数，`--json` 优先。分组字段和值可见，请避免敏感字段。
+- 先精确计数，最多 65536 个不同组合，所有不同组合两列值的 UTF-8 字节合计最多 4 MiB。相同组合多次命中只占一份，同一值跨组合分别计入预算，无值类型计零字节。超限返回 3（`invalid_input`），不回显组值。小 N 复用候选堆，不放宽限额。最大记录、文件和来源表、输出编码开销另计。
+- Windows 和 Linux x64 验收覆盖上述基准、类型及分隔符冲突、调换键顺序、重复键、并列、空结果、文件和管道、换行和编码、晚错、两种上限、写入失败、帮助示例、补全与机器契约。普通扫描堆预算保持不变。
+
+## 显式空值与省略选项
+
+`logx -f --timeout= app.log` 和 `logx -f --timeout "" app.log` 均在访问输入前返回 3，`--idle-timeout` 同理。省略时没有对应时限。未启用跟随却传入任一超时选项，即使值为空也返回 2。显式空的 `--level`、`--since`、`--until` 返回 3。缺少参数仍为用法错误 2。人类轨只在 stderr 诊断，机器轨返回空结果和 `invalid_input`（3）或 `usage_error`（2），跟随时仍为单行错误对象。
+
+对照 pflag v1.0.10 的 `durationValue.Set`，Go 的 `time.ParseDuration("")` 返回错误，`time.ParseDuration("500ms")` 返回半秒。保留字符串解析和 `FlagSet.Changed`，以便在帮助、版本、参数组合和路径用法检查之后依次校验空闲时限、总时限、级别、起点和终点。验收覆盖两种空值写法、首错顺序、未读取 stdin、缺失文件、正时长、默认值、重复标量末值生效及合法的 `--field key=`。
 
 ## v0.15.0 两段时间的命中差异
 
@@ -125,7 +146,7 @@ logx 读 **≥1 份**文本或 JSONL 日志（普通文件或目录），抽出�
 
 核心边界（防止功能膨胀）：
 
-- 只做「读这些文本 → 抽事件 → 过滤 →（可选）按事件窗口补上下文 → 一条时间线」，可选跟随增长；不建索引、不跨文件关联（除按时间戳合并）、不写回。`--contains` / `--regex` 只看单条已提取 `message`，不把多行拼成一个事件。上下文窗口也不把多行拼成一条再匹配。
+- 默认输出事件时间线，可补上下文或跟随增长。静态查询可用 `--stats` 汇总所有输入中的直接命中。JSONL 支持按顶层字段筛选和分组。`--contains` / `--regex` 只匹配单条已提取的 `message`，上下文窗口不改变匹配条件。不建索引，不写回。
 - 通用启发式解析（行首时间戳 + 级别词），不是某种日志格式的完整 parser。
 - 读文件是 I/O，不得把文件系统当成纯函数。墙钟也是 I/O：相对窗以一次运行开始时冻结的 now 计算；跟随的空闲/总时限同样注入时钟与休眠，禁止把 `time.Now` / `time.Sleep` 当纯函数。解析与过滤在给定 now 后是纯函数。
 - 输入必须由用户显式给出 ≥1 个路径（或单独 `-` 表示 stdin）。路径可以是普通文件或目录；目录递归收集普通文件。缺省不加 `-f`，与 v0.5 一次性读完兼容。
@@ -134,9 +155,9 @@ logx 读 **≥1 份**文本或 JSONL 日志（普通文件或目录），抽出�
 
 | | logx | linex | encx |
 |--|------|-------|------|
-| 动作 | 抽事件并打时间线 | 数行（总行/空行/非空/最长行） | 检查/转换编码与换行 |
-| 输入 | ≥1 份文本日志（文件 / 目录 / stdin） | 文件 / 目录 / stdin | 文本文件 |
-| 输出 | 事件时间线 | 行统计摘要 | 编码/换行报告 |
+| 动作 | 提取、筛选和统计事件 | 数行（总行/空行/非空/最长行） | 检查/转换编码与换行 |
+| 输入 | ≥1 份文本或 JSONL 日志（文件 / 目录 / stdin） | 文件 / 目录 / stdin | 文本文件 |
+| 输出 | 事件时间线或命中摘要 | 行统计摘要 | 编码/换行报告 |
 | 读什么 | 文件、目录递归或 stdin（I/O） | 文件/目录/stdin（I/O） | 文件（I/O） |
 
 「这些日志里发生了什么」用 logx；「这份文本有多少行」用 linex；「这份文件是什么编码」用 encx。不改 linex / recentx。
@@ -189,6 +210,7 @@ logx [选项] <file>...
 | v0.9.0（已发布） | `-A/--after-context <n>`、`-B/--before-context <n>`、`-C/--context <n>`。静态扫描在每个文件 `Extract` 之后、`sortMatched` 之前，用 `Filter.Apply` 确定直接命中，再按事件下标取 `[i-B, i+A]` 的并集。`matched` 只计直接命中；`events` 是并集。未指定时不输出 `role` / `before_context` / `after_context` | 已发布 `logx-v0.9.0`（本版不覆盖）。当时不与 `-f` 同用 |
 | **v0.10.0** | `-A` / `-B` / `-C` 可与 `-f` 同用（流式上下文，§2.2.5）。初始阶段沿用 v0.9 静态窗口；跟随阶段按文件独立维护前缓冲与 after 剩余计数，已输出事件不重复，初始窗口延续到跟随阶段，轮转/截断时清空。启用上下文时 `-f` 人类轨也有角色列，JSONL 每条输出事件一行并带 `role` 与上下文回显 | 附注标签 `logx-v0.11.0`。不改静态上下文语义、Extractor、`Filter.Apply` 谓词、轮转/截断规则、JSONL 完整 envelope 形状（§4.5 仍待裁决）、`go.mod` |
 | **v0.11.0（已交付）** | JSONL 显式输入与字段映射 | 见文首结构化日志输入契约 |
+| **v0.16.0** | JSONL 按两个字段组合统计与排名 | 见文首 |
 | **v0.15.0** | 两段时间的次数、速率与分组差异 | 见文首 |
 | **v0.14.0** | 静态时间桶统计及目录路径修正 | 见文首 |
 | **v0.13.0** | JSONL 静态统计按字段分组，可选前 N 项 | 见文首 |
@@ -209,7 +231,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5 与文首） |
 | `--bucket D` | `--stats` 每 D 统计一次直接命中，详见文首 |
-| `-V, --version` | 版本，输出 `logx 0.15.0` |
+| `-V, --version` | 版本，输出 `logx 0.16.0` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -221,6 +243,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `--stats` | 静态统计直接命中，按级别和来源分组 |
 | `--compare-window START/END` | 静态统计时指定两次，比较两窗次数与速率，详见文首 |
 | `--group-by KEY` | JSONL 静态统计增加顶层字段分组 |
+| `--group-with KEY` | 与 `--group-by` 的键一起按组合排名，不与时间桶或两窗比较同用 |
 | `--top N` | 只展示排名最前的 N 个字段组 |
 | `--completion SHELL` | 独立输出 bash、zsh 或 pwsh 脚本 |
 | `--level <name>` | 最低级别（含）。合法值（大小写不敏感）：`trace`、`debug`、`info`、`warn`（`warning`）、`error`（`err`）、`fatal`（`critical`、`panic`）。未给出则不过滤级别。 |
@@ -536,7 +559,7 @@ logx -f -C 1 --contains "connection refused" --idle-timeout 500ms samples/fixtur
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `-f --timeout` 总墙钟到期 |
 
-v0.10 实际可能出现的退出码：**0、1、2、3、4、5、124**。不传 `-f` 时 124 不出现。空目录、`--exclude` 后零文件、以及上下文窗口下的零直接命中都是成功 **0**，不是错误。上下文 flag 与 `-f` 同现不再是用法错误。
+可能出现的退出码为 **0、1、2、3、4、5、124**。只有跟随总时限到期才返回 124。空目录、`--exclude` 后零文件、筛选后零直接命中均成功返回 0。
 
 ## 4. JSON 输出
 
@@ -549,7 +572,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -589,7 +612,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -605,7 +628,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -619,7 +642,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.15.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -658,8 +681,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f -C 1` 的 JSONL（每行 compact；示意 app.log 初始阶段的前两行，`matched` 为发出该行时已输出的直接命中数，前文行先于命中，故第 1 行为 0）：
 
 ```json
-{"tool":"logx","version":"0.15.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
-{"tool":"logx","version":"0.15.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
+{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
+{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
 ```
 
 ### 4.2 result schema
@@ -678,7 +701,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `contains` | string | 未传 flag 时省略 | 仅当指定 `--contains` 时出现，值为调用方字面量（不 Trim）。未传时字段不存在，不是 `null` |
 | `regex` | string | 未传 flag 时省略 | 仅当指定 `--regex` 时出现，值为调用方原始模式（不 Trim、不规范化）。未传时字段不存在，不是 `null` |
 | `fields` | string[] | 未传时省略 | 显式字段条件，按传入顺序 |
-| `stats` | object | 未传时省略 | 直接命中的 by_level 和 by_source 计数映射 |
+| `stats` | object | 未传时省略 | 直接命中的 by_level 和 by_source 计数映射，可选 by_field、by_pair、by_time 或 comparison，组合限制见文首 |
 | `before_context` | int | 未指定 `-B` 或 `-C` 时省略 | 已指定的前窗口。显式 0 输出 `0`，与省略区分。只指定 `-A` 时不出现 |
 | `after_context` | int | 未指定 `-A` 或 `-C` 时省略 | 已指定的后窗口。显式 0 输出 `0`。只指定 `-B` 时不出现 |
 | `exclude` | string[] \| null | 可空 | 未指定 `--exclude` 时为 `null`；指定时为调用方给出的 pattern 数组 |
@@ -718,7 +741,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。人类轨 stdout 不用颜色（管道友好）。JSONL 每行必须是完整可解析对象（对齐 watchfile 流式 envelope，而不是 pathx stdin 那种裸 result）。
 
-### 4.5 待裁决（本版不改 schema）
+### 4.5 跟随输出的历史约定
 
 `docs/conventions.md` §3.2 写：列表型结果输出 JSONL 时每行一个完整对象，不带外层包装。logx `--json -f` 自 v0.5 起每行是**完整 envelope**（含 `tool` / `version` / `command`），不是裸 `result`。本稳定化只记录冲突，不改字段形状。若要改成无 envelope 的裸对象，需单独裁决后再动契约。
 
@@ -746,7 +769,7 @@ logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端�
 - ❌ 未指定 `-A`/`-B`/`-C` 时，过滤不把未命中邻居补回。流式上下文不跨文件、不等待或补齐跟随结束时未满的 after 窗口、不回补轮转/截断前的事件。
 - ❌ 不把无 `-f` 的 `--json` 改成 JSONL。
 - ❌ 不在 core 里直接调用 `time.Now` / `time.Sleep`（相对窗 now、跟随时钟与休眠由 CLI / FollowCtl 注入）。
-- ❌ 不做从 stdin 逐行读路径列表、配置文件、man 页、shell 补全（本版仅 `--help`）。
+- ❌ 不做从 stdin 逐行读路径列表、配置文件或 man 页。`--completion` 只输出补全脚本，不自动安装。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不改 linex / recentx / watchfile 行为与 golden。
 - ❌ `-f` 对目录不自动 watch 扫描后新出现的文件。
@@ -782,23 +805,28 @@ logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端�
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`logx-v*` 已覆盖，本版不改 workflow）。
+按[Go 门禁](../development/go-quality.md)固定工具链，在 Windows 和 Linux x64 分别构建并运行实物。从 `xutils-go` 目录执行下列对应平台的命令。交叉编译只用于检查构建，不能代替原生验收。分发范围见[发行说明](../workflow/distribution.md)。
+
+```powershell
+# Windows PowerShell
+$env:CGO_ENABLED = '0'
+go build -trimpath -ldflags="-s -w" -o dist/logx.exe ./cmd/logx
+```
 
 ```bash
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/logx.exe ./cmd/logx
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/logx     ./cmd/logx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
+# Linux
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/logx ./cmd/logx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `logx.exe` |
-| `linux-x64` / `osx-arm64` | `logx` |
+| `linux-x64` | `logx` |
 
-- 版本 `0.15.0`，拟用独立附注标签 `logx-v0.15.0`（不覆盖 `logx-v0.14.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.15.0`。
+- 源码版本 `0.16.0`，版本核对见[版本说明](../workflow/version-index.md)。
+- `-V/--version` 输出 `logx 0.16.0`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
-- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
+- 定向验证运行 `go test -count=1 ./internal/logx/... ./cmd/logx` 和 `go vet ./internal/logx/... ./cmd/logx`。每条 `--help` 示例都有对应测试，覆盖人类轨与机器轨。完整模块另按 Go 门禁验收。
 
 ## 9. 实现与测试要点
 

@@ -23,30 +23,30 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	Input         core.Input
-	Fields        []string
-	Stats         bool
-	Top           *int
-	BucketSeconds int64
-	Comparison    *core.Comparison
-	JSON          bool
-	Quiet         bool
-	Verbose       int
-	NoColor       bool
-	Help          bool
-	Version       bool
-	Level         string
-	Since         string
-	Until         string
-	Follow        bool
-	IdleTimeout   string
-	Timeout       string
-	Exclude       []string
-	Contains      string
-	ContainsSet   bool
-	Regex         string
-	RegexSet      bool
-	ContextOps    []core.ContextOp
+	Input          core.Input
+	Fields         []string
+	Stats          bool
+	Top            *int
+	BucketSeconds  int64
+	Comparison     *core.Comparison
+	JSON           bool
+	Quiet          bool
+	Verbose        int
+	NoColor        bool
+	Help           bool
+	Version        bool
+	Filter         core.FilterOptions
+	Follow         bool
+	IdleTimeout    string
+	IdleTimeoutSet bool
+	Timeout        string
+	TimeoutSet     bool
+	Exclude        []string
+	Contains       string
+	ContainsSet    bool
+	Regex          string
+	RegexSet       bool
+	ContextOps     []core.ContextOp
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -91,20 +91,20 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		return code
 	}
 
-	if !opts.Follow && (opts.IdleTimeout != "" || opts.Timeout != "") {
+	if !opts.Follow && (opts.IdleTimeoutSet || opts.TimeoutSet) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--idle-timeout / --timeout 只能与 -f / --follow 联用",
 		}, core.ExitUsage)
 	}
-	if opts.IdleTimeout != "" {
+	if opts.IdleTimeoutSet {
 		d, errObj := core.ParsePositiveDuration(opts.IdleTimeout, "--idle-timeout")
 		if errObj != nil {
 			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 		}
 		ctl.Idle = d
 	}
-	if opts.Timeout != "" {
+	if opts.TimeoutSet {
 		d, errObj := core.ParsePositiveDuration(opts.Timeout, "--timeout")
 		if errObj != nil {
 			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
@@ -112,7 +112,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		ctl.Timeout = d
 	}
 
-	filter, errObj := core.ParseFilter(opts.Level, opts.Since, opts.Until, now)
+	filter, errObj := opts.Filter.Parse(now)
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
@@ -222,7 +222,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 	if opts.Stats {
 		// 统计只关心直接命中，保留参数回显即可，无需缓存前文。
 		scanWindow = core.Context{}
-		stats = core.NewStats(opts.Input.GroupBy, opts.Top)
+		stats = opts.Input.NewStats(opts.Top)
 		stats.SetBucket(opts.BucketSeconds)
 		stats.Comparison = opts.Comparison
 		emit = stats.Add
@@ -296,9 +296,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一条 message）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
-	fs.StringVar(&opts.Level, "level", "", "最低严重度（trace/debug/info/warn/error/fatal）")
-	fs.StringVar(&opts.Since, "since", "", "时间窗下界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
-	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
+	fs.StringVar(&opts.Filter.Level, "level", "", "最低严重度（trace/debug/info/warn/error/fatal）")
+	fs.StringVar(&opts.Filter.Since, "since", "", "时间窗下界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
+	fs.StringVar(&opts.Filter.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Contains, "contains", "", "按已提取 message 做区分大小写的字面子串过滤")
 	fs.StringVar(&opts.Regex, "regex", "", "按已提取 message 做 Go 正则（RE2）搜索匹配；可用 (?i) 等内联标志")
 	fs.VarP(newContextFlag(core.ContextAfter, &opts.ContextOps), "after-context", "A", "每条直接命中后再带上其后 n 条事件（非负整数；可与 -f 同用）")
@@ -316,6 +316,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	windows := fs.StringArray("compare-window", nil, "比较两个时间段的次数和每秒速率，按先后两次传入 START/END")
 	buckets := fs.StringArray("bucket", nil, "静态统计的时间间隔，1s 到 24h 的整秒值，例如 5m")
 	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
+	partners := fs.StringArray("group-with", nil, "与 --group-by 一起按两个顶层键的组合统计")
 	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
 	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 	fs.Usage = func() {}
@@ -338,6 +339,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if fs.Changed("completion") {
 		return opts, nil, writeCompletion(args, fs, *shell, stdout, stderr), true
 	}
+	opts.IdleTimeoutSet = fs.Changed("idle-timeout")
+	opts.TimeoutSet = fs.Changed("timeout")
+	opts.Filter.LevelSet = fs.Changed("level")
+	opts.Filter.SinceSet = fs.Changed("since")
+	opts.Filter.UntilSet = fs.Changed("until")
 	opts.ContainsSet = fs.Changed("contains")
 	opts.RegexSet = fs.Changed("regex")
 
@@ -359,6 +365,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if opts.Stats && opts.Follow {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
 	}
+	if len(*partners) > 0 && (len(*windows) > 0 || len(*buckets) > 0) {
+		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--group-with 不能与 --bucket 或 --compare-window 同用"}, core.ExitUsage), true
+	}
 	if len(*windows) > 0 {
 		if !opts.Stats || fs.Changed("since") || fs.Changed("until") || fs.Changed("bucket") || fs.Changed("top") {
 			return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--compare-window 需要 --stats，不能与 --since、--until、--bucket 或 --top 同用"}, core.ExitUsage), true
@@ -374,11 +383,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, emitFatal(stdout, stderr, opts, bucketErr, core.ExitFor(bucketErr)), true
 	}
 	opts.BucketSeconds = seconds
-	field, top, groupErr := core.ParseGrouping(*groups, *tops, opts.Stats, opts.Input.Format)
+	top, groupErr := opts.Input.ParseGrouping(*groups, *partners, *tops, opts.Stats)
 	if groupErr != nil {
 		return opts, nil, emitFatal(stdout, stderr, opts, groupErr, core.ExitFor(groupErr)), true
 	}
-	opts.Input.GroupBy, opts.Top = field, top
+	opts.Top = top
 	rest = fs.Args()
 	if len(rest) == 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{

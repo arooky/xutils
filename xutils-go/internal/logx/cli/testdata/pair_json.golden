@@ -1,0 +1,52 @@
+{
+  "tool": "logx",
+  "version": "0.16.0",
+  "command": "logx",
+  "ok": true,
+  "result": {
+    "path": "-",
+    "paths": [
+      "-"
+    ],
+    "scanned": 4,
+    "matched": 4,
+    "level": null,
+    "since": null,
+    "until": null,
+    "stats": {
+      "by_level": {
+        "unknown": 4
+      },
+      "by_source": {
+        "-": 4
+      },
+      "by_pair": {
+        "fields": [
+          "service",
+          "status"
+        ],
+        "top": 1,
+        "distinct": 3,
+        "omitted": 2,
+        "groups": [
+          {
+            "values": [
+              {
+                "type": "string",
+                "value": "api"
+              },
+              {
+                "type": "number",
+                "value": "503"
+              }
+            ],
+            "count": 2
+          }
+        ]
+      }
+    },
+    "exclude": null,
+    "events": []
+  },
+  "error": null
+}
