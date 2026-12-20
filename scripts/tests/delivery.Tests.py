@@ -97,30 +97,67 @@ class Delivery(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "平台"):
             d.portable_guide("unknown")
 
-    def check_home(self, page, prefix):
-        self.assertIn("30 个命令行工具", page)
-        self.assertIn("## 用法", page)
-        usage = page.split("## 用法", 1)[1].split("## 安装", 1)[0]
-        for example in ('recentx --type file --top 10 -0 "$HOME/Downloads" | sizex --read0 -',
-                        "ownx 8080", "proctree --name proctree --ancestors", "exitx 124", "ownx --json port 8080"):
-            self.assertIn(example, usage)
-        self.assertIn("## 命令一览", page)
-        catalog = page.split("## 命令一览", 1)[1].split("\n## ", 1)[0]
-        links = re.findall(r'\[`(\w+)`\]\((\S+) "([^"]+)"\)', catalog)
-        self.assertCountEqual([tool for tool, _, _ in links], d.TOOLS)
-        for tool, link, description in links:
+    def check_home_links(self, page, prefix):
+        # 核对命令与手册的对应关系；标题、示例和说明的展示形式由文档审阅决定。
+        # 注释和围栏内的 Markdown 不是可点击目录，也不能触发错误目标误报。
+        page = re.sub(r'<!--.*?(?:-->|\Z)', '', page, flags=re.S)
+        prose, fence = [], None
+        for line in page.splitlines():
+            if fence:
+                if re.fullmatch(r' {0,3}' + re.escape(fence[0]) + r'{' + str(len(fence)) + r',}\s*', line):
+                    fence = None
+                continue
+            opening = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
+            if opening and (opening[1][0] != '`' or '`' not in opening[2]):
+                fence = opening[1]
+            else:
+                prose.append(line)
+        page = '\n'.join(prose)
+        links = re.findall(r'\[`?(\w+)`?\]\(([^\s)]+)(?: "[^"]*")?\)', page)
+        links = [(tool, link) for tool, link in links
+                 if tool in d.TOOLS or link.startswith(f"{prefix}tools/")]
+        self.assertEqual({tool for tool, _ in links}, d.TOOLS)
+        for tool, link in links:
             self.assertEqual(link, f"{prefix}tools/{tool}.md")
-            self.assertEqual(description, CFG["descriptions"][tool])
             self.assertTrue((d.ROOT / "docs/user/tools" / f"{tool}.md").is_file())
 
-    def test_source_home_rejects_missing_wrong_or_misleading_examples(self):
+    def test_home_links_cover_catalog_and_reject_wrong_targets(self):
         home = (d.ROOT / "README.md").read_text("utf-8")
-        self.check_home(home, "docs/user/")
-        for before, after in [("[`ownx`]", "ownx"), ("tools/ownx.md", "tools/sizex.md"),
-                              (CFG["descriptions"]["ownx"], CFG["descriptions"]["sizex"]),
-                              ("sizex --read0 -", "sizex -")]:
-            with self.subTest(before=before), self.assertRaises(AssertionError):
-                self.check_home(home.replace(before, after), "docs/user/")
+        self.check_home_links(home, "docs/user/")
+        # 负例使用独立夹具，避免测试的替换语句反过来固定真实首页的写法。
+        for prefix in ("", "docs/user/"):
+            fixture = "\n".join(f"[{tool}]({prefix}tools/{tool}.md)" for tool in sorted(d.TOOLS))
+            for before, after in [("[ownx]", "ownx"), ("tools/ownx.md", "tools/sizex.md"),
+                                  ("[ownx]", "[unknownx]")]:
+                with self.subTest(prefix=prefix, before=before), self.assertRaises(AssertionError):
+                    self.check_home_links(fixture.replace(before, after), prefix)
+
+    def test_home_links_allow_different_layouts_and_examples(self):
+        for prefix in ("", "docs/user/"):
+            links = [f"[{tool}]({prefix}tools/{tool}.md)" for tool in sorted(d.TOOLS)]
+            pages = [
+                "# 工具箱\n\n## 快速开始\n\n```sh\nexitx 124\n```\n\n" +
+                "\n".join(f"- {link}" for link in links),
+                "# 命令速览\n\n| 命令 |\n| --- |\n" +
+                "\n".join(f"| {link} |" for link in reversed(links)) +
+                "\n\n## 示例\n\n```sh\nownx 8080\n```\n\n" + links[0],
+            ]
+            for page in pages:
+                with self.subTest(prefix=prefix, page=page.splitlines()[0]):
+                    self.check_home_links(page, prefix)
+
+    def test_home_catalog_must_be_outside_comments_and_code_fences(self):
+        for prefix in ('', 'docs/user/'):
+            catalog = '\n'.join(f'[{tool}]({prefix}tools/{tool}.md)' for tool in sorted(d.TOOLS))
+            hidden = [f'<!--\n{catalog}\n-->', f'```markdown\n{catalog}\n```',
+                      f'~~~md\n{catalog}\n~~~', f'````md\n```\n{catalog}\n````',
+                      f'```md\n{catalog}', f'<!--\n{catalog}']
+            for block in hidden:
+                with self.subTest(prefix=prefix, block=block[:12]), self.assertRaises(AssertionError):
+                    self.check_home_links(block, prefix)
+            for block in hidden[:4]:
+                # 可见目录仍可自由排版；隐藏的错误链接不应让正常页面失败。
+                self.check_home_links(catalog + '\n\n' + block.replace('tools/ownx.md', 'tools/sizex.md'), prefix)
 
     def test_review_templates(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -130,16 +167,8 @@ class Delivery(unittest.TestCase):
             guide = (out / "repo/INSTALL.md").read_text("utf-8")
             self.assertIn("INSTALL.md", home)
             self.assertNotIn("A"*40, home)
-            self.check_home(home, "")
-            source = (d.ROOT / "README.md").read_text("utf-8").replace("](docs/user/tools/", "](tools/")
-            def shared_sections(text):
-                usage = text.split("## 用法")[1].split("## 安装")[0]
-                rows = [l for l in text.split("## 命令一览")[1].splitlines() if l.startswith("|")]
-                return text.split("\n\n")[1], usage, rows
-            self.assertEqual(shared_sections(source), shared_sections(home))
+            self.check_home_links(home, "")
             self.assertNotIn("docs/user/", home)
-            self.assertIn("scoop install xutils/recentx xutils/sizex", home)
-            self.assertIn("sudo apt install xutils-recentx xutils-sizex", home)
             self.assertIn(r".\bin\whichx.exe --version", guide)
             self.assertIn("./bin/whichx --version", guide)
             self.assertIn("Windows PowerShell 5.1", guide)
@@ -177,11 +206,16 @@ class Delivery(unittest.TestCase):
             self.assertNotIn("sudo tee", guide)
             self.assertIn('[[ "$primary" == ' + repr("A"*40), guide)
             for tool in d.TOOLS:
-                self.assertEqual(home.count(f"](tools/{tool}.md "), 1)
                 manual = (out / "repo" / "tools" / (tool + ".md")).read_text("utf-8")
                 self.assertNotIn("../../", manual)
                 for path in re.findall(r"\]\(([^)]+)\)", manual):
-                    self.assertTrue((out / "repo/tools" / path.partition("#")[0]).is_file(), path)
+                    target, _, anchor = path.partition("#")
+                    destination = out / "repo/tools" / target
+                    self.assertTrue(destination.is_file(), path)
+                    if anchor:
+                        # 当前公开手册只链接无格式的中文标题；按实际链接检查，避免改名后失效。
+                        self.assertRegex(destination.read_text("utf-8"),
+                                         rf"(?m)^#{{1,6}}\s+{re.escape(anchor)}\s*$", path)
                 version = d.ci.source_version(tool)
                 for platform in ("windows-x64.zip", "linux-x64.tar.gz"):
                     self.assertEqual(site.count(d.windows.asset_url(CFG, tool, version, platform)), 1)

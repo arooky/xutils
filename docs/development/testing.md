@@ -17,7 +17,7 @@ python scripts/regression.py run --check version-source --evidence .ci-local/sou
 python scripts/regression.py verify --evidence .ci-local/source-01
 ```
 
-新克隆用上面的 `version-source` 检查已提交的源码和设计。只改根首页或用户入口时，用 `python scripts/regression.py run --check delivery --evidence .ci-local/docs-01` 核对文档生成结果，并对照实际示例、工具说明和手册。
+新克隆用上面的 `version-source` 检查已提交的源码和设计。只改根首页或用户入口时，用 `python scripts/regression.py run --check delivery --evidence .ci-local/docs-01` 核对文档生成结果，并对照实际示例、工具说明和手册。首页检查核对命令链接与目录覆盖，不规定段落顺序、措辞和示例组合，也不要求源码首页与发行首页逐字相同。阅读效果按[规范 §6](../conventions.md#6-测试)对照认可的参照和实际渲染审阅。
 
 `repository` 包含默认执行 `full` 的 `version-index`。具备完整历史、本地 master 和受信的产品附注标签后，再按需选择整个集合或单项检查。缺少标签时按[版本索引](../workflow/version-index.md)核实，不要为通过检查补造标签。
 
