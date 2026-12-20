@@ -35,6 +35,18 @@ func TestWaitxRuntimeHelper(t *testing.T) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "echo":
 		fmt.Println("child")
+	case "mark":
+		f, err := os.OpenFile(args[1], os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("x"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Println("child")
 	case "slow":
 		time.Sleep(150 * time.Millisecond)
 		fmt.Println("child")
@@ -302,6 +314,53 @@ func TestOptimizedBinaryAcceptance(t *testing.T) {
 				}
 			}
 			run(t, []string{"--json", "--timeout", "30ms", "--interval", "10ms", target.kind, target.unready}, 124, true, false)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want int
+	}{
+		{"total", []string{"--json", "--invert", "--timeout", "200ms"}, 124},
+		{"total_text", []string{"--invert", "--timeout", "200ms"}, 124},
+		{"probe", []string{"--json", "--invert", "--timeout", "3s", "--interval", "100ms"}, 0},
+		{"unlimited", []string{"--json", "--invert", "--timeout", "0", "--interval", "100ms"}, 0},
+		{"once", []string{"--json", "--once", "--timeout", "100ms"}, 1},
+		{"once_invert", []string{"--json", "--once", "--invert", "--timeout", "100ms"}, 0},
+	} {
+		t.Run("silent_udp_"+tc.name, func(t *testing.T) {
+			// 保持端口绑定但不回复，排除关闭端口的 ICMP 拒绝。
+			silent, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer silent.Close()
+			marker := filepath.Join(t.TempDir(), "执行次数")
+			args := append(tc.args, "udp", silent.LocalAddr().String(), "--")
+			args = append(args, helperArgv("mark")...)
+			jsonMode := tc.args[0] == "--json"
+			env := run(t, append(args, marker), tc.want, jsonMode, tc.want == 0)
+			_ = silent.SetReadDeadline(time.Now().Add(time.Second))
+			if n, _, err := silent.ReadFrom(make([]byte, 8)); err != nil || n != 0 {
+				t.Fatalf("未收到空探测包：n=%d err=%v", n, err)
+			}
+			data, err := os.ReadFile(marker)
+			if tc.want == 0 {
+				if err != nil || string(data) != "x" {
+					t.Fatalf("应执行一次：%q err=%v", data, err)
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatalf("不应执行：%q err=%v", data, err)
+			}
+			if jsonMode {
+				r := env.Result
+				if r == nil || r.Attempts != 1 || r.LastMessage != "timeout" || r.Satisfied != (tc.want == 0) || (r.Exec != nil) != r.Satisfied {
+					t.Fatalf("静默 UDP 快照：%+v", r)
+				}
+				if tc.want == 124 && env.Error.Code != core.CodeTimeout || tc.want == 1 && env.Error.Code != core.CodeNotReady {
+					t.Fatalf("错误类型：%+v", env.Error)
+				}
+			}
 		})
 	}
 	t.Run("help_examples", func(t *testing.T) {

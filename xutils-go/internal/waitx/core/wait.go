@@ -81,8 +81,9 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		TimeoutMs:   TimeoutMsPtr(opts.Timeout),
 	}
 
+	limited := !opts.Once && opts.Timeout > 0
 	base := ctx
-	if !opts.Once && opts.Timeout > 0 {
+	if limited {
 		var cancelTo context.CancelFunc
 		base, cancelTo = context.WithTimeout(ctx, opts.Timeout)
 		defer cancelTo()
@@ -144,21 +145,20 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 	var last ProbeResult
 	var stable stability
 	attempts := 0
+	timeout := func() Outcome {
+		msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
+		last.Message = nonempty(last.Message, "not ready")
+		return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
+	}
 	for {
 		if sig := takeSig(); sig != nil {
 			return finish(ExitCodeForSignal(sig), nil, last, attempts)
 		}
-		if !opts.Once && opts.Timeout > 0 && now().Sub(start) >= opts.Timeout {
-			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
-			last.Message = nonempty(last.Message, "not ready")
-			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
-		}
-
 		remaining := time.Duration(0)
-		if opts.Timeout > 0 {
+		if limited {
 			remaining = opts.Timeout - now().Sub(start)
-			if remaining < 0 {
-				remaining = 0
+			if remaining <= 0 {
+				return timeout()
 			}
 		}
 		pt := probeTimeout(opts, remaining)
@@ -182,8 +182,12 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		if sig := takeSig(); sig != nil {
 			return finish(ExitCodeForSignal(sig), nil, last, attempts)
 		}
-		if opts.Kind == KindFile && !opts.Once && opts.Timeout > 0 && now().Sub(start) >= opts.Timeout {
-			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)}, last, attempts)
+		// 单次探测超时可以满足反向条件，但总时限到期优先于任何就绪结果。
+		if limited {
+			remaining = opts.Timeout - now().Sub(start)
+			if remaining <= 0 {
+				return timeout()
+			}
 		}
 		if last.OK {
 			return finish(ExitOK, nil, last, attempts)
@@ -201,21 +205,9 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 			}, last, attempts)
 		}
 
-		elapsed := now().Sub(start)
-		if opts.Timeout > 0 && elapsed >= opts.Timeout {
-			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
-			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
-		}
 		sleepDur := opts.Interval
-		if opts.Timeout > 0 {
-			remain := opts.Timeout - elapsed
-			if remain <= 0 {
-				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
-				return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
-			}
-			if remain < sleepDur {
-				sleepDur = remain
-			}
+		if limited {
+			sleepDur = min(sleepDur, remaining)
 		}
 		sig, serr := sleep(sigCtx, sleepDur, nil)
 		if sig != nil {
@@ -228,9 +220,8 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 			if ctx.Err() != nil {
 				return finish(ExitInterrupted, nil, last, attempts)
 			}
-			if opts.Timeout > 0 {
-				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
-				return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
+			if limited {
+				return timeout()
 			}
 		}
 	}

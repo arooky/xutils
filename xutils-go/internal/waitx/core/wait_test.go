@@ -106,6 +106,73 @@ func TestWaitTimeoutWithInjectedClock(t *testing.T) {
 	}
 }
 
+func TestWaitProbeDeadline(t *testing.T) {
+	const limit = 2 * time.Second
+	for _, kind := range []Kind{KindFile, KindTCP, KindHTTP, KindUDP, KindUnix, KindPid, KindName} {
+		for _, invert := range []bool{false, true} {
+			for _, offset := range []time.Duration{-1, 0, 1} {
+				t.Run(fmt.Sprintf("%s/invert=%v/%s", kind, invert, offset), func(t *testing.T) {
+					now := time.Unix(1000, 0)
+					last := ProbeResult{OK: true, Message: "ready"}
+					if invert {
+						last = ProbeResult{Message: "not ready"}
+						if kind == KindUDP || kind == KindHTTP || kind == KindTCP || kind == KindUnix {
+							last.Message = "timeout"
+						}
+					}
+					out := Wait(context.Background(), Options{
+						Kind: kind, Target: "target", Invert: invert, Timeout: limit, Interval: limit,
+						Now: func() time.Time { return now },
+						Probe: func(context.Context) ProbeResult {
+							now = now.Add(limit + offset)
+							return last
+						},
+						Sleep: func(context.Context, time.Duration, <-chan os.Signal) (os.Signal, error) {
+							t.Fatal("就绪或到期后不应再等待")
+							return nil, nil
+						},
+					})
+					ready := offset < 0
+					if out.Report == nil || out.Report.Attempts != 1 || out.Report.LastMessage != last.Message ||
+						out.Report.Satisfied != ready || out.Report.ElapsedMs != DurationMs(limit+offset) {
+						t.Fatalf("exit=%d report=%+v", out.ExitCode, out.Report)
+					}
+					if ready {
+						if out.ExitCode != ExitOK || out.Err != nil {
+							t.Fatalf("截止前应就绪：%+v", out)
+						}
+					} else if out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout {
+						t.Fatalf("到期应超时：%+v", out)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestWaitSignalAtDeadline(t *testing.T) {
+	now := time.Unix(1000, 0)
+	signals := make(chan os.Signal, 1)
+	out := Wait(context.Background(), Options{
+		Kind: KindUDP, Target: "target", Invert: true, Signals: signals,
+		Timeout: time.Minute, Interval: time.Minute,
+		Now: func() time.Time { return now },
+		Probe: func(ctx context.Context) ProbeResult {
+			signals <- os.Interrupt
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+				t.Fatal("取消信号未送达")
+			}
+			now = now.Add(time.Minute)
+			return ProbeResult{Message: "timeout"}
+		},
+	})
+	if out.ExitCode != ExitInterrupted || out.Signal != os.Interrupt || out.Err != nil || out.Report == nil || out.Report.Satisfied {
+		t.Fatalf("到期时已收到的信号应优先：%+v", out)
+	}
+}
+
 func TestWaitSucceedsAfterRetries(t *testing.T) {
 	t.Parallel()
 	now := time.Unix(0, 0)

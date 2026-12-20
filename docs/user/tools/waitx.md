@@ -22,7 +22,11 @@ waitx --once file ready.txt
 waitx --timeout 2s file ready.txt
 ```
 
-如果文件还没出现，最多等待两秒。超过期限返回 124。
+文件必须在两秒内就绪。恰好到期或已超时都返回 124，跳过 `--` 后的命令。按时就绪后，命令只执行一次，运行时间不受这两秒限制。
+
+网络探测使用 `--invert` 时，单次探测无应答且总时限还有剩余，可以判为就绪。总时限耗尽时仍返回 124。使用 `--json` 时，查看 `error.code` 是否为 `timeout`，此时 `result.satisfied` 为 `false`，没有 `result.exec`。单看 `last_message` 无法区分两种超时。
+
+`--once` 只检查一次，不进入等待循环。`--timeout 0` 取消总时限，网络探测仍有单次时限。
 
 ## 等待文件停止变化
 

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:waitx:output:0.11.0",
-  "title": "waitx 0.11.0 条件与稳定时间",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:waitx:output:0.11.1",
+  "title": "waitx 0.11.1 等待结果与后续命令",
+  "description": "单个 JSON 对象。总时限到期时条件未满足，不启动后续命令。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "waitx"},
-    "version": {"const": "0.11.0"},
+    "version": {"const": "0.11.1"},
     "command": {"enum": ["waitx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -26,6 +26,15 @@
       "ok": {"const": false},
       "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
       "error": {"$ref": "#/$defs/error"}
+    },
+    "if": {"properties": {"error": {"properties": {"code": {"const": "timeout"}}}}},
+    "then": {
+      "properties": {
+        "result": {
+          "type": "object",
+          "properties": {"satisfied": {"const": false}, "once": {"const": false}, "exec": false}
+        }
+      }
     }
   },
   "$defs": {
