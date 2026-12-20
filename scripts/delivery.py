@@ -27,7 +27,8 @@ ROOT = ci.ROOT
 RELINK = "materials/encx/relink/"
 TOOLS = ci.versions.TOOLS
 SITE_LIMIT = 950_000_000
-SCHEMAS = {"diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex"}
+SCHEMA_FILES = {f"{name}-output.schema.json" for name in ("diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex")}
+SCHEMA_FILES.add("jsoncheck-rules.schema.json")
 
 
 def configuration(version):
@@ -305,16 +306,18 @@ def public_manuals(repo):
         path = ROOT / f"docs/user/tools/{name}.md"
         text = path.read_text(encoding="utf-8").rstrip()
         text = text.replace(f"[完整参数、结果与退出码](../../tools/{name}.md)", f"参数见 `{name} --help`")
+        if name == "jsoncheck":
+            text = text.replace("[错误码](../../tools/jsoncheck.md)", "`jsoncheck --help` 中的退出码")
         text = text.replace("[按任务找工具](../tasks.md)", "[全部命令](../README.md#命令一览)")
         text = text.replace("../install.md", "../INSTALL.md").replace("../../schemas/", "../schemas/")
         allowed = {f"{t}.md" for t in TOOLS} | {"../README.md#命令一览", "../INSTALL.md"}
-        allowed.update(f"../schemas/{t}-output.schema.json" for t in SCHEMAS)
+        allowed.update(f"../schemas/{filename}" for filename in SCHEMA_FILES)
         if set(re.findall(r"\]\(([^)]+)\)", text)) - allowed:
             raise ValueError(f"手册含未公开的链接 {name}")
         verify.portable.public_text(path.name, text.encode())
         save(repo / "tools" / path.name, text + "\n")
-    for name in sorted(SCHEMAS):
-        path = ROOT / f"docs/schemas/{name}-output.schema.json"
+    for filename in sorted(SCHEMA_FILES):
+        path = ROOT / "docs/schemas" / filename
         data = path.read_bytes()
         doc = p.loads(data)
         if verify.portable.evidence.secret_values(doc):

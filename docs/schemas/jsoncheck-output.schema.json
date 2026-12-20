@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:jsoncheck:output:0.12",
-  "title": "Jsoncheck 0.12 输出契约",
+  "$id": "urn:xutils:jsoncheck:output:0.13",
+  "title": "Jsoncheck 0.13 输出契约",
   "description": "质量汇总、结构比较、单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
@@ -69,7 +69,10 @@
           "properties": {
             "ok": { "const": false },
             "result": { "type": "null" },
-            "error": { "type": "object", "properties": { "code": { "enum": ["usage", "invalid_pointer"] } } }
+            "error": { "type": "object", "properties": { "code": { "enum": [
+              "usage", "invalid_pointer", "invalid_rules", "invalid_encoding", "invalid_path", "not_a_file",
+              "not_found", "permission_denied"
+            ] } } }
           }
         }
       ]

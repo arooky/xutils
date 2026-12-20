@@ -52,6 +52,13 @@ public static class Program
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
         }
+        // 必填值缺失时，解析器可能吞掉相邻选项，或把空赋值后的业务文件当成规则。
+        if (parseResult.GetResult(globals.Rules) is { Implicit: false } rules
+            && (rules.Tokens.Any(t => t.Value.StartsWith('-')) || options.Any(t => t is "--rules=" or "--rules:")))
+        {
+            bool json = parseResult.GetValue(globals.Json) || rules.Tokens.Any(t => t.Value == "--json");
+            return CommandRuntime.QualityFailure(json, "usage", ExitCodes.Usage);
+        }
         if (CommandRuntime.QualityRequested(parseResult, globals) && (parseResult.Errors.Count > 0
             || parseResult.GetResult(globals.ExpectType) is { IdentifierTokenCount: > 1 }))
             return CommandRuntime.QualityFailure(parseResult.GetValue(globals.Json), "usage", ExitCodes.Usage);

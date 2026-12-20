@@ -220,7 +220,12 @@ class Delivery(unittest.TestCase):
                 for platform in ("windows-x64.zip", "linux-x64.tar.gz"):
                     self.assertEqual(site.count(d.windows.asset_url(CFG, tool, version, platform)), 1)
                 self.assertIn(CFG["descriptions"][tool], home)
-            self.assertEqual(len(list((out / 'repo/schemas').glob('*.json'))), 6)
+            schemas = out / "repo/schemas"
+            expected = {f"{tool}-output.schema.json" for tool in ("diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex")}
+            expected.add("jsoncheck-rules.schema.json")
+            self.assertEqual({path.name for path in schemas.iterdir()}, expected)
+            for name in expected:
+                self.assertEqual((schemas / name).read_bytes(), (d.ROOT / "docs/schemas" / name).read_bytes())
             for page in (home, guide, notes, site):
                 self.assertNotRegex(page, r"@[A-Z]+@|<!-- private:|<!-- (scoop|downloads|apt) -->")
 

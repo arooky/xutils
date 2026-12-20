@@ -246,7 +246,25 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "jsoncheck":
         data = '{"ok":null}'
         quality = ("--json", "--input-format", "jsonl", "--quality", "--assert", "boolean:/ok")
-        run(*quality, "-", text='{"ok":true}\n')
+        good = run(*quality, "-", text='{"ok":true}\n')
+        rules = {"schema": "jsoncheck.rules.v1", "assertions": ["boolean:/ok"]}
+        rule_schema = json.loads((schemas / "jsoncheck-rules.schema.json").read_text(encoding="utf-8"))
+        local_only(rule_schema)
+        Draft202012Validator.check_schema(rule_schema)
+        rule_model = Draft202012Validator(rule_schema)
+        rule_model.validate(rules)
+        path = cwd / "规则.json"
+        path.write_text(json.dumps(rules), encoding="utf-8")
+        file_args = ("--json", "--input-format", "jsonl", "--quality", "--rules", path.name, "-")
+        check(run(*file_args, text='{"ok":true}\n') == good, "内联和文件规则不一致")
+        for invalid in ({**rules, "extra": "hidden"}, {**rules, "assertions": []}):
+            reject(invalid, rule_model)
+            path.write_text(json.dumps(invalid), encoding="utf-8")
+            failure = run(*file_args, text='{"ok":true}\n', code=3)
+            check(failure["result"] is None and failure["error"]["code"] == "invalid_rules"
+                  and "hidden" not in json.dumps(failure), "非法规则处理")
+            failure["error"]["code"] = "quality_failed"
+            reject(failure)
         bad = run(*quality, "--sample-limit", "1", "-", text='{"ok":"hidden"}\n{}\n', code=1)
         check(bad["command"] == "quality" and bad["error"]["code"] == "quality_failed"
               and "hidden" not in json.dumps(bad) and bad["result"]["omitted"] == 1, "聚合与脱敏")

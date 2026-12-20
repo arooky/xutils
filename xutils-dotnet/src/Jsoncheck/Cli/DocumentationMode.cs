@@ -12,7 +12,7 @@ internal static class DocumentationMode
         bool manualSpecified = parsed.GetResult(options.Man) is OptionResult { IdentifierTokenCount: > 0 };
         if (shell is null && !manualSpecified) return null;
         Option[] business = [options.Json, options.Pretty, options.SortKeys, options.DuplicateKeys,
-            options.Structure, options.Baseline, options.Quality, options.SampleLimit, options.Pointer, options.Get, options.Assertions, options.ExpectType, options.InputFormat];
+            options.Structure, options.Baseline, options.Quality, options.Rules, options.SampleLimit, options.Pointer, options.Get, options.Assertions, options.ExpectType, options.InputFormat];
         bool duplicate = new Option[] { options.Completion, options.Man }
             .Any(option => parsed.GetResult(option) is OptionResult { IdentifierTokenCount: > 1 });
         if (manualSpecified && !manual || shell is not null && manualSpecified || duplicate

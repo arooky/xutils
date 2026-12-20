@@ -35,7 +35,7 @@ internal sealed class PointerQuality(PointerAssertion assertion)
     }
 }
 
-/// <summary>只保留固定计数、命令行声明的指针和限定数量的样本。不持有记录、路径或异常文本。</summary>
+/// <summary>只保留固定计数、声明的指针和限定数量的样本。不持有记录、路径或异常文本。</summary>
 internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, int limit)
 {
     public long Records { get; private set; }

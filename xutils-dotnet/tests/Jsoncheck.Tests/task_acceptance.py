@@ -57,6 +57,7 @@ expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --jso
     'jsoncheck --assert /name --assert string:/name config.json',
     'jsoncheck --input-format jsonl --get /ok events.jsonl',
     'jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json',
+    'jsoncheck --input-format jsonl --quality --rules rules.json events.jsonl',
     'jsoncheck diff before.json after.json --structure',
     'jsoncheck diff before.json after.json --structure --pointer /api --json',
     'jsoncheck --baseline before.json first.json second.json --json',
@@ -73,6 +74,32 @@ call('示例-多条件断言', ['--assert', '/name', '--assert', 'string:/name',
      validate=lambda out, err: out.startswith('valid\n') and out.count('status=passed') == 2 and not err)
 call('示例-汇总质量', ['--input-format', 'jsonl', '--quality', '--assert', 'boolean:/ok', '--sample-limit', '5', 'events.jsonl', '--json'], validate=lambda out, err:
     json.loads(out)['result']['pointers'][0]['types']['boolean'] == 2 and not err)
+(root / 'rules.json').write_text('{"schema":"jsoncheck.rules.v1","assertions":["boolean:/ok"]}', encoding='utf-8')
+quality_rules = ['--input-format', 'jsonl', '--quality', '--rules', 'rules.json']
+call('示例-复用规则', [*quality_rules, 'events.jsonl'], validate=lambda out, err:
+    out.startswith('记录 2，通过 2，失败 0') and '指针 "/ok"，预期 boolean，通过 2' in out and not err)
+# 保持 stdin 打开，不发送任何字节。读取业务流后才拒绝规则会导致超时。
+(root / 'private.json').write_text('{"schema":"jsoncheck.rules.v1","assertions":["/private~2"]}', encoding='utf-8')
+invalid_paths = [('private.json', 'invalid_rules')]
+if os.name == 'posix':
+    os.mkfifo(root / 'private.fifo')
+    invalid_paths.append(('private.fifo', 'not_a_file'))
+for path, expected_code in invalid_paths:
+    args = ['--input-format', 'jsonl', '--quality', '--rules', str(root / path), '--json', '-v', '-']
+    with subprocess.Popen([str(exe), *args], cwd=root, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags) as child:
+        try:
+            child.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            raise
+        out, err = child.communicate()
+    failure = json.loads(out)
+    rows.append(dict(name='规则失败先于标准输入-' + expected_code, args=args, code=child.returncode,
+        stdout_base64=base64.b64encode(out).decode(), stderr_base64=base64.b64encode(err).decode(),
+        passed=child.returncode == 3 and not err and failure['result'] is None
+        and failure['error']['code'] == expected_code and b'private' not in out))
+    save()
 call('示例-JSONL逐条取值', ['--input-format', 'jsonl', '--get', '/ok', 'events.jsonl'], validate=lambda out, err: out == 'true\nfalse\n' and not err)
 (root / 'before.json').write_text('{"api":{"id":7788,"old":1}}', encoding='utf-8')
 (root / 'after.json').write_text('{"api":{"id":"secret","new":null}}', encoding='utf-8')
@@ -97,7 +124,7 @@ call('无法比较', ['diff', 'bad.json', 'before.json', '--structure', '--json'
      validate=lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.12.0' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.13.0' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])
@@ -138,10 +165,15 @@ for exclusive in [False, True]:
     try:
         call('独占锁映射5' if exclusive else '共享读锁仍可读', ['--json', 'config.json'], 5 if exclusive else 0,
              validate=lambda out, err: not err and (json.loads(out)['error']['code'] == 'permission_denied' if exclusive else json.loads(out)['ok']))
+        if exclusive:
+            call('无法读取规则先于数据失败', ['--input-format', 'jsonl', '--quality', '--rules', 'config.json',
+                '--json', 'missing.json'], 5, validate=lambda out, err: not err and 'config.json' not in out
+                and json.loads(out)['error']['code'] == 'permission_denied' and json.loads(out)['result'] is None)
     finally:
         close()
 call('释放锁后可恢复读取', ['--json', 'config.json'], validate=lambda out, err: json.loads(out)['ok'] and not err)
-for name, args, channel in [('帮助断管', ['-h'], 'stdout'), ('错误通道断管', ['missing.json'], 'stderr')]:
+for name, args, channel in [('帮助断管', ['-h'], 'stdout'),
+                            ('规则报告断管', [*quality_rules, '--json', 'events.jsonl'], 'stdout'), ('错误通道断管', ['missing.json'], 'stderr')]:
     child = subprocess.Popen([str(exe), *args], cwd=root, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, creationflags=flags)
     getattr(child, channel).close(); setattr(child, channel, None)

@@ -67,7 +67,7 @@ def inspect(root, digest):
     expected_repo = {"README.md", "INSTALL.md", "LICENSE", "registry.json"}
     expected_repo.update(f"bucket/{n}.json" for n in d.TOOLS | {"xutils-all"})
     expected_repo.update(f"tools/{n}.md" for n in d.TOOLS)
-    expected_repo.update(f"schemas/{n}-output.schema.json" for n in d.SCHEMAS)
+    expected_repo.update(f"schemas/{name}" for name in d.SCHEMA_FILES)
     require({k[5:] for k in actual if k.startswith("repo/")} == expected_repo, "公开仓库缺件或含多余文件")
     registry = dict(version=version, fingerprint=info["fingerprint"],
                     files={name: actual[path] for name, path in locations.items()})

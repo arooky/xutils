@@ -25,6 +25,8 @@ internal static class RootCommand
           events.jsonl 每行一份 JSON，例如 {"ok":true}。
           jsoncheck --input-format jsonl --get /ok events.jsonl
           jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json
+          将 {"schema":"jsoncheck.rules.v1","assertions":["boolean:/ok"]} 保存为 rules.json。
+          jsoncheck --input-format jsonl --quality --rules rules.json events.jsonl
         """ + "\n" + DiffCommand.Examples + "\n" + BaselineCommand.Examples + "\n" + """
           下列重定向会创建或覆盖文件。
           jsoncheck --completion bash > jsoncheck-completion.bash

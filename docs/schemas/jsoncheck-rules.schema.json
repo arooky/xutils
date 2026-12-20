@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:jsoncheck:rules:v1",
+  "title": "Jsoncheck JSONL 质量规则",
+  "description": "文件最多 64 KiB，严格 UTF-8。读取时另行拒绝重复成员、孤立代理转义及类型前缀不同但指针相同的声明。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "assertions"],
+  "properties": {
+    "schema": { "const": "jsoncheck.rules.v1" },
+    "expect_type": { "enum": ["object", "array", "string", "number", "boolean", "null"] },
+    "duplicate_keys": { "type": "boolean", "default": false },
+    "assertions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:(?:object|array|string|number|boolean|null):)?(?:/(?:[^~/]|~[01])*){0,64}(?![\\s\\S])"
+      }
+    }
+  }
+}

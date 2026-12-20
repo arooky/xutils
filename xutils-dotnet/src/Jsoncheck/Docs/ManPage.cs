@@ -3,7 +3,7 @@ namespace Jsoncheck;
 /// <summary>完整手册与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-13\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-20\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         jsoncheck \- 检查JSON配置和逐行记录
@@ -39,6 +39,15 @@ internal static class ManPage
         机器轨只输出一份 quality 报告。失败行按记录计数，样本按问题计数。
         样本仅含从 1 开始的输入序号、物理行号、声明的指针及错误码，输入错误无行号。
         声明的指针可能敏感。详细模式也不显示原始值和文件名。
+        .TP
+        .B \-\-rules file
+        仅配合显式 JSONL 质量汇总。先读取一个本地普通文件，不能用标准输入或与
+        \-\-assert、\-\-expect\-type、\-\-duplicate\-keys 混用。
+        .br
+        严格 UTF-8 JSON 对象，最多 64 KiB（含可选开头 BOM）。schema 必为 jsoncheck.rules.v1，
+        assertions 为 1 至 256 个断言字符串，每项写法同 \-\-assert，指针不重复且最多 64 段。
+        可选 expect_type 指定根类型，默认不限。布尔值 duplicate_keys 默认 false，设为 true 检查重名。
+        拒绝未知或重复字段。规则无效返回 3，不读取待查数据。
         .TP
         .B \-\-sample\-limit N
         仅用于质量报告。最多展示前 N 个问题，默认 10，可选 0 至 100，0 表示只统计。
@@ -133,6 +142,8 @@ internal static class ManPage
         jsoncheck --assert /name --assert string:/name config.json
         jsoncheck --input-format jsonl --get /ok events.jsonl
         jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 events.jsonl --json
+        # 将 {"schema":"jsoncheck.rules.v1","assertions":["boolean:/ok"]} 保存为 rules.json。
+        jsoncheck --input-format jsonl --quality --rules rules.json events.jsonl
         jsoncheck --baseline before.json first.json second.json --json
         jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
         jsoncheck diff before.json after.json --structure

@@ -109,6 +109,7 @@
 
 [用法](docs/user/tools/jsoncheck.md) · [完整参考](docs/tools/jsoncheck.md)
 
+- **[0.13.0](docs/tools/jsoncheck.md#v0130-复用-jsonl-质量规则)** `--input-format jsonl --quality --rules rules.json` 可复用本地规则，报告格式不变。迁移时把 `--assert`、`--expect-type` 和 `--duplicate-keys` 一起移入文件，混用返回 2。
 - **0.12.0** `--input-format jsonl --quality` 按 JSON Pointer 汇总异常，用 `--sample-limit` 限制样本数。报告保留物理行号，不摘录输入值。
 - **0.11.0** `--baseline` 可批量比对 JSON 结构。改进大文件计数和 Unicode 错误处理，减少结构比较的内存占用。
 - **0.10.0** `jsoncheck diff before.json after.json --structure` 比较结构，`--pointer` 可限定子树。数组按下标报告增删和类型变化，忽略标量取值，不打印原值。减少大文件校验和多条断言的重复计算。

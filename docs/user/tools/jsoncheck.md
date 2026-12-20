@@ -52,6 +52,45 @@ jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 e
 - 全部通过返回 0，语法、重复键、根类型或断言检查失败返回 1。用法错误返回 2，非法编码、路径或指针返回 3，缺少文件返回 4，权限不足返回 5。混合失败取最大退出码。
 - 必须显式使用 `--input-format jsonl`。逐行核对结构时单独使用 `--baseline`。质量汇总不能同时取值、美化、比较结构、生成手册或补全。
 
+## 对多批日志复用同一组检查
+
+把下面的内容保存为 UTF-8 文件 `rules.json`。每条记录须为对象，键不能重复，`service` 须为字符串，`status` 须为数字。
+
+```json
+{
+  "schema": "jsoncheck.rules.v1",
+  "expect_type": "object",
+  "duplicate_keys": true,
+  "assertions": ["string:/service", "number:/status"]
+}
+```
+
+将下面四行保存为无 BOM 的 UTF-8 文件 `requests.jsonl`。
+
+```jsonl
+{"service":"api","status":503,"msg":"重试"}
+{"service":"api","status":503,"msg":"重试"}
+{"service":"api","status":200,"msg":"完成"}
+{"service":"web","status":503,"msg":"重试"}
+```
+
+```sh
+jsoncheck --input-format jsonl --quality --rules rules.json requests.jsonl
+jsoncheck --input-format jsonl --quality --rules rules.json --sample-limit 0 --json requests.jsonl
+```
+
+两次都应通过 4 条，返回 0。换一批文件只需替换最后的路径，也可以一次给多个路径，或单独用 `-` 读管道。将任意一行的 `503` 改成 `"503"` 再检查，退出码变成 1，`/status` 的类型不符增加一次。
+
+只在 Jsoncheck 成功后把**同一份原始日志**交给 [Logx](logx.md)。在 Bash 和 PowerShell 7 中，`&&` 会在检查非零时停止。示例按服务分组得到 api 3 条、web 1 条。
+
+```sh
+jsoncheck --input-format jsonl --quality --rules rules.json requests.jsonl && logx --input-format jsonl --stats --group-by service requests.jsonl
+```
+
+- 必填 `schema` 和 `assertions`。每个字符串沿用 `--assert` 写法，按顺序检查 1 至 256 个不同的指针，每个至多 64 段。空字符串检查根是否存在。`expect_type` 和 `duplicate_keys` 可省略，默认不限根类型、不开启全局重复键检查。此时指向重名成员仍算歧义。
+- 规则文件最多 64 KiB，可带一个开头 BOM。只能用一个本地普通文件，文件名以减号开头时写成 `./-rules.json` 这样的路径。不接受 stdin、未知或重复成员、注释、尾逗号、文件包含或引用。不得同时传 `--assert`、`--expect-type` 或 `--duplicate-keys`。样本数量在调用时设置。
+- 用法冲突返回 2，规则无效或超限返回 3，文件不存在返回 4，无法读取返回 5。规则失败时不会读取日志，`--json` 的 `result` 为 null。可查阅[规则格式](../../schemas/jsoncheck-rules.schema.json)和[错误码](../../tools/jsoncheck.md)。
+
 ## 比较升级前后的配置结构
 
 把下面两行分别存为 `before.json` 和 `after.json`。

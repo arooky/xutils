@@ -25,7 +25,8 @@ internal sealed record GlobalOptions(
     Option<string?> Pointer,
     Option<string?> Baseline,
     Option<bool> Quality,
-    Option<string> SampleLimit)
+    Option<string> SampleLimit,
+    Option<string> Rules)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -134,13 +135,19 @@ internal sealed record GlobalOptions(
             Description = "质量报告最多展示的问题数（0..100，默认 10）",
             Arity = ArgumentArity.ExactlyOne, HelpName = "N",
         };
+        var rules = new Option<string>("--rules")
+        {
+            Description = "仅用于 --quality，从本地 JSON 文件读取断言、根类型与重复键检查",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "file",
+        };
         root.Options.Add(quality);
+        root.Options.Add(rules);
         root.Options.Add(sampleLimit);
         root.Options.Add(baseline);
         root.Options.Add(structure);
         root.Options.Add(pointer);
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer, baseline, quality, sampleLimit);
+            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer, baseline, quality, sampleLimit, rules);
     }
 }

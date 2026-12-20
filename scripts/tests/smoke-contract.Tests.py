@@ -37,7 +37,7 @@ VERSION_UPDATES = {
     "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
-    "jsoncheck": ("0.8.0", "0.12.0", 5),
+    "jsoncheck": ("0.8.0", "0.13.0", 5),
     "kvx": ("0.8.0", "0.11.0", 5),
     "linex": ("0.6.0", "0.7.0", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
@@ -496,6 +496,31 @@ def verify_structure(original, run):
                 $o.result.samples.Count -eq 1 -and $o.result.samples[0].record_line -eq 2 -and
                 $o.result.omitted -eq 1 -and $r.StdOut -notmatch 'quality-private' -and $r.StdErr -eq ''
         }
+
+    $qualityRules = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["string:/service","number:/status"]}')
+        Invoke-Case -Name '复用质量规则区分字符串与数字' -Exe $Jsoncheck -Expect 1 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', '-') `
+            -StdIn @('{"msg":"private","service":"api","status":503}', '{"service":"web","status":"503"}') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.command -ceq 'quality' -and $o.error.code -ceq 'quality_failed' -and
+                    $o.result.valid -eq 1 -and $o.result.pointers[1].type_mismatches -eq 1 -and
+                    $o.result.samples[0].record_line -eq 2 -and $r.StdOut -notmatch 'private|503'
+            }
+
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["/private","number:/private"]}')
+        Invoke-Case -Name '拒绝重复规则，隐藏指针并先于业务文件返回' -Exe $Jsoncheck -Expect 3 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', 'missing-private.jsonl') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.command -ceq 'quality' -and $o.error.code -ceq 'invalid_rules' -and
+                    $null -eq $o.result -and $r.StdOut -notmatch 'private'
+            }
+    } finally {
+        Remove-Item -LiteralPath $qualityRules -Force
+    }
 
     Invoke-Case -Name '按基准逐行比较，坏行后继续' -Exe $Jsoncheck -Expect 3 `
         -CliArgs @('--baseline', $jsonObject, '--pointer', '/ok', '--input-format', 'jsonl', '--json', '-') `
