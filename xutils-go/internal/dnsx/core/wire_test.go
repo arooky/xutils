@@ -68,7 +68,7 @@ func TestWireQtypesNXDOMAINAndNodata(t *testing.T) {
 			t.Fatalf("%s 应成功：%+v", tc.typ, out)
 		}
 	}
-	if udpN.Load() == 0 || tcpN.Load() != 0 {
+	if udpN.Load() != int32(len(cases)) || tcpN.Load() != 0 {
 		t.Fatalf("应只走 UDP：udp=%d tcp=%d", udpN.Load(), tcpN.Load())
 	}
 	mu.Lock()
@@ -210,41 +210,89 @@ func TestWireFamilyEmptyMixedAndDup(t *testing.T) {
 }
 
 func TestWireUDPThenOneTCP(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		truncated bool
+		answer    bool
+		rcode     int
+		exit      int
+		code      string
+	}{
+		{"完整记录", false, true, dns.RcodeSuccess, ExitOK, ""},
+		{"无记录", false, false, dns.RcodeSuccess, ExitNo, CodeNoRecords},
+		{"NXDOMAIN", false, false, dns.RcodeNameError, ExitNotFound, CodeNotFound},
+		{"SERVFAIL", false, false, dns.RcodeServerFailure, ExitNo, CodeLookupFailed},
+		{"截断且有记录", true, true, dns.RcodeSuccess, ExitNo, CodeLookupFailed},
+		{"截断且无记录", true, false, dns.RcodeSuccess, ExitNo, CodeLookupFailed},
+		{"截断且标为NXDOMAIN", true, false, dns.RcodeNameError, ExitNo, CodeLookupFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var udpN, tcpN atomic.Int32
+			addr, stop, err := dnstest.ListenBoth(func(w dns.ResponseWriter, r *dns.Msg) {
+				m := new(dns.Msg).SetReply(r)
+				if writerNet(w) == "udp" {
+					udpN.Add(1)
+					m.Truncated = true
+				} else {
+					tcpN.Add(1)
+					m.Truncated = tc.truncated
+					m.Rcode = tc.rcode
+					if tc.answer {
+						m.Answer = []dns.RR{&dns.A{
+							Hdr: dns.RR_Header{Name: r.Question[0].Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 7},
+							A:   net.ParseIP("192.0.2.50").To4(),
+						}}
+					}
+				}
+				_ = w.WriteMsg(m)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(stop)
+			out := Lookup(context.Background(), Options{
+				Name: "tc.dnsx-stub.test", Types: []string{"A"}, Timeout: 2 * time.Second, Server: addr, ShowTTL: true,
+			})
+			if udpN.Load() != 1 || tcpN.Load() != 1 {
+				t.Fatalf("应 UDP 一次、TCP 一次：udp=%d tcp=%d", udpN.Load(), tcpN.Load())
+			}
+			records := out.Report.Records
+			if tc.exit == ExitOK {
+				if out.ExitCode != ExitOK || out.Err != nil || len(records) != 1 || records[0].Value != "192.0.2.50" ||
+					records[0].TTL == nil || *records[0].TTL != 7 {
+					t.Fatalf("应采用完整 TCP 答案及 TTL：exit=%d err=%+v records=%+v", out.ExitCode, out.Err, records)
+				}
+			} else if out.ExitCode != tc.exit || out.Err == nil || out.Err.Code != tc.code || len(records) != 0 {
+				t.Fatalf("期望 %d/%s 且无记录，得到 exit=%d err=%+v records=%+v", tc.exit, tc.code, out.ExitCode, out.Err, records)
+			}
+		})
+	}
+}
+
+func TestWireTCPFallbackSharesDeadline(t *testing.T) {
 	var udpN, tcpN atomic.Int32
-	h := func(w dns.ResponseWriter, r *dns.Msg) {
-		m := new(dns.Msg)
-		m.SetReply(r)
+	addr, stop, err := dnstest.ListenBoth(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg).SetReply(r)
 		if writerNet(w) == "udp" {
 			udpN.Add(1)
 			m.Truncated = true
-			_ = w.WriteMsg(m)
-			return
+		} else {
+			tcpN.Add(1)
 		}
-		tcpN.Add(1)
-		if tcpN.Load() > 1 {
-			m.Truncated = true
-			_ = w.WriteMsg(m)
-			return
-		}
-		m.Answer = append(m.Answer, &dns.A{
-			Hdr: dns.RR_Header{Name: "tc.dnsx-stub.test.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 7},
-			A:   net.ParseIP("192.0.2.50").To4(),
-		})
+		// 每次等待都短于预算，两次合计超时。若 TCP 重置预算，将得到 NODATA。
+		time.Sleep(350 * time.Millisecond)
 		_ = w.WriteMsg(m)
-	}
-	addr, stop, err := dnstest.ListenBoth(h)
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(stop)
 	out := Lookup(context.Background(), Options{
-		Name: "tc.dnsx-stub.test", Types: []string{"A"}, Timeout: 2 * time.Second, Server: addr, ShowTTL: true,
+		Name: "tc.dnsx-stub.test", Types: []string{"A"}, Timeout: 550 * time.Millisecond, Server: addr,
 	})
-	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 || out.Report.Records[0].Value != "192.0.2.50" {
-		t.Fatalf("TC 后应采用 TCP 答案：%+v", out)
-	}
-	if udpN.Load() != 1 || tcpN.Load() != 1 {
-		t.Fatalf("应 UDP 一次、TCP 一次：udp=%d tcp=%d", udpN.Load(), tcpN.Load())
+	if udpN.Load() != 1 || tcpN.Load() != 1 || out.ExitCode != ExitTimeout || out.Err == nil ||
+		out.Err.Code != CodeTimeout || len(out.Report.Records) != 0 {
+		t.Fatalf("回退应耗尽同一预算：udp=%d tcp=%d exit=%d err=%+v", udpN.Load(), tcpN.Load(), out.ExitCode, out.Err)
 	}
 }
 

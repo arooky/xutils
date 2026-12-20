@@ -1,14 +1,22 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.12.2 日常使用补丁 · 技术栈：Go · 版本目标：0.12.2
+> 状态：v0.12.3 截断应答修复 · 技术栈：Go · 版本目标：0.12.3
 
-[日常用法与示例](../user/tools/dnsx.md) · 当前交付版本
+[日常用法与示例](../user/tools/dnsx.md) · [源码版本核对](../workflow/version-index.md)
 
 ## 现行契约
 
 先看[解析规则](#23-解析规则)，区分系统解析、指定服务器与记录类型。重复查询或跨服务器比较按记录数据集合判断，查询失败和集合不同都可能返回 1，结合[退出码](#3-退出码表)与[JSON 结果](#4-json-输出)判读。
 
-[批处理](#25-stdin-批处理)按输入顺序输出。大批量或多次重复查询的暂存和输出边界见[资源验收口径](#10-012资源验收口径)。文首依赖补丁记录构建变化，示例见[当前帮助](#24-当前帮助与真实示例)。
+[批处理](#25-stdin-批处理)按输入顺序输出。大批量或多次重复查询的暂存和输出边界见[资源验收口径](#10-012资源验收口径)。示例见[当前帮助](#24-当前帮助与真实示例)。
+
+## v0.12.3 截断应答
+
+在本机 DNS 桩上查询 `demo.test` 的 A 记录时，可用 `dnsx --server 127.0.0.1:5353 --type A --json demo.test` 核对结果。按 [BIND 9 手册](https://bind9.readthedocs.io/en/stable/manpages.html#dig) 的默认行为，`dig @127.0.0.1 -p 5353 demo.test` 查询 A 记录，显示应答状态和记录，UDP 截断后改用 TCP。Dnsx 保留默认 A 和 AAAA 查询，每个问句最多发一次 UDP 和一次 TCP，共用原有查找期限。
+
+[RFC 2181 §9](https://www.rfc-editor.org/rfc/rfc2181.html#section-9) 指出，设置 TC 位的应答可能含有不完整的记录集，应忽略该应答。[miekg/dns v1.1.73 的交换函数](https://github.com/miekg/dns/blob/v1.1.73/client.go#L198-L246) 可以正常返回带 TC 的消息。回环桩让首次 TCP 应答仍带 TC 时，0.12.2 会采信部分记录，或把空应答判为无记录。现在先检查 TC，再解释响应码和 Answer。TCP 仍截断就停止本次交换，不采用其中的地址、TTL 或别名链。系统 SOA 查询也复用该交换函数，仍按原顺序选择系统服务器。
+
+验收时用回环临时端口核对两种协议的请求次数。完整 UDP 或回退后的完整 TCP 应答照常解析，完整的 NODATA、NXDOMAIN、SERVFAIL 保持各自分类。TCP 仍截断时，无论有无记录或响应码为何，单查退出 1，JSON 返回 `lookup_failed` 和空的 `records` 数组。人读结果只保留耗时，原因写入 stderr，静默模式不输出记录或诊断。重复与比较沿用查找失败规则，`match` 为 `false`。`--repeat` 中查找失败（`lookup_failed`）的记录从 `null` 修正为空数组，超时历史仍保留 `null`。批量 JSONL 保持输入顺序和原有退出码优先级。超时仍退出 124，取消只关闭在途交换自己的连接。
 
 ## v0.12.2 日常使用
 
@@ -105,7 +113,7 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，与任何执行参数冲突退出2 |
-| `-V, --version` | 版本，输出 `dnsx 0.12.2` |
+| `-V, --version` | 版本，输出 `dnsx 0.12.3` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -132,7 +140,7 @@ Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`�
 
 - 满足（成功，非比较）：当前通道返回至少一条所求类型的记录。
 - **缺省（无 `--server`）**：一次 `LookupIP(ctx, "ip", name)`，再按 `To4()` 分成 A / AAAA；仅 `--type A` 用 `ip4`，仅 `--type AAAA` 用 `ip6`。`--type MX` → `Resolver.LookupMX`；`--type TXT` → `LookupTXT`；`--type NS` → `LookupNS`；`--type CNAME` → `LookupCNAME`；`--type PTR` → `LookupAddr`（可注入）；`--type SOA` → 可注入 `LookupSOAFunc`（默认向 OS nameserver 发 TypeSOA，**不**走 `net.Resolver`，因标准库无 LookupSOA）。A–PTR 均走 `net.DefaultResolver`（可注入），**不**自己拼 DNS 报文。系统 `LookupCNAME` 返回最终规范名（多跳被折叠）；若规范名与查询名等价（忽略大小写与尾点）视为无 CNAME（NODATA，退出码 **1**）。`--type PTR`：若 `<name>` 是 IPv4/IPv6 字面量，写成对应 `in-addr.arpa` / `ip6.arpa` 后再查；若已是 `*.in-addr.arpa` / `*.ip6.arpa`（忽略大小写与尾点），原样作为 QNAME；系统通道把 arpa 名还原为 IP 再 `LookupAddr`。`--type SOA` 查询名原样作为 QNAME（不去掉尾点）。JSON `result.name` 仍是用户给出的名字。
-- **`--server`（无 `--compare-system`）**：对规范化后的 `host:port`（缺省端口 53）发查询。UDP 优先；应答 TC 截断则改 TCP 一次。用 `miekg/dns` 构造最小查询（RD=1）。默认 A+AAAA 时分两次查询（先 A 后 AAAA）；A 若 NXDOMAIN 则不再查 AAAA，整次为 NXDOMAIN。Answer 里只收所求类型进 `records`。未开 `--cname` 时不展示链。`--type CNAME` 只查询 TypeCNAME，Answer 里只收 CNAME RR，**不**把同报文里的 A/AAAA 写入 `records`。`--type PTR` 只查询 TypePTR：IP 字面量先写成 arpa 名，已是 arpa 名则原样作为 QNAME；Answer 里只收 PTR RR。`--type SOA` 只查询 TypeSOA，Answer 里只收 SOA RR。未开 `--ttl` 时 `records[]` **不**含 `ttl`。
+- **`--server`（无 `--compare-system`）**：对规范化后的 `host:port`（缺省端口 53）发查询。UDP 应答截断时改用 TCP 一次，仍截断则按查找失败处理。用 `miekg/dns` 构造最小查询（RD=1）。默认 A+AAAA 时分两次查询（先 A 后 AAAA）；A 若 NXDOMAIN 则不再查 AAAA，整次为 NXDOMAIN。Answer 里只收所求类型进 `records`。未开 `--cname` 时不展示链。`--type CNAME` 只查询 TypeCNAME，Answer 里只收 CNAME RR，**不**把同报文里的 A/AAAA 写入 `records`。`--type PTR` 只查询 TypePTR：IP 字面量先写成 arpa 名，已是 arpa 名则原样作为 QNAME；Answer 里只收 PTR RR。`--type SOA` 只查询 TypeSOA，Answer 里只收 SOA RR。未开 `--ttl` 时 `records[]` **不**含 `ttl`。
 - **`--cname`（A/AAAA + `--server`）**：从该次 A（及随后 AAAA）查询的 Answer 按 RR 出现顺序抽出 CNAME 目标（保留报文里的尾点）。默认 A+AAAA 时两份 Answer 按首次出现去重后合并。目标重复（环路）即停；最多 16 跳。抽出的链写入 JSON `cname`（可空数组）与人类轨 `CNAME:` 分组；**不**改变 `records`、不改变退出码（有所求类型记录仍为 0，NODATA 仍为 1）。无链时人类轨不打 `CNAME:` 分组，JSON 仍为 `"cname": []`。
 - **`--compare-system`（必须有 `--server`）**：同一 `name`、同一 `--type`，同一 `--timeout` 墙钟覆盖两侧。先走系统通道，再走 `--server` 报文通道。比较所求类型的 `(type, value)` **集合**（去重；与展示用的稳定排序无关；**不含** CNAME 链、**不含** TTL）。集合相同 → 退出码 **0**；不同 → **1**（检查类）。NXDOMAIN / NODATA 视为该侧空集合，仍比较（比较模式**不**因单侧 NXDOMAIN 返回 4）。任一侧超时 → **124**。SERVFAIL / 网络错误 → 退出码 **1** 且 `match=false`（`lookup_failed`）。同时开 `--cname` 时仅 server 侧可附 `cname[]`；`match` 仍只看所求类型。同时开 `--ttl` 时仅 server 侧 `records[]` 填 `ttl`；系统侧 `system[]` **不**填 `ttl`（不编造）。**不得**与 `--repeat` 同用。
 - **`--repeat <n>`（n≥2）**：同一 `name`、同一 `--type`、同一通道（系统或 `--server`），同一 `--timeout` 墙钟覆盖全部 n 次，连续做 n 次查询。比较各次所求类型的 `(type, value)` **集合**（去重；与展示排序无关；**不含** CNAME 链、**不含** TTL）。全部相同 → 退出码 **0**；有次不同 → **1**（检查类）。NXDOMAIN / NODATA 视为该次空集合，仍比较（重复模式**不**因每次都是 NXDOMAIN 返回 4）。任一次超时 → **124**。任一次 SERVFAIL / 网络错误 → 退出码 **1** 且 `match=false`（`lookup_failed`）。`records` 为第一次查询的所求类型记录。同时开 `--cname` 时链来自第一次查询。同时开 `--ttl` 且走 `--server` 时，顶层 `records[]` 与 `attempts[].records[]` 均填 `ttl`。JSON 始终含 `attempts[]`（长度 n）与 `match`。缺省不加 `--repeat` 时不出现这两字段。
@@ -145,7 +153,7 @@ Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`�
 - 未开 `--ttl` 时 JSON **不包含** `ttl`（与 v0.6 兼容）。系统通道永远不填 `ttl`。
 - 非比较、非重复模式：NXDOMAIN（系统通道：`net.DNSError.IsNotFound`；`--server`：RCODE NXDOMAIN）→ 退出码 **4**，不发起「重试到成功」。
 - 非比较、非重复模式：名字存在但所求类型无记录（空切片且无 error，或等价 NODATA / NOERROR 空 Answer）→ 退出码 **1**。
-- SERVFAIL、网络错误等 → 退出码 **1**（`lookup_failed`）。
+- TCP 回退后仍截断、SERVFAIL、网络错误等 → 退出码 **1**（`lookup_failed`）。
 - 非法主机名（空、trim 后为空、内部含空白、带 `://` 的 URL）→ 退出码 **3**，**不发起**查找。空白与 `strings.TrimSpace` 相同，按 Unicode 空白（`unicode.IsSpace`，含 VT U+000B、FF U+000C、NBSP U+00A0）。先 trim 首尾，再拒绝内部空白。不大小写折叠、不剥尾点、不做 IDNA。
 - 非法 `--server` → 退出码 **3**，**不发起**查找。
 - 不支持 Unix socket DNS、mDNS 专用通道（系统解析器若走 mDNS 则随 OS）。
@@ -160,7 +168,7 @@ Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`�
 
 ### 2.5 stdin 批处理
 
-唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，输出字节与 v0.10.2 相同，当前版本身份为 `0.12.1`。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
+唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，保留 v0.10.2 的输出格式，版本号取自 [core.Version](../../xutils-go/internal/dnsx/core/report.go)。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
 
 校验顺序（前者失败则不进入后者，不查询）：
 
@@ -211,7 +219,7 @@ SIGINT / SIGTERM：停止派发新名字，取消正在进行的查询，只写�
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 查找：至少一条所求类型记录。比较 / `--repeat`：各侧（各次）RDATA 集合相同。批量：每个名字都是 0 |
-| 1 | 一般性失败 / 结果为否 | 查找：无记录（NODATA）或查找失败（SERVFAIL 等）。比较 / `--repeat`：集合不同，或任一侧（任一次）SERVFAIL / 网络错误。批量：任一名字为 1，且没有 124。stdin 读取失败或 stdout 写失败（`io_error`）也是 1，并立即停止 |
+| 1 | 一般性失败 / 结果为否 | 查找：无记录（NODATA）或查找失败（TCP 回退后仍截断、SERVFAIL 等）。比较 / `--repeat`：集合不同，或任一侧（任一次）查找失败。批量：任一名字为 1，且没有 124。stdin 读取失败或 stdout 写失败（`io_error`）也是 1，并立即停止 |
 | 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0、**无 `--server` 却传 `--compare-system`**、**无 `--server` 却传 `--ttl`**、**`--repeat` 与 `--compare-system` 同用**、**stdin 批量与显式 `--repeat` 或 `--compare-system` 同用**、**单名字查询却显式给出 `--jobs`** |
 | 3 | 输入无效 | duration 无法解析、`--type` 非 A/AAAA/MX/TXT/NS/CNAME/PTR/SOA 或非法组合、主机名语法非法、**非法 `--server`**、**非法 `--repeat`**、**非法 `--jobs`（非整数，或不在 1–64）**、**stdin 全空或清单含坏行**（非法 UTF-8、NUL、精确 `-`、`ParseName` 拒绝） |
 | 4 | 资源不存在 | NXDOMAIN（名字不存在）。比较 / `--repeat` 模式不因 NXDOMAIN 返回 4。批量：出现 4 且没有 1 或 124 时为 4 |
@@ -231,12 +239,12 @@ v0.12 实际可能出现的退出码：**0、1、2、3、4、124、130、143**�
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"dnsx"`。
 
-成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.11.0 相同，当前 `version` 为 `0.12.1`）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
+成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.11.0 相同）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -258,7 +266,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -280,7 +288,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -302,7 +310,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -325,7 +333,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -346,7 +354,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -368,7 +376,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -390,7 +398,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -422,7 +430,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -444,7 +452,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -470,7 +478,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -499,7 +507,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -526,7 +534,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.2",
+  "version": "0.12.3",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -556,8 +564,8 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧凑 envelope（`SetEscapeHTML(false)`，无缩进），例如两个名字：
 
 ```json
-{"tool":"dnsx","version":"0.12.2","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
-{"tool":"dnsx","version":"0.12.2","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
+{"tool":"dnsx","version":"0.12.3","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
+{"tool":"dnsx","version":"0.12.3","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
 ```
 
 没有外包数组，没有末尾汇总对象。某一名字失败仍输出该名字的完整 envelope，然后继续下一个名字，直到中断或输出失败。
@@ -599,7 +607,7 @@ stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧�
 |------------|--------|----------|
 | `not_found` | 4 | NXDOMAIN（非比较、非 `--repeat`） |
 | `no_records` | 1 | 名字可解析但所求类型无记录（非比较、非 `--repeat`） |
-| `lookup_failed` | 1 | SERVFAIL、网络错误等（比较任一侧 / `--repeat` 任一次失败亦用此码，且 `match=false`） |
+| `lookup_failed` | 1 | TCP 回退后仍截断、SERVFAIL、网络错误等（比较任一侧 / `--repeat` 任一次失败亦用此码，且 `match=false`） |
 | `mismatch` | 1 | `--compare-system` 两侧或 `--repeat` 各次 RDATA 集合不同 |
 | `timeout` | 124 | 查找撞上 `--timeout`（比较任一侧 / `--repeat` 任一次超时） |
 | `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 / 无 `--server` 却传 `--compare-system` / 无 `--server` 却传 `--ttl` / `--repeat` 与 `--compare-system` 同用 / **stdin 批量与显式 `--repeat` 或 `--compare-system` 同用** / **单名字查询显式给出 `--jobs`** |
@@ -743,16 +751,18 @@ elapsed: 12ms
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck 同一解析器；Cobra 对平坦工具过重 | N/A |
 | `github.com/miekg/dns` | `--server` 最小 DNS 查询/应答报文（含 CNAME / PTR / SOA RR 与 RR TTL）；系统通道 SOA 默认亦用 TypeSOA | 已在 `go.mod` | 手写 RFC 1035；`net.Resolver`+自定义 Dial | 系统解析器无法指向任意服务器，也通常拿不到 TTL / SOA；v0.9 复用 TypeSOA，**不改 go.mod** | N/A |
-| `golang.org/x/sys` | Windows 读取适配器 DNS 列表（系统通道 SOA） | v0.49.0 | 手写 iphlpapi | 继续使用成熟平台 API；本批按共享模块下限维护版本 | N/A |
+| `golang.org/x/sys` | Windows 读取适配器 DNS 列表（系统通道 SOA） | v0.50.0 | 手写 iphlpapi | 继续使用成熟平台 API；本批按共享模块下限维护版本 | N/A |
 | `net` | 系统 DNS 解析（`LookupIP` / `LookupMX` / `LookupTXT` / `LookupNS` / `LookupCNAME` / `LookupAddr`） | 标准库 | — | 缺省通道 A–PTR 与比较模式系统侧调用系统解析 API；SOA 无对应 Lookup | N/A |
 | `time` | duration 解析、墙钟 | 标准库 | — | 与 waitx / portcheck 同一 duration 方言 | N/A |
 | `context` | 单次查找取消与超时；`--jobs` 停止派发并取消在途查询 | 标准库 | — | `WithTimeout` 在该名字开始 `Lookup` 时建立，不从排队时算 | N/A |
 | `sync` | `--jobs` 的并发上限、重排缓冲与 stderr 整行互斥 | 标准库 | 第三方工作池 | 只用标准库，不改 `go.mod` | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 waitx / portcheck | N/A |
 
-不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。本批 `go.mod` / `go.sum` 由共享依赖任务升级；实际链接范围见文首。
+不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。当前依赖版本见 [go.mod](../../xutils-go/go.mod)，文首依赖维护记录仅描述当时的构建。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
+
+以下为 v0.12.1 的依赖维护记录。
 
 ## 8. 发布配置（Go 线）
 
@@ -769,8 +779,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `win-x64` | `dnsx.exe` |
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
-- 当前版本 `0.12.1`，独立附注标签 `dnsx-v0.12.1`；保留 `dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `dnsx 0.12.2`。
+- 当前版本以 [core.Version](../../xutils-go/internal/dnsx/core/report.go) 为准。保留 `dnsx-v0.12.1`、`dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `dnsx 0.12.3`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -779,7 +789,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 - 分层对齐 portcheck：`cli` 装配 pflag / 颜色 / 调度；`core` 解析名字、`--server`、比较、`--repeat`、`--ttl`、CNAME 链抽取、PTR 反向名转换与 SOA 查找（系统通道可注入 IP / MX / TXT / NS / CNAME / Addr / SOA；`--server` 走报文）；`output` 只渲染 `LookupReport`。
 - 核心解析、链抽取、arpa 转换、SOA 字段装配与集合比较纯函数化并单测；真实 `LookupIP` / `LookupCNAME` / `LookupAddr` / 默认 SOA nameserver 与本机 `localhost` 是 I/O；`--server` / `--cname` / `--compare-system` / `--repeat` / `--ttl` / `--type PTR` / `--type SOA` 必须自建或注入应答（TTL 用已知秒数；PTR 用已知目标；SOA 用已知字段）。禁止公网门禁。
 - 命令级：`os/exec` 构建产物 + 进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 二十条示例均有对应测试。
+- `--help` 六条示例和原二十条示例均有对应测试。
 - stdin 批量：坏末行零查询、读取错误、组合优先级（超时 / 类型 / server / repeat 值先于 `--jobs`，`--jobs` 先于批量互斥，批量互斥先于读 stdin）、重复保序、每名独立超时、混合失败按 124>1>4>0 聚合、取消后不再查询、writer 失败后不再查询、`--ttl`+`--cname` 可与批量同用、单名字缩进 JSON 仍兼容。测试只注入系统解析器或 localhost DNS 桩。
 - `--jobs`：注入 `Lookup` 证明同时在查不超过 n、n≥2 时重叠、倒序完成仍按输入顺序写出、重复名字都保留、`--jobs 1` 与省略时人类轨 / `-q` / JSONL 字节相同、每名超时从开始查询时独立计算并按 124>1>4>0 聚合、取消后只输出已完成前缀且不再派发、断管取消剩余查询、单名字 / `0` / `65` / `abc` 分别为 2/3/3/3 且都不读 stdin。另用带人为延迟的 localhost 桩断言 `--jobs` 总耗时明显小于串行（留余量，避免抖动）。`-v` 诊断整行加锁。
 - 跨平台显式用例：`localhost` A/AAAA、`--type A`、`--type MX`（注入或桩）、`--type CNAME`（注入或桩）、`--type PTR 127.0.0.1`（注入或桩）、`--type SOA`（注入或桩）、`.invalid` NXDOMAIN（注入，不访问系统解析器）、UTF-8 非法名（含 Unicode 空白）、非法 `--server`、桩上 `--server`、无 `--server` 的 `--compare-system`、注入或 localhost 系统侧的比较相同/不同、桩上 `--cname` 链与 records 类型、非法 `--repeat`、桩上 `--repeat 2` 相同/不同、`--repeat` 与 `--compare-system` 互斥、无 `--server` 的 `--ttl`、桩上 `--ttl` 已知秒数、桩上 PTR 目标、默认 A/AAAA 对 IP 字面量不自动 PTR、桩上 SOA 权威字段、SOA 与其它类型组合退出 3。另有：取消打断本次 UDP/TCP 读（**130 / 143**，不等满超时）、无信号时桩超时仍 **124**、真实 Unix stdout 断管退出 **1** / `io_error` 且不查询第二项、stdin 坏末行（NBSP 等）在 stdout 正常时退出 **3**、`result=null`、零查询。v0.10.2 用受控子进程和真实匿名管道覆盖：空 stdin、NBSP 坏行、目录 fd 注入的读取错误、批量互斥预校验，以及有效批次。父端先关读端再释放写端，带期限，只清理自建进程。stdout 已断开且错误要写入 stdout 时退出 **1** 而不是信号 141，预校验失败时 stub 请求数为 0；stdout 仍打开时输入错误分类不变。读取 I/O 错误保持 `io_error`。

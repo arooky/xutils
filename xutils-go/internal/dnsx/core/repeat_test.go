@@ -81,8 +81,13 @@ func TestRepeatBothEmptyMatch(t *testing.T) {
 	if out.ExitCode != ExitOK || out.Err != nil || out.Report.Match == nil || !*out.Report.Match {
 		t.Fatalf("两次 NXDOMAIN 空集合应 0：%+v", out)
 	}
-	if len(out.Report.Records) != 0 || len(out.Report.Attempts) != 2 {
+	if out.Report.Records == nil || len(out.Report.Records) != 0 || len(out.Report.Attempts) != 2 {
 		t.Fatalf("应空 records + 两次 attempts：%+v", out.Report)
+	}
+	for _, attempt := range out.Report.Attempts {
+		if attempt.Records == nil || len(attempt.Records) != 0 {
+			t.Fatalf("NXDOMAIN 应保留空集合：%+v", out.Report.Attempts)
+		}
 	}
 }
 

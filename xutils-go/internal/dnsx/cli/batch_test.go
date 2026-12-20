@@ -262,6 +262,9 @@ func TestBatchMixedFailureAggregate(t *testing.T) {
 	if len(envs) != 3 || !envs[0].OK || envs[1].Error.Code != core.CodeNotFound || envs[2].Error.Code != core.CodeNoRecords {
 		t.Fatalf("%+v", envs)
 	}
+	if r := envs[2].Result; r == nil || r.Records == nil || len(r.Records) != 0 {
+		t.Fatalf("批量无记录行应输出空数组：%s", out)
+	}
 
 	_, _, nxExit := runBatchCLI(strings.NewReader("nx.test\nnx.test\n"), nil, core.Lookups{IP: lookup}, "--type", "A", "-")
 	if nxExit != core.ExitNotFound {
@@ -359,7 +362,7 @@ func TestSingleNameStaysIndentedJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.12.2" || !env.OK {
+	if env.Version != "0.12.3" || !env.OK {
 		t.Fatalf("%+v", env)
 	}
 

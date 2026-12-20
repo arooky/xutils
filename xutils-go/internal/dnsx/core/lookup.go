@@ -176,8 +176,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 		}
 	}
 
-	report.Records = recs
-	if len(report.Records) == 0 {
+	if len(recs) == 0 {
 		return Outcome{
 			Report: report,
 			Err: &Error{
@@ -187,6 +186,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 			ExitCode: ExitNo,
 		}
 	}
+	report.Records = recs
 	return Outcome{Report: report, ExitCode: ExitOK}
 }
 

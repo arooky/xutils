@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-func prepareDnsxSignalConsole() error { return nil }
+func configureDnsxSignalHelper(_ *exec.Cmd) {}
 
 func configureDnsxSignalProcess(_ *exec.Cmd) {}
 

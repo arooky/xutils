@@ -24,9 +24,6 @@ func TestDnsxResourceCancellationHelper(t *testing.T) {
 	}
 	args := os.Args[index+1:]
 	bin, phase, signalName := args[0], args[1], args[2]
-	if err := prepareDnsxSignalConsole(); err != nil {
-		t.Fatal(err)
-	}
 	queried := make(chan struct{}, 1)
 	addr, stop, err := dnstest.Listen(func(w dns.ResponseWriter, r *dns.Msg) {
 		select {
@@ -195,6 +192,7 @@ func TestActualCancellationDuringReadQueryAndPreparation(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 				defer cancel()
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestDnsxResourceCancellationHelper$", "-test.v", "--", bin, phase, name)
+				configureDnsxSignalHelper(cmd)
 				cmd.Env = append(os.Environ(), "DNSX_RESOURCE_CANCEL_HELPER=1")
 				b, e := cmd.CombinedOutput()
 				if e != nil || ctx.Err() != nil {

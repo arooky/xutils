@@ -1,5 +1,6 @@
 """以本机指定实物验证机器接口的格式、业务状态和错误输出。依赖支持 Draft 2020-12 的 jsonschema 4.x。"""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 import os
@@ -15,6 +16,18 @@ from jsonschema import Draft202012Validator
 def check(condition, detail):
     if not condition:
         raise AssertionError(detail)
+
+
+def answer_empty_dns(server, rcode, count):
+    """只回答 none.test 的 A 查询，按约定次数发送完整空应答。"""
+    question = b"\x04none\x04test\x00\x00\x01\x00\x01"
+    for _ in range(count):
+        query, peer = server.recvfrom(4096)
+        check(peer[0] == "127.0.0.1" and query[4:6] == b"\x00\x01"
+              and query[12:].lower().startswith(question), "回环桩未收到预期的 A 查询")
+        # 沿用事务 ID 和原问题。TC 和三段资源记录计数均为零。
+        response = query[:2] + bytes((0x81, 0x80 | rcode, 0, 1)) + bytes(6) + query[12:12 + len(question)]
+        server.sendto(response, peer)
 
 
 def fresh_repository(cwd):
@@ -549,6 +562,32 @@ def contract(tool, executable, schemas, cwd):
         run("--json", "--once", "file", "absent", code=1)
     elif tool == "dnsx":
         malformed(run("--json", "127.0.0.1"), "records", False)
+
+        def empty_query(rcode, repeat=False):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, ThreadPoolExecutor(max_workers=1) as pool:
+                server.bind(("127.0.0.1", 0))
+                server.settimeout(5)
+                reply = pool.submit(answer_empty_dns, server, rcode, 2 if repeat else 1)
+                address = f"127.0.0.1:{server.getsockname()[1]}"
+                flags = ("--repeat", "2") if repeat else ()
+                row = run("--server", address, "--type", "A", "--json", "--timeout", "2s", *flags, "none.test",
+                          code=0 if repeat else 1)
+                reply.result()
+                return row
+
+        row = empty_query(0)
+        check(row["ok"] is False and row["error"]["code"] == "no_records" and row["result"]["records"] == [],
+              "完整空应答应为 no_records，记录必须是空数组")
+        malformed(row, "records", None)
+        for rcode in (0, 3):  # NODATA、NXDOMAIN 在重复查询中都按空集合比较。
+            row = empty_query(rcode, repeat=True)
+            result = row["result"]
+            check(row["ok"] is True and result["match"] is True and result["records"] == []
+                  and [attempt["records"] for attempt in result["attempts"]] == [[], []],
+                  "两次空集合应匹配，首轮和每轮记录均应是空数组")
+            malformed(row, "records", None)
+            row["result"]["attempts"][1]["records"] = None
+            reject(row)
     elif tool == "urlx":
         row = run("--json", "https://user@example.com:8443/a?a=1&a=2#result")
         check(len(row["result"]["query"]) == 2, "重复参数")

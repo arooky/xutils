@@ -175,6 +175,10 @@ func defaultExchange(ctx context.Context, server, name string, qtype uint16) ([]
 	if r == nil {
 		return nil, &net.DNSError{Err: "empty response", Name: name, Server: server}
 	}
+	// UDP 截断时已回退一次。RFC 2181 §9 要求忽略截断应答，不能采信其中的记录或响应码。
+	if r.Truncated {
+		return nil, errors.New("dns: TCP 应答仍被截断")
+	}
 	return answersOrRcode(r, name, server)
 }
 

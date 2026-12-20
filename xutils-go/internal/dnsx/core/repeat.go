@@ -23,7 +23,8 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 
 	for i := 0; i < n; i++ {
 		recs, chain, code, exit := lookupChannel(ctx, repeatOpts, types)
-		if recs == nil {
+		// 空集合和查找失败都输出 []，避免复制空切片时变成 nil。超时历史仍保留 null。
+		if code == CodeNoRecords || code == CodeNotFound || code == CodeLookupFailed {
 			recs = []Record{}
 		} else {
 			recs = append([]Record(nil), recs...)

@@ -11,16 +11,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func prepareDnsxSignalConsole() error {
-	kernel := windows.NewLazySystemDLL("kernel32.dll")
-	_, _, _ = kernel.NewProc("FreeConsole").Call()
-	ok, _, err := kernel.NewProc("AllocConsole").Call()
-	if ok == 0 {
-		return fmt.Errorf("创建测试辅助进程私有控制台：%w", err)
-	}
-	window, _, _ := kernel.NewProc("GetConsoleWindow").Call()
-	_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow").Call(window, 0)
-	return nil
+func configureDnsxSignalHelper(cmd *exec.Cmd) {
+	// 辅助进程启动时即使用私有无窗口控制台，避免先分配窗口再隐藏时被终端关闭。
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 
 func dnsxRuntimeSignals() []string { return []string{"interrupt"} }
