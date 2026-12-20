@@ -2,7 +2,7 @@
 
 > 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
 
-[日常用法与示例](../user/tools/portcheck.md) · 当前交付版本
+[日常用法与示例](../user/tools/portcheck.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -526,7 +526,7 @@ v0.4.1 交叉点：只改 `scripts/smoke.ps1` 的 portcheck 段（版本号 `0.4
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（改动范围见 §7.2）。
+下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/portcheck.exe ./cmd/portcheck
@@ -539,7 +539,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 | `win-x64` | `portcheck.exe` |
 | `linux-x64` / `osx-arm64` | `portcheck` |
 
-- 版本 `0.4.1`，独立附注标签 `portcheck-v0.4.1`。不覆盖已有 `portcheck-v0.*` 标签。
+- 源码版本 `0.4.2`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
 - `-V/--version` 输出 `portcheck 0.4.2`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。

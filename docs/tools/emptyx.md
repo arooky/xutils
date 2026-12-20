@@ -2,7 +2,7 @@
 
 > 状态：v0.5.1 路径清单与扫描修正 · 技术栈：Go · 版本目标：0.5.1
 
-[日常用法与示例](../user/tools/emptyx.md) · 当前交付版本
+[日常用法与示例](../user/tools/emptyx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -477,7 +477,7 @@ v0.4.1 只把 emptyx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、�
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。保留现有 `release-go.yml`。本次仅做 Windows/Linux 本地验收，不操作发行流程。
+下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。本次仅做 Windows/Linux 本地验收，不操作发行流程。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/emptyx.exe ./cmd/emptyx

@@ -63,7 +63,7 @@ snapshot、diff 和 check 均接受以下两个独立布尔开关。
 
 例如用 `driftx snapshot --scope path --native-path env.json` 保存，再用 `driftx check --scope path --native-path --diagnostics --json env.json` 检查。原生模式和诊断只适用于明确指定它们的调用，读旧快照时不自动启用。验收包含两个平台的实际拆分、空段与顺序、旧结果和磁盘兼容、名单差异、受限查找及版本失败、关键输入失败与双流路由。
 
-[日常用法与示例](../user/tools/driftx.md) · 当前交付版本
+[日常用法与示例](../user/tools/driftx.md) · [源码版本核对](../workflow/version-index.md)
 
 本版另按[双平台 Go 门禁](../development/go-quality.md)使用 Go 1.27.5。Driftx 实物链接 x/sys v0.50.0，x/net 与 x/text 为共享模块依赖。以下 0.7.1 说明仅记录旧版本。
 

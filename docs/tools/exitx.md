@@ -2,7 +2,7 @@
 
 > 状态：v0.4.3 日常使用补丁 · 技术栈：Go · 版本目标：0.4.3
 
-[日常用法与示例](../user/tools/exitx.md) · 当前交付版本
+[日常用法与示例](../user/tools/exitx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -118,7 +118,7 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。解释规则、退
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--domain <token>` | 只列出指定域（§2.1.1）；可与 `last` / `run` 组合 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `exitx 0.4.1` |
+| `-V, --version` | 版本，输出 `exitx 0.4.3` |
 
 **不提供 `--dry-run`**：查表本身不改系统状态；`run` 的副作用由被跑命令负责（对齐 retryx / waitx）。`--dry-run` 无意义、不实现。
 
@@ -548,7 +548,7 @@ v0.4.1 只把 exitx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、�
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`exitx-v*` 已接入，本版不改 workflow）。
+下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/exitx.exe ./cmd/exitx
@@ -561,8 +561,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 | `win-x64` | `exitx.exe` |
 | `linux-x64` / `osx-arm64` | `exitx` |
 
-- 版本 `0.4.1`，独立附注标签 `exitx-v0.4.1`。**不覆盖** `exitx-v0.4.0`。
-- `-V/--version` 输出 `exitx 0.4.1`。
+- 源码版本 `0.4.3`。保留附注标签 `exitx-v0.4.1`，不覆盖 `exitx-v0.4.0`。
+- `-V/--version` 输出 `exitx 0.4.3`。
 - 项目位置：`xutils-go/cmd/exitx/` + `xutils-go/internal/exitx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 `LASTEXITCODE=1`、未设置、`run -- cmd /c exit 1`）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

@@ -2,7 +2,7 @@
 
 > 状态：v0.15.0 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.15.0 · 日期：2026-12-13
 
-[日常用法与示例](../user/tools/headx.md) · 当前交付版本
+[日常用法与示例](../user/tools/headx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 

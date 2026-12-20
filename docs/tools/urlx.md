@@ -2,7 +2,7 @@
 
 > 状态：v0.10.0 静态补全 · 技术栈：Go · 版本目标：0.10.0
 
-[日常用法与示例](../user/tools/urlx.md) · 当前交付版本
+[日常用法与示例](../user/tools/urlx.md) · [源码版本核对](../workflow/version-index.md)
 
 ## 现行契约
 

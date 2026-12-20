@@ -2,7 +2,7 @@
 
 > 状态：v0.12.0 资源归属证据与说明 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.12.0 · 日期：2026-12-13
 
-[日常用法与示例](../user/tools/ownx.md) · 当前交付版本
+[日常用法与示例](../user/tools/ownx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -621,7 +621,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.10.3",
+  "version": "0.12.0",
   "command": "file",
   "visibility": "limited",
   "ok": false,

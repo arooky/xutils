@@ -2,7 +2,7 @@
 
 > 状态：v0.7.3 参数错误提示 · 技术栈：C#/.NET · 版本目标：0.7.3 · 修订：2026-12-12
 
-[日常用法与示例](../user/tools/whichx.md) · 当前交付版本
+[日常用法与示例](../user/tools/whichx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 追踪、指定环境和只读文件版本探测已实现。

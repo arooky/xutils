@@ -2,7 +2,7 @@
 
 > 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
-[日常用法与示例](../user/tools/gitwhy.md) · 当前交付版本
+[日常用法与示例](../user/tools/gitwhy.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 

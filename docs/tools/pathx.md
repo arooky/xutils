@@ -8,7 +8,7 @@
 
 仅在 `normalize - --read0 -0` 中，结果恰为单个短横线时输出等价路径 `./-` 和终止符，避免 Hashx 把文件名与标准输入混淆。单路径、普通文本、JSON 和其他子命令的结果保持原义。Unix 字面反斜杠文件名需要显式 `--as unix`，不要把任意字节文件名送入文本路径处理。
 
-[日常用法与示例](../user/tools/pathx.md) · 当前交付版本
+[日常用法与示例](../user/tools/pathx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -1181,7 +1181,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1194,7 +1194,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "command": "relative",
   "ok": false,
   "result": null,

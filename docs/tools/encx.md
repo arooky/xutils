@@ -2,7 +2,7 @@
 
 > 状态：v0.13.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.13.0 · 日期：2026-12-13
 
-[日常用法与示例](../user/tools/encx.md) · 当前交付版本
+[日常用法与示例](../user/tools/encx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 当前清单入口见 v0.13.0 节，默认入口及帮助沿用下方日常用法；旧版本段落保留演进记录，不代表本版已经验收通过。
 
@@ -504,7 +504,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -719,14 +719,14 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；本版检查要求：`-V` 期望 0.12.0、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.12.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
+`scripts/smoke/tools.ps1` 已登记 `encx`。`scripts/smoke/cases/encx.ps1` 检查 `-V` 输出 `encx 0.13.0`。其余检查包括 inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.13.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。旧版 `release-cpp.yml` 已移除。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.12.0`。目标独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）；Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
+- `-V/--version` 输出 `encx 0.13.0`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

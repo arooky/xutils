@@ -2,7 +2,7 @@
 
 > 版本：v0.6.4 · 技术栈 C#/.NET · 修订于 2026-12-13
 
-[日常用法与示例](../user/tools/diffline.md) · 当前交付版本
+[日常用法与示例](../user/tools/diffline.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。v0.5.1 只修复 v0.5.0 延后解码造成的错误优先级和 stdin 等待退化，不重做已完成的单侧 stdin，不新增 flag。
@@ -90,7 +90,7 @@ v0.5.2 兼容：私有 Windows CP936 子进程已实证成功 JSON、人类摘�
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全；不组合输入路径、比较选项、JSON或手册；不抢位置名completion/man |
 | `--man` | 独立输出完整手册；补全/手册可用quiet/verbose/no-color，内容不变 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.6.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.6.4`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -263,7 +263,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.6.2",
+  "version": "0.6.4",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -285,7 +285,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.6.2",
+  "version": "0.6.4",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -381,7 +381,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为当前版本 `0.6.2`。
+体积与冷启动预算见 conventions §9.3。构建时从 `Diffline.csproj` 的 `<Version>` 生成版本常量，供 `JsonOut.ToolVersion` 引用。
 
 ## 9. 实现与测试要点
 
@@ -407,7 +407,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理。超时只终止测试自己启动的子进程
 - 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
 - 必测解码顺序：左文件仅含非法 UTF-8、右文件不存在时，真实子进程退出码 3（`invalid_encoding`），不是 4。左右两种 stdin 位置在 stdin 保持打开时，坏 UTF-8 普通文件已经返回 3，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍在读取 stdin 之前按原分类失败。左路径缺失配右侧坏 UTF-8 仍是 4
-- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段期望当前 `0.6.2`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
+- 交叉点（最小）：`scripts/smoke/cases/diffline.ps1` 核对 `--version` 和 JSON 中的版本 `0.6.4`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 已包含 Diffline。旧版 `release-dotnet.yml` 已移除。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
 
 ## 10. v0.5.2 范围冻结
 

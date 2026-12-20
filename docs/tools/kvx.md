@@ -2,7 +2,7 @@
 
 > 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
-[日常用法与示例](../user/tools/kvx.md) · 当前交付版本
+[日常用法与示例](../user/tools/kvx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 

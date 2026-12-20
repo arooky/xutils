@@ -2,7 +2,7 @@
 
 > 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
-[日常用法与示例](../user/tools/envx.md) · 当前交付版本
+[日常用法与示例](../user/tools/envx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 既有范围：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。已发布的v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
@@ -442,12 +442,12 @@ envx --file - FOO
 
 ### 4.1 Envelope
 
-已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.5.1`）：
+已设置（查单名；相对 v0.3 增加 `file`）：
 
 ```json
 {
   "tool": "envx",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -472,7 +472,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -497,7 +497,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "command": "envx",
   "ok": false,
   "result": {
@@ -525,7 +525,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -554,7 +554,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.1",
+  "version": "0.7.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -688,7 +688,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `envx.exe` |
 | `linux-x64` / `osx-arm64` | `envx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
+体积与冷启动预算见 conventions §9.3。构建时从 `Envx.csproj` 的 `<Version>` 生成版本常量，供 `JsonOut.ToolVersion` 引用。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
 
 ## 9. 实现与测试要点
 

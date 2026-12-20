@@ -2,7 +2,7 @@
 
 > 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
 
-[日常用法与示例](../user/tools/retryx.md) · 当前交付版本
+[日常用法与示例](../user/tools/retryx.md) · [源码版本核对](../workflow/version-index.md)
 
 ## v0.4.2 日常使用
 
@@ -610,7 +610,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 当前版本 `0.4.1`，独立附注标签 `retryx-v0.4.1`；保留 `retryx-v0.4.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- 源码版本 `0.4.2`。保留附注标签 `retryx-v0.4.1` 以及 `retryx-v0.4.0` 等历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
 - `-V/--version` 输出 `retryx 0.4.2`。
 - 本版不改 CI / workflow，本地标签不代表远端 Release。
 

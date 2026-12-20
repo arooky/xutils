@@ -2,7 +2,7 @@
 
 > 状态：v0.9.2 路径清单分块 · 技术栈：Go · 版本目标：0.9.2
 
-[日常用法与示例](../user/tools/sizex.md) · 当前交付版本
+[日常用法与示例](../user/tools/sizex.md) · [源码版本核对](../workflow/version-index.md)
 
 ## v0.9.2 保留目录参数指向的对象
 
