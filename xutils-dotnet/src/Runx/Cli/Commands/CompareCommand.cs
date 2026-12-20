@@ -11,6 +11,7 @@ internal static class CompareCommand
           runx --out after -- dotnet --version
           runx compare before after
           runx compare before after --text-diff --json
+          runx compare before after --byte-diff --json
         已有 Driftx 差异报告和对应两次 dotnet 查找报告时：
           runx compare before after --drift-report delta.json
           runx compare before after --which-before left.json --which-after right.json --json
@@ -21,10 +22,11 @@ internal static class CompareCommand
         var before = new Argument<string>("before");
         var after = new Argument<string>("after");
         var text = new Option<bool>("--text-diff") { Description = "显示有限前缀中的首个差异行号" };
+        var bytes = new Option<bool>("--byte-diff") { Description = "定位两路完整输出的首差字节偏移（从 0 开始）" };
         var drift = new Option<string>("--drift-report") { Description = "Driftx diff JSON 报告" };
         var whichBefore = new Option<string>("--which-before") { Description = "前次 Whichx 查找报告" };
         var whichAfter = new Option<string>("--which-after") { Description = "后次 Whichx 查找报告" };
-        var command = new Command("compare", "只读比较两份执行记录") { before, after, text, drift, whichBefore, whichAfter };
+        var command = new Command("compare", "只读比较两份执行记录") { before, after, text, bytes, drift, whichBefore, whichAfter };
         command.SetAction(p =>
         {
             var context = RunContext.From(p, globals);
@@ -40,12 +42,13 @@ internal static class CompareCommand
             Comparison result;
             try
             {
-                result = RecordComparison.Compare(p.GetRequiredValue(before), p.GetRequiredValue(after), p.GetValue(text), reports);
+                result = RecordComparison.Compare(p.GetRequiredValue(before), p.GetRequiredValue(after),
+                    p.GetValue(text), p.GetValue(bytes), reports);
             }
             catch (RunxException error)
             {
-                // 普通 compare 保留已有诊断。报告模式不向外传递可能含记录路径的消息。
-                if (reports is not null && error.Code is "record_not_found" or "permission_denied" or "invalid_record")
+                // 诊断模式不向外传递可能含记录路径的消息。
+                if ((reports is not null || p.GetValue(bytes)) && error.Code is "record_not_found" or "permission_denied" or "invalid_record")
                     return Fail(context.Json, new RunxException(error.Code, error.Code switch
                     {
                         "record_not_found" => "找不到执行记录",

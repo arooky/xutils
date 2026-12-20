@@ -128,7 +128,13 @@ def contract(tool, executable, schemas, cwd):
         run("show", "record", "--json")
         context = run("--json", "--context", "--out", "details", "--", *cmd)
         malformed(context, "context", 0)
-        run("compare", "record", "record", "--json")
+        same = run("compare", "record", "record", "--json")
+        check(all("byte_diff" not in same["result"][s] for s in ("stdout", "stderr")), "未请求定位")
+        offsets = run("compare", "record", "record", "--byte-diff", "--json")
+        for stream in ("stdout", "stderr"):
+            check(offsets["result"][stream]["byte_diff"]["first_changed_offset"] is None, "相同流偏移")
+        offsets["result"]["stderr"]["byte_diff"]["first_changed_offset"] = 0
+        reject(offsets)
         delta = {"tool": "driftx", "version": "0.11.0", "command": "diff", "ok": True, "error": None,
                  "result": {"left": "hidden", "right": "hidden", "identical": True, "scope": ["path"],
                             "os_changed": False, "arch_changed": False, "tools": [], "env": [],
@@ -145,6 +151,30 @@ def contract(tool, executable, schemas, cwd):
         reject({**changed, "result": {**changed["result"], "equal": True}})
         changed["result"]["stdout"].pop("content_changed")
         reject(changed)
+        # 相同命令只执行两次。stdout 在文本窗口之后不同，二进制 stderr 只有长度差。
+        program = ("import sys,pathlib; p=pathlib.Path('launches'); b=p.exists(); "
+                   "p.open('ab').write(b'+'); "
+                   "sys.stdout.buffer.write(b'a'*65536+(b'B' if b else b'A')+b'private-body'); "
+                   "sys.stderr.buffer.write(b'\\x00\\xff'+(b'X' if b else b''))")
+        for name in ("first", "second"):
+            run("--out", name, "--json", "--", sys.executable, "-I", "-c", program)
+        args = ("compare", "first", "second", "--byte-diff", "--text-diff", "--json")
+        diff = run(*args, code=1)
+        check("private-body" not in json.dumps(diff) and not diff["result"]["argv_changed"], "比较泄露内容或参数不同")
+        for stream, pos, status in (("stdout", 65536, "prefix_equal"), ("stderr", 2, "binary")):
+            part = diff["result"][stream]
+            check(part["byte_diff"]["first_changed_offset"] == pos and part["text_diff"]["status"] == status,
+                  "完整字节偏移与文本窗口")
+            for value in (None, -1, 2**63):
+                broken = deepcopy(diff)
+                broken["result"][stream]["byte_diff"]["first_changed_offset"] = value
+                reject(broken)
+        with (cwd / "second" / "stderr").open("r+b") as stream:
+            stream.write(b"!")
+        corrupt = run(*args, code=3)
+        check(corrupt["result"] is None and corrupt["error"]["code"] == "invalid_record"
+              and "private-body" not in json.dumps(corrupt), "损坏记录没有被完整拒绝")
+        check((cwd / "launches").read_bytes() == b"++", "离线比较重新执行了命令")
         run("output", "record", "--stream", "stdout", "--json")
         fail = run("--json", "--", sys.executable, "-I", "-c", "raise SystemExit(3)", code=1)
         check(fail["result"]["exit_code"] == 3 and fail["error"]["code"] == "nonzero_exit", "退出码")

@@ -8,7 +8,7 @@ if ($needRunx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.10.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.11.0' }
 
     Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
         -CliArgs @('--', 'dotnet', '--version') `
@@ -22,7 +22,7 @@ if ($needRunx) {
             $hasTail = $null -ne $o.result.PSObject.Properties['tail_bytes']
             $hasStdoutTail = $null -ne $o.result.PSObject.Properties['stdout_tail']
             $hasStderrTail = $null -ne $o.result.PSObject.Properties['stderr_tail']
-            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.10.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.11.0' -and
                 $o.command -eq 'runx' -and $null -eq $o.error -and
                 $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
                 -not $hasEnv -and -not $hasTail -and -not $hasStdoutTail -and -not $hasStderrTail
@@ -33,7 +33,7 @@ if ($needRunx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $tail = $o.result.stdout_tail
-            $o.ok -eq $true -and $o.version -eq '0.10.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.0' -and
                 $o.result.tail_bytes -eq 256 -and $null -ne $tail -and
                 $tail.bytes -gt 0 -and -not [string]::IsNullOrEmpty($tail.base64) -and
                 -not [string]::IsNullOrEmpty($tail.text) -and
@@ -58,14 +58,14 @@ if ($needRunx) {
             foreach ($n in $names) {
                 if ([string]::Equals($n, 'PATH', [System.StringComparison]::OrdinalIgnoreCase)) { $hasPath = $true; break }
             }
-            $o.ok -eq $true -and $o.version -eq '0.10.0' -and $names.Count -gt 0 -and $hasPath
+            $o.ok -eq $true -and $o.version -eq '0.11.0' -and $names.Count -gt 0 -and $hasPath
         }
 
     Invoke-Case -Name '单段超大 --timeout' -Exe $Runx -Expect 3 `
         -CliArgs @('--json', '--timeout', ('9' * 300 + 's'), '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.10.0' -and
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.11.0' -and
                 $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 
@@ -73,7 +73,7 @@ if ($needRunx) {
         -CliArgs @('--json', '--timeout', '600000000000s600000000000s', '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.10.0' -and
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.11.0' -and
                 $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 
@@ -95,7 +95,7 @@ if ($needRunx) {
                 $file = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
                 $hasRecordVersion = $null -ne $o.PSObject.Properties['record_version']
                 $fileHasEnv = $null -ne $file.result.PSObject.Properties['env']
-                -not $hasRecordVersion -and $o.command -eq 'runx' -and $o.version -eq '0.10.0' -and
+                -not $hasRecordVersion -and $o.command -eq 'runx' -and $o.version -eq '0.11.0' -and
                     $file.tool -eq 'runx' -and $file.record_version -eq 2 -and $file.stdout_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.stderr_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.command -eq 'runx' -and
                     -not $fileHasEnv -and $file.result.context.platform -eq $o.result.context.platform -and
                     $o.result.context.path_source -in @('process_image','unavailable') -and $file.result.exit_code -eq 0 -and
@@ -106,7 +106,7 @@ if ($needRunx) {
             -CliArgs @('show', '--json', $runxRecord) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'show' -and $o.version -eq '0.10.0' -and
+                $o.ok -eq $true -and $o.command -eq 'show' -and $o.version -eq '0.11.0' -and
                     $null -eq $o.error -and $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
                     $null -eq $o.PSObject.Properties['record_version']
             }
@@ -123,7 +123,8 @@ if ($needRunx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and $o.result.context.platform_changed -eq $false -and
-                    $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
+                    $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2 -and
+                    $null -eq $o.result.stdout.PSObject.Properties['byte_diff']
             }
 
         $runxDelta = Join-Path $runxRecord 'delta.json'
@@ -131,12 +132,13 @@ if ($needRunx) {
         [System.IO.File]::WriteAllText($runxDelta, '{"tool":"driftx","version":"0.11.0","command":"diff","ok":false,"error":{"code":"not_identical","message":"secret"},"result":{"left":"secret","right":"secret","identical":false,"scope":["path"],"os_changed":false,"arch_changed":false,"path":{"equal":false,"reordered":false,"added":["secret"],"removed":[]},"tools":[],"env":[]}}')
         [System.IO.File]::WriteAllText($runxLookup, '{"tool":"whichx","version":"0.7.0","command":"resolve","ok":true,"error":null,"result":{"command":"dotnet","selected":"/secret/dotnet","candidates":[{"path":"/secret/dotnet","directory":"/secret","path_index":2}]}}')
         Invoke-Case -Name 'compare 离线报告只显示诊断摘要' -Exe $Runx -Expect 0 `
-            -CliArgs @('compare', $runxRecord, $runxRecord, '--drift-report', $runxDelta, '--which-before', $runxLookup, '--which-after', $runxLookup, '--json') `
+            -CliArgs @('compare', $runxRecord, $runxRecord, '--byte-diff', '--drift-report', $runxDelta, '--which-before', $runxLookup, '--which-after', $runxLookup, '--json') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $d = $o.result.diagnostics
                 $o.ok -and $o.result.equal -and $d.drift.path_added -eq 1 -and $null -eq $d.drift.env_changes -and
                     $d.resolution.before.path_index -eq 2 -and $d.resolution.selected_changed -eq $false -and
+                    $null -eq $o.result.stdout.byte_diff.first_changed_offset -and $null -eq $o.result.stderr.byte_diff.first_changed_offset -and
                     -not $r.StdOut.Contains('secret') -and -not $r.StdErr.Contains('secret')
             }
 
@@ -158,6 +160,20 @@ if ($needRunx) {
                     $o.result.stdout.content_changed -and $o.result.equal -eq $false
             }
 
+        Invoke-Case -Name 'compare 首差偏移与原始字节一致' -Exe $Runx -Expect 1 `
+            -CliArgs @('compare', $runxRecord, $runxBad, '--byte-diff', '--text-diff', '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $left = [IO.File]::ReadAllBytes((Join-Path $runxRecord 'stdout'))
+                $right = [IO.File]::ReadAllBytes((Join-Path $runxBad 'stdout'))
+                $i = 0
+                while ($i -lt $left.Length -and $i -lt $right.Length -and $left[$i] -eq $right[$i]) { $i++ }
+                $o.error.code -eq 'different' -and $o.result.stdout.content_changed -and
+                    $i -eq $o.result.stdout.byte_diff.first_changed_offset -and
+                    $null -eq $o.result.stderr.byte_diff.first_changed_offset -and
+                    -not $r.StdOut.Contains('sha256') -and [string]::IsNullOrEmpty($r.StdErr)
+            }
+
         $captured = Join-Path $runxRecord 'stdout'
         $bytes = [System.IO.File]::ReadAllBytes($captured)
         if ($bytes.Length -gt 0) {
@@ -166,6 +182,13 @@ if ($needRunx) {
         }
         Invoke-Case -Name 'show 同长度篡改' -Exe $Runx -Expect 3 `
             -CliArgs @('show', $runxRecord, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result
+            }
+
+        Invoke-Case -Name 'compare 定位前拒绝损坏记录' -Exe $Runx -Expect 3 `
+            -CliArgs @('compare', $runxBad, $runxRecord, '--byte-diff', '--json') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result

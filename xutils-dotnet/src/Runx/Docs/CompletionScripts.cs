@@ -45,7 +45,7 @@ internal static class CompletionScripts
               case "$mode" in
                 root) flags="$flags --version -V --out --timeout --tee --env --context --tail-bytes --dry-run --completion --man -- show output compare" ;;
                 show) flags="$flags --tail-bytes" ;;
-                compare) flags="$flags --text-diff --drift-report --which-before --which-after" ;;
+                compare) flags="$flags --text-diff --byte-diff --drift-report --which-before --which-after" ;;
                 output) flags="$flags --stream --offset --limit --raw" ;;
               esac
               if [[ "$cur" == -* || "$mode" == root ]]; then mapfile -t COMPREPLY < <(compgen -W "$flags" -- "$cur"); fi
@@ -90,7 +90,7 @@ internal static class CompletionScripts
           case "$mode" in
             root) flags+=(--version -V --out --timeout --tee --env --context --tail-bytes --dry-run --completion --man -- show output compare) ;;
             show) flags+=(--tail-bytes) ;;
-            compare) flags+=(--text-diff --drift-report --which-before --which-after) ;;
+            compare) flags+=(--text-diff --byte-diff --drift-report --which-before --which-after) ;;
             output) flags+=(--stream --offset --limit --raw) ;;
           esac
           if [[ "$PREFIX" == -* || "$mode" == root ]]; then compadd -- $flags; fi
@@ -136,7 +136,7 @@ internal static class CompletionScripts
               if($artifact){return}
               $options=@('--json','--quiet','-q','--verbose','-v','--no-color','--help','-h')
               if($mode -eq 'root'){$options+=@('--version','-V','--out','--timeout','--tee','--env','--context','--tail-bytes','--dry-run','--completion','--man','--','show','output','compare')}
-              elseif($mode -eq 'compare'){$options+=@('--text-diff','--drift-report','--which-before','--which-after')}elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
+              elseif($mode -eq 'compare'){$options+=@('--text-diff','--byte-diff','--drift-report','--which-before','--which-after')}elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
               if(!$value.StartsWith('-') -and $mode -ne 'root'){$options=@();$paths=($dir -eq 0 -or ($mode -eq 'compare' -and $dir -eq 1))}
             }
           }

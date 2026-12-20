@@ -18,6 +18,31 @@ public partial class ShowTests
         CliResult json = RunIn(work.Root, "compare", "before", "after", "--text-diff", "--json");
         Assert.Equal(0, json.Exit);
         Assert.True(Envelope(json.StdOut).GetProperty("result").GetProperty("equal").GetBoolean());
+        CliResult bytes = RunIn(work.Root, "compare", "before", "after", "--byte-diff", "--json");
+        Assert.Equal(0, bytes.Exit);
+        foreach (string stream in new[] { "stdout", "stderr" })
+        {
+            var value = Envelope(bytes.StdOut).GetProperty("result").GetProperty(stream);
+            Assert.False(value.TryGetProperty("text_diff", out _));
+            Assert.Equal(System.Text.Json.JsonValueKind.Null, value.GetProperty("byte_diff").GetProperty("first_changed_offset").ValueKind);
+        }
+    }
+
+    [Fact]
+    public void Compare_ByteDiff_Golden()
+    {
+        using var pair = new RecordPair();
+        pair.Save("before", 1);
+        pair.Save("after", 3, "stdout", "甲\r\n");
+        string[] args = ["compare", "before", "after", "--byte-diff"];
+        var human = RunIn(pair.Root, [.. args, "--no-color"]);
+        Assert.Equal(1, human.Exit);
+        Assert.Equal("有差异\n命令相同，参数相同\n退出状态  7 → 7\n耗时      1 ms → 3 ms（差值 2 ms，不影响结论）\nstdout    4 → 5 字节，内容不同，首差字节偏移 3（从 0 开始）\nstderr    0 → 0 字节，内容相同\n", human.StdOut);
+        Assert.Equal("有差异\n", RunIn(pair.Root, [.. args, "-q"]).StdOut);
+        var json = RunIn(pair.Root, [.. args, "-q", "--json"]);
+        Assert.Equal(1, json.Exit);
+        Assert.Empty(json.StdErr);
+        Assert.Equal("""{"tool":"runx","version":"0.11.0","command":"compare","ok":false,"result":{"command_changed":false,"argv_changed":false,"before":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":1},"after":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":3},"duration_delta_ms":2,"stdout":{"before_bytes":4,"after_bytes":5,"content_changed":true,"byte_diff":{"first_changed_offset":3}},"stderr":{"before_bytes":0,"after_bytes":0,"content_changed":false,"byte_diff":{"first_changed_offset":null}},"equal":false},"error":{"code":"different","message":"执行记录有差异"}}""" + "\n", json.StdOut);
     }
 
     [Fact]
@@ -32,7 +57,7 @@ public partial class ShowTests
         CliResult json = RunIn(pair.Root, "--json", "compare", "before", "after");
         Assert.Equal(0, json.Exit);
         Assert.Empty(json.StdErr);
-        Assert.Equal("""{"tool":"runx","version":"0.10.0","command":"compare","ok":true,"result":{"command_changed":false,"argv_changed":false,"before":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":1.125},"after":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":0.5},"duration_delta_ms":-0.625,"stdout":{"before_bytes":4,"after_bytes":4,"content_changed":false},"stderr":{"before_bytes":0,"after_bytes":0,"content_changed":false},"equal":true},"error":null}""" + "\n", json.StdOut);
+        Assert.Equal("""{"tool":"runx","version":"0.11.0","command":"compare","ok":true,"result":{"command_changed":false,"argv_changed":false,"before":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":1.125},"after":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":0.5},"duration_delta_ms":-0.625,"stdout":{"before_bytes":4,"after_bytes":4,"content_changed":false},"stderr":{"before_bytes":0,"after_bytes":0,"content_changed":false},"equal":true},"error":null}""" + "\n", json.StdOut);
         Assert.Equal("一致\n", RunIn(pair.Root, "compare", "before", "after", "-q").StdOut);
     }
 
@@ -49,8 +74,8 @@ public partial class ShowTests
         using var pair = new RecordPair();
         pair.Save("before", 10);
         pair.Save("after", 10, field, value);
-        CliResult json = RunIn(pair.Root, "compare", "before", "after", "--json", "--text-diff");
-        CliResult human = RunIn(pair.Root, "compare", "before", "after", "-v", "--text-diff");
+        CliResult json = RunIn(pair.Root, "compare", "before", "after", "--json", "--text-diff", "--byte-diff");
+        CliResult human = RunIn(pair.Root, "compare", "before", "after", "-v", "--text-diff", "--byte-diff");
         foreach (var result in new[] { human, json })
         {
             Assert.Equal(1, result.Exit);
@@ -67,6 +92,12 @@ public partial class ShowTests
         Assert.Equal(field == "command", compare.GetProperty("command_changed").GetBoolean());
         Assert.Equal(field == "stdout", compare.GetProperty("stdout").GetProperty("content_changed").GetBoolean());
         Assert.Equal(field == "stderr", compare.GetProperty("stderr").GetProperty("content_changed").GetBoolean());
+        foreach (string stream in new[] { "stdout", "stderr" })
+        {
+            var offset = compare.GetProperty(stream).GetProperty("byte_diff").GetProperty("first_changed_offset");
+            if (field == stream) Assert.Equal(0, offset.GetInt64());
+            else Assert.Equal(System.Text.Json.JsonValueKind.Null, offset.ValueKind);
+        }
     }
 
     [Fact]
@@ -96,6 +127,10 @@ public partial class ShowTests
         }
         Assert.Equal(2, Run("compare", "missing").Exit);
         Assert.Equal(4, Run("compare", "missing", "missing").Exit);
+        Assert.Equal(2, Run("compare", "missing", "missing", "--byte-diff", "--dry-run").Exit);
+        var missing = Run("compare", "secret-missing", "missing", "--byte-diff", "--json");
+        Assert.Equal(4, missing.Exit);
+        Assert.DoesNotContain("secret", missing.StdOut + missing.StdErr);
     }
 
     private sealed class RecordPair : IDisposable

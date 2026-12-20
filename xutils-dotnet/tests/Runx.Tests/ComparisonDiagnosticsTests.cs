@@ -66,7 +66,7 @@ public partial class ShowTests
         Assert.Equal(JsonValueKind.Null, resolution.GetProperty("before").GetProperty("matches_recorded_path").ValueKind);
         Assert.False(resolution.GetProperty("after").GetProperty("found").GetBoolean());
         Assert.Equal(JsonValueKind.Null, resolution.GetProperty("after").GetProperty("path_index").ValueKind);
-        args = [.. args, "--drift-report", "delta.json", "--text-diff"];
+        args = [.. args, "--drift-report", "delta.json", "--text-diff", "--byte-diff"];
         var human = RunIn(pair.Root, [.. args, "-v"]);
         Assert.Equal(0, human.Exit);
         Assert.Contains("选中 PATH 第 3 项", human.StdOut);
@@ -76,6 +76,7 @@ public partial class ShowTests
         Assert.Equal(0, json.Exit);
         var result = Envelope(json.StdOut).GetProperty("result");
         Assert.True(result.GetProperty("equal").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("stdout").GetProperty("byte_diff").GetProperty("first_changed_offset").ValueKind);
         var drift = result.GetProperty("diagnostics").GetProperty("drift");
         Assert.False(drift.GetProperty("identical").GetBoolean());
         Assert.Equal(1, drift.GetProperty("path_added").GetInt32());
@@ -107,10 +108,12 @@ public partial class ShowTests
         }
         Reports(pair, Found, Found.Replace("/secret/bin", "/other"), PathOnly);
         var json = RunIn(pair.Root, "compare", "before", "after", "--which-before", "left.json",
-            "--which-after", "right.json", "--drift-report", "delta.json", "--json");
+            "--which-after", "right.json", "--drift-report", "delta.json", "--byte-diff", "--text-diff", "--json");
         Assert.Equal(1, json.Exit);
         Assert.DoesNotContain("secret", json.StdOut + json.StdErr);
-        var diag = Envelope(json.StdOut).GetProperty("result").GetProperty("diagnostics");
+        var result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal(0, result.GetProperty("stdout").GetProperty("byte_diff").GetProperty("first_changed_offset").GetInt64());
+        var diag = result.GetProperty("diagnostics");
         var drift = diag.GetProperty("drift");
         Assert.True(drift.GetProperty("identical").GetBoolean());
         Assert.Equal(JsonValueKind.Null, drift.GetProperty("env_changes").ValueKind);

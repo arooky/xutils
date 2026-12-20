@@ -3,7 +3,7 @@ namespace Runx;
 internal static class ManPage
 {
     internal static string Text => $"""
-        .TH RUNX 1 "2026-12-13" "runx {JsonOut.ToolVersion}" "用户命令"
+        .TH RUNX 1 "2026-12-20" "runx {JsonOut.ToolVersion}" "用户命令"
         .mso zh.tmac
         .ad l
         .SH 名称
@@ -13,7 +13,7 @@ internal static class ManPage
         runx [options] -- COMMAND [ARGS...]
         runx show <dir> [options]
         runx output <dir> [options]
-        runx compare BEFORE AFTER [--text-diff] [options]
+        runx compare BEFORE AFTER [--byte-diff] [--text-diff] [options]
         runx --completion <bash|zsh|pwsh>
         runx --man
         .fi
@@ -41,9 +41,11 @@ internal static class ManPage
         .PP
         报告每份最多 1 MiB，必须为 UTF-8 普通文件，不能是链接。只按显式文件离线诊断，不调用上游，不显示路径、命令和变量名值。result.diagnostics 内的 drift 和 resolution 不参与执行记录是否相同的判断。无效报告 invalid_report 返回 3，缺报告 report_not_found 返回 4。
         .PP
+        --byte-diff 在两路完整输出中分别定位首差字节，从 0 开始计数，与 output --offset 一致。仅长度不同时取短流长度。内容相同则 byte_diff.first_changed_offset 为 null。
+        .PP
         --text-diff 只查每侧前 65536 字节，按 LF 给出首个差异行号，含 NUL 或无效 UTF-8 时跳过摘要。-q 只给结论，-v 增加记录版本。
         .SH 机器输出
-        envelope包含tool、 version、 command、 ok、 result、 error；JSON使用源生成。执行与show共用RunReport，包含command、 argv、 exit_code、 duration_ms、 stdout_bytes、 stderr_bytes、 out_dir、 timeout_ms、 timed_out、 cancelled、 dry_run；env及tail字段仅显式启用。output包含record_dir、 stream、 total_bytes、 offset、 bytes、 truncated、 base64、 text。比较结果包括 equal、 command_changed、 argv_changed、 before、 after、 duration_delta_ms、 stdout、 stderr，双流各含 before_bytes、 after_bytes、 content_changed 和可选 text_diff。
+        envelope包含tool、 version、 command、 ok、 result、 error；JSON使用源生成。执行与show共用RunReport，包含command、 argv、 exit_code、 duration_ms、 stdout_bytes、 stderr_bytes、 out_dir、 timeout_ms、 timed_out、 cancelled、 dry_run；env及tail字段仅显式启用。output包含record_dir、 stream、 total_bytes、 offset、 bytes、 truncated、 base64、 text。比较结果包括 equal、 command_changed、 argv_changed、 before、 after、 duration_delta_ms、 stdout、 stderr，双流各含 before_bytes、 after_bytes、 content_changed 和可选 text_diff、 byte_diff。
         .SH 错误
         0成功；1子进程非零、取消或输出IO失败；2用法；3输入/记录无效；4命令/记录不存在；5权限；124超时。不透传子进程原始退出码。
         比较时 0 一致，1 有差异（different，保留结果），10 比较读写失败（compare_io）。

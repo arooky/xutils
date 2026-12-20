@@ -50,6 +50,7 @@ cases = [
     ('根子命令', ['sho'], ['show']),
     ('比较子命令', ['compa'], ['compare']),
     ('比较选项', ['compare','before','after','--te'], ['--text-diff']),
+    ('首差字节偏移', ['compare','before','after','--by'], ['--byte-diff']),
     ('比较环境报告', ['compare','before','after','--drift-r'], ['--drift-report']),
     ('比较前次查找', ['compare','--which-b'], ['--which-before']),
     ('比较后次查找', ['compare','--which-a'], ['--which-after']),

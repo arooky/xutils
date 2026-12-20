@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Runx 执行、记录回读、输出切片、离线比较和环境诊断",
+  "title": "Runx 执行、记录回读、输出切片、离线比较、字节定位和环境诊断",
   "type": "object",
   "required": [
     "tool",
@@ -397,7 +397,27 @@
         },
         "text_diff": {
           "$ref": "#/$defs/text_diff"
+        },
+        "byte_diff": {
+          "type": "object",
+          "required": ["first_changed_offset"],
+          "properties": {
+            "first_changed_offset": {
+              "description": "完整原始输出的首差字节偏移，从 0 开始。严格前缀取短流长度，相同为 null。",
+              "type": ["integer", "null"],
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            }
+          },
+          "additionalProperties": false
         }
+      },
+      "if": { "properties": { "content_changed": { "const": true } } },
+      "then": {
+        "properties": { "byte_diff": { "properties": { "first_changed_offset": { "type": "integer" } } } }
+      },
+      "else": {
+        "properties": { "byte_diff": { "properties": { "first_changed_offset": { "type": "null" } } } }
       },
       "additionalProperties": false
     },
@@ -485,6 +505,9 @@
     },
     "comparison": {
       "type": "object",
+      "if": { "properties": { "stdout": { "required": ["byte_diff"] } } },
+      "then": { "properties": { "stderr": { "required": ["byte_diff"] } } },
+      "else": { "properties": { "stderr": { "not": { "required": ["byte_diff"] } } } },
       "required": [
         "equal",
         "command_changed",

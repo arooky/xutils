@@ -27,6 +27,7 @@ public class DocumentationTests
         var result = Run("--completion", shell);
         Assert.Contains("--context", result.Out);
         Assert.Contains("compare", result.Out); Assert.Contains("--text-diff", result.Out);
+        Assert.Contains("--byte-diff", result.Out);
         Assert.Contains("--drift-report", result.Out);
         Assert.Contains("--which-before", result.Out);
         Assert.Contains("--which-after", result.Out);
@@ -40,6 +41,7 @@ public class DocumentationTests
         Assert.Equal(0, result.Exit);
         Assert.Empty(result.Err);
         Assert.Contains("compare BEFORE AFTER", result.Out); Assert.Contains("--text-diff", result.Out);
+        Assert.Contains("--byte-diff", result.Out);
         Assert.Contains("--drift-report", result.Out);
         Assert.Contains("--which-before", result.Out);
         Assert.Contains("--which-after", result.Out);

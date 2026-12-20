@@ -17,8 +17,11 @@ internal sealed record Outcome(int RecordVersion, int? ExitCode, bool TimedOut, 
 
 internal sealed record TextDifference(string Status, int? FirstChangedLine, bool Truncated);
 
+internal sealed record ByteDifference(long? FirstChangedOffset);
+
 internal sealed record StreamDifference(long BeforeBytes, long AfterBytes, bool ContentChanged,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TextDifference? TextDiff);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TextDifference? TextDiff,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ByteDifference? ByteDiff = null);
 
 internal sealed record ContextDifference(string? BeforeSource, string? AfterSource,
     bool? WorkingDirectoryChanged, bool? PlatformChanged, bool? ExecutablePathChanged)
@@ -74,6 +77,8 @@ internal sealed record Comparison(bool CommandChanged, bool ArgvChanged, Outcome
         void AddStream(string name, StreamDifference stream)
         {
             text.Append($"{name}    {stream.BeforeBytes} → {stream.AfterBytes} 字节，内容{Change(stream.ContentChanged)}");
+            if (stream.ByteDiff?.FirstChangedOffset is long offset)
+                text.Append($"，首差字节偏移 {offset}（从 0 开始）");
             if (stream.TextDiff is { } diff)
             {
                 text.Append(diff.Status switch

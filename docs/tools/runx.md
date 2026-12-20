@@ -1,12 +1,26 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 版本：v0.10.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
+> 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-20
 
-[日常用法与示例](../user/tools/runx.md) · 当前交付版本
+[日常用法与示例](../user/tools/runx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## v0.11.0 定位两路输出的首个不同字节
+
+`runx compare before after --byte-diff` 只读两份已有记录，分别给出 stdout 和 stderr 在完整原始输出中的首差偏移。可与 `--text-diff`、成对的 Whichx 报告和 Driftx 报告合用。不重跑命令、不探测环境、不修改记录，也不展示命令、参数值、正文、字节值或摘要。
+
+- 偏移与 `runx output --offset` 一致，从 0 开始，用 64 位整数累计。逐字节保留 NUL、无效 UTF-8 和换行差异。一边是另一边的严格前缀时取短流长度。相同流显示“内容相同”。静默文本只给总判定，详细文本另给记录版本。
+- `--json` 优先于静默。仅启用 `--byte-diff` 时，`result.stdout` 和 `result.stderr` 各增加 `byte_diff`，例如 `{"before_bytes":3,"after_bytes":3,"content_changed":true,"byte_diff":{"first_changed_offset":2}}`。内容相同则 `first_changed_offset` 为 null。行号仍只分析前 65536 字节，`prefix_equal` 和 `binary` 都可伴随有效偏移。
+- 判定和退出码沿用下文比较契约。一致为 0，差异为 1，命令、参数和历史退出状态仍参与判定，耗时不参与。用法错误 2，无效或未完成记录、无效报告 3，缺记录或报告 4，权限不足 5，比较读写失败 10。失败不提供部分偏移。
+- v2 先按原规则核验每份记录两路完整内容，v1 仅能核验长度。保留标记检查、链接拒绝和同句柄读取。未请求定位时沿用已核验摘要不同的快速路径。定位时每路复用两块各至多 65536 字节的缓冲，按块读到首差所在块或较短流末尾，文本摘要共用首块。每侧至多额外顺读一遍，空间不随文件长度增长。使用 .NET 内置流和源生成 JSON，无新依赖。
+- 验收覆盖空流、短读、首尾及 65535/65536 边界、超过 32 位的偏移、严格前缀、二进制、换行、双流独立变化、完整性失败、组合诊断、双轨隐私、帮助、补全和两平台实物。
+
+本机 Linux x64 使用 GNU cmp 3.12 对照。在空目录执行 `printf abc > a`、`printf abd > b`、`printf ab > c`。`cmp a a` 静默返回 0，`cmp a b` 报第 3 个字符、第 1 行并返回 1，`cmp a c` 在 2 字节后报 EOF 并返回 1，`cmp a missing` 诊断缺文件并返回 2。Runx 沿用只定位首差的做法，后两种有效差异的偏移均为 2，缺记录按本工具契约返回 4。
+
 ## v0.10.0 离线运行环境诊断
+
+当时的批次记录
 
 对照 [Driftx 的差异报告](../schemas/driftx-output.schema.json) 和 [Whichx 的命令查找报告](../schemas/whichx-output.schema.json)，解释两次执行的环境差异和命令选择。沿用 `compare`，两类输入可独立使用或合并。只读显式指定的本地记录和报告，不枚举环境、不调用其他工具、不执行记录内容，也不访问报告中列出的路径。
 
@@ -46,12 +60,12 @@ Windows x64、.NET 10.0.15 Release 下，`VerifiedStreamTests` 对末字节不�
 
 ### 比较契约
 
-`runx compare BEFORE AFTER [--text-diff] [--drift-report FILE] [--which-before FILE --which-after FILE] [--json] [-q] [-v] [--no-color]`。两个参数为已有目录，均只读。本机对照 Git 的 `git diff --no-index --quiet BEFORE AFTER`，相同静默返回 0，差异返回 1，缺文件同样返回 1 并给出诊断。Runx 默认给出中文结果，`-q` 仅输出结论，`-v` 增加记录版本。比较不打印命令正文、参数值、输出原文、摘要哈希或环境，不执行记录中的命令或访问其中的路径，无补丁、重跑或时间阈值。
+`runx compare BEFORE AFTER [--byte-diff] [--text-diff] [--drift-report FILE] [--which-before FILE --which-after FILE] [--json] [-q] [-v] [--no-color]`。两个参数为已有目录，均只读。本机对照 Git 的 `git diff --no-index --quiet BEFORE AFTER`，相同静默返回 0，差异返回 1，缺文件同样返回 1 并给出诊断。Runx 默认给出中文结果，`-q` 仅输出结论，`-v` 增加记录版本。比较不打印命令正文、参数值、输出原文、摘要哈希或环境，不执行记录中的命令或访问其中的路径，无补丁、重跑或时间阈值。
 
 [机器 Schema](../schemas/runx-output.schema.json) 的 `command=compare` 返回以下 result 字段。
 
 - `equal` 仅在 `command_changed`（命令显示串）、`argv_changed`（按顺序、大小写和 token 边界比较）、退出码、超时或取消状态、任一路内容均无变化时为 true。`before` / `after` 含 `record_version`、`exit_code`、`timed_out`、`cancelled`、`duration_ms`。`duration_delta_ms` 为后减前，未知时为 null。耗时、记录版本、目录和超时设置不影响结论。
-- `stdout` / `stderr` 含 `before_bytes`、`after_bytes`、`content_changed`。按原始字节比较，保留 CRLF、二进制与空流差异。仅 `--text-diff` 加入 `text_diff`，每侧至多检查前 65536 字节。严格 UTF-8 且无 NUL 时按 LF 分行，报告首个不同的行号（从 1 开始，含换行差别）。`status` 为 `equal`、`different`、`prefix_equal` 或 `binary`（无效文本），`first_changed_line` 无法确定时为 null，`truncated` 指前缀有截断。窗口末尾不完整的 UTF-8 字符不单独判为二进制。摘要不影响整流比较结论。
+- `stdout` / `stderr` 含 `before_bytes`、`after_bytes`、`content_changed`。按原始字节比较，保留 CRLF、二进制与空流差异。用 `--byte-diff` 增加 `byte_diff.first_changed_offset`（见文首）。仅 `--text-diff` 加入 `text_diff`，每侧至多检查前 65536 字节。严格 UTF-8 且无 NUL 时按 LF 分行，报告首个不同的行号（从 1 开始，含换行差别）。`status` 为 `equal`、`different`、`prefix_equal` 或 `binary`（无效文本），`first_changed_line` 无法确定时为 null，`truncated` 指前缀有截断。窗口末尾不完整的 UTF-8 字符不单独判为二进制。摘要不影响整流比较结论。
 - 一致 0，`ok=true`。差异 1，`ok=false`，`error.code=different`，保留完整比较结果。用法或混执行选项 2，损坏或不完整 3，缺目录或记录 4，权限 5。以上通用码均不能表达非输入、非权限的读写失败，1 已表示有差异，因此比较专用 I/O 错误为 10（`compare_io`）。工具错误 `result=null`，终端写失败不保证完整 envelope。
 
 验收覆盖 v1 兼容、同长度篡改、占用/中断与恢复、启动失败、超限和发布失败、双流文本和二进制、历史失败、耗时波动、双轨防泄露、帮助例、补全和实物 smoke。
@@ -196,6 +210,7 @@ runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
 | v0.7.2（历史版本） | 修复重定向和合流时标准文本写入覆盖 | 保留原有 UTF-8 及断管语义 |
 | v0.7.3 | 按最终 UTF-8 字节判定记录能否发布 | 见 §2.5。超过 1 MiB 返回 3，保留旧记录 |
 | v0.7.5 | 帮助先列日常任务 | 人类轨先给中文纠正建议 |
+| **v0.11.0** | 用 `compare --byte-diff` 定位每路输出的首差偏移 | 覆盖完整原始输出，见文首 |
 | **v0.10.0** | 通过 Driftx 与 Whichx 离线报告诊断执行环境 | 仅扩展 compare，见文首 |
 | **v0.9.0** | 可选执行上下文、状态一致性检查、只读比较诊断 | 仍写 v2，见文首 |
 | **v0.8.0** | 同目录发布保护、v2 内容校验、compare 离线比较 | 写入 v2，兼容 v1，见文首 |
@@ -212,7 +227,7 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.10.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.11.0`） |
 | `--dry-run` | 不 spawn、不写 `--out`（因此也不写 `run.json`）；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
@@ -285,11 +300,11 @@ Ctrl+C：runx 捕获 `CancelKeyPress`（`e.Cancel = true` 以免自身先退）�
 
 ### 2.3 stdin 批处理
 
-截至 v0.5 **不做** stdin / JSONL 批处理。runx 不把 `-` 当成命令列表；子进程继承调用方 stdin。`show` 不读 stdin。
+不支持 stdin 或 JSONL 批处理。runx 不把 `-` 当成命令列表，子进程继承调用方 stdin。`show`、`output` 和 `compare` 不读 stdin。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-示例使用 `dotnet --version`（真实可执行文件，Windows 上不是 shell 内建）。在已安装 .NET SDK 的环境执行即可。
+下列示例使用 `dotnet --version`，需要已安装 .NET SDK。比较帮助还提供 `runx compare before after --byte-diff --json` 等只读示例，先按帮助在两个新目录保存记录。测试见 `Compare_HelpExamples` 和 `task_acceptance.py`。
 
 示例 1 — 跑一次并报告：
 
@@ -374,14 +389,14 @@ runx show runx-out --json
 2. 子进程已经启动（`command_not_found` / 启动期 `permission_denied` 不写）；
 3. runx 进入报告阶段，包括子进程退出码 0、非 0、`--timeout` 导致的 124、以及取消。
 
-写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.10.0`）。
+写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.11.0`）。
 
 文件内容是与本次 `--json` **同一模型**的 envelope，并增加记录格式版本：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `tool` | string | 恒为 `runx` |
-| `version` | string | 写入时的工具版本（本版 `0.10.0`） |
+| `version` | string | 写入时的工具版本（本版 `0.11.0`） |
 | `command` | string | 恒为 `runx`（这是执行记录，不是 show 的输出） |
 | `record_version` | int | 记录格式版本，写入 **2**，兼容读取 **1** |
 | `stdout_sha256` / `stderr_sha256` | string | v2 必填，各为 64 位小写十六进制摘要 |
@@ -431,10 +446,10 @@ show 自身退出码：
 |--------|------|----------|
 | 0 | 成功 | 子进程正常结束且退出码为 0；或 `--dry-run` 完成；或 `show`、`output` 读到有效记录，或 `compare` 比较一致 |
 | 1 | 一般性失败 / 结果为否 | 子进程正常结束且退出码非 0；Ctrl+C 取消，或 `compare` 比较有差异。`show` 不使用 1 |
-| 2 | 用法错误 | 执行路径：缺少 `--`、缺少命令、未知 flag、`--tail-bytes` 缺值或重复。`show`：缺少目录、未知 flag、执行类选项、出现 `--`、`--tail-bytes` 缺值或重复 |
-| 3 | 输入无效 | `--timeout` 无法解析、非正，或单段/累计超出 `TimeSpan`；`--out` 路径非法或 `run.json` 非权限写入失败；`--tail-bytes` 空值、非法或越界；`show` 的 `invalid_record` |
-| 4 | 资源不存在 | 可执行文件找不到；或 `show` 的目录 / `run.json` 不存在 |
-| 5 | 权限不足 | 无权启动进程，或无权写 / 读 `--out` 与 `run.json` |
+| 2 | 用法错误 | 缺命令、缺目录、未知选项、选项组合无效，或 `compare` 的查找报告未成对提供 |
+| 3 | 输入无效 | 时长、输出范围或路径无效，记录写入失败、损坏或未发布，或诊断报告无效 |
+| 4 | 资源不存在 | 可执行文件、记录目录、`run.json` 或指定的诊断报告不存在 |
+| 5 | 权限不足 | 无权启动进程、读写记录或读取报告 |
 | 10 | `compare_io` | 比较时的 I/O 失败 |
 | 11-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程树被终止。`show` 不使用 124 |
@@ -452,7 +467,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -477,7 +492,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -506,7 +521,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "runx",
   "ok": false,
   "result": {
@@ -534,7 +549,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -550,7 +565,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -650,7 +665,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 
 ### 4.3 错误码（error.code）
 
-`different` · `compare_io` · `usage` · `invalid_duration` · `invalid_out` · `invalid_tail_bytes` · `invalid_stream` · `invalid_range` · `invalid_record` · `command_not_found` · `record_not_found` · `command_failed` · `permission_denied` · `output_io` · `nonzero_exit` · `timeout` · `cancelled`
+`different` · `compare_io` · `usage` · `invalid_duration` · `invalid_out` · `invalid_tail_bytes` · `invalid_stream` · `invalid_range` · `invalid_record` · `invalid_report` · `report_not_found` · `command_not_found` · `record_not_found` · `command_failed` · `permission_denied` · `output_io` · `nonzero_exit` · `timeout` · `cancelled`
 
 ## 5. 平台与编码规则
 
@@ -710,7 +725,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.10.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 

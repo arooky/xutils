@@ -18,17 +18,26 @@ runx show run-demo
 
 ## 比较两次运行
 
-再保存一次，使用另一个新目录。后两条命令只读目录中的文件。
+再保存一次，使用另一个新目录。后面的比较命令只读目录中的文件。
 
 ```sh
 runx --out run-next -- git --version
 runx compare run-demo run-next
+runx compare run-demo run-next --byte-diff
 runx compare run-demo run-next --text-diff --json
 ```
 
 先看“一致”或“有差异”。命令、参数、退出状态、stdout 或 stderr 的原始内容不同会返回 1。即使字节数相同，也可能有差异。仅耗时变化返回 0。记录里的非零退出、超时或取消作为历史状态比较。比较本身失败会返回 2、3、4、5 或 10。脚本可以读取 `result.equal`，差异时仍有比较结果，工具错误时 `result` 为 null。
 
-`--text-diff` 给出每路前 65536 字节内首个不同的行号，行号从 1 开始。文本前缀含 NUL 或无效 UTF-8 时跳过该路摘要。比较始终检查完整内容，省略命令、参数值和输出正文。
+要知道从哪个字节开始不同，用 `--byte-diff`。stdout 和 stderr 分开计数，从 0 开始，与 `runx output --offset` 一致。即使是二进制或差异在 65536 字节以后也能定位。两边开头完全一致但一边先结束时，偏移就是短流的字节数。比较不会显示命令、参数值或输出正文。
+
+要同时看行号和偏移，可以合用两个选项。
+
+```sh
+runx compare run-demo run-next --byte-diff --text-diff --json
+```
+
+脚本分别读取 `result.stdout.byte_diff.first_changed_offset` 和 `result.stderr.byte_diff.first_changed_offset`。相同为 null，数字 0 表示第一个字节就不同。没加 `--byte-diff` 时没有 `byte_diff` 字段。`--text-diff` 只在每路前 65536 字节内找首个不同的行，行号从 1 开始。前缀相同或含 NUL、无效 UTF-8 时，仍可用字节偏移定位。
 
 ## 核对命令的运行位置
 
@@ -69,7 +78,7 @@ runx --context --out run-right -- git --version
 ```sh
 driftx diff --scope path --json before-path.json after-path.json > delta.json
 runx compare run-left run-right --drift-report delta.json
-runx compare run-left run-right --which-before left.json --which-after right.json --drift-report delta.json --json
+runx compare run-left run-right --which-before left.json --which-after right.json --drift-report delta.json --byte-diff --json
 ```
 
 在 `result.diagnostics.drift` 看 PATH 是仅调整顺序，还是有条目增减。上游若另有工具或环境变量比较，Runx 也会显示变化条数，未比较的范围为 null。若 `env_state_only` 为 true，原值是否一致无法确定。`scope_gaps` 提醒你哪些类别缺少采集依据。

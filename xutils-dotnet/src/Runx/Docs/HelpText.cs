@@ -9,7 +9,7 @@ internal static class HelpText
           runx [选项] -- COMMAND [ARGS...]
           runx show <dir> [选项]
           runx output <dir> [选项]
-          runx compare BEFORE AFTER [--text-diff] [--json]
+          runx compare BEFORE AFTER [--byte-diff] [--text-diff] [--json]
           runx --completion <bash|zsh|pwsh>
           runx --man
 
@@ -66,6 +66,8 @@ internal static class HelpText
           runx compare BEFORE AFTER [选项]
 
         选项:
+          --byte-diff        定位两路完整输出的首差字节偏移，从 0 开始，与 output --offset 一致
+                             仅长度不同时取短流长度，相同流的 JSON 偏移为 null
           --text-diff        每路检查前 65536 字节，给出首个差异行号，略过含 NUL 或无效 UTF-8 的前缀
           --drift-report FILE  读取 driftx diff --json 的单份结果，仅显示范围与差异摘要
           --which-before FILE  前次 whichx --json 查找结果，查询名须与前次 argv[0] 相同

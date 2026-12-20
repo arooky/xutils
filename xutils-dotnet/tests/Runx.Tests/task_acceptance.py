@@ -7,7 +7,7 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.10.0' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.11.0' and not r.stderr)
 for cmd in [[],['show'],['output'],['compare']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
@@ -30,6 +30,8 @@ for name in ('before','after'):
  run('比较帮助记录-'+name, ['--out',name,'--','dotnet','--version'])
 run('比较帮助例',['compare','before','after'],check=lambda r:r.stdout.decode().startswith('一致'))
 run('比较帮助JSON例',['compare','before','after','--text-diff','--json'],check=lambda r:j(r)['result']['equal'])
+run('首差偏移帮助例',['compare','before','after','--byte-diff','--json'],
+    check=lambda r:all(j(r)['result'][s]['byte_diff']['first_changed_offset'] is None for s in ('stdout','stderr')))
 # 离线诊断只消费现有报告，报告中的路径和消息均为合成的隐私标记。
 delta = dict(tool='driftx',version='0.11.0',command='diff',ok=False,
     error=dict(code='not_identical',message='secret'),
@@ -53,6 +55,47 @@ if os.name != 'nt':
      lambda r:j(r)['error']['code']=='invalid_report',timeout=4)
 run('同长度内容旧记录',['--out','history','--',sys.executable,'-c','import os;os.write(1,b"old");os.write(2,b"err")'])
 run('比较不同',['compare','before','history','--json'],1,lambda r:j(r)['error']['code']=='different' and j(r)['result']['argv_changed'] and b'os.write' not in r.stdout)
+# 同一条命令，只有两路原始输出变化。前缀外的变化与二进制严格前缀分别定位。
+names = ('旧 记录', '新 记录')
+streams = ('stdout', 'stderr')
+captures = [(b'x'*65536 + b'private-A', b'\x00\xff'), (b'x'*65536 + b'private-B', b'\x00\xff\r\n')]
+copy = 'import os,pathlib;[os.write(i,pathlib.Path(s).read_bytes()) for i,s in enumerate(("stdout","stderr"),1)]'
+for name, pair in zip(names, captures):
+    for stream, data in zip(streams, pair):
+        (root/stream).write_bytes(data)
+    run('保存双流-'+name, ['--out',name,'--',sys.executable,'-I','-c',copy,'secret-arg'])
+expected = [next((i for i,(x,y) in enumerate(zip(a,b)) if x != y), min(len(a),len(b))) for a,b in zip(*captures)]
+args = ['compare',*names,'--byte-diff','--text-diff']
+def snapshot():
+    return {p:(p.stat().st_mtime_ns,hashlib.sha256(p.read_bytes()).hexdigest()) for name in names for p in (root/name).iterdir()}
+saved = snapshot()
+def private(r):
+    return not r.stderr and all(x not in r.stdout for x in [b'private-',b'secret-arg',b'os.write',b'\x1b',
+        *(digest.encode() for _,digest in saved.values())])
+def offsets(r):
+    result = j(r)['result']
+    return private(r) and not result['argv_changed'] and not result['command_changed'] and all(
+        result[s]['content_changed'] and result[s]['byte_diff']['first_changed_offset'] == n
+        and result[s]['text_diff']['status'] == status for s,n,status in zip(streams,expected,('prefix_equal','binary')))
+run('完整双流定位', [*args,'--json'], 1, offsets)
+run('详细定位不泄漏', [*args,'-v'], 1, lambda r:private(r) and all(f'偏移 {n}（'.encode() in r.stdout for n in expected))
+run('静默仅结论', [*args,'-q'], 1, lambda r:private(r) and r.stdout.decode().strip()=='有差异')
+assert saved == snapshot()
+for s,n in zip(streams,expected):
+    run('偏移衔接输出-'+s, ['output',names[1],'--stream',s,'--offset',str(n),'--limit','1','--raw'],
+        check=lambda r:r.stdout==captures[1][streams.index(s)][n:n+1])
+for name, pair in zip(names,captures):
+    for s, data in zip(streams,pair):
+        path = root/name/s
+        path.write_bytes(data[:-1]+bytes([data[-1]^1]))
+        run('拒绝末字节篡改-'+name+s, [*args,'--json'], 3,
+            lambda r:private(r) and j(r)['error']['code']=='invalid_record' and j(r)['result'] is None)
+        path.write_bytes(data)
+if os.name != 'nt':
+    path = root/names[1]/'stderr'
+    path.rename(root/'real-stderr')
+    path.symlink_to(root/'real-stderr')
+    run('定位拒绝链接', [*args,'--json'], 3, lambda r:j(r)['error']['code']=='invalid_record')
 # 外层进程可被强制终止。子程序只在夹具中等待短时限和释放信号，避免留下长驻进程。
 hold="import pathlib,time;pathlib.Path('started').touch();next((i for i in range(400) if pathlib.Path('release').exists() or time.sleep(.02)),None);pathlib.Path('finished').touch()"
 q=subprocess.Popen([str(exe),'--out','before','--',sys.executable,'-c',hold],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -63,6 +106,8 @@ try:
  assert (root/'started').exists()
  run('同目录独占',['--out','before','--json','--',sys.executable,'-c',"open('unexpected','w')"],3,lambda r:j(r)['error']['code']=='invalid_out' and not (root/'unexpected').exists())
  run('拒绝读取写入中记录',['show','before','--json'],3,lambda r:j(r)['error']['code']=='invalid_record')
+ run('拒绝定位写入中记录',['compare','after','before','--byte-diff','--json'],3,
+     lambda r:j(r)['error']['code']=='invalid_record' and j(r)['result'] is None)
 finally:
  q.kill();q.wait(timeout=5);(root/'release').touch()
 for _ in range(100):
@@ -111,6 +156,8 @@ t=time.monotonic();run('父退出后持管道超时',['--timeout','100ms','--jso
 rd,wr=os.pipe();os.close(rd)
 try:
  q=subprocess.run([str(exe),'--man'],stdout=wr,stderr=subprocess.PIPE,cwd=root,env=env,timeout=8);rows.append(dict(name='stdout断管',exit=q.returncode,passed=q.returncode==1,stderr_base64=base64.b64encode(q.stderr).decode()))
+ q=subprocess.run([str(exe),'compare','after','after','--byte-diff'],stdout=wr,stderr=subprocess.PIPE,cwd=root,env=env,timeout=8)
+ rows.append(dict(name='定位结果断管',exit=q.returncode,passed=q.returncode==10 and '写入比较结果失败' in q.stderr.decode(),stderr_base64=base64.b64encode(q.stderr).decode()))
 finally:os.close(wr)
 # Ctrl+C在Windows使用独立控制台观察器；Unix此处发真实SIGINT，仅本次进程。
 if os.name!='nt':
@@ -119,5 +166,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.10.0')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.11.0')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))
