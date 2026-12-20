@@ -1060,6 +1060,126 @@
       "timeout_seconds": 600,
       "trigger": "涉及本项的产品或脚本变化",
       "result": null
+    },
+    {
+      "id": "version-diff",
+      "group": "合成回归",
+      "purpose": "版本差异的源码、安装快照与分发记录比较",
+      "trigger": "版本差异或其输入接口变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+、Git 和私有临时目录；不构建产品或访问云端",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/version-diff.Tests.py"
+      ],
+      "timeout_seconds": 90,
+      "result": null
+    },
+    {
+      "id": "delivery-evidence",
+      "group": "合成回归",
+      "purpose": "交付来源的真实 Git 提交与原始证据正负例",
+      "trigger": "交付来源或版本来源解析变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+、Git 和私有临时目录；不构建产品或访问云端",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/delivery-evidence.Tests.py"
+      ],
+      "timeout_seconds": 120,
+      "result": null
+    },
+    {
+      "id": "distribution-delta",
+      "group": "合成回归",
+      "purpose": "差量分发的安装、升级、回退与错误输入拒绝",
+      "trigger": "分发构建、包管理或消费入口变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+、Git 和私有临时目录；不构建产品或访问云端",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/distribution-delta.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "daily-help-contract",
+      "group": "合成回归",
+      "purpose": "帮助检查器的文本、标准流和错误码正负例",
+      "trigger": "帮助检查器或首例清单变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+；只使用合成文本与模拟进程结果",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/daily-help.Tests.py"
+      ],
+      "timeout_seconds": 60,
+      "result": null
+    },
+    {
+      "id": "daily-examples-contract",
+      "group": "合成回归",
+      "purpose": "首例执行器的命令白名单、错误判定和报告保护",
+      "trigger": "首例执行器或首例清单变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+；临时夹具与模拟进程，不运行产品",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/daily-examples.Tests.py"
+      ],
+      "timeout_seconds": 60,
+      "result": null
+    },
+    {
+      "id": "go-skip-audit-contract",
+      "group": "合成回归",
+      "purpose": "Go 跳过审计的双平台事件、实物补证与原件拒绝",
+      "trigger": "跳过审计或 Go 门禁报告接口变化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+；只读本测试的合成报告，无需 Go 工具链",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/go-skip-audit.Tests.py"
+      ],
+      "timeout_seconds": 60,
+      "result": null
     }
   ],
   "profiles": [
@@ -1093,7 +1213,10 @@
         "version-contract",
         "evidence-archive-contract",
         "source-backup-contract",
-        "urlx-fuzz-contract"
+        "urlx-fuzz-contract",
+        "daily-help-contract",
+        "daily-examples-contract",
+        "go-skip-audit-contract"
       ],
       "limitations": [
         "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",
@@ -1170,7 +1293,13 @@
         "candidate",
         "package-index-win",
         "package-index-linux",
-        "package-index"
+        "package-index",
+        "version-diff",
+        "delivery-evidence",
+        "distribution-delta",
+        "daily-help-contract",
+        "daily-examples-contract",
+        "go-skip-audit-contract"
       ],
       "limitations": [
         "只验证源码声明、检查器和合成输入。产品的原生构建、实物消费、漏洞扫描和运行时检测须另行执行。"

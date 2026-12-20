@@ -1012,7 +1012,7 @@ def affected_tools(paths):
         return all_tools
     chosen = set()
     for path in paths:
-        if path.endswith('.md'):
+        if path.endswith('.md') or path == 'scripts/smoke/report.ps1':
             continue
         stack, area, folder, *_ = (path + '///').split('/')
         if path in ('samples/generate.ps1', 'scripts/smoke.ps1') or path.startswith('scripts/smoke/'):

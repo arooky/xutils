@@ -787,12 +787,15 @@ class PipelinePlanning(unittest.TestCase):
             ('xutils-cpp/tests/watchfile/test.cpp', {'watchfile'}),
             ('xutils-cpp/libs/a.cpp', ci.CPP), ('xutils-cpp/vcpkg.json', ci.CPP),
             ('samples/generate.ps1', all_tools), ('scripts/smoke/cases/headx.ps1', {'headx'}),
+            ('scripts/smoke/report.ps1', set()),
         ]:
             with self.subTest(path=path):
                 plan = self.plan(paths=[path])
                 self.assertEqual(set(plan['targets']), expected)
                 self.assertEqual(plan['scope'], 'affected' if expected else 'contract')
                 self.assertEqual(plan['platforms'], [dict(os='ubuntu-24.04', rid='linux-x64')])
+                if path == 'scripts/smoke/report.ps1':
+                    self.assertIn('ci-contract', plan['checks'])
         with self.assertRaisesRegex(ValueError, '基线'):
             self.plan(paths=None)
 

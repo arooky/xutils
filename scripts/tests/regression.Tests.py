@@ -119,7 +119,8 @@ class CiSelection(unittest.TestCase):
             with self.subTest(path=path):
                 selected = self.select([path])
                 self.assertLessEqual(set(expected.split()), set(selected))
-                self.assertLess(set(selected), set(self.full))
+                self.assertLessEqual(set(selected), self.checks.keys())
+                self.assertTrue(set(self.full) - set(selected), '局部输入不应退回完整集合')
         for path in ["scripts/regression.py", "scripts/regression-checks.json", "scripts/new-check.py",
                      ".github/workflows/ci.yml", ".github/actions/toolchain/action.yml"]:
             self.assertEqual(self.select([path]), self.full)
@@ -127,7 +128,8 @@ class CiSelection(unittest.TestCase):
     def test_full_contract_contains_offline_guards(self):
         self.assertEqual(self.select(None), self.full)
         for name in ("portable-release", "dev", "verify-download", "windows-channel", "linux-channel",
-                     "delivery", "reuse", "build-paths", "privacy", "candidate", "package-index"):
+                     "delivery", "reuse", "build-paths", "privacy", "candidate", "package-index",
+                     "version-diff", "delivery-evidence", "distribution-delta"):
             self.assertIn(name, self.full)
             self.assertIn(f"scripts/tests/{name}.Tests.py", self.checks[name]["argv"])
         for platform in ("win", "linux"):
@@ -138,6 +140,39 @@ class CiSelection(unittest.TestCase):
             self.assertIn("linux", self.checks[name]["platforms"])
             self.assertEqual(self.checks[name]["inputs"], {})
             self.assertNotIn("scripts/regression.py", self.checks[name]["argv"])
+
+    def test_existing_evidence_checks_are_selected(self):
+        for name in ("version-diff", "delivery-evidence", "distribution-delta"):
+            with self.subTest(check=name):
+                self.assertIn(name, self.select([f"scripts/tests/{name}.Tests.py"]))
+        self.assertEqual(self.select(["scripts/version-diff.py"]), ["version-diff"])
+        for path, expected in {
+            "scripts/delivery-evidence.py": {"delivery-evidence"},
+            "scripts/installed-status.py": {"version-contract", "delivery-evidence"},
+            "scripts/version-index.py": {"version-diff", "delivery-evidence"},
+            "scripts/package-index.py": {"version-diff"},
+            "scripts/build-distribution.py": {"distribution-delta"},
+            "scripts/consume-distribution.py": {"distribution-delta"},
+            "scripts/tests/portable-release.Tests.py": {"version-diff"},
+        }.items():
+            with self.subTest(path=path):
+                self.assertLessEqual(expected, set(self.select([path])))
+
+    def test_checker_self_tests_are_selected_without_products(self):
+        for script in ('daily-help', 'daily-examples', 'go-skip-audit'):
+            name = script + '-contract'
+            with self.subTest(script=script):
+                self.assertIn(name, self.full)
+                self.assertEqual(self.checks[name]['inputs'], {})
+                self.assertEqual(self.checks[name]['tools'], [])
+                self.assertEqual(self.checks[name]['argv'], ['{python}', f'scripts/tests/{script}.Tests.py'])
+                for suffix in ('.py', '.Tests.py'):
+                    self.assertEqual(self.select([f'scripts/tests/{script}{suffix}']), [name])
+        self.assertEqual(set(self.select(['scripts/tests/daily-help.json'])),
+                         {'daily-help-contract', 'daily-examples-contract'})
+        self.assertLessEqual({'cpp-contract', 'execution-boundaries-contract'},
+                             set(self.select(['scripts/version-index.py'])))
+        self.assertEqual(set(self.select(['scripts/go-quality.py'])), {'go-parser', 'go-skip-audit-contract'})
 
 
 class RunnerContract(unittest.TestCase):
