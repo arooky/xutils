@@ -131,7 +131,8 @@ public partial class CliTests
     public void FileList_OptionsPresentInOfflineArtifacts(string? shell)
     {
         string text = (shell is null ? Run("--man") : Run("--completion", shell)).StdOut.Replace("\\-", "-");
-        foreach (string option in new[] { "--files-only", "--net", "--existing", "-0", "--zero" }) Assert.Contains(option, text);
+        foreach (string option in new[] { "--files-only", "--net", "--staged", "--unstaged", "--untracked", "--existing", "-0", "--zero" })
+            Assert.Contains(option, text);
     }
 }
 

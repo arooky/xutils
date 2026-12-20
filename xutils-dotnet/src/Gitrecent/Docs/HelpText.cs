@@ -24,6 +24,7 @@ internal static class HelpText
     /// <summary>"示例 + 退出码表"附加段。</summary>
     internal static string Extra => """
         --files-only 默认列历史触及路径。--net 比较两端，默认改名按删除和新增处理，排除已还原的改动。
+        提交前选 --staged、--unstaged 或 --untracked 之一，不与 --net、--range 或提交筛选同用。
         省略repo时查询当前仓库；单独一个位置参数是repo。
         当前仓库筛选文件用 gitrecent -- README.md；减号开头的仓库用 ./-repo。
         路径相对仓库根目录；-- 后全是路径筛选。没有匹配提交也返回0。

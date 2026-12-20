@@ -3,7 +3,7 @@ using System.Globalization;
 namespace Gitrecent;
 
 /// <summary>--name-status -z 的每条记录是状态及一个路径，改名则依次为原路径、新路径。</summary>
-internal sealed class NetChanges(bool renames, string? filter, string[]? extensions) : NulFields
+internal sealed class NetChanges(bool renames, string? filter, string[]? extensions, bool untracked = false) : NulFields
 {
     private readonly List<NetChange> items = [];
     private string? status;
@@ -22,8 +22,17 @@ internal sealed class NetChanges(bool renames, string? filter, string[]? extensi
 
     protected override void Accept(string field)
     {
+        if (untracked)
+        {
+            CheckPath(field);
+            if (GitLogParser.MatchesExtension(field, extensions))
+                items.Add(new NetChange("?", field, null, null));
+            return;
+        }
         if (status is null)
         {
+            if (field == "U")
+                throw GitrecentException.GitFailed("查询范围内存在未解决的合并冲突，请先解决冲突或缩小路径范围。");
             if (field is "A" or "M" or "D" or "T")
             {
                 status = field;

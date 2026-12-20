@@ -20,6 +20,9 @@ internal sealed record QueryOptions(
     Option<string[]> Range,
     Option<bool> FilesOnly,
     Option<bool> Net,
+    Option<bool> Staged,
+    Option<bool> Unstaged,
+    Option<bool> Untracked,
     Option<bool> Renames,
     Option<string?> Status,
     Option<bool> Zero,
@@ -51,6 +54,10 @@ internal static class RootCommand
           以下清单用 NUL 分隔，适合交给支持该格式的管道。
           gitrecent --files-only -0
           gitrecent --files-only --existing -0
+          提交前按来源查询。下游读取工作树当前内容，可能与暂存内容不同。
+          gitrecent --staged
+          gitrecent --unstaged --json
+          gitrecent --untracked --files-only --existing -0
           请将 base 和 topic 换成仓库内已有的两个引用。
           gitrecent --range base..topic --json
           gitrecent --files-only --net --range base..topic
@@ -111,7 +118,7 @@ internal static class RootCommand
         var extensionsOption = new Option<string?>("--extensions")
         {
             HelpName = "csv",
-            Description = "在已选提交中筛选扩展名，逗号分隔，如 cs,md",
+            Description = "筛选文件扩展名，逗号分隔，如 cs,md",
         };
         var heatmapOption = new Option<bool>("--heatmap")
         {
@@ -147,14 +154,26 @@ internal static class RootCommand
         {
             Description = "比较 --range A..B 两端，显示变更或用 --files-only 列路径",
         };
+        var staged = new Option<bool>("--staged")
+        {
+            Description = "查看已暂存变化（HEAD 到索引），首次提交前也可用",
+        };
+        var unstaged = new Option<bool>("--unstaged")
+        {
+            Description = "查看已跟踪的未暂存变化（索引到工作树）",
+        };
+        var untracked = new Option<bool>("--untracked")
+        {
+            Description = "仅列未跟踪且未被忽略的路径，状态为 ?",
+        };
         var renames = new Option<bool>("--renames")
         {
-            Description = "用 Git 识别改名，清单只列新名；需 --net",
+            Description = "用 Git 识别改名，清单只列新名；需 --net、--staged 或 --unstaged",
         };
         var status = new Option<string?>("--status")
         {
             HelpName = "AMDRT",
-            Description = "筛选新增 A、修改 M、删除 D、改名 R、类型变化 T，如 AM；需 --net，R 需 --renames",
+            Description = "筛选新增 A、修改 M、删除 D、改名 R、类型变化 T，如 AM；适用范围同 --renames，R 需 --renames",
         };
         var zero = new Option<bool>("--zero", "-0")
         {
@@ -166,6 +185,9 @@ internal static class RootCommand
         };
         root.Options.Add(filesOnly);
         root.Options.Add(net);
+        root.Options.Add(staged);
+        root.Options.Add(unstaged);
+        root.Options.Add(untracked);
         root.Options.Add(renames);
         root.Options.Add(status);
         root.Options.Add(zero);
@@ -187,14 +209,16 @@ internal static class RootCommand
         };
         var pathsArgument = new Argument<string[]>("pathspec")
         {
-            Description = "筛选触及这些路径的提交；建议写在 -- 后",
+            Description = "按仓库根相对路径筛选；建议写在 -- 后",
             Arity = ArgumentArity.ZeroOrMore,
         };
         root.Arguments.Add(repoArgument);
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, net, renames, status, zero, existing, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption,
+            heatmapOption, rangeOption, filesOnly, net, staged, unstaged, untracked, renames, status, zero, existing,
+            repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

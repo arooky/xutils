@@ -22,10 +22,11 @@ internal static class CommandRuntime
             if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
             bool filesOnly = parseResult.GetValue(query.FilesOnly);
             bool net = parseResult.GetValue(query.Net);
+            string? source = WorkingSource(parseResult, query);
             bool renames = parseResult.GetValue(query.Renames);
             string? status = parseResult.GetValue(query.Status);
-            if (!net && (renames || status is not null))
-                throw GitrecentException.Usage("--renames 和 --status 需要与 --net 一起使用。");
+            if (!net && source is null or "untracked" && (renames || status is not null))
+                throw GitrecentException.Usage("--renames 和 --status 需要与 --net、--staged 或 --unstaged 一起使用。");
             if (net && parseResult.GetResult(query.Range) is null)
                 throw GitrecentException.Usage("--net 需要与 --range A..B 一起使用。");
             NetChanges.ValidateFilter(status, renames);
@@ -44,7 +45,7 @@ internal static class CommandRuntime
             GitLogParser.ValidateQuery(logQuery);
 
             string repo = ResolveRepo(parseResult.GetValue(query.Repo));
-            GitIdentity identity = GitProcess.Identify(repo);
+            GitIdentity identity = GitProcess.Identify(repo, beforeCommit: source is not null);
             ResolvedRange? resolved = null;
             if (logQuery.Endpoints is RangeEndpoints endpoints)
             {
@@ -53,16 +54,18 @@ internal static class CommandRuntime
                 resolved = new ResolvedRange(endpoints.Expression, fromSha, toSha);
             }
 
-            if (net && (!filesOnly || renames || status is not null))
+            if (source is not null || net && (!filesOnly || renames || status is not null))
             {
-                NetChange[] changes = GitProcess.Changes(identity.TopLevel, logQuery, resolved!, renames, status);
+                NetChange[] changes = source is null
+                    ? GitProcess.Changes(identity.TopLevel, logQuery, resolved!, renames, status)
+                    : GitProcess.WorkingChanges(identity, logQuery, source, renames, status);
                 if (filesOnly)
                 {
                     FileList.Write(identity.TopLevel, changes.Select(c => new FileItem(c.Path, 1)).ToArray(), zero, existing);
                     return ExitCodes.Ok;
                 }
-                var result = new NetSummary(identity.TopLevel, resolved!, renames, status, logQuery.Paths,
-                    logQuery.Extensions, changes);
+                var result = new NetSummary(identity.TopLevel, resolved, renames, status, logQuery.Paths,
+                    logQuery.Extensions, changes, source);
                 GitProcess.ThrowIfInterrupted();
                 if (ctx.Json) Console.WriteLine(JsonOut.Envelope(result));
                 else Console.Write(result.ToHuman(ctx.Quiet, ctx.Verbose > 0));
@@ -99,6 +102,24 @@ internal static class CommandRuntime
         {
             return Fail(ctx, e);
         }
+    }
+
+    private static string? WorkingSource(ParseResult parsed, QueryOptions query)
+    {
+        string? source = null;
+        foreach (var option in new[] { query.Staged, query.Unstaged, query.Untracked })
+        {
+            if (parsed.GetResult(option) is not OptionResult { Implicit: false } result) continue;
+            if (source is not null || result.IdentifierTokenCount != 1 || !parsed.GetValue(option))
+                throw GitrecentException.Usage("请只选一次 --staged、--unstaged 或 --untracked。");
+            source = option.Name[2..];
+        }
+        if (source is null) return null;
+        Option[] history = [query.Net, query.Range, query.Limit, query.Days, query.Since, query.Author,
+            query.FirstParent, query.Group, query.Heatmap];
+        if (history.Any(option => parsed.GetResult(option) is { Implicit: false }))
+            throw GitrecentException.Usage("提交前查询不接受 --net、--range、数量、时间、作者、第一父提交、分组或热力图。");
+        return source;
     }
 
     private static LogQuery ReadQuery(ParseResult parseResult, QueryOptions query, string[] dashPaths)

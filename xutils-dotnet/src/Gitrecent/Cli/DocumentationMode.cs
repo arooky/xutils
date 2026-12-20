@@ -11,7 +11,8 @@ internal static class DocumentationMode
         bool specified = parsed.GetResult(options.Man) is OptionResult { IdentifierTokenCount: > 0 };
         if (shell is null && !specified) return null;
         Option[] business = [options.Json, query.Limit, query.Days, query.Since, query.Author,
-            query.FirstParent, query.Group, query.Extensions, query.Heatmap, query.Range, query.FilesOnly, query.Net, query.Renames, query.Status, query.Zero, query.Existing];
+            query.FirstParent, query.Group, query.Extensions, query.Heatmap, query.Range, query.FilesOnly,
+            query.Net, query.Staged, query.Unstaged, query.Untracked, query.Renames, query.Status, query.Zero, query.Existing];
         bool duplicate = new Option[] { options.Completion, options.Man }
             .Any(option => parsed.GetResult(option) is OptionResult { IdentifierTokenCount: > 1 });
         if (specified && !manual || shell is not null && specified || duplicate || paths.Length > 0

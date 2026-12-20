@@ -1,11 +1,14 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Gitrecent;
 
 internal sealed record NetChange(string Status, string Path, string? OldPath, int? Similarity);
 
-internal sealed record NetSummary(string Repo, ResolvedRange Range, bool Renames, string? Status,
-    string[] Paths, string[]? Extensions, NetChange[] Changes)
+internal sealed record NetSummary(string Repo,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ResolvedRange? Range,
+    bool Renames, string? Status, string[] Paths, string[]? Extensions, NetChange[] Changes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null)
 {
     public int ChangeCount => Changes.Length;
 
@@ -14,8 +17,15 @@ internal sealed record NetSummary(string Repo, ResolvedRange Range, bool Renames
         var text = new StringBuilder();
         if (!quiet)
         {
-            text.Append("净变化 ").Append(ChangeCount).Append(" 项\n");
-            if (verbose) text.Append(Range.FromSha).Append(" → ").Append(Range.ToSha).Append('\n');
+            text.Append(Source switch
+            {
+                "staged" => "已暂存",
+                "unstaged" => "未暂存",
+                "untracked" => "未跟踪",
+                _ => "净变化",
+            }).Append(' ').Append(ChangeCount).Append(" 项\n");
+            if (verbose && Range is not null) text.Append(Range.FromSha).Append(" → ").Append(Range.ToSha).Append('\n');
+            else if (verbose) text.Append("仓库 ").Append(JsonOut.Quote(Repo)).Append('\n');
         }
         foreach (NetChange item in Changes)
         {

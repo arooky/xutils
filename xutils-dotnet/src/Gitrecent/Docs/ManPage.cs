@@ -2,7 +2,7 @@ namespace Gitrecent;
 
 internal static class ManPage
 {
-    internal static string Text => ($".mso zh.tmac\n.TH GITRECENT 1 \"2026-12-13\" \"gitrecent {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".mso zh.tmac\n.TH GITRECENT 1 \"2026-12-20\" \"gitrecent {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         gitrecent \- 查看近期提交、作者和文件变更
@@ -76,12 +76,21 @@ internal static class ManPage
         默认按删除和新增处理改名。可用JSON读取changes，或用文件清单取路径。只在清单支持当前普通文件过滤。
         不接受提交数量、作者、时间、第一父提交、分组和热力图。每次比较两流合计最多64MiB。
         .TP
+        .B \-\-staged / \-\-unstaged / \-\-untracked
+        依次查询已暂存变化（HEAD到索引）、未暂存的已跟踪变化（索引到工作树）或未跟踪且未忽略的文件。
+        一次只选一种，不与净变化、修订范围、提交筛选、分组或热力图合用。首次提交前也能列出暂存新增。
+        .br
+        支持路径、扩展名和文件清单。按路径升序列出，未跟踪状态为问号，不接受改名识别和状态筛选。
+        已跟踪查询遇到范围内未解决的冲突退出1。每次查询两流合计最多64MiB。
+        清单下游读取的是工作树当前字节，可能与暂存内容不同。
+        .TP
         .B \-\-renames
-        净变化按Git的50%相似度门槛识别改名。路径筛选先由Git处理，可能只匹配改名的一侧。
+        净变化和已跟踪差异按Git的50%相似度门槛识别改名。路径筛选先由Git处理，可能只匹配改名的一侧。
+        未暂存查询不查未跟踪的新名。
         改名明细保留原名、新名和相似度，扩展名筛选和清单只看新名。
         .TP
         .BI \-\-status " AMDRT"
-        按净变化状态筛选。组合不重复的大写字母，对应新增、修改、删除、改名和类型变化。
+        按净变化或已跟踪差异的状态筛选。组合不重复的大写字母，对应新增、修改、删除、改名和类型变化。
         R需显式开启改名识别。非法值退出3，选项组合冲突退出2。
         .TP
         .B \-0, \-\-zero
@@ -102,14 +111,17 @@ internal static class ManPage
         .br
         净变化的result包含repo、range、renames、status、paths、extensions、change_count、changes。
         range只含表达式和两个提交号。每条记录含status、path、old_path、similarity，后两项仅改名时非空。
+        提交前查询用source替代range，值为staged、unstaged或untracked。
         .br
         失败时ok为false、result为null、error含code和message；无匹配提交仍成功。
         .TP
         .B \-q, \-\-quiet
-        历史查询只列文件触及次数和路径，以制表符分隔。净变化只列状态和路径。
+        历史查询只列文件触及次数和路径，以制表符分隔。净变化和提交前查询只列状态和路径。
         .TP
         .B \-v, \-\-verbose
-        历史查询显示完整提交编号、时间、作者邮箱和每条提交触及的文件。净变化另列两个端点编号。
+        历史查询显示完整提交编号、时间、作者邮箱和每条提交触及的文件。
+        .br
+        净变化另列两个端点编号。提交前查询另列仓库根。
         .TP
         .B \-\-no\-color
         禁用颜色；同时尊重NO_COLOR与非终端输出。
@@ -153,6 +165,9 @@ internal static class ManPage
         gitrecent \-\-files\-only
         gitrecent \-\-files\-only \-0
         gitrecent \-\-files\-only \-\-existing \-0
+        gitrecent \-\-staged
+        gitrecent \-\-unstaged \-\-json
+        gitrecent \-\-untracked \-\-files\-only \-\-existing \-0
         gitrecent \-\-range base..topic \-\-json
         gitrecent \-\-files\-only \-\-net \-\-range base..topic
         gitrecent \-\-net \-\-range base..topic \-\-renames \-\-status AMR \-\-json

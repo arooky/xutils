@@ -378,10 +378,24 @@ def contract(tool, executable, schemas, cwd):
         net["result"]["changes"][0]["old_path"] = "unexpected"
         reject(net)
         (cwd / "data").rename(cwd / "moved")
+        unstaged = run("--json", "--unstaged")
+        check(unstaged["result"]["changes"][0]["status"] == "D", "工作树删除")
+        malformed(unstaged, "source", "history")
+        new = run("--json", "--untracked")
+        check(new["result"]["source"] == "untracked" and new["result"]["changes"][0]["status"] == "?",
+              "未跟踪来源")
+        new["result"]["changes"][0]["status"] = "A"
+        reject(new)
         for args in (["add", "-A"], ["commit", "-qm", "rename"]):
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                             "-c", "core.hooksPath=hooks-disabled", *args], env=env, cwd=cwd,
                            check=True, capture_output=True, timeout=15)
+            if args[0] == "add":
+                staged = run("--json", "--staged", "--renames")
+                check(staged["result"]["source"] == "staged"
+                      and staged["result"]["changes"][0]["status"] == "R", "暂存改名")
+                staged["result"]["range"] = net["result"]["range"]
+                reject(staged)
         net = run(*pair, "--renames", "--status", "R")
         change = net["result"]["changes"][0]
         check((change["old_path"], change["path"], change["similarity"]) == ("data", "moved", 100),

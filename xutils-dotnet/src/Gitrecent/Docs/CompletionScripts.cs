@@ -13,8 +13,8 @@ internal static class CompletionScripts
         # gitrecent bash补全；source此文件，仅注册当前会话。
         _gitrecent_complete() {
             COMPREPLY=()
-            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0
-            local flags='--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
+            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0 scope=''
+            local flags='--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --staged --unstaged --untracked --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 (( after )) && continue
                 if [[ -n "$pending" ]]; then [[ "$word" == = ]] || pending=''; continue; fi
@@ -24,8 +24,9 @@ internal static class CompletionScripts
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --days|--days=*) business=1; days=1; [[ "$word" == --days ]] && pending="$word" ;;
                     --since|--since=*) business=1; since=1; [[ "$word" == --since ]] && pending="$word" ;;
+                    --net|--staged|--unstaged|--untracked) business=1; scope="$word" ;;
                     --limit|--author|--group|--extensions|--range|--status) business=1; pending="$word" ;;
-                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
+                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net=*|--staged=*|--unstaged=*|--untracked=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) if (( ! hasrepo )); then repo="$word"; hasrepo=1; fi ;;
                 esac
@@ -57,6 +58,8 @@ internal static class CompletionScripts
                         (( business || hasrepo )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                         (( days )) && [[ "$flag" == --since ]] && continue
                         (( since )) && [[ "$flag" == --days ]] && continue
+                        [[ -n "$scope" && ( "$flag" == --staged || "$flag" == --unstaged || "$flag" == --untracked || "$flag" == --net ) ]] && continue
+                        [[ "$scope" == --untracked && ( "$flag" == --renames || "$flag" == --status ) ]] && continue
                         available+=("$flag")
                     done
                     COMPREPLY=( $(compgen -W "${available[*]}" -- "$cur") ); return
@@ -81,9 +84,9 @@ internal static class CompletionScripts
     private const string Zsh = """
         # gitrecent zsh补全；compinit后source此文件。
         _gitrecent() {
-            local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0
+            local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0 scope=''
             local -a flags available
-            flags=(--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
+            flags=(--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --staged --unstaged --untracked --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 (( after )) && continue
                 if [[ -n "$pending" ]]; then pending=''; continue; fi
@@ -93,8 +96,9 @@ internal static class CompletionScripts
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --days|--days=*) business=1; days=1; [[ "$word" == --days ]] && pending="$word" ;;
                     --since|--since=*) business=1; since=1; [[ "$word" == --since ]] && pending="$word" ;;
+                    --net|--staged|--unstaged|--untracked) business=1; scope="$word" ;;
                     --limit|--author|--group|--extensions|--range|--status) business=1; pending="$word" ;;
-                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
+                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net=*|--staged=*|--unstaged=*|--untracked=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) if (( ! hasrepo )); then repo="$word"; hasrepo=1; fi ;;
                 esac
@@ -119,6 +123,8 @@ internal static class CompletionScripts
                         (( business || hasrepo )) && [[ "$word" == --completion || "$word" == --man ]] && continue
                         (( days )) && [[ "$word" == --since ]] && continue
                         (( since )) && [[ "$word" == --days ]] && continue
+                        [[ -n "$scope" && ( "$word" == --staged || "$word" == --unstaged || "$word" == --untracked || "$word" == --net ) ]] && continue
+                        [[ "$scope" == --untracked && ( "$word" == --renames || "$word" == --status ) ]] && continue
                         available+=("$word")
                     done
                     compadd -- "${available[@]}"; return
@@ -146,6 +152,7 @@ internal static class CompletionScripts
             if($wordToComplete -and $elements.Count -gt 0 -and $elements[-1].Extent.EndOffset -eq $cursorPosition){$elements=@($elements|Select-Object -SkipLast 1)}
             $tokens=@($elements|ForEach-Object{if($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]){$_.Value}else{$_.Extent.Text}})
             $pending='';$after=$false;$artifact=$false;$business=$false;$repo='';$hasrepo=$false;$days=$false;$since=$false
+            $scope=''
             foreach($token in $tokens){
                 if($after){continue}
                 if($pending){$pending='';continue}
@@ -159,8 +166,9 @@ internal static class CompletionScripts
                     '--days=*' {$business=$true;$days=$true}
                     '--since' {$business=$true;$since=$true;$pending=$token}
                     '--since=*' {$business=$true;$since=$true}
+                    {$_ -in '--net','--staged','--unstaged','--untracked'} {$scope=$token;$business=$true}
                     {$_ -in '--limit','--author','--group','--extensions','--range','--status'} {$business=$true;$pending=$token}
-                    {$_ -match '^--(limit|author|group|extensions|range|first-parent|heatmap|json|files-only|net|renames|status|existing|zero)(=|$)|^-0$'} {$business=$true}
+                    {$_ -match '^--(limit|author|group|extensions|range|first-parent|heatmap|json|files-only|net|staged|unstaged|untracked|renames|status|existing|zero)(=|$)|^-0$'} {$business=$true}
                     default {if(!$token.StartsWith('-') -and !$hasrepo){$repo=$token;$hasrepo=$true}}
                 }
             }
@@ -180,7 +188,9 @@ internal static class CompletionScripts
                 if($null -eq $values){
                     if($artifact){$values=@('--help','-h')}
                     elseif($wordToComplete.StartsWith('-')){
-                        $flags=@('--limit','--days','--since','--author','--first-parent','--group','--extensions','--heatmap','--range','--files-only','--net','--renames','--status','--zero','-0','--existing','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
+                        $flags=@('--limit','--days','--since','--author','--first-parent','--group','--extensions','--heatmap','--range','--files-only','--net','--staged','--unstaged','--untracked','--renames','--status','--zero','-0','--existing','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
+                        if($scope){$flags=$flags|Where-Object {$_ -notin '--staged','--unstaged','--untracked','--net'}}
+                        if($scope -eq '--untracked'){$flags=$flags|Where-Object {$_ -notin '--renames','--status'}}
                         $values=@($flags|Where-Object{!(($business -or $hasrepo) -and $_ -in '--completion','--man') -and !($days -and $_ -eq '--since') -and !($since -and $_ -eq '--days')})
                     }
                 }

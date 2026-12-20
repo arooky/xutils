@@ -65,6 +65,24 @@ public partial class CliTests
             AssertContiguous(args, "--", "my file.txt");
             Assert.Contains("%x00", args.First(a => a.StartsWith("--pretty=format:", StringComparison.Ordinal)));
             Assert.DoesNotContain(Sentinel, string.Join("\n", args));
+
+            var staged = RunInCwd(repo, "--staged", "--files-only", "-0", "--", "--literal");
+            Assert.Equal(new CliResult(0, "file\0", ""), staged);
+            var untracked = RunInCwd(repo, "--untracked", "--files-only", "-0");
+            Assert.Equal(5, untracked.Exit);
+            Assert.Empty(untracked.StdOut);
+            Assert.Contains("permission denied", untracked.StdErr);
+            string[][] queries = File.ReadAllLines(dump).Select(ParseStubRecord)
+                .Where(row => row.Contains("diff") || row.Contains("ls-files")).ToArray();
+            Assert.Equal(2, queries.Length);
+            foreach (string[] row in queries)
+            {
+                Assert.Equal("0", row[1]);
+                AssertContiguous(row, "-c", "diff.autoRefreshIndex=false", "-c", "core.fsmonitor=false");
+            }
+            AssertContiguous(queries[0], "diff", "--cached", "--name-status", "-z", "--no-ext-diff",
+                "--no-textconv", "--no-color", "--no-renames", new string('a', 40), "--", "--literal");
+            AssertContiguous(queries[1], "ls-files", "--others", "--exclude-standard", "-z", "--");
         }
         finally
         {
@@ -487,6 +505,17 @@ public partial class CliTests
                 if (Has(args, "--verify"))
                 {
                     Console.WriteLine(new string('a', 40));
+                    return 0;
+                }
+                if (Has(args, "diff") || Has(args, "ls-files"))
+                {
+                    if (Environment.GetEnvironmentVariable("GIT_NO_LAZY_FETCH") != "1") return 1;
+                    if (Has(args, "diff")) Console.Write("M\0file\0");
+                    else
+                    {
+                        Console.Write("partial\0");
+                        Console.Error.WriteLine("warning: could not open directory: Permission denied");
+                    }
                     return 0;
                 }
                 if (Has(args, "log"))

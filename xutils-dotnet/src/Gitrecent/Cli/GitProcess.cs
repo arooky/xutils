@@ -44,7 +44,7 @@ internal static class GitProcess
         => windows && output.EndsWith("\r\n", StringComparison.Ordinal) ? output[..^2]
             : output.EndsWith('\n') ? output[..^1] : output;
 
-    internal static GitIdentity Identify(string repoPath)
+    internal static GitIdentity Identify(string repoPath, bool beforeCommit = false)
     {
         string topLevel = TopLevelPath(RunRequired(repoPath, ["rev-parse", "--show-toplevel"]), OperatingSystem.IsWindows());
         if (string.IsNullOrEmpty(topLevel))
@@ -53,7 +53,7 @@ internal static class GitProcess
         }
 
         // 尚未提交时 symbolic-ref 仍能给出未诞生分支名；rev-parse --abbrev-ref HEAD 会失败。
-        GitRun symbolic = RunRaw(repoPath, ["symbolic-ref", "--short", "HEAD"]);
+        GitRun symbolic = RunRaw(repoPath, beforeCommit ? ["symbolic-ref", "HEAD"] : ["symbolic-ref", "--short", "HEAD"]);
         string branch;
         if (symbolic.Exit == 0 && !string.IsNullOrWhiteSpace(symbolic.Stdout))
         {
@@ -70,8 +70,10 @@ internal static class GitProcess
         if (head.Exit == 0 && !string.IsNullOrWhiteSpace(head.Stdout))
         {
             sha = head.Stdout.Trim();
+            if (beforeCommit && (!IsFullOid(sha) || head.Stderr.Length != 0))
+                throw GitrecentException.GitFailed("无法确认 HEAD 提交号");
         }
-        else if (!IsCleanUnborn(repoPath, symbolic, head))
+        else if (!IsCleanUnborn(repoPath, symbolic, head, beforeCommit))
         {
             ThrowGitError(repoPath, head);
         }
@@ -124,6 +126,29 @@ internal static class GitProcess
     {
         var parser = new NetChanges(renames, status, query.Extensions);
         ReadDiff(repoPath, query, range, renames, "--name-status", parser);
+        return parser.Complete();
+    }
+
+    internal static NetChange[] WorkingChanges(GitIdentity repo, LogQuery query, string source, bool renames, string? status)
+    {
+        bool untracked = source == "untracked";
+        var parser = new NetChanges(renames, status, query.Extensions, untracked);
+        string[] args;
+        if (untracked)
+        {
+            args = ["ls-files", "--others", "--exclude-standard", "-z", "--", .. query.Paths];
+        }
+        else
+        {
+            // 未诞生分支让 Git 自行选空树，已有 HEAD 则固定刚核实的端点。
+            string[] cached = source == "staged" ? ["--cached"] : [];
+            string[] head = source == "staged" && repo.Head is not null ? [repo.Head] : [];
+            args = ["diff", .. cached, "--name-status", "-z", "--no-ext-diff", "--no-textconv", "--no-color",
+                renames ? "--find-renames=50%" : "--no-renames", .. head, "--", .. query.Paths];
+        }
+        GitRun run = RunRaw(repo.TopLevel, args, boundOutput: true, parser);
+        // Git 遇到不可读目录、跳过改名检测等情况仍可能返回 0，不能把部分结果作为完整清单。
+        if (run.Exit != 0 || run.Stderr.Length != 0) ThrowGitError(repo.TopLevel, run);
         return parser.Complete();
     }
 
@@ -252,7 +277,7 @@ internal static class GitProcess
     /// verify 失败后，再用只读 <c>for-each-ref</c> 区分未诞生分支和损坏引用。
     /// 未诞生分支没有任何 ref 对象，且该命令无诊断；出现警告或对象名就不是空仓。
     /// </summary>
-    private static bool IsCleanUnborn(string repoPath, GitRun symbolic, GitRun head)
+    private static bool IsCleanUnborn(string repoPath, GitRun symbolic, GitRun head, bool beforeCommit)
     {
         if (symbolic.Exit != 0 || string.IsNullOrWhiteSpace(symbolic.Stdout))
         {
@@ -262,7 +287,9 @@ internal static class GitProcess
         {
             return false;
         }
-        GitRun listed = RunRaw(repoPath, ["for-each-ref", "--format=%(objectname)"]);
+        // 孤立分支也可首次暂存。只检查当前完整引用，损坏的引用会产生诊断。
+        string[] filter = beforeCommit ? ["--count=1", "--", symbolic.Stdout.Trim()] : [];
+        GitRun listed = RunRaw(repoPath, ["for-each-ref", "--format=%(objectname)", .. filter]);
         return listed.Exit == 0
             && string.IsNullOrWhiteSpace(listed.Stdout)
             && string.IsNullOrWhiteSpace(listed.Stderr);
@@ -330,6 +357,15 @@ internal static class GitProcess
         psi.ArgumentList.Add("core.quotepath=false");
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("i18n.logOutputEncoding=utf-8");
+        if (gitArgs[0] is "diff" or "ls-files")
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("diff.autoRefreshIndex=false");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("core.fsmonitor=false");
+            psi.Environment["GIT_NO_LAZY_FETCH"] = "1";
+            psi.Environment["GIT_ALLOW_PROTOCOL"] = "";
+        }
         foreach (string arg in gitArgs)
         {
             psi.ArgumentList.Add(arg);

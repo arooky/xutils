@@ -8,6 +8,29 @@ gitrecent --limit 5
 
 查看最近五条提交。仓库不足五条时列出已有记录。
 
+## 提交前分别看哪些文件变了
+
+在工作树里一次选一个范围，第一次提交前也可以用。
+
+```sh
+gitrecent --staged
+gitrecent --unstaged --json
+gitrecent --untracked --files-only --existing -0
+```
+
+第一条比较 HEAD 和暂存区，第二条比较索引和工作树，第三条只列未跟踪且没有被忽略的普通文件。同一个文件暂存后又修改，会同时出现在前两次查询中。明细 JSON 的 `result.source` 分别为 `staged`、`unstaged`、`untracked`，每项变化的 `status` 见下文。未跟踪文件用 `?` 表示。
+
+在 Bash 中把已暂存的文件名交给 [encx](encx.md) 检查编码，或把未暂存的源文件交给 [linex](linex.md) 统计行数。下游和 gitrecent 需在同一目录运行。
+
+```bash
+(set -o pipefail; gitrecent --staged --renames --status AMR --files-only --existing -0 | encx --files0-from -)
+(set -o pipefail; gitrecent --unstaged --extensions cs --files-only --existing -0 | linex --files0-from -)
+```
+
+**清单只传路径。** 即使路径已暂存，下游也读取工作树当前字节。若暂存后又写了一行，linex 会算上这一行。需要确认即将提交的内容时，直接用 `git diff --cached` 查看补丁。
+
+三个范围均支持 `--extensions` 和仓库根相对的路径限定，例如 `gitrecent --staged --extensions cs -- src/`。不要与 `--net`、`--range` 或提交筛选和统计选项混用。已跟踪的两种查询支持 `--status` 和 `--renames`，未跟踪查询不接受这两个选项。只在磁盘移动一个文件时，原路径可能显示为未暂存删除，新路径要另查未跟踪文件。已跟踪查询遇到范围内的合并冲突会退出 1，请先解决冲突或缩小路径范围。
+
 ## 只看说明文件的改动
 
 ```sh

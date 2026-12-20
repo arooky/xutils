@@ -40,8 +40,8 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.10.0' and v['result']['commit_count']==n
-help=run('帮助任务语言及17例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.11.0' and v['result']['commit_count']==n
+help=run('帮助任务语言及20例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
 run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
 run('例2近7天JSON',['--days','7','--json'],check=count(3))
 run('例3原始时间串',['--since','2 weeks ago','--json'],check=count(3))
@@ -118,5 +118,37 @@ if os.name != 'nt':
   (repo/'src').chmod(0)
   try:run('元数据不可访问无部分清单',['--files-only','--existing','-0'],5,channel='stderr',check=lambda v,e:'permission denied' in e)
   finally:(repo/'src').chmod(0o700)
+# 独立的未诞生分支，核对原始 NUL 字节、Git 状态和产品调用前后的工作树。
+repo=root/'提交前';repo.mkdir()
+git('init','-q','-b','main')
+app=repo/'中 文.txt'
+app.write_bytes(b'one\n')
+git('add','--',app.name)
+app.write_bytes(b'two\nthree\n')
+(repo/'.git/info').mkdir(exist_ok=True)
+(repo/'.git/info/exclude').write_bytes(b'*.tmp\n')
+(repo/'ignored.tmp').write_bytes(b'ignored')
+names=['-', '新 文件.md']
+if os.name!='nt': names.insert(1,'换\n行')
+for name in names:(repo/name).write_bytes(b'text')
+def snapshot():
+ return {p.relative_to(repo): (p.read_bytes(),p.stat().st_mtime_ns) for p in repo.rglob('*') if p.is_file()}
+assert git('diff','--cached','--name-status','-z')=='A\0'+app.name+'\0'
+assert git('diff','--name-status','-z')=='M\0'+app.name+'\0'
+assert git('ls-files','--others','--exclude-standard','-z')=='\0'.join(names)+'\0'
+assert git('status','--porcelain=v2','-z').startswith('1 AM ')
+before=snapshot()
+run('例18已暂存',['--staged'],cwd=repo,check=lambda v,e:v=='已暂存 1 项\nA\t"中 文.txt"\n')
+run('例19未暂存',['--unstaged','--json'],cwd=repo,check=lambda v,e:v['result']['source']=='unstaged' and
+    v['result']['changes']==[dict(status='M',path=app.name,old_path=None,similarity=None)])
+run('例20未跟踪清单',['--untracked','--files-only','--existing','-0'],cwd=repo,
+    check=lambda v,e:v.encode()==('\0'.join(['./-',*names[1:]])+'\0').encode())
+run('未跟踪来源和状态',['--untracked','--json'],cwd=repo,check=lambda v,e:v['result']['source']=='untracked' and
+    [(c['status'],c['path']) for c in v['result']['changes']]==[('?',name) for name in names])
+run('暂存清单读当前内容',['--staged','--renames','--status','AMR','--files-only','--existing','-0'],cwd=repo,
+    check=lambda v,e:v==app.name+'\0' and (repo/v[:-1]).read_bytes()==b'two\nthree\n')
+if os.name!='nt':
+ run('未跟踪清单换行拒绝',['--untracked','--files-only'],3,cwd=repo,channel='stderr',check=lambda v,e:'-0' in e)
+assert snapshot()==before and git('show',':'+app.name)=='one'
 completed=True;save();print(f'{sum(x["passed"] for x in rows)}通过，{sum(not x["passed"] for x in rows)}失败')
 raise SystemExit(int(any(not x['passed'] for x in rows)))

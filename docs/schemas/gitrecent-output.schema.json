@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:gitrecent:output:0.10.0",
-  "title": "gitrecent 0.10.0 提交、文件汇总与两端净变化",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:gitrecent:output:0.11.0",
+  "title": "gitrecent 0.11.0 历史摘要、两端净变化和提交前变更",
+  "description": "单个输出对象。顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "gitrecent"},
-    "version": {"const": "0.10.0"},
+    "version": {"const": "0.11.0"},
     "command": {"enum": ["gitrecent"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -43,7 +43,7 @@
       "type": "object",
       "required": ["status", "path", "old_path", "similarity"],
       "properties": {
-        "status": {"enum": ["A", "M", "D", "R", "T"]},
+        "status": {"enum": ["A", "M", "D", "R", "T", "?"]},
         "path": {"$ref": "#/$defs/path"}
       },
       "if": {"properties": {"status": {"const": "R"}}},
@@ -57,9 +57,11 @@
     },
     "net": {
       "type": "object",
-      "required": ["repo", "range", "renames", "status", "paths", "extensions", "change_count", "changes"],
+      "required": ["repo", "renames", "status", "paths", "extensions", "change_count", "changes"],
+      "oneOf": [{"required": ["range"]}, {"required": ["source"]}],
       "properties": {
         "repo": {"$ref": "#/$defs/path"},
+        "source": {"enum": ["staged", "unstaged", "untracked"]},
         "range": {
           "type": "object",
           "required": ["expression", "from_sha", "to_sha"],
@@ -76,16 +78,28 @@
         "change_count": {"type": "integer", "minimum": 0},
         "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
       },
-      "if": {"properties": {"renames": {"const": false}}},
+      "if": {"required": ["source"], "properties": {"source": {"const": "untracked"}}},
       "then": {
         "properties": {
-          "status": {"type": ["string", "null"], "pattern": "^[AMDT]+$"},
-          "changes": {"items": {"properties": {"status": {"enum": ["A", "M", "D", "T"]}}}}
+          "renames": {"const": false},
+          "status": {"type": "null"},
+          "changes": {"items": {"properties": {"status": {"const": "?"}}}}
+        }
+      },
+      "else": {
+        "properties": {"changes": {"items": {"properties": {"status": {"not": {"const": "?"}}}}}},
+        "if": {"properties": {"renames": {"const": false}}},
+        "then": {
+          "properties": {
+            "status": {"type": ["string", "null"], "pattern": "^[AMDT]+$"},
+            "changes": {"items": {"properties": {"status": {"enum": ["A", "M", "D", "T"]}}}}
+          }
         }
       }
     },
     "history": {
       "type": "object",
+      "not": {"required": ["source"]},
       "required": ["repo", "branch", "head", "limit", "days", "since", "author", "first_parent", "paths", "commit_count", "author_count", "file_count", "commits", "authors", "files", "group", "groups"],
       "properties": {
         "repo": {"type": "string", "minLength": 1},

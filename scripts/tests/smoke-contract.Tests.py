@@ -33,7 +33,7 @@ VERSION_UPDATES = {
     "emptyx": ("0.4.4", "0.5.1", 2),
     "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
-    "gitrecent": ("0.7.0", "0.10.0", 5),
+    "gitrecent": ("0.7.0", "0.11.0", 5),
     "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
@@ -337,6 +337,36 @@ def verify_structure(original, run):
             -CliArgs @('--zero', $gitrecentRepo) `
             -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--files-only') }
 
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "    }\n    finally {\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""
+        Write-GitRecentFile -Relative 'src/App.cs' -Content "class Staged {}`n"
+        Invoke-GitRecentGit @('add', '--', 'src/App.cs')
+        Write-GitRecentFile -Relative 'src/App.cs' -Content "class Working {}`n"
+        Write-GitRecentFile -Relative '未跟踪 文件.txt' -Content "text`n"
+        Invoke-Case -Name '--staged 已暂存修改' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--staged', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.TrimEnd() -ceq "已暂存 1 项`nM`t`"src/App.cs`"" -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '--unstaged 同一路径继续修改' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--unstaged', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.source -ceq 'unstaged' -and $o.result.change_count -eq 1 -and
+                    $o.result.changes[0].status -ceq 'M' -and $o.result.changes[0].path -ceq 'src/App.cs' -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '--untracked 仅列未跟踪普通文件' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--untracked', '--files-only', '--existing', '-0', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("未跟踪 文件.txt`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '提交前来源互斥' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--staged', '--unstaged', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--staged') }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "gitwhy":
