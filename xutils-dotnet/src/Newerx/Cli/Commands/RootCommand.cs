@@ -18,7 +18,7 @@ internal static class RootCommand
           newerx source.txt build.txt
           newerx --json source.txt build.txt
           newerx --tolerance 1s source.txt build.txt
-          目录示例需要 src 和 build。加 --recursive 才会检查子项。
+          目录示例需要 src 和 build。加 --recursive 检查子项并显示两侧最新路径。
           newerx src build
           newerx --recursive src build
           下列重定向会创建或覆盖文件。

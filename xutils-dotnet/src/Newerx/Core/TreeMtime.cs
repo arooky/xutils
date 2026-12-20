@@ -1,6 +1,6 @@
 namespace Newerx;
 
-/// <summary>递归比较观察到的一个普通文件或普通子目录。</summary>
+/// <summary>根的相对路径为空，后代的相对路径以 / 分隔。</summary>
 internal readonly record struct ObservedNode(DateTime MtimeUtc, string FullPath, string RelativePath);
 
 /// <summary>一侧的有效 mtime 与证据绝对路径。</summary>
@@ -40,43 +40,12 @@ internal static class TreeMtime
         }
     }
 
-    /// <summary>
-    /// 在已观察到的节点中选择证据。根的 mtime 由参数单独给出，不放入 <paramref name="descendants"/>。
-    /// 并列时根优先；否则相对路径（调用方已把分隔符归一为 <c>/</c>）按 Ordinal 取最小。输入顺序不影响结果。
-    /// </summary>
-    internal static EffectiveMtime SelectEvidence(
-        DateTime rootMtime,
-        string rootFullPath,
-        IReadOnlyList<ObservedNode> descendants)
+    /// <summary>同一时刻按相对路径 Ordinal 取最小值。根的空路径先于所有后代。</summary>
+    internal static ObservedNode SelectEvidence(ObservedNode best, ObservedNode candidate)
     {
-        DateTime bestTime = rootMtime;
-        string bestPath = rootFullPath;
-        string? bestRelative = null;
-
-        foreach (ObservedNode node in descendants)
-        {
-            int cmp = DateTime.Compare(node.MtimeUtc, bestTime);
-            if (cmp > 0)
-            {
-                bestTime = node.MtimeUtc;
-                bestPath = node.FullPath;
-                bestRelative = node.RelativePath;
-                continue;
-            }
-
-            if (cmp < 0 || bestRelative is null)
-            {
-                continue;
-            }
-
-            if (string.CompareOrdinal(node.RelativePath, bestRelative) < 0)
-            {
-                bestPath = node.FullPath;
-                bestRelative = node.RelativePath;
-            }
-        }
-
-        return new EffectiveMtime(bestTime, bestPath);
+        int comparison = DateTime.Compare(candidate.MtimeUtc, best.MtimeUtc);
+        if (comparison != 0) return comparison > 0 ? candidate : best;
+        return string.CompareOrdinal(candidate.RelativePath, best.RelativePath) < 0 ? candidate : best;
     }
 
     private sealed class DirFrame(MetadataNode node, string relative) : IDisposable
@@ -95,7 +64,7 @@ internal static class TreeMtime
         using MetadataNode root = MetadataNode.Open(rootFull, enumerate: true);
         if (root.IsLink) throw NewerxException.NotAFile(path);
         if (!root.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(path);
-        var descendants = new List<ObservedNode>();
+        var best = new ObservedNode(root.MtimeUtc, rootFull, "");
         var stack = new Stack<DirFrame>();
         stack.Push(new DirFrame(root, ""));
         try
@@ -109,8 +78,10 @@ internal static class TreeMtime
                 BeforeReadEntry?.Invoke(full);
                 using MetadataNode child = MetadataNode.Open(full, parent: frame.Node, name: name);
                 if (child.IsLink) continue;
+                // 较旧的文件无需拼接相对路径。目录仍要入栈，其后代可能更新。
+                if (!child.IsDirectory && child.MtimeUtc < best.MtimeUtc) continue;
                 string relative = frame.Relative.Length == 0 ? name : frame.Relative + "/" + name;
-                descendants.Add(new ObservedNode(child.MtimeUtc, full, relative));
+                best = SelectEvidence(best, new ObservedNode(child.MtimeUtc, full, relative));
                 if (!child.IsDirectory) continue;
                 BeforeEnumerate?.Invoke(full);
                 MetadataNode directory = MetadataNode.Open(full, enumerate: true, parent: frame.Node, name: name);
@@ -121,6 +92,6 @@ internal static class TreeMtime
             }
         }
         finally { while (stack.Count > 0) stack.Pop().Dispose(); }
-        return SelectEvidence(root.MtimeUtc, rootFull, descendants);
+        return new EffectiveMtime(best.MtimeUtc, best.FullPath);
     }
 }

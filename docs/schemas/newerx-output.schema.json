@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:newerx:output:0.5.2",
-  "title": "newerx 0.5.2 两文件时间比较",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:newerx:output:0.5.3",
+  "title": "newerx 0.5.3 路径与目录树修改时间比较",
+  "description": "单个比较结果。仅递归比较完成时同时给出两侧证据路径。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "newerx"},
-    "version": {"const": "0.5.2"},
+    "version": {"const": "0.5.3"},
     "command": {"enum": ["newerx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -43,7 +43,12 @@
         "first_mtime": {"type": "string", "minLength": 1},
         "second_mtime": {"type": "string", "minLength": 1},
         "newer": {"enum": ["first", "second", "equal"]},
-        "recursive": {"type": "boolean"}
+        "first_evidence_path": {"type": "string", "minLength": 1},
+        "second_evidence_path": {"type": "string", "minLength": 1}
+      },
+      "dependentRequired": {
+        "first_evidence_path": ["second_evidence_path"],
+        "second_evidence_path": ["first_evidence_path"]
       }
     }
   }

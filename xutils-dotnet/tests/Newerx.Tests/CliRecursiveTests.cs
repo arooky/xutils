@@ -13,6 +13,72 @@ public partial class CliTests
     private const int DeepTreeLevels = 200;
 
     [Fact]
+    public void Recursive_DiscardedFullPathsCanBeCollectedBeforeScanEnds()
+    {
+        using var tmp = new TempDir();
+        DateTime old = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (int i = 0; i < 32; i++)
+            SetUtc(tmp.Write($"文件-{i}.txt"), old);
+        SetUtc(tmp.Root, old.AddDays(1));
+
+        // 名称列表仍在当前栈帧中，但根更新，扫描无需保留首项的完整路径。
+        lock (TreeMtime.ScanGate)
+        {
+            int count = 0;
+            WeakReference<string>? first = null;
+            TreeMtime.BeforeReadEntry = path =>
+            {
+                if (++count == 1) first = new(path);
+                if (count != 32) return;
+                GC.Collect();
+                Assert.False(first!.TryGetTarget(out _));
+            };
+            try
+            {
+                Assert.Equal(tmp.Root, TreeMtime.ReadEffective(tmp.Root).EvidencePath);
+                Assert.Equal(32, count);
+            }
+            finally { TreeMtime.BeforeReadEntry = null; }
+        }
+    }
+
+    [Fact]
+    public void Recursive_OlderParentStillScanned_ToleranceOnlyAppliesBetweenTrees()
+    {
+        using var tmp = new TempDir();
+        string left = Path.Combine(tmp.Root, "左 侧");
+        string right = Directory.CreateDirectory(Path.Combine(tmp.Root, "右侧")).FullName;
+        string winner = tmp.Write("左 侧/子/证据😀");
+        string earlier = tmp.Write("左 侧/A");
+        DateTime time = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        SetUtc(winner, time.AddSeconds(4));
+        SetUtc(earlier, time.AddSeconds(2));
+        SetUtc(Path.GetDirectoryName(winner)!, time.AddDays(-1));
+        SetUtc(left, time);
+        SetUtc(right, time.AddSeconds(2));
+
+        DateTime latest = File.GetLastWriteTimeUtc(winner);
+        DateTime other = Directory.GetLastWriteTimeUtc(right);
+        Assert.Equal(TimeSpan.FromSeconds(2), latest - other);
+        foreach (bool reverse in new[] { false, true })
+        {
+            foreach (int ms in new[] { 1999, 2000, 2001 })
+            {
+                CliResult r = Run("--json", "--recursive", "--tolerance", $"{ms}ms",
+                    reverse ? right : left, reverse ? left : right);
+                Assert.Equal(ms < 2000 && !reverse ? ExitCodes.Ok : ExitCodes.ResultNo, r.Exit);
+                Assert.Empty(r.StdErr);
+                JsonElement result = Envelope(r.StdOut).GetProperty("result");
+                Assert.Equal(ms >= 2000 ? "equal" : reverse ? "second" : "first", result.GetProperty("newer").GetString());
+                Assert.Equal(reverse ? right : winner, result.GetProperty("first_evidence_path").GetString());
+                Assert.Equal(reverse ? winner : right, result.GetProperty("second_evidence_path").GetString());
+                Assert.Equal(reverse ? other : latest, result.GetProperty("first_mtime").GetDateTime());
+                Assert.Equal(reverse ? latest : other, result.GetProperty("second_mtime").GetDateTime());
+            }
+        }
+    }
+
+    [Fact]
     public void Example_RecursiveSrcVsDocs_EmitsEvidence()
     {
         using var tmp = new TempDir();
@@ -30,7 +96,7 @@ public partial class CliTests
         CliResult json = RunInCwd(tmp.Root, "--json", "--recursive", left, right);
         Assert.Equal(human.Exit, json.Exit);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
-        Assert.Equal("0.5.2", Envelope(json.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.5.3", Envelope(json.StdOut).GetProperty("version").GetString());
         string? firstEvidence = result.GetProperty("first_evidence_path").GetString();
         string? secondEvidence = result.GetProperty("second_evidence_path").GetString();
         Assert.True(Path.IsPathRooted(firstEvidence));
@@ -68,7 +134,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--recursive", left, right);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("first", result.GetProperty("newer").GetString());

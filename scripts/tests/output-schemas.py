@@ -507,9 +507,24 @@ def contract(tool, executable, schemas, cwd):
         for name, timestamp in (("older", 1600000000), ("newer", 1600000100)):
             (cwd / name).touch()
             os.utime(cwd / name, (timestamp, timestamp))
-        malformed(run("--json", "newer", "older"), "newer", False)
+        plain = run("--json", "newer", "older")
+        malformed(plain, "newer", False)
         run("--json", "older", "newer", code=1)
         run("--json", "older", "older", code=1)
+        left, right = cwd / "左侧", cwd / "右侧"
+        left.mkdir()
+        right.mkdir()
+        leaf = left / "较新 文件"
+        leaf.touch()
+        for path, timestamp in ((leaf, 1600000100), (left, 1600000000), (right, 1600000000)):
+            os.utime(path, (timestamp, timestamp))
+        tree = run("--json", "--recursive", left.name, right.name)
+        for key, path in (("first_evidence_path", leaf), ("second_evidence_path", right)):
+            check(key not in plain["result"] and Path(tree["result"][key]) == path, key)
+            malformed(tree, key, "")
+            missing = deepcopy(tree)
+            del missing["result"][key]
+            reject(missing)
     elif tool == "timex":
         row = run("--json", "--", sys.executable, "-I", "-c", "pass")
         malformed(row, "runs", 0)

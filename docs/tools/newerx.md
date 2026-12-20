@@ -1,8 +1,23 @@
 # newerx — 比较两个路径谁更新
 
-> 版本：v0.5.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.5.3 · 技术栈：C#/.NET
 
-[日常用法与示例](../user/tools/newerx.md) · 当前交付版本
+[日常用法与示例](../user/tools/newerx.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.5.3 递归扫描的资源与验收
+
+`newerx --recursive src build` 分别扫描两侧。每侧先以根为证据，每读到一个非链接后代就按 §2.1.2 更新当前证据。单侧只需保留一条候选记录，扫描成功才返回绝对路径和 UTC 时间。比较两侧时才应用容差。命令、文本、单个 JSON 对象和退出码沿用 §2–4，版本号升至 `0.5.3`。读失败时丢弃候选，不输出部分比较结果。
+
+扫描仍需完整遍历。显式栈保留活动祖先目录的句柄、路径和各自的名称列表，深树会增加栈和句柄开销，宽目录会增加名称表开销。路径长度、系统句柄限额和文件系统时间精度仍会影响实际结果。进程内存没有固定上限。
+
+- 用原版的整表选择规则对照空树、深窄树、浅宽树和固定种子的随机顺序。读回落盘时间，检查并列根、非 ASCII 名称、分隔符、两侧交换、容差边界、消失、拒绝访问及链接替换。
+- 在同一平台交替运行优化前后的 Release Native AOT，复用同一批目录，核对退出码、证据、时间及双流。记录进程峰值、句柄采样和墙钟。另在 Release 托管进程中用 `GC.GetAllocatedBytesForCurrentThread` 测单次 `ReadEffective` 的分配差值，区分累计分配与驻留内存。用宽树验证分配下降，不依赖单次耗时。
+
+复测时先按[首次启动预算](../conventions.md#93-现行预算与测量边界)记录各自第一次 `--version`。再用以下两棵树分别与空目录做 `--json --recursive` 比较。
+
+1. 宽树建 128 个子目录，每个放 320 个空文件。目录名为 `资料 000` 至 `资料 127`。深树从根向下建 64 层名为 `d` 的目录，只在最深层放 32 个空文件。
+2. 文件从 0 编号，例如 `演示😀-004-abcdefghijklmnop.txt`。每个目录打乱创建顺序，文件时间设为 Unix 秒 1700000000 加编号除以 5 的余数。最后将所有目录时间设为 1700000000 并读回。两棵树均应选中编号 004，宽树应落在 `资料 000`。
+3. 每版跑五次，每轮交换先后顺序。Windows 取峰值工作集，Linux 用 `/usr/bin/time -f %M` 取最大驻留集。约每 2 毫秒采样一次句柄数或文件描述符数，短暂峰值可能漏采。各指标分别取中位数。托管探针先读空目录，再只计被测树的分配，保持各自的 Release 核心实现不变。
 
 ## v0.5.2 日常帮助
 
@@ -12,7 +27,7 @@
 
 比较源文件与产物的修改时间，或加 `--recursive` 比较两棵目录树内最新节点。默认只看两个节点自身，第一路径严格更新返回0，否则返回1（第二更新、相同或落在容差内）。不读内容、不消费stdin、不写文件、不加文件锁，不承诺整树快照。单独 `-` 是字面路径。
 
-命令为 `newerx [options] <first> <second>`；原 `--tolerance <duration>` 文法、`--recursive`、`--json`、`-q/--quiet`、`-v/--verbose`、`--no-color` 保留。新增独立 `--completion <bash|zsh|powershell>` 和 `--man`，不抢普通路径名 man/completion；工件不得与比较输入或比较选项混用。h/V描述中文，根帮助只有任务、短选项表与可运行示例。完整退出码和JSON字段留在手册/下方契约。
+比较命令为 `newerx [options] <first> <second>`，选项见 §2.1。单独调用 `--completion <bash|zsh|pwsh>` 或 `--man` 生成补全脚本或手册，不能同时传比较路径、`--recursive`、`--tolerance` 或 `--json`。普通路径名 `man` 和 `completion` 仍可比较。完整退出码和 JSON 字段见 §3、§4。
 
 元数据读取要在同一个打开句柄上读取属性和UTC时间；最终链接/重解析点拒绝3，递归后代链接跳过。Windows只申请属性读取（枚举目录另需列目录权限），共享读/写/删除，不申请排他锁；Windows仍可能因系统的活动后代句柄约束暂时拒绝目录改名，扫描异常沿既有permission_denied/5整次失败，不承诺并发改名一定成功。Linux O_PATH只获取元数据，不读取FIFO/socket/设备内容，也不要求文件内容读权限。现有特殊节点只读mtime能力保留，不把原“普通”一词解读为删除FIFO回归。目录后代按已持有父目录句柄解析单段名称，防止原路径在枚举后被替换成外部链接；实际Win/Linux验证，其他平台保持原路径实现并披露未做竞态实跑。根/后代消失4、无权限5，任一扫描失败result=null不得宣布赢家。根优先与同时间相对路径Ordinal选证据规则不变。
 
@@ -56,9 +71,22 @@ newerx 比较**两个现有可读取元数据的非链接文件系统节点**的
 
 | 工具 | 核心能力 | newerx 采纳 | newerx 不采纳 |
 |------|----------|-------------|---------------|
-| POSIX `[ a -nt b ]` | 第一路径 mtime 严格新于第二则真 | 退出码 0/1；相同时为否；文件与目录均可 | shell 表达式、跟随符号链接 |
+| GNU `test a -nt b` | 第一路径 mtime 严格新于第二则真 | 退出码 0/1；相同时为否；文件与目录均可 | shell 表达式、跟随符号链接 |
 | GNU `make` | 多源依赖是否过期 | 无 | 规则、glob、多源、自动构建 |
 | 早期方案 newerx | 文件新旧比较 | 两路径 mtime 比较本身 | 「0 第一更新 / 1 第二更新 / 2 相同 / 3 不存在 / 4 读取失败」——**禁止**，与 conventions §2 冲突 |
+
+在 Linux 的临时目录中对照系统的 `test`。以下命令要求目录中还没有 `src`、`build` 和 `missing`。在 Ubuntu 上分别用 uutils 的 `/usr/bin/test` 和 GNU coreutils 的 `/usr/bin/gnutest` 实测，三次判断均无文本输出，返回值一致。
+
+```sh
+mkdir src
+touch -d 2026-06-01 src/main
+touch -d 2026-01-01 src build
+/usr/bin/test src/main -nt build   # 返回 0
+/usr/bin/test src -nt build        # 返回 1，只看目录自身
+/usr/bin/test src -nt missing      # 返回 0，右侧缺失
+```
+
+newerx 保留默认只看节点的行为，两侧都必须存在，缺失返回 4。把 `build` 换成同日期的空目录后，`newerx --recursive src build` 才能用 `src/main` 作为第一侧更新的证据。
 
 入口形态（conventions §1.1）：只有一个核心动作——「比较两个路径谁更新」，故 **平坦式**（无子命令）。`first` / `second` 是名词参数；`--tolerance` 与 `--recursive` 是修饰。
 
@@ -102,7 +130,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `--tolerance <duration>` | mtime 容差（§2.1.1）；缺省不传等于 0；比较的是节点 mtime 或有效 mtime |
 | `--recursive` | 目录对目录：有效 mtime 取根及非链接后代节点的最新 `LastWriteTimeUtc`，并给出证据路径（§2.1.2） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.4.1`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.5.3`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -139,6 +167,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 - 根目录本身（必须参与）
 - 所有普通文件
 - 所有普通子目录
+- 其他可读取元数据的非链接节点，例如 Linux FIFO
 
 空目录的有效值与证据都是根目录。
 
@@ -154,7 +183,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 
 - 只读属性和目录项，不打开、不读取文件内容。隐藏项与系统项参与（它们仍是普通文件或普通目录）。
 - 不跟随符号链接、junction 或其他重解析点。嵌套重解析点自身及其子树都不参与，因此指向祖先的链接不会形成循环。
-- 用有界显式栈做遍历，深度不受调用栈限制。栈只压入普通目录，上界就是这棵树里的普通目录数。
+- 用显式栈做深度优先遍历。只压入普通目录，栈帧数随当前深度增长。
 - 任一根或非链接后代节点的属性读取失败，或普通目录枚举权限失败：整次比较 `permission_denied` / **5**，`result=null`。
 - 扫描中路径消失：`not_found` / **4**，`result=null`。
 - 不得用部分扫描结果宣布赢家。
@@ -230,7 +259,7 @@ second_ticks <int64>
 - 空路径 → `error.code="invalid_path"`，退出码 **3**
 - `--recursive` 时任一侧不是目录（文件与目录混用或两个文件）→ `error.code="invalid_path"`，退出码 **3**
 - 非法 duration → `error.code="invalid_duration"`，退出码 **3**
-- 路径存在但不是普通文件或普通目录（重解析点等）→ `error.code="not_a_file"`，退出码 **3**
+- 显式路径是链接或重解析点 → `error.code="not_a_file"`，退出码 **3**
 - 路径不存在，或递归扫描中消失 → `error.code="not_found"`，退出码 **4**
 - 无权读取属性 / mtime，或递归扫描中无权枚举目录 → `error.code="permission_denied"`，退出码 **5**
 
@@ -240,53 +269,28 @@ second_ticks <int64>
 
 ### 2.3 stdin 批处理
 
-**不做** stdin / `-`。从 stdin 读路径对见 §6。
+不从 stdin 读取路径对。单独的 `-` 是字面路径。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-以下示例真实可运行。夹具由 `samples/generate.ps1` 幂等生成。
+准备两个现有文件 `source.txt`、`build.txt` 和两个目录 `src`、`build`。以下五次比较中，第一侧严格更新返回 0，其余正常比较返回 1。第三条将一秒以内的差异视为相同，最后一条才检查子项并显示两侧证据路径。
 
-示例 1 — 同一文件（mtime 相同）：
-
-```bash
-newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-# → stdout: newer = equal
-# → 退出码: 1
+```sh
+newerx source.txt build.txt
+newerx --json source.txt build.txt
+newerx --tolerance 1s source.txt build.txt
+newerx src build
+newerx --recursive src build
 ```
 
-示例 2 — JSON 机器轨（两份夹具文件；谁更新取决于夹具写入顺序，不锁死赢家）：
+以下两条分别输出补全脚本和手册，重定向会创建或覆盖文件。
 
-```bash
-newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
-# → stdout: 单个 JSON envelope；result.newer 为 first / second / equal 之一
-# → 退出码: 0 或 1
+```sh
+newerx --completion bash > newerx-completion.bash
+newerx --man > newerx.1
 ```
 
-示例 3 — 同一文件加容差（仍相同）：
-
-```bash
-newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-# → stdout: newer = equal
-# → 退出码: 1
-```
-
-示例 4 — 两个目录（只比目录节点自身 mtime；谁更新取决于夹具写入顺序，不锁死赢家）：
-
-```bash
-newerx samples/fixtures/tree/src samples/fixtures/tree/docs
-# → stdout: newer 为 first / second / equal 之一
-# → 退出码: 0 或 1
-```
-
-示例 5 — 递归比较两棵目录树（有效 mtime 与证据路径；谁更新取决于夹具写入顺序，不锁死赢家）：
-
-```bash
-newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
-# → stdout: newer 为 first / second / equal 之一，并有两侧证据路径
-# → 退出码: 0 或 1
-```
-
-确定性「第一更新=0 / 第二更新=1」、「容差内视为相同」以及「目录节点而非子项决定赢家」用临时文件/目录 + `SetLastWriteTimeUtc` 覆盖，不写入 `--help`。递归的深层文件、根优先与路径并列同样用临时目录覆盖。
+[实物行为测试](../../xutils-dotnet/tests/Newerx.Tests/task_acceptance.py) 使用临时夹具运行这些示例。原仓库样本仍用于独立回归。
 
 ## 3. 退出码表
 
@@ -312,6 +316,8 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 
 ## 4. JSON 输出
 
+[JSON Schema](../schemas/newerx-output.schema.json) 描述单次比较的输出。递归证据路径成对出现，扫描失败时整个 `result` 为 `null`。
+
 ### 4.1 Envelope
 
 第一参数更新（缺省，无证据字段）：
@@ -319,7 +325,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -338,7 +344,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -360,7 +366,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -382,7 +388,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -425,7 +431,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 ## 5. 平台与编码规则
 
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径。证据路径是 `Path.GetFullPath` 的绝对路径，分隔符随运行时平台
-- 本工具不读文件内容，故无 CRLF/LF 文本语义；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）
+- 比较时不读文件内容。文本摘要与静默行以 LF 换行，JSON 用宿主行尾。重定向为无 BOM 的 UTF-8
 - mtime 一律按 UTC 比较与展示；不报告本地时区
 - 路径打开与属性读取交给操作系统；递归遍历不打开文件内容，特殊文件（FIFO 等）只取属性时间
 - 读 mtime 是 I/O，不得把文件系统当成纯函数
@@ -460,7 +466,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 无第三方文件系统库。时长解析拷贝自 timex 的 `DurationParser`（延迟复用，不抽公共库）；与超时语义的差别见 §2.1.1（允许 0）。目录树遍历留在 Newerx 内部的显式栈，不提取公共扫描库。测试依赖（xunit 等）不入发布物。
 
-### 7.2 交叉点文件（实现阶段最小范围）
+### 7.2 交叉点文件（v0.1–v0.4 历史范围）
 
 | 文件 | v0.1 | v0.2 | v0.3 | v0.4 | 说明 |
 |------|------|------|------|------|------|
@@ -482,7 +488,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.2`。不覆盖 `newerx-v0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.3`。
 
 ## 9. 实现与测试要点
 
@@ -490,8 +496,8 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `NewerCompare.Compare(DateTime, DateTime, TimeSpan)` 纯函数，零 I/O，本版不改签名。`DurationParser` 不改。全局 flag 不改
 - `RootCommand` 增加工具专有 `--recursive` 并传入 `CommandRuntime`。非递归仍走 `CommandRuntime.ReadMtimeUtc`
-- `TreeMtime` 在 Newerx 内部用显式栈遍历。并列证据由与枚举顺序无关的选择函数决定：根优先，否则相对路径（`/` + Ordinal）最小。新 JSON 字段走源生成：缺省 `NewerResultDto` 不含证据键；仅递归成功使用带证据字段的 DTO
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 五条示例均有对应测试（§2.4）
+- `TreeMtime` 在 Newerx 内部用显式栈遍历。并列证据由与枚举顺序无关的选择函数决定：根优先，否则相对路径（`/` + Ordinal）最小。JSON 字段走源生成：缺省 `NewerResultDto` 不含证据键；仅递归比较完成时使用带证据字段的 DTO
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 七条示例均有对应测试（§2.4）
 - 必测：深层文件最新、根目录最新、空目录、空目录对非空目录、first/second/equal；容差内 equal 与容差外 first/second；缺省目录节点旧契约不变且 JSON 无证据键；同 mtime 根优先；相对路径 Ordinal 并列，且创建顺序与字典序相反（`/` 与 `\` 归一后 `a/b` 先于 `a0`）；`--recursive` 对 file/file、file/dir、dir/file 退出 3；嵌套 symlink/junction 不跟随、指向祖先不循环、显式链接根 `not_a_file`；无法创建链接时按平台跳过并写明原因；不可读子目录、扫描中消失、特殊文件不打开内容（权限与链接只碰自建临时目录）；深树显式栈；Windows `/` 与 `\`；JSON 证据路径、人类轨、quiet、verbose
 - 交叉点（最小）：见 §7.2
 
