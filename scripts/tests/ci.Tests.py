@@ -3,8 +3,10 @@ import importlib.util
 import copy
 import contextlib
 import io
+import http.client
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -120,8 +122,14 @@ class Contract(unittest.TestCase):
             self.assertIn('uses: ./.github/actions/toolchain', workflow)
             self.assertEqual(workflow.count('actions/checkout@'), workflow.count('persist-credentials: false'))
             for forbidden in ('contents: write', 'tags:', 'resume_tag', 'failure_control', 'gh release',
-                              '--clobber', 'continue-on-error:', 'secrets.', 'XUTILS_APT_', 'publish.py'):
+                              '--clobber', 'secrets.', 'XUTILS_APT_', 'publish.py'):
                 self.assertNotIn(forbidden, workflow)
+        self.assertNotIn('continue-on-error:', daily)
+        # 只有用量诊断可不阻断候选；按执行命令定位，不固定步骤的显示名称。
+        optional = [step for step in manual.split('      - ') if 'continue-on-error:' in step]
+        self.assertEqual(len(optional), 1)
+        self.assertIn('        run: python scripts/ci.py usage\n', optional[0])
+        self.assertEqual(re.findall(r'(?m)^(\s*)continue-on-error: *(.*)$', manual), [('        ', 'true')])
         self.assertLess(setup.index("foreach ($key in 'TMP', 'TEMP', 'TMPDIR')"), setup.index('bootstrap-vcpkg.bat'))
         self.assertIn("Join-Path $env:RUNNER_TEMP 'xutils-tmp'", setup)
         self.assertIn("go-version: '"+ci.read(ROOT/'scripts/go-quality.json')['goVersion'][2:]+"'", setup)
@@ -918,10 +926,15 @@ class PipelinePlanning(unittest.TestCase):
             ci.usage()
             self.assertIn('180 秒', summary.call_args.args[0])
             self.assertIn('6.00 GiB', summary.call_args.args[0])
-        with (patch.object(ci.urllib.request, 'urlopen', side_effect=OSError),
-              patch('builtins.print') as output):
-            ci.usage()
-            self.assertIn('::warning::', output.call_args.args[0])
+        for failure in (OSError('offline'), http.client.IncompleteRead(b'partial', 100)):
+            with (self.subTest(error=type(failure).__name__),
+                  changed_environment(GITHUB_REPOSITORY='owner/xutils', GITHUB_RUN_ID='123', GH_TOKEN='fixture'),
+                  patch.object(ci.urllib.request, 'urlopen', side_effect=failure) as network,
+                  patch.object(ci, 'summary') as summary, patch('builtins.print') as output):
+                ci.usage()
+                network.assert_called_once()
+                summary.assert_not_called()
+                self.assertIn('::warning::', output.call_args.args[0])
 
     def test_dotnet_publish_keeps_aot_and_omits_windows_native_pdb_paths(self):
         build = ci.Build.__new__(ci.Build)

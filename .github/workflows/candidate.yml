@@ -194,6 +194,7 @@ jobs:
         run: python scripts/ci.py gate
       - name: 记录本轮已结束作业时长与工件占用
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/ci.py usage

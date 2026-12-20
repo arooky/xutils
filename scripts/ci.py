@@ -1,6 +1,7 @@
 """CI：核对变更范围、执行定向测试或构建完整候选（仅 Python 标准库）。"""
 import argparse
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -1269,7 +1270,7 @@ def usage():
         lines.append(f"- {len(artifacts)} 份工件共 {size:,} 字节。保留 24 小时估算 {size*24/2**30:.2f} GiB·小时。")
         lines.append('这是当次运行的观测值。计费分钟、累计存储和剩余额度以账户账单为准。')
         summary('\n'.join(lines))
-    except (KeyError, ValueError, TypeError, OSError) as exc:
+    except (KeyError, ValueError, TypeError, OSError, http.client.HTTPException) as exc:
         print(f'::warning::无法读取本轮资源统计（{type(exc).__name__}），请从运行页面核对。')
 
 
