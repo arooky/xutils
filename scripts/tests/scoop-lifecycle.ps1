@@ -42,6 +42,11 @@ function Read-PrivatePath([string]$Name, [switch]$Global) {
     if ($Name -ne 'PATH') { throw "不允许读取持久变量 $Name" }
     return $env:PATH
 }
+function Assert-InstalledVersion([string]$Name, [string]$ExpectedVersion, [string]$ActualVersion, [int]$ExitCode) {
+    if ($ExitCode -ne 0 -or $ActualVersion.Trim() -cne "$Name $ExpectedVersion") {
+        throw "$Name 入口身份不匹配 $ActualVersion"
+    }
+}
 function Deny-PersistentWrite { throw '不允许写入任何持久变量' }
 function Deny-ExternalAccess { throw '只允许使用本地附件' }
 function Confirm-LocalAsset([uri]$Url) {
@@ -61,9 +66,7 @@ if ($parameters[0] -eq 'verify') {
     foreach ($name in $parameters[1..($parameters.Count - 1)]) {
         $installed = Get-Content "$env:SCOOP\buckets\xutils\bucket\$name.json" -Raw | ConvertFrom-Json
         $version = (& "$env:SCOOP\shims\$name.exe" --version) -join ' '
-        if ($LASTEXITCODE -ne 0 -or $version -notmatch ('(?<![\d.])' + [regex]::Escape($installed.version) + '(?![\d.])')) {
-            throw "$name 入口版本不匹配 $version"
-        }
+        Assert-InstalledVersion $name $installed.version $version $LASTEXITCODE
     }
 } else {
     & "$env:SCOOP\apps\scoop\current\bin\scoop.ps1" @parameters

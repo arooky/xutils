@@ -4,6 +4,8 @@ T11以外部真实产物消费入口冻结六工具的共同承诺与有意差�
 
 ## 六工具契约矩阵
 
+版本身份复用 `version-index.py` 的有效声明解析，注释中的旧版本不参与判定，实际重复声明仍失败。报告的执行器输入摘要同时包含该解析器；缺少或改变这一输入不能复用为同一次验证。
+
 | 工具 | argv与stdin | 子双流和JSON | 子命令非0 | 取消、时限与所属资源 |
 |---|---|---|---|---|
 | [Timex](../tools/timex.md) | `--`后ArgumentList逐项传递，三流直接继承，不消费stdin作批处理 | 子stdout与报告共享stdout；`--json`不保证整个stdout是单个JSON，子stderr继承 | 计时完成自身0，`timings[].exit_code`保留子码 | Ctrl+C/Ctrl+Break取消自身1；单轮timeout124；当前仍存活父的所属进程树终止。不是独立进程组/Job沙箱 |

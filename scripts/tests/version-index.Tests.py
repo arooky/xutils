@@ -78,6 +78,27 @@ class VersionTests(unittest.TestCase):
             report = self.scoped_audit(scope)
             self.assertTrue(report['ok'], report['issues'])
 
+    def test_design_version_uses_current_fields_not_historical_prose(self):
+        files = {'xutils-go/internal/hashx/core/report.go': 'const (\n Version = "0.13.0"\n)\n'}
+        for header in (
+            '> 版本：v0.13.0\n> 历史版本：v0.12.0\n',
+            '> 状态：设计中 · 技术栈：Go · 版本目标：0.13.0\n',
+            '> 状态：v0.13.0 新能力 · 当前版本目标：0.13.0\n> 历史状态：v0.12.0\n',
+        ):
+            with self.subTest(header=header):
+                row = vi.inspect_source('hashx', dict(files, **{'docs/tools/hashx.md': header}), [])
+                self.assertEqual(row['designVersion'], '0.13.0')
+                self.assertEqual(row['sourceIssues'], [])
+        for header in (
+            '> 历史版本：v0.13.0\n',
+            '> 版本：v0.13.0 · 版本目标：0.12.0\n',
+            '> 状态：v0.13.0 · 版本目标：错误值\n',
+        ):
+            with self.subTest(header=header):
+                row = vi.inspect_source('hashx', dict(files, **{'docs/tools/hashx.md': header}), [])
+                self.assertIsNone(row['designVersion'])
+                self.assertTrue(row['sourceIssues'])
+
     def test_source_needs_no_master_or_tags(self):
         self.git('branch', '-m', 'topic')
         self.git('tag', '-d', 'hashx-v0.13.0', 'timex-v0.6.0')
@@ -130,6 +151,27 @@ class VersionTests(unittest.TestCase):
             self.assertTrue(self.inspect()['waitx']['sourceIssues'])
             with self.assertRaises(ValueError):
                 vi.source_version('waitx', self.repo)
+
+    def test_go_constant_forms_preserve_uniqueness_and_ignore_comments(self):
+        for declaration in ('const Version = "0.4.2"', 'const Version string = "0.4.2"',
+                            'const (\n Version = "0.4.2"\n)', 'const (\n Version string = "0.4.2"\n)'):
+            with self.subTest(declaration=declaration):
+                issues = []
+                source = '// const Version = "9.9.9"\n' + declaration
+                self.assertEqual(vi.extract('retryx', 'go', source, issues), '0.4.2')
+                self.assertEqual(issues, [])
+                issues = []
+                vi.extract('retryx', 'go', source + '\nconst Version = "0.4.2"\n', issues)
+                self.assertIn('版本声明重复', issues)
+        for expression in ('computedVersion', '"0.4.2" + "-preview"'):
+            with self.subTest(expression=expression):
+                issues = []
+                source = 'const Version = ' + expression
+                self.assertIsNone(vi.extract('retryx', 'go', source, issues))
+                self.assertTrue(issues)
+                issues = []
+                vi.extract('retryx', 'go', 'const Version = "0.4.2"\n' + source, issues)
+                self.assertIn('版本声明重复', issues)
 
     def test_cpp_injection_and_fallback(self):
         cases = [
@@ -204,6 +246,40 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(rows['timex']['designVersion'], '0.6.0')
         self.assertFalse(rows['hashx']['issues'])
         self.assertFalse(rows['timex']['issues'])
+
+    def test_source_requires_commit_object_not_annotated_tag(self):
+        commit = self.git('rev-parse', 'HEAD')
+        inventory = {'tools': [{'tool': 'hashx', 'tagCommit': commit, 'stack': 'cpp',
+                                'effectiveSource': 'xutils-cpp/apps/hashx/CMakeLists.txt'}]}
+        entry = {'tool': 'hashx', 'sourceCommit': commit, 'version': '0.13.0'}
+        status = ins.source_git_status(entry, inventory, self.repo / '.git')
+        self.assertTrue(status['ok'], status)
+        self.assertEqual(status['objectType'], 'commit')
+        entry['sourceCommit'] = self.git('rev-parse', 'hashx-v0.13.0')
+        status = ins.source_git_status(entry, inventory, self.repo / '.git')
+        self.assertTrue(status['objectExists'])
+        self.assertEqual(status['objectType'], 'tag')
+        self.assertIsNone(status['ancestor'])
+        self.assertFalse(status['ok'])
+
+    def test_source_ignores_historical_comment_but_rejects_duplicate_declaration(self):
+        source = 'xutils-cpp/apps/hashx/CMakeLists.txt'
+        declaration = ('set(HASHX_VERSION_VALUE "0.13.0")\n'
+                       'target_compile_definitions(hashx PRIVATE HASHX_VERSION="${HASHX_VERSION_VALUE}")\n')
+        for prefix, expected in [('# set(HASHX_VERSION_VALUE "9.9.9")\n', True),
+                                 ('set(HASHX_VERSION_VALUE "9.9.9")\n', False)]:
+            with self.subTest(prefix=prefix):
+                self.write(source, prefix + declaration)
+                self.commit()
+                commit = self.git('rev-parse', 'HEAD')
+                inventory = {'tools': [{'tool': 'hashx', 'tagCommit': commit, 'stack': 'cpp',
+                                        'effectiveSource': source}]}
+                entry = {'tool': 'hashx', 'sourceCommit': commit, 'version': '0.13.0'}
+                status = ins.source_git_status(entry, inventory, self.repo / '.git')
+                self.assertEqual(status['ok'], expected, status)
+                self.assertEqual(status['versionMatches'], expected, status)
+                if expected:
+                    self.assertEqual(status['sourceVersion'], '0.13.0')
 
     def test_header_conflict_and_parse_failure(self):
         self.write('docs/tools/hashx.md', '# hashx\n\n> 状态：v0.12.0 · 版本目标：0.13.0\n')
@@ -314,6 +390,29 @@ class VersionTests(unittest.TestCase):
 
 
 class InstallTests(unittest.TestCase):
+    def test_archive_identity_checks_json_outcome_without_certifying_source(self):
+        with tempfile.TemporaryDirectory(prefix='xutils-json-identity-') as d:
+            artifact = Path(d) / 'pathx.exe'
+            artifact.write_bytes('身份测试夹具，不执行'.encode('utf-8'))
+            entry = dict(tool='pathx', platform=ins.PLATFORM, version='0.8.6',
+                         path=str(artifact), sha256=ins.sha256(artifact))
+            responses = dict(versionProbe=dict(exitCode=0, stdout='pathx 0.8.6\n'),
+                             helpProbe=dict(exitCode=0, stdout='用法与帮助'))
+            for code, ok, error, accepted in [(0, True, None, True),
+                                               (1, False, dict(code='failed', message='查询失败'), False)]:
+                with self.subTest(exitCode=code):
+                    responses['jsonProbe'] = dict(exitCode=code, stdout=json.dumps(
+                        dict(tool='pathx', version='0.8.6', ok=ok, error=error)))
+                    with patch.object(ins, 'native', return_value=True), \
+                            patch.object(ins, 'identity_probes', return_value=responses):
+                        row = ins.archive_audit([entry])[0]
+                    self.assertEqual(row['identityOk'], accepted)
+                    self.assertFalse(row['verified'])
+                    self.assertFalse(row['sourceBound'])
+                    self.assertEqual(row['jsonProbe']['exitCode'], code)
+                    self.assertEqual(row['status'], 'identity-verified-source-unproven' if accepted
+                                     else 'identity-check-failed')
+
     def test_probe_requires_a_complete_successful_inventory(self):
         items = [dict(tool=t, effectiveVersion='0.1.2') for t in sorted(ins.TOOLS)]
         data = dict(ok=True, commit='a'*40, scope='source', issues=[], tools=items)

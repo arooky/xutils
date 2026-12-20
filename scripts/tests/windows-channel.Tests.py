@@ -2,6 +2,8 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,51 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from channels import windows
+
+
+@unittest.skipUnless(shutil.which('pwsh'), '需要 PowerShell 执行 Scoop 身份校验')
+class ScoopIdentityTests(unittest.TestCase):
+    def test_version_check_rejects_other_tool_and_failed_command(self):
+        source = (Path(__file__).parent / 'scoop-lifecycle.ps1').as_posix().replace("'", "''")
+        # 仅提取隔离子脚本中的纯校验函数，不执行 Scoop 安装或更改环境。
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile('__SOURCE__', [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Scoop 脚本解析失败' }
+$embedded = $ast.FindAll({ param($node)
+    $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and
+    $node.Value.Contains('function Assert-InstalledVersion(')
+}, $true) | Select-Object -First 1
+if (-not $embedded) { throw '未找到 Scoop 隔离子脚本' }
+$inner = [System.Management.Automation.Language.Parser]::ParseInput($embedded.Value, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw 'Scoop 子脚本解析失败' }
+$function = $inner.Find({ param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq 'Assert-InstalledVersion'
+}, $true)
+if (-not $function) { throw '未找到身份校验函数' }
+. ([scriptblock]::Create($function.Extent.Text))
+$cases = @(
+    @{ output = 'linex 0.7.0'; code = 0 },
+    @{ output = "linex 0.7.0`r`n"; code = 0 },
+    @{ output = 'envx 0.7.0'; code = 0 },
+    @{ output = 'linex 0.7.0-preview'; code = 0 },
+    @{ output = 'linex 0.7.0 extra'; code = 0 },
+    @{ output = 'LINEX 0.7.0'; code = 0 },
+    @{ output = 'linex 0.7.0'; code = 1 }
+)
+$accepted = foreach ($case in $cases) {
+    try { Assert-InstalledVersion linex 0.7.0 $case.output $case.code; $true }
+    catch { $false }
+}
+ConvertTo-Json -InputObject @($accepted) -Compress
+""".replace('__SOURCE__', source)
+        result = subprocess.run(['pwsh', '-NoProfile', '-NonInteractive', '-Command', script],
+                                capture_output=True, encoding='utf-8-sig', timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [True, True, False, False, False, False, False])
 
 
 class ChannelTests(unittest.TestCase):

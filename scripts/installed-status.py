@@ -21,6 +21,9 @@ _spec = spec_from_file_location('version_index', Path(__file__).with_name('versi
 _module = module_from_spec(_spec)
 _spec.loader.exec_module(_module)
 TOOLS = _module.TOOLS
+_probe_spec = spec_from_file_location('consume_distribution', Path(__file__).with_name('consume-distribution.py'))
+_probes = module_from_spec(_probe_spec)
+_probe_spec.loader.exec_module(_probes)
 PLATFORM = 'windows' if os.name == 'nt' else 'linux' if sys.platform.startswith('linux') else sys.platform
 
 
@@ -85,25 +88,26 @@ def binding_record(value, entry, inherited_build=None):
 
 
 def source_git_status(entry, inventory, git_dir):
-    status = {'objectExists': None, 'ancestor': None, 'sourceVersion': None, 'versionMatches': None, 'ok': False}
+    status = {'objectExists': None, 'objectType': None, 'ancestor': None, 'sourceVersion': None, 'versionMatches': None, 'ok': False}
     if not git_dir or not re.fullmatch(r'[0-9a-f]{40}', entry.get('sourceCommit', '')):
         return status
     tool = next((r for r in inventory['tools'] if r['tool'] == entry['tool']), None)
     if not tool or not re.fullmatch(r'[0-9a-f]{40}', tool.get('tagCommit', '')):
         return status
     prefix = ['git', '--git-dir', str(git_dir)]
-    exists = subprocess.run([*prefix, 'cat-file', '-e', entry['sourceCommit'] + '^{commit}'], capture_output=True, timeout=30)
+    exists = subprocess.run([*prefix, 'cat-file', '-t', entry['sourceCommit']], capture_output=True, timeout=30)
     status['objectExists'] = exists.returncode == 0
-    if not status['objectExists']:
+    status['objectType'] = exists.stdout.decode('ascii', errors='replace').strip() if status['objectExists'] else None
+    if status['objectType'] != 'commit':
         return status
     r = subprocess.run([*prefix, 'merge-base', '--is-ancestor', entry['sourceCommit'], tool['tagCommit']], capture_output=True, timeout=30)
     status['ancestor'] = r.returncode == 0 if r.returncode in (0, 1) else None
     blob = subprocess.run([*prefix, 'show', entry['sourceCommit'] + ':' + tool['effectiveSource']], capture_output=True, timeout=30)
-    pattern = {'dotnet': r'<Version>([^<]+)</Version>', 'go': r'(?m)^\s*Version\s*=\s*"([^"]+)"',
-               'cpp': r'set\(\s*' + entry['tool'].upper() + r'_VERSION_VALUE\s+"([^"]+)"\s*\)'}.get(tool['stack'])
-    match = re.search(pattern, blob.stdout.decode('utf-8-sig', errors='replace')) if blob.returncode == 0 and pattern else None
-    status['sourceVersion'] = match[1].strip() if match else None
-    status['versionMatches'] = bool(match and status['sourceVersion'] == entry.get('version'))
+    issues = []
+    if blob.returncode == 0 and tool['stack'] in ('dotnet', 'go', 'cpp'):
+        status['sourceVersion'] = _module.extract(entry['tool'], tool['stack'],
+                                                  blob.stdout.decode('utf-8-sig', errors='replace'), issues)
+    status['versionMatches'] = bool(status['sourceVersion'] and not issues and status['sourceVersion'] == entry.get('version'))
     status['ok'] = bool(status['ancestor'] and status['versionMatches'])
     return status
 
@@ -181,7 +185,7 @@ def archive_audit(entries, inventory=None, git_dir=None):
         row['sameBinary'] = sha256(path) == row['actualSha256'] and row.get('stagedSha256', row['actualSha256']) == row['actualSha256']
         row['identityOk'] = (row['sameBinary'] and row['actualVersion'] == entry['version'] and
                              row['helpProbe']['exitCode'] == 0 and bool(row['helpProbe'].get('stdout')) and
-                             row['jsonVersion'] == row['actualVersion'] and row.get('jsonTool') == entry['tool'])
+                             _probes.valid_json_probe(row['jsonProbe'], entry['tool'], entry['version']))
         if not row['identityOk']:
             row['status'] = 'identity-check-failed'
             row['verified'] = False

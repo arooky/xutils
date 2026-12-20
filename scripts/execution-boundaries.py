@@ -6,8 +6,6 @@ import hashlib
 import importlib.util
 import json
 import os
-import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 import signal
 import subprocess
@@ -15,8 +13,13 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+_version_spec = importlib.util.spec_from_file_location('version_index', ROOT / 'scripts/version-index.py')
+versions = importlib.util.module_from_spec(_version_spec)
+_version_spec.loader.exec_module(versions)
 TOOLS = ('timex', 'retryx', 'runx', 'exitx', 'waitx', 'watchfile')
 INPUTS = ('global.json', 'xutils-dotnet', 'xutils-go', 'xutils-cpp')
+DRIVER_INPUTS = ('scripts/execution-boundaries.py', 'scripts/regression.py',
+                 'scripts/regression-checks.json', 'scripts/version-index.py')
 OUTPUT_LIMIT = 8 * 1024 * 1024
 SIGNAL_CONSOLE = False
 PAYLOAD = ('合成中文😀\x00\r\n'.encode() + bytes(range(256))) * 257
@@ -67,15 +70,7 @@ def tool_inputs(name):
 
 
 def source_version(name):
-    if name in ('timex', 'runx'):
-        project = ROOT / 'xutils-dotnet/src' / name.capitalize() / (name.capitalize() + '.csproj')
-        values = [node.text for node in ET.parse(project).getroot().iter('Version')]
-    elif name == 'watchfile':
-        values = re.findall(r'set\(WATCHFILE_VERSION_VALUE "([0-9]+\.[0-9]+\.[0-9]+)"\)', (ROOT / 'xutils-cpp/apps/watchfile/CMakeLists.txt').read_text(encoding='utf-8'))
-    else:
-        values = re.findall(r'\bVersion\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', (ROOT / 'xutils-go/internal' / name / 'core/report.go').read_text(encoding='utf-8'))
-    require(len(values) == 1 and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', values[0]), f'{name}产品版本源不唯一')
-    return values[0]
+    return versions.source_version(name, ROOT)
 
 
 def provenance(data, target_sha='HEAD', external=True):
@@ -592,7 +587,7 @@ def execute_case(spec, seconds=15):
 def run(manifest_path, output):
     data = manifest(manifest_path)
     started_sha = git('rev-parse', 'HEAD')
-    driver_inputs = {name: digest(ROOT / name) for name in ('scripts/execution-boundaries.py', 'scripts/regression.py', 'scripts/regression-checks.json')}
+    driver_inputs = {name: digest(ROOT / name) for name in DRIVER_INPUTS}
     require(not git('status', '--porcelain'), '正式专项要求干净已提交工作树')
     output.mkdir(parents=True, exist_ok=False)
     save(output / 'manifest.json', data)
@@ -612,7 +607,7 @@ def verify(output):
     report = read(output / 'report.json')
     require(report['schema'] == 1 and report['ok'] and report['source_stable'], '专项原运行未通过或运行中来源改变')
     require(report['platform'] == ('win-x64' if os.name == 'nt' else 'linux-x64'), '专项报告平台错误')
-    require(set(report['input_files']) == {'scripts/execution-boundaries.py', 'scripts/regression.py', 'scripts/regression-checks.json'} and all(digest(executor().safe_file(ROOT, name)) == expected for name, expected in report['input_files'].items()), '专项执行器输入已改变')
+    require(set(report['input_files']) == set(DRIVER_INPUTS) and all(digest(executor().safe_file(ROOT, name)) == expected for name, expected in report['input_files'].items()), '专项执行器输入已改变')
     require({(item['tool'], item['case']) for item in report['cases']} == set(cases()) and len(report['cases']) == len(cases()), '专项case缺项/重复或平台不符')
     require(all(item['passed'] and item['status'] == 'passed' and item['exit_code'] == 0 for item in report['cases']), '专项存在失败')
     require(isinstance(report['files'], dict) and report['files'], '专项原件清单为空')

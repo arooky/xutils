@@ -25,7 +25,7 @@ def git(repo, *args):
 
 
 def declarations(repo, commit, tool, source, version, issues):
-    """索引检查值与备用定义，这里另查声明唯一性、宏引用和现有帮助示例。"""
+    """Go 版本及重复声明由同一提交的索引核对，这里补查工具名、帮助和 C++ 宏。"""
     def unique(path, text, pattern, expected, key):
         values = re.findall(pattern, text, re.MULTILINE)
         if values != [expected]:
@@ -34,15 +34,11 @@ def declarations(repo, commit, tool, source, version, issues):
     def read(path):
         return git(repo, "show", f"{commit}:{path.as_posix()}").removeprefix("\ufeff")
 
-    # 仅用于常量声明文件。帮助文件包含网址，须保留原文。
-    def strip_comments(text):
-        return re.sub(r"(?s:/\*.*?\*/)|//[^\n]*", " ", text)
-
     text = read(source)
     if tool in GO:
-        text = strip_comments(text)
-        unique(source, text, r'^\s*ToolName\s*=\s*"([^"]+)"\s*$', tool, "ToolName")
-        unique(source, text, r'^\s*Version\s*=\s*"([^"]+)"\s*$', version, "Version")
+        names = INDEX["go_string_values"](text, "ToolName")
+        if names != [tool]:
+            issues.append(f"{source} 的 ToolName 应唯一且为 {tool}，实际为 {names}")
         help_file = source.parent.parent / "cli/help.go"
         pairs = re.findall(r'"tool"\s*:\s*"([^"]+)"\s*,\s*"version"\s*:\s*"([^"]+)"', read(help_file))
         for name, number in pairs:
@@ -51,7 +47,7 @@ def declarations(repo, commit, tool, source, version, issues):
         return help_file
 
     header = source.parent / "src/version.hpp"
-    code = strip_comments(read(header))
+    code = INDEX["without_comments"](read(header))
     macro = tool.upper() + "_VERSION"
     cmake = re.sub(r"#[^\n]*", "", text)
     unique(source, cmake, rf'^\s*set\(\s*{macro}_VALUE\s+"([^"]+)"\s*\)', version, macro + "_VALUE")
@@ -171,6 +167,32 @@ def self_test():
         save()
         good = audit(repo, names, {})
         check("只凭当前提交核对版本，无需首页、主分支或标签", good["ok"] and len(good["tools"]) == 2)
+        write(go, report.replace("1.2.3", "1.2.4"))
+        committed = audit(repo, {"sizex"}, {})
+        check("未提交的 Go 版本只影响工作树读取", committed["ok"] and committed["tools"][0]["version"] == "1.2.3"
+              and INDEX["source_version"]("sizex", repo) == "1.2.4")
+
+        for label, declaration in [
+            ("独立常量", 'const (\n ToolName = "sizex"\n)\nconst Version = "1.2.3"'),
+            ("显式字符串常量", 'const ToolName = "sizex"\nconst Version string = "1.2.3"'),
+            ("分组显式字符串常量", 'const (\n ToolName string = "sizex"\n Version string = "1.2.3"\n)'),
+        ]:
+            write(go, '// const Version = "9.9.9"\n/*\n ToolName = "other"\n*/\n' + declaration + "\n")
+            save()
+            current = audit(repo, {"sizex"}, {})
+            check(f"Go {label}忽略注释中的旧声明", current["ok"] and current["tools"][0]["version"] == "1.2.3")
+
+        for label, declaration, marker in [
+            ("计算表达式", report.replace('"1.2.3"', '"1.2.3" + "-preview"'), "无法确定构建版本"),
+            ("无效重复版本", report + 'const Version string = computedVersion\n', "版本声明重复"),
+            ("重复工具名", report + 'const ToolName string = "sizex"\n', "ToolName 应唯一"),
+            ("错误工具名", report.replace("sizex", "other"), "ToolName 应唯一"),
+        ]:
+            write(go, declaration)
+            save()
+            current = audit(repo, {"sizex"}, {})
+            check(f"Go 拒绝{label}", not current["ok"] and any(marker in msg for msg in current["issues"]))
+
         write(go, report + 'Version = "1.0.0"\n')
         write(help_file, '{"tool":"sizex","version":"1.0.0"}')
         write("docs/tools/hashx.md", "> 状态：v1.2.3 · 版本目标：1.0.0\n")
@@ -179,7 +201,7 @@ def self_test():
         save()
         bad = audit(repo, names, {})
         check("源码冲突应拒绝", not bad["ok"])
-        for marker in ("Version 应唯一", "示例为", "设计", "备用版本", "kToolVersion", "HASHX_VERSION 应唯一"):
+        for marker in ("sizex：版本声明重复", "示例为", "设计", "备用版本", "kToolVersion", "HASHX_VERSION 应唯一"):
             check(marker, any(marker in issue for issue in bad["issues"]))
 
     for name, code, expected in [

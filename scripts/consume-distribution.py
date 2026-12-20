@@ -18,6 +18,26 @@ SAFE={'pathx':['normalize','.','--json'],'whichx':['resolve','f11-definitely-mis
       'gitwhy':['--json'],'sizex':['f11-missing-input','--json']}
 
 
+def valid_json_probe(response, tool, version):
+    """核对固定安全探针的结果；正常查询与故意错误的输入各按其契约判定。"""
+    expected = {'pathx': 0, 'urlx': 0, 'exitx': 0, 'whichx': 1,
+                'dnsx': 3, 'portcheck': 3, 'driftx': 4, 'runx': 4, 'sizex': 4}.get(tool, 2)
+    if type(response.get('exitCode')) is not int or response['exitCode'] != expected or response.get('timedOut'):
+        return False
+    try:
+        model = json.loads(response.get('stdout', ''))
+    except (ValueError, TypeError):
+        return False
+    if (not isinstance(model, dict) or model.get('tool') != tool or model.get('version') != version
+            or model.get('ok') is not (expected == 0)):
+        return False
+    error = model.get('error')
+    if expected == 0:
+        return 'error' in model and error is None
+    return (isinstance(error, dict) and isinstance(error.get('code'), str) and bool(error['code'].strip())
+            and isinstance(error.get('message'), str) and bool(error['message'].strip()))
+
+
 def upgrade_plan(work, representative, delta_pairs):
     """历史代表和本批差量各有独立安装根，同工具的不同旧版覆盖均保留。"""
     for kind,pairs in [('historical',representative),('delta',delta_pairs)]:
@@ -180,10 +200,9 @@ def main():
         exe=Path(state['executable'])
         if p.sha(exe.read_bytes())!=entry['artifactSha256']:raise ValueError('安装实物hash不符')
         version=probe(exe,['--version']);help=probe(exe,['--help']);machine=probe(exe,SAFE.get(entry['tool'],['--json','--f11-invalid-option']))
-        model=json.loads(machine['stdout'])
         if (version['exitCode']!=0 or version['stdout'].strip()!=entry['tool']+' '+entry['version'] or
                 help['exitCode']!=0 or not help['stdout'].strip() or
-                model['tool']!=entry['tool'] or model['version']!=entry['version']):raise ValueError('本平台实物身份不符')
+                not valid_json_probe(machine,entry['tool'],entry['version'])):raise ValueError('本平台实物身份不符')
         return dict(tool=entry['tool'],version=entry['version'],artifactSha256=entry['artifactSha256'],executable=str(exe),ok=True)
     def snapshot(root):return {x.relative_to(root).as_posix():p.sha(x.read_bytes()) for x in root.rglob('*') if x.is_file()}
     try:

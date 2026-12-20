@@ -30,6 +30,47 @@ def fake_binary(platform):
     return b'\x7fELF\x02\x01' + b'\0' * 12 + b'\x3e\0' + b'\0' * 50
 
 
+class ProbeIdentityTests(unittest.TestCase):
+    def test_error_probe_rejects_empty_or_whitespace_diagnostics(self):
+        for field in ('code', 'message'):
+            for value in ('', ' \t\r\n'):
+                model = dict(tool='headx', version='0.1.0', ok=False,
+                             error=dict(code='invalid_option', message='无效选项'))
+                model['error'][field] = value
+                with self.subTest(field=field, value=value):
+                    self.assertFalse(consumer.valid_json_probe(
+                        dict(exitCode=2, stdout=json.dumps(model)), 'headx', '0.1.0'))
+
+    def test_success_probe_requires_successful_query_and_complete_identity(self):
+        model = dict(tool='pathx', version='0.8.6', ok=True, error=None)
+        valid = dict(exitCode=0, stdout=json.dumps(model))
+        self.assertTrue(consumer.valid_json_probe(valid, 'pathx', '0.8.6'))
+        cases = [valid | dict(exitCode=1), valid | dict(exitCode=False), valid | dict(timedOut=True),
+                 valid | dict(stdout='[]'), valid | dict(stdout='invalid'),
+                 valid | dict(stdout=json.dumps({k: v for k, v in model.items() if k != 'ok'})),
+                 valid | dict(stdout=json.dumps({k: v for k, v in model.items() if k != 'error'}))]
+        for change in [dict(tool='urlx'), dict(version='0.8.7'), dict(ok=False), dict(ok='true'),
+                       dict(error={'code': 'failed', 'message': '失败'})]:
+            cases.append(valid | dict(stdout=json.dumps(model | change)))
+        for response in cases:
+            with self.subTest(response=response):
+                self.assertFalse(consumer.valid_json_probe(response, 'pathx', '0.8.6'))
+
+    def test_intentionally_invalid_probe_requires_expected_error(self):
+        for tool, code in [('whichx', 1), ('portcheck', 3), ('runx', 4), ('headx', 2)]:
+            model = dict(tool=tool, version='0.1.0', ok=False,
+                         error=dict(code='expected_error', message='固定输入触发的预期错误'))
+            valid = dict(exitCode=code, stdout=json.dumps(model))
+            with self.subTest(tool=tool):
+                self.assertTrue(consumer.valid_json_probe(valid, tool, '0.1.0'))
+                for actual_code in (0, 124, 5):
+                    self.assertFalse(consumer.valid_json_probe(valid | dict(exitCode=actual_code), tool, '0.1.0'))
+                for change in [dict(ok=True), dict(error=None), dict(error='failed'),
+                               dict(error={'code': '', 'message': '错误'}), dict(error={'code': 'failed'})]:
+                    self.assertFalse(consumer.valid_json_probe(
+                        valid | dict(stdout=json.dumps(model | change)), tool, '0.1.0'))
+
+
 class DeltaPackaging(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -181,6 +222,36 @@ class DeltaPackaging(unittest.TestCase):
         self.assertIn(b'--full-setup', result.stderr)
         self.assertIn(b'--manager', result.stderr)
         self.assertFalse(work.exists())
+
+    def test_consumer_rejects_failed_json_identity_and_preserves_exit_code(self):
+        from unittest.mock import patch
+        work = self.root / 'json-identity'
+        report = self.root / 'json-identity-report.json'
+        args = ['consume-distribution.py', '--bundle', str(self.base), '--work', str(work), '--output', str(report)]
+        real_run = subprocess.run
+
+        def fake_probe(command, *args, **kwargs):
+            if Path(command[0]).stem.startswith('tool'):
+                tool = Path(command[0]).stem
+                if command[1:] == ['--version']:
+                    return subprocess.CompletedProcess(command, 0, (tool + ' 0.2.0\n').encode(), b'')
+                if command[1:] == ['--help']:
+                    return subprocess.CompletedProcess(command, 0, b'usage\n', b'')
+                self.assertEqual(command[1:], ['--json', '--f11-invalid-option'])
+                model = dict(tool=tool, version='0.2.0', ok=False,
+                             error=dict(code='failed', message='错误码与固定输入不符'))
+                return subprocess.CompletedProcess(command, 1, json.dumps(model).encode(), b'original error')
+            return real_run(command, *args, **kwargs)
+
+        with patch.object(sys, 'argv', args), patch.object(subprocess, 'run', fake_probe):
+            with self.assertRaisesRegex(ValueError, '本平台实物身份不符'):
+                consumer.main()
+        partial = p.loads(report.read_bytes())
+        self.assertFalse(partial['ok'])
+        self.assertEqual(partial['installed'], [])
+        self.assertEqual(len(partial['probes']), 3)
+        self.assertEqual(partial['probes'][-1]['exitCode'], 1)
+        self.assertEqual(partial['probes'][-1]['stderr'], 'original error')
 
     def test_unchanged_zip_bytes_reused(self):
         output = self.root / 'unchanged'

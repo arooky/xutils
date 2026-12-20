@@ -15,7 +15,8 @@ Windows 请显式写出实物路径的 `.exe` 后缀，路径有空格时将整�
 
 - 默认核对 Go 与 C++ 全部产品的源码。可重复指定 `--tool` 以缩小范围。传入 `--binary` 时默认检查这些映射的工具，若同时指定 `--tool`，两边的工具集合必须一致。工具重名、缺少映射或混入其他技术栈都作为用法错误处理。
 - 复用 [version-index.py](../../scripts/version-index.py) 的源码检查，只汇总选中工具的诊断。版本声明和设计头部取自目标仓库同一提交，无需本地 master 或标签。可选工具名从脚本所在工作树的 `xutils-go/cmd` 与 `xutils-cpp/apps` 枚举，`--repo` 只切换待核对的仓库，不读取其未提交的声明。
-- Go 检查 `core/report.go` 的唯一工具名与版本常量，以及 `cli/help.go` 中带工具名、版本号的静态 JSON 示例。Sizex 使用 `internal/core` 和 `internal/cli`。C++ 检查 CMake 版本值、向目标实际传入的版本宏、`src/version.hpp` 的工具名和版本宏引用，并核对存在的备用版本定义。按仓库现有声明形式识别，未实现通用 Go、CMake 或 C++ 解析器。遇到新声明形式应先核实再更新检查。
+- Go 的 `core/report.go` 中，`ToolName` 和 `Version` 各需一个字符串字面量。两者可独立或分组声明，也可显式指定 `string`。忽略注释，拒绝重复声明和计算表达式。版本直接采用同一提交的索引结果，另核对 `cli/help.go` 中带工具名、版本号的静态 JSON 示例。Sizex 使用 `internal/core` 和 `internal/cli`。
+- C++ 检查 CMake 版本值、向目标实际传入的版本宏、`src/version.hpp` 的工具名和版本宏引用，并核对存在的备用版本定义。脚本按仓库现有声明形式识别，未实现通用 Go、CMake 或 C++ 解析器。遇到新声明形式应先核实再更新检查。
 - 仅对显式指定的实物分别执行 `-V`、`--version`，不用 shell 拼接命令，也不在 PATH 寻找产品。每次最多 5 秒，要求退出 0、stderr 为空、stdout 严格为一行 `工具名 版本号`（LF 或 CRLF）。未给实物时报告只说明源码结果。通过只说明上述版本一致，不能证明实物来自所选源码、具备完整功能、已经安装或已经发行。
 
 ## 如何读结果

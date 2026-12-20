@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('execution_boundaries', ROOT / 'scripts/execution-boundaries.py')
@@ -21,6 +22,25 @@ class ContractTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_source_versions_ignore_comments_but_reject_real_duplicates(self):
+        cases = [
+            ('retryx', 'xutils-go/internal/retryx/core/report.go', '// Version = "0.0.1"\n',
+             'const Version = "0.4.2"\n', '', '0.4.2'),
+            ('watchfile', 'xutils-cpp/apps/watchfile/CMakeLists.txt', '# set(WATCHFILE_VERSION_VALUE "0.0.1")\n',
+             'set(WATCHFILE_VERSION_VALUE "0.8.4")\n',
+             'target_compile_definitions(watchfile PRIVATE WATCHFILE_VERSION="${WATCHFILE_VERSION_VALUE}")\n', '0.8.4'),
+        ]
+        for tool, relative, comment, declaration, injection, expected in cases:
+            with self.subTest(tool=tool):
+                source = self.root / relative
+                source.parent.mkdir(parents=True)
+                source.write_text(comment + declaration + injection, encoding='utf-8')
+                with patch.object(gate, 'ROOT', self.root):
+                    self.assertEqual(gate.source_version(tool), expected)
+                    source.write_text(declaration * 2 + injection, encoding='utf-8')
+                    with self.assertRaises(ValueError):
+                        gate.source_version(tool)
 
     def fixture(self):
         evidence = self.root / 'build.log'
@@ -158,7 +178,7 @@ class ContractTests(unittest.TestCase):
             gate.save(folder / 'case.json', detail)
             rows.append(dict(tool=tool, case=case, passed=True, status='passed', exit_code=0, observation=detail))
         files = {path.relative_to(self.root).as_posix(): gate.digest(path) for path in self.root.rglob('*') if path.is_file()}
-        report = dict(schema=1, sha=gate.git('rev-parse', 'HEAD'), build_source_sha=gate.git('rev-parse', 'HEAD'), source_trees=gate.source_trees('HEAD'), platform='win-x64' if os.name == 'nt' else 'linux-x64', source_stable=True, input_files={name: gate.digest(ROOT / name) for name in ('scripts/execution-boundaries.py', 'scripts/regression.py', 'scripts/regression-checks.json')}, cases=rows, files=files, ok=True)
+        report = dict(schema=1, sha=gate.git('rev-parse', 'HEAD'), build_source_sha=gate.git('rev-parse', 'HEAD'), source_trees=gate.source_trees('HEAD'), platform='win-x64' if os.name == 'nt' else 'linux-x64', source_stable=True, input_files={name: gate.digest(ROOT / name) for name in ('scripts/execution-boundaries.py', 'scripts/regression.py', 'scripts/regression-checks.json', 'scripts/version-index.py')}, cases=rows, files=files, ok=True)
         gate.save(self.root / 'report.json', report)
         self.assertEqual(gate.verify(self.root), 0)
         variants = [dict(report, ok=False), dict(report, source_stable=False), dict(report, cases=rows[:-1]), dict(report, cases=rows+[rows[0]]), dict(report, files={})]
@@ -166,6 +186,8 @@ class ContractTests(unittest.TestCase):
         wrong = copy.deepcopy(report); wrong['cases'][0]['observation']['passed'] = False; variants.append(wrong)
         wrong = copy.deepcopy(report); del wrong['files'][next(key for key in files if key.endswith('/case.json'))]; variants.append(wrong)
         wrong = copy.deepcopy(report); del wrong['files'][next(key for key in files if key.endswith('/version.stdout'))]; variants.append(wrong)
+        wrong = copy.deepcopy(report); del wrong['input_files']['scripts/version-index.py']; variants.append(wrong)
+        wrong = copy.deepcopy(report); wrong['input_files']['scripts/version-index.py'] = '0'*64; variants.append(wrong)
         for bad in variants:
             gate.save(self.root / 'report.json', bad)
             with self.assertRaises(ValueError):

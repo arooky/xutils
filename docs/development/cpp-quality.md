@@ -37,6 +37,8 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 
 ## 普通 Release 冒烟
 
+版本使用 `version-index.py` 的同一有效声明解析：只读取当前工具的构建声明，忽略注释和其他工具的变量；重复声明、缺少宏注入或实物版本不符仍失败。
+
 对七个工具分别取普通 Release 的 `apps/<工具>` 目录作为 `-BinariesRoot`。Windows 应含同次 vcpkg applocal DLL，Linux 另核实动态链接解析。逐个运行其中的主程序 `--version`、`--help` 以及 `pwsh scripts/smoke.ps1 -Tool <工具> -BinariesRoot <目录> -Json -ReportPath <新报告文件>`。报告父目录须已存在，每个工具使用独立文件。逐项确认工具路径、版本、SHA256、有实跑用例且 failed/skipped 都为 0。交付只使用普通 Release，流程改动沿用产品原版本与标签。
 
 ## Windows 控制台状态

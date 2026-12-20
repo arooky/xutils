@@ -63,6 +63,16 @@ def without_comments(text):
     return re.sub(r'(?s:/\*.*?\*/)|//[^\n]*', ' ', text)
 
 
+def go_string_values(text, name):
+    """按声明保留每次赋值，非字面量也占一项，避免漏报重复。"""
+    pattern = rf'(?m)^\s*(?:const\s+)?{re.escape(name)}(?:\s+string)?\s*=\s*([^\r\n]+)'
+    values = []
+    for declaration in re.findall(pattern, without_comments(text)):
+        literal = re.fullmatch(r'"([^"]+)"[ \t]*;?[ \t]*', declaration)
+        values.append(literal[1] if literal else None)
+    return values
+
+
 def extract(tool, stack, text, issues):
     if stack == 'dotnet':
         try:
@@ -70,7 +80,7 @@ def extract(tool, stack, text, issues):
         except ET.ParseError:
             values = []
     elif stack == 'go':
-        values = re.findall(r'(?m)^\s*Version\s*=\s*"([^"]+)"', without_comments(text))
+        values = go_string_values(text, 'Version')
     else:
         macro = tool.upper() + '_VERSION'
         cmake = re.sub(r'#[^\n]*', '', text)
@@ -163,9 +173,24 @@ def embedded_versions(tool, stack, path, version, files, issues):
 def inspect_source(tool, files, projects):
     issues, sources = [], []
     design = f'docs/tools/{tool}.md'
-    header = '\n'.join(line for line in files.get(design, '').splitlines()[:10] if line.startswith('>'))
-    versions = set(re.findall(rf'(?:版本(?:目标)?|状态)[：:][ \t]*v?({VERSION})(?![0-9A-Za-z.+-])', header))
-    design_version = next(iter(versions)) if len(versions) == 1 else None
+    versions, invalid_version = set(), False
+    for line in files.get(design, '').splitlines()[:10]:
+        if not line.lstrip().startswith('>'):
+            continue
+        for field in re.split(r'[·|]', line.lstrip()[1:]):
+            declaration = re.match(r'\s*(?:当前)?(版本(?:目标)?|状态)[：:][ \t]*(.*)', field)
+            if not declaration:
+                continue
+            label, value = declaration.groups()
+            # “设计中”等非版本状态不是声明；历史说明也不因包含“版本”二字成为输入。
+            if label == '状态' and not re.match(r'v?\d', value):
+                continue
+            version_match = re.match(rf'v?({VERSION})(?![0-9A-Za-z.+-])', value)
+            if version_match:
+                versions.add(version_match[1])
+            else:
+                invalid_version = True
+    design_version = next(iter(versions)) if len(versions) == 1 and not invalid_version else None
     if design_version is None:
         issues.append('设计头部状态与版本目标不一致' if versions else '无法提取设计版本')
     stack = path = version = None

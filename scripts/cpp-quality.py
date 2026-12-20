@@ -2,11 +2,11 @@
 """在当前 x64 平台构建并实跑 C++ 质量门禁。"""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
-import re
 import shlex
 import shutil
 import subprocess
@@ -17,6 +17,9 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "xutils-cpp"
 TOOLS = ("hashx", "headx", "encx", "proctree", "watchfile", "pidofx", "ownx")
+_version_spec = importlib.util.spec_from_file_location('version_index', ROOT / 'scripts/version-index.py')
+versions = importlib.util.module_from_spec(_version_spec)
+_version_spec.loader.exec_module(versions)
 
 
 def run(args, **kwargs):
@@ -38,8 +41,10 @@ def release_smoke(build, report):
         for option in ("version", "help"):
             with (report / f"{tool}-{option}.stdout").open("wb") as out, (report / f"{tool}-{option}.stderr").open("wb") as err:
                 run([binary, "--" + option], stdout=out, stderr=err)
-        match = re.search(r'set\(\w+_VERSION_VALUE "([^"]+)"', (SOURCE / "apps" / tool / "CMakeLists.txt").read_text(encoding="utf-8"))
-        if not match or (report / f"{tool}-version.stdout").read_text(encoding="utf-8").strip() != tool + " " + match[1]:
+        issues = []
+        expected_version = versions.extract(tool, 'cpp',
+            (SOURCE / "apps" / tool / "CMakeLists.txt").read_text(encoding="utf-8-sig"), issues)
+        if issues or (report / f"{tool}-version.stdout").read_text(encoding="utf-8").strip() != tool + " " + expected_version:
             raise ValueError(f"{tool} 产物版本与构建来源不符")
         if (report / f"{tool}-help.stdout").stat().st_size < 100:
             raise ValueError(f"{tool} 帮助输出缺失")
@@ -52,7 +57,7 @@ def release_smoke(build, report):
         if (data["tool"] != tool or Path(data[tool]).resolve() != binary or digest(binary) != before
                 or counts["failed"] != 0 or counts["skipped"] != 0 or counts["passed"] <= 0):
             raise ValueError(f"{tool} smoke 来源、实跑或结果不符合要求")
-        artifacts.append(dict(tool=tool, version=match[1], sha256=before, summary=counts,
+        artifacts.append(dict(tool=tool, version=expected_version, sha256=before, summary=counts,
                               dlls={path.name: digest(path) for path in folder.glob("*.dll")}))
     (report / "artifacts.json").write_text(json.dumps(artifacts, ensure_ascii=False, indent=2), encoding="utf-8")
 
