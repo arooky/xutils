@@ -92,8 +92,7 @@ internal static class CommandRuntime
                 throw GitwhyException.NoHistory(raw);
             }
 
-            bool literal = lines is not null || revisionArg is not null;
-            string pathspec = ToPathspec(identity.TopLevel, full, literal);
+            string pathspec = ToPathspec(identity.TopLevel, full);
             if (lines is GitBlameParser.LineSpan span)
             {
                 string oid = GitProcess.ResolveCommit(identity.TopLevel, revisionArg ?? "HEAD");
@@ -269,9 +268,8 @@ internal static class CommandRuntime
 
     /// <summary>
     /// 相对工作树根的 git 路径。Windows 上 <c>\</c> 是分隔符；Unix 上保留反斜杠，它是文件名的一部分。
-    /// 未钉修订的旧查询仍把反斜杠换成 <c>/</c>，与 v0.4.2 一致。
     /// </summary>
-    private static string ToPathspec(string topLevel, string fullPath, bool literalName)
+    private static string ToPathspec(string topLevel, string fullPath)
     {
         string relative;
         try
@@ -288,7 +286,7 @@ internal static class CommandRuntime
             return ".";
         }
 
-        if (!literalName || OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
         {
             return relative.Replace('\\', '/');
         }

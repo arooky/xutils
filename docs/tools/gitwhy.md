@@ -1,10 +1,16 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13。
+> 版本：v0.8.1 · 技术栈：C#/.NET · 修订：2026-12-22。
 
 [日常用法与示例](../user/tools/gitwhy.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.8.1 按字面路径查找提交
+
+全部查询按相对仓库根的字面路径调用 Git。以 `file[1].txt` 和 `file1.txt` 分别提交的仓库为例，`gitwhy --json 'file[1].txt'` 的 `result.sha` 应与 `git --literal-pathspecs log -1 --format=%H -- 'file[1].txt'` 一致。只传 `--` 可以分隔选项与路径，Git 仍可能把方括号解释为模式，所以查询同时传入 `--literal-pathspecs`。该规则适用于普通、历史、跟随改名、单行、区间、指定修订和比较查询。已删除路径仍能查到删除提交，从未出现过的路径返回 `no_history`（4）。
+
+Windows 下反斜杠表示路径分隔符。Unix 下 `x\y` 和 `x/y` 分属不同路径，星号和开头的 `:(glob)` 等也按文件名原文处理。命令行使用单引号保护文件名，防止 shell 在启动程序前展开通配符。
 
 ## v0.8.0 比较两个快照中同一行号的归属
 
@@ -93,7 +99,7 @@ gitwhy [options] <path>
 
 | 位置参数 | 约束 |
 |----------|------|
-| `<path>` | 必需；恰好一个 git pathspec（文件或目录；`--line` 时必须是文件） |
+| `<path>` | 必需；恰好一个字面路径（文件或目录；`--line` 时必须是文件） |
 | 空字符串 / 仅空白 | 输入无效（退出码 **3**），不发起查询 |
 
 ### 2.0 版本分期
@@ -117,7 +123,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.0`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.1`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -129,7 +135,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -177,8 +183,8 @@ n 必须是十进制正整数（≥ 1）。缺省 **10**。校验在 spawn git *
 
 spawn（I/O）：
 
-- 无 `--line`：`git log [-c --follow] -n <n> --pretty=tformat:… --numstat -- <pathspec>`
-- 有 `--line <N>`：`git log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:… -s`（`--no-patch`）。git 做得到行历史，故**不**与 `--line` 互斥
+- 无 `--line`：`git --literal-pathspecs log [--follow] -n <n> --pretty=tformat:… --numstat -- <pathspec>`
+- 有 `--line <N>`：`git --literal-pathspecs log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:… -s`（`--no-patch`）。git 做得到行历史，故**不**与 `--line` 互斥
 - 不得加 `--since` / `--author` / `--first-parent`
 
 人类轨（非 `-q`）：**一行一次变更**，不重复 v0.3 的 path/commit 块：
@@ -211,7 +217,7 @@ git rev-parse --verify --end-of-options <REV>^{commit}
 - 空修订、解析失败、剥不到提交、输出不是单个 OID → `error.code="invalid_revision"`，退出码 **3**
 - 仓库尚无任何提交 → 仍是 `no_history`，退出码 **4**（与 v0.4 相同，不把空仓说成非法修订）
 
-未传 `--revision` 时，最后变更与 `--history` 的 spawn 参数与 v0.4.2 相同。`--line` 在未传 `--revision` 时仍 blame **当前工作区**（未提交行 → `no_history`）。
+未传 `--revision` 时，最后变更与 `--history` 也按字面路径执行。`--line` 在未传 `--revision` 时仍 blame **当前工作区**（未提交行 → `no_history`）。
 
 显式 `--revision` 之后：
 
@@ -297,17 +303,17 @@ gitwhy --revision HEAD --line 1 README.md
 
 - 对 `<path>` 做 `GetFullPath`；从「路径父目录（文件存在时）/ 路径自身（目录存在时）/ 父目录存在时用父目录 / 否则 cwd」出发
 - `git -C <start> rev-parse --show-toplevel` 得到工作树根
-- pathspec 用相对 toplevel 的 `/` 路径交给 `git log` / `git blame`
+- 字面路径用相对仓库根的 `/` 路径交给 `git log` / `git blame`
 - 通过 `ProcessStartInfo` + `ArgumentList` spawn 本机 `git`，不经 shell，不引 LibGit2Sharp
-- 固定注入 `-C <toplevel> -c core.quotepath=false -c i18n.logOutputEncoding=utf-8`。两个 `-c` 都在子命令之前；`quotepath` 仍在前。其后的 `log` / `blame` 参数顺序与 v0.4.1 相同。`logOutputEncoding` 覆盖仓库或用户配置里的同名项，保证作者、主题和文件名按 UTF-8 输出
+- 固定注入 `-C <toplevel> -c core.quotepath=false -c i18n.logOutputEncoding=utf-8`。两个 `-c` 都在子命令之前；`quotepath` 仍在前。其后的 `log` / `blame` 查询统一启用字面路径。`logOutputEncoding` 覆盖仓库或用户配置里的同名项，保证作者、主题和文件名按 UTF-8 输出
 - 环境变量 `GIT_TERMINAL_PROMPT=0`
 - stdout/stderr 按 **UTF-8**
 - 子进程超时 **30s** → 退出码 **124**
-- 缺省日志：`git log -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
-- `--follow`：`git log --follow -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
-- `--line <N>`（无 `--revision`）：`git blame -L <N>,<N> --porcelain -- <pathspec>`
-- `--history [<n>]`：`git log [-c --follow] -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
-- `--history` + `--line <N>`：`git log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s -s`
+- 缺省日志：`git --literal-pathspecs log -1 --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
+- `--follow`：`git --literal-pathspecs log --follow -1 --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
+- `--line <N>`（无 `--revision`）：`git --literal-pathspecs blame -L <N>,<N> --porcelain -- <pathspec>`
+- `--history [<n>]`：`git --literal-pathspecs log [--follow] -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
+- `--history` + `--line <N>`：`git --literal-pathspecs log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s -s`
 - `--revision` / `--lines`：先 `rev-parse --verify --end-of-options`，再只把 OID 传给后续命令，并加 `--literal-pathspecs`（见 §2.1.3、§2.1.4）
 - 无 `-m` / `--first-parent` / `--since` / `--author`；`--line` 不加 `-C` / `-M`
 - 尚无任何提交的仓库、未跟踪路径、从未提交过的路径：退出码 **4**，`error.code="no_history"`
@@ -469,7 +475,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -501,7 +507,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -535,7 +541,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -647,7 +653,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.1`。
 
 ## 9. 实现与测试要点
 

@@ -123,8 +123,10 @@ for line in help_out.split('示例:',1)[1].split('退出码:',1)[0].split('\n'):
     if m:examples.append(m.group(1).split())
 assert examples == [
     ['README.md'], ['--json', 'README.md'], ['--follow', 'README.md'],
-    ['--line', '1', 'README.md'], ['--history', '2', 'README.md'],
+    ['--line', '1', 'README.md'], ['--line', '1', 'README.md', '--show-files'],
+    ['README.md', '--show-files'], ['--history', '2', 'README.md'],
     ['--lines', '1:2', 'README.md'], ['--revision', 'HEAD', '--line', '1', 'README.md'],
+    ['--compare', 'HEAD~1', '--lines', '1:2', 'README.md'],
     ['--completion', 'bash', '>', 'gitwhy-completion.bash'], ['--man', '>', 'gitwhy.1'],
 ], examples
 for i,args in enumerate(examples):
@@ -195,7 +197,8 @@ query('empty-path',' ',expected=3,error='invalid_path')
 query('git-missing','README.md',extra={'PATH':str(home)},expected=4,error='git_not_found')
 unborn=fixture/'unborn';unborn.mkdir();g('init','-b','master','--template='+str(template),cwd=unborn)
 query('unborn','--revision','bad','file',cwd=unborn,expected=4,error='no_history')
-query('not-repo',str(home),expected=4,error='not_a_repo')
+# 即使结果目录位于工作树中，非仓库样例也不能向上发现宿主仓库。
+query('not-repo',str(home),expected=4,error='not_a_repo',extra={'GIT_CEILING_DIRECTORIES':str(fixture)})
 original_repo=repo
 repo=fixture/'sha256';repo.mkdir();g('init','-b','master','--object-format=sha256','--template='+str(template))
 a256=commit({'README.md':'SOURCE-LINE-MUST-NOT-ECHO-a\nSOURCE-LINE-MUST-NOT-ECHO-b\n'},'SHA256')

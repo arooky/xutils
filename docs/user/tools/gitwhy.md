@@ -40,6 +40,17 @@ gitwhy --compare HEAD~1 --lines 1:2 README.md
 命令成功返回 0，包含归属变化时也一样。两边都没有此文件返回 4。
 加 `--json` 读取每行的 `status`、`before`、`after`。缺行时相应一侧为空，报告不含源码正文。
 
+## 查带方括号或减号的文件名
+
+假设仓库里先后提交了 `file[1].txt` 和 `file1.txt`。在 Bash 或 PowerShell 中给文件名加上单引号，就能查到前一个文件的变更。若文件名以减号或 `@` 开头，在名称前加 `--`。
+
+```sh
+gitwhy --json 'file[1].txt'
+gitwhy --history 2 -- '-中文 文件[1].txt'
+```
+
+Unix 上的 `'x\y'` 指一个文件名，Windows 上则指 `x` 目录里的 `y`。路径中的星号和方括号都按字面查找。删除过的文件仍可用原名查历史。
+
 ## 使用提示
 
 把 README.md 换成仓库中已提交的文件。指定行号前，先确认目标版本包含该行。

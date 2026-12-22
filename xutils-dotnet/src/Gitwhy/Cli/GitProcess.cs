@@ -69,18 +69,12 @@ internal static class GitProcess
     }
 
     /// <summary>
-    /// 查询路径最近 <paramref name="maxCount"/> 次变更。缺省 <c>git log -1</c>；
+    /// 查询路径最近 <paramref name="maxCount"/> 次变更。缺省 <c>git --literal-pathspecs log -1</c>；
     /// <paramref name="follow"/> 为 true 时插入 <c>--follow</c>（I/O）。
     /// </summary>
     internal static string Log(string repoPath, string pathspec, bool follow, int maxCount = 1, string? revision = null)
     {
-        var args = new List<string>();
-        if (revision is not null)
-        {
-            args.Add("--literal-pathspecs");
-        }
-
-        args.Add("log");
+        var args = new List<string> { "--literal-pathspecs", "log" };
         args.Add("--no-show-signature");
         args.Add("--no-ext-diff");
         args.Add("--no-textconv");
@@ -105,19 +99,13 @@ internal static class GitProcess
 
     /// <summary>
     /// 查询文件第 <paramref name="line"/> 行最近 <paramref name="maxCount"/> 次变更（I/O）。
-    /// spawn <c>git log -L N,N:pathspec -n --pretty=tformat:… -s</c>。不可与 --follow 同用。
+    /// spawn <c>git --literal-pathspecs log -L N,N:pathspec -n --pretty=tformat:… -s</c>。不可与 --follow 同用。
     /// </summary>
     internal static string LogLineHistory(string repoPath, string pathspec, int line, int maxCount, string? revision = null)
     {
         string lineToken = line.ToString(System.Globalization.CultureInfo.InvariantCulture);
         string range = lineToken + "," + lineToken + ":" + pathspec;
-        var args = new List<string>();
-        if (revision is not null)
-        {
-            args.Add("--literal-pathspecs");
-        }
-
-        args.Add("log");
+        var args = new List<string> { "--literal-pathspecs", "log" };
         args.Add("--no-show-signature");
         args.Add("--no-ext-diff");
         args.Add("--no-textconv");
@@ -160,18 +148,12 @@ internal static class GitProcess
 
     /// <summary>
     /// 查询文件第 <paramref name="line"/> 行的只读 blame（I/O）。
-    /// spawn <c>git blame -L N,N --porcelain -- pathspec</c>。
+    /// spawn <c>git --literal-pathspecs blame -L N,N --porcelain -- pathspec</c>。
     /// </summary>
     internal static string Blame(string repoPath, string pathspec, int line, string? revision = null)
     {
         string range = line.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var args = new List<string>();
-        if (revision is not null)
-        {
-            args.Add("--literal-pathspecs");
-        }
-
-        args.Add("blame");
+        var args = new List<string> { "--literal-pathspecs", "blame" };
         args.Add("-L");
         args.Add(range + "," + range);
         args.Add("--porcelain");

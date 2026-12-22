@@ -396,6 +396,96 @@ public class CliLinesTests
     }
 
     [Fact]
+    public void LiteralPath_BracketAndDashAcrossAllQueries()
+        => CheckLiteralQueries("-中文 文件[1].txt", "-中文 文件1.txt");
+
+    [UnixOnlyFact("反斜杠只在 Unix 上是文件名的一部分")]
+    public void LiteralPath_UnixBackslashAcrossAllQueries()
+        => CheckLiteralQueries(@"a\b", "a/b");
+
+    private static void CheckLiteralQueries(string path, string decoy)
+    {
+        using var repo = new CliTests.TempRepo();
+        repo.Write(path, Secret + "\n");
+        repo.Git("--literal-pathspecs", "add", "--", path);
+        repo.CommitStaged("target", null, null);
+        string oid = repo.RevParse("HEAD");
+        repo.Commit(decoy, "other\n", "decoy");
+        string head = repo.RevParse("HEAD");
+        Assert.NotEqual(oid, head);
+        Assert.Equal(oid, repo.Git("--literal-pathspecs", "log", "-1", "--format=%H", "--", path).Trim());
+
+        JsonElement Query(params string[] args)
+        {
+            CliTests.CliResult r = CliTests.RunInCwd(repo.Root, ["--json", .. args, "--", path]);
+            Assert.Equal(ExitCodes.Ok, r.Exit);
+            Assert.Empty(r.StdErr);
+            AssertNoSecret(r);
+            JsonElement result = Envelope(r.StdOut).GetProperty("result");
+            Assert.Equal(path, result.GetProperty("path").GetString());
+            return result;
+        }
+
+        foreach (string[] options in new string[][]
+        {
+            [], ["--follow"], ["--history", "2"], ["--history", "2", "--follow"],
+            ["--line", "1"], ["--line", "1", "--history", "2"], ["--revision", "HEAD"],
+        })
+        {
+            JsonElement result = Query(options);
+            Assert.Equal(oid, result.GetProperty("sha").GetString());
+            if (options.Contains("--history"))
+            {
+                JsonElement commit = Assert.Single(result.GetProperty("commits").EnumerateArray());
+                Assert.Equal(oid, commit.GetProperty("sha").GetString());
+            }
+        }
+
+        void AssertAttribution(JsonElement record)
+        {
+            Assert.Equal(oid, record.GetProperty("sha").GetString());
+            Assert.Equal(path, record.GetProperty("original_path").GetString());
+        }
+
+        JsonElement range = Query("--lines", "1:1");
+        Assert.Equal(head, range.GetProperty("revision").GetString());
+        AssertAttribution(range.GetProperty("lines")[0]);
+        JsonElement comparison = Query("--compare", "HEAD~1", "--lines", "1:1");
+        Assert.Equal(oid, comparison.GetProperty("from_revision").GetString());
+        Assert.Equal(head, comparison.GetProperty("to_revision").GetString());
+        JsonElement change = comparison.GetProperty("changes")[0];
+        Assert.Equal("unchanged", change.GetProperty("status").GetString());
+        AssertAttribution(change.GetProperty("before"));
+        AssertAttribution(change.GetProperty("after"));
+
+        repo.Git("--literal-pathspecs", "rm", "--", path);
+        repo.CommitStaged("delete target", null, null);
+        string deletion = repo.RevParse("HEAD");
+        repo.Commit(decoy, "updated\n", "later decoy");
+        Assert.Equal(deletion, Query().GetProperty("sha").GetString());
+        Assert.Equal(oid, Query("--history", "2").GetProperty("commits")[1].GetProperty("sha").GetString());
+    }
+
+    [UnixOnlyFact("Unix 支持含冒号和星号的文件名")]
+    public void LiteralPath_MagicAndStarNeverSelectOtherFiles()
+    {
+        using var repo = new CliTests.TempRepo();
+        const string name = ":(glob)foo*.txt";
+        repo.Write(name, Secret + "\n");
+        repo.Git("--literal-pathspecs", "add", "--", name);
+        repo.CommitStaged("target", null, null);
+        string oid = repo.RevParse("HEAD");
+        repo.Commit("foo1.txt", "other\n", "decoy");
+        CliTests.CliResult r = CliTests.RunInCwd(repo.Root, "--json", name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Empty(r.StdErr);
+        Assert.Equal(oid, Envelope(r.StdOut).GetProperty("result").GetProperty("sha").GetString());
+        CliTests.CliResult missing = CliTests.RunInCwd(repo.Root, "--json", "foo*.txt");
+        Assert.Equal(ExitCodes.NotFound, missing.Exit);
+        Assert.Equal("no_history", Envelope(missing.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
     public void Lines_LiteralNames_SpaceUnicodeDashColonGlob()
     {
         using var repo = new CliTests.TempRepo();

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:gitwhy:output:0.8.0",
-  "title": "gitwhy 0.8.0 变更归属与行比较",
+  "$id": "urn:xutils:gitwhy:output:0.8.1",
+  "title": "gitwhy 0.8.1 变更归属与行比较",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "gitwhy"},
-    "version": {"const": "0.8.0"},
+    "version": {"const": "0.8.1"},
     "command": {"enum": ["gitwhy"]},
     "ok": {"type": "boolean"},
     "result": {},

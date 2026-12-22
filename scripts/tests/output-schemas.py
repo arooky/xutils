@@ -602,7 +602,7 @@ def contract(tool, executable, schemas, cwd):
         reject(net)
         run(*pair, "--status", "X", code=3)
     elif tool == "gitwhy":
-        run("--json", "data")
+        latest = run("--json", "data")
         row = run("--json", "--lines", "1:2", "data")
         malformed(row, "start_line", 0)
         row = run("--json", "--compare", "HEAD~1", "--lines", "1:4", "data")
@@ -610,6 +610,12 @@ def contract(tool, executable, schemas, cwd):
         check([c["status"] for c in changes] == ["unchanged", "changed", "after_only", "missing"], "行归属")
         changes[0]["before"] = None
         reject(row)
+        original = run("--json", "--revision", "HEAD", "data")
+        check(latest["result"]["sha"] == original["result"]["sha"], "与指定修订的结果一致")
+        # 文件名不存在，Git 的模式解释却可以命中 data。
+        for opts in [(), ("--history", "2"), ("--revision", "HEAD")]:
+            literal = run("--json", *opts, "d[ae]ta", code=4)
+            check(literal["result"] is None and literal["error"]["code"] == "no_history", "禁止模式误命中")
     elif tool == "hashx":
         folder = cwd / "tree"
         folder.mkdir()

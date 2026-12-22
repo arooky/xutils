@@ -25,7 +25,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | 按动作验证。清单只供只读命令使用，备份冲突的 `result` 为 null |
 | [Exitx](../schemas/exitx-output.schema.json) | 退出值解释 | 有符号、无符号、十六进制与匹配列表 |
 | [Gitrecent](../schemas/gitrecent-output.schema.json) | 提交与文件汇总 | 路径列表为纯文本或NUL时不套用JSON信封 |
-| [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按行号对齐，区分仅一侧、两侧都有和均缺失 |
+| [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按字面路径查询历史。区间按行号对齐，区分仅一侧、两侧都有和均缺失 |
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
 | [Headx](../schemas/headx-output.schema.json) | 文件头 | 按文件记录识别结果和失败，空清单不退回默认输入 |
 | [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
