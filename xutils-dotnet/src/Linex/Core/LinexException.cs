@@ -24,6 +24,9 @@ internal sealed class LinexException(string code, string message, int exitCode) 
     public static LinexException InvalidEncoding(string source)
         => new("invalid_encoding", $"invalid UTF-8 encoding: '{source}'", ExitCodes.InvalidInput);
 
+    public static LinexException CountOverflow()
+        => new("metrics_overflow", "单文件行数或行长超出 Int32 范围", ExitCodes.InvalidInput);
+
     public static LinexException MetricsOverflow()
         => new("metrics_overflow", "text metrics exceed Int64", ExitCodes.InvalidInput);
 

@@ -97,7 +97,8 @@ internal static class ManPage
         真实Windows输出用Unicode，其余无BOM UTF8；两输出通道独立判断，不改宿主CP或模式。
         标准流读写失败返回1，错误通道不可写时不输出异常栈。CtrlC保留系统信号退出类别。
         .br
-        文件非阻塞且不跟随最终链接打开，核定同一句柄为普通文件后读取。
+        文件非阻塞且不跟随最终链接打开，核定同一句柄为普通文件后分块读取。
+        重定向文本同样分块统计，清单先整份校验。Unix 路径中的 .. 按实际目录解释。
         目录按深度持有祖先句柄；Windows读共享保护目录节点，Unix用自有fd别名枚举。
         Linux需要/proc/self/fd可访问，不可用时不回退到可切换路径。macOS与ARM未实跑。
         .SH EXIT STATUS
@@ -113,7 +114,7 @@ internal static class ManPage
         以及工件命令上的 \fB\-\-json\fR、\fB\-\-extensions\fR、\fB\-\-longer\-than\fR、\fB\-\-histogram\fR、\fB\-\-text\-metrics\fR。
         .TP
         .B 3
-        输入无效：非法 UTF\-8、空路径、非普通文件、非法扩展名、负的 \fB\-\-longer\-than\fR，或文本量度汇总超出 Int64（metrics_overflow）。
+        输入无效：非法 UTF\-8、空路径、非普通文件、非法扩展名、负的 \fB\-\-longer\-than\fR，或单文件行数、行长或文本量度汇总溢出（metrics_overflow）。
         .TP
         .B 4
         顶层路径不存在。

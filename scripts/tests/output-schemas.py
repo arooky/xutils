@@ -590,6 +590,15 @@ def contract(tool, executable, schemas, cwd):
         (cwd / "data").write_bytes("中文\n".encode())
         row = run("--json", "data")
         malformed(row, "files", -1)
+        if tool == "linex":
+            text = "\ufeff" + "a" * 65531 + "中\r\n🙂\n"
+            stats = run("--json", "--text-metrics", "-", text=text)["result"]
+            check(stats["metrics"] == {"bytes": len(text.encode()), "scalars": len(text) - 1, "words": 2}
+                  and stats["longest"] == 65532 and stats["lines"] == 2, "跨块 Unicode 及换行统计")
+            hist = run("--json", "--histogram", "data")
+            check(hist["result"]["histogram"]["0-40"] == 1, "短行统计")
+            hits = run("--json", "--longer-than", "1", "data")
+            check(hits["result"]["hits"] == [{"path": "data", "line": 1, "length": 2}], "按码点记录命中")
         if tool == "encx":
             run("find", "--json", "--not", "utf-8", "data")
             run("convert", "--json", "--from", "utf-8", "--to", "utf-8-bom", "--dry-run", "data")

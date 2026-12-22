@@ -1,8 +1,9 @@
+using System.Buffers;
 using System.Text;
 
 namespace Linex;
 
-/// <summary>单份文本的行统计（设计文档 §2.2）。纯函数，零 I/O。四桶始终按同一次切分累计。</summary>
+/// <summary>单份文本的行统计。四桶始终按同一次切分累计。</summary>
 internal readonly record struct LineStats(
     int Lines,
     int Empty,
@@ -13,220 +14,115 @@ internal readonly record struct LineStats(
     int Bucket81To120 = 0,
     int Bucket121Plus = 0);
 
-/// <summary>一次调用的行统计与可选文本量度。量度只在显式要求时计算。</summary>
+/// <summary>量度只在显式要求时计算。</summary>
 internal readonly record struct Utf8Count(LineStats Stats, TextMetrics? Metrics);
 
-/// <summary>
-/// 按换行切分行并统计空行 / 非空 / 最长行。输入为已解码文本（BOM 已剥离）。
-/// </summary>
-internal static class LineCounter
+/// <summary>一份文本一个计数器。只保留跨块状态和确实需要输出的命中，不保留行正文。</summary>
+internal sealed class LineCounter(string source, int? longerThan, bool textMetrics)
 {
-    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
-    /// <summary>统计一份字符序列。空输入为 0 行；末尾换行不额外产生空行。</summary>
-    internal static LineStats Count(ReadOnlySpan<char> text)
-        => Count(text, path: "-", longerThan: null, hits: null);
+    private int lines, empty, longest, length;
+    private int b040, b4180, b81120, b121;
+    private long bytes, scalars, words;
+    private bool hasText, inWord, afterCr, invalid;
+    private List<LongLineHit>? pendingHits;
 
     /// <summary>
-    /// 与 <see cref="Count(ReadOnlySpan{char})"/> 同一次切分；若 <paramref name="hits"/> 非空，
-    /// 则收集 rune 数严格大于 <paramref name="longerThan"/> 的行。
+    /// 返回末尾仍需后续字节的长度（0 到 3），由调用方原样接入下一块。
+    /// 首个非法序列只标记失败，让读取方继续判断 I/O 错误和目录二进制前缀。
     /// </summary>
-    internal static LineStats Count(
-        ReadOnlySpan<char> text,
-        string path,
-        int? longerThan,
-        List<LongLineHit>? hits)
+    internal int AppendUtf8(ReadOnlySpan<byte> data)
     {
-        if (text.Length == 0)
+        if (invalid) return 0;
+        while (!data.IsEmpty)
         {
-            return new LineStats(0, 0, 0, 0);
-        }
-
-        int lines = 0, empty = 0, nonempty = 0, longest = 0;
-        int b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
-        int start = 0;
-        int i = 0;
-        while (i < text.Length)
-        {
-            char c = text[i];
-            if (c is '\n' or '\r')
+            var status = Rune.DecodeFromUtf8(data, out Rune rune, out int used);
+            if (status == OperationStatus.NeedMoreData) return data.Length;
+            if (status != OperationStatus.Done)
             {
-                Accumulate(
-                    text[start..i],
-                    ref lines, ref empty, ref nonempty, ref longest,
-                    ref b040, ref b4180, ref b81120, ref b121,
-                    path, longerThan, hits);
-                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                {
-                    i++;
-                }
-
-                i++;
-                start = i;
-                continue;
+                invalid = true;
+                return 0;
             }
 
-            i++;
+            // 只剥离开头的一个 BOM。原始字节数含 BOM，标量数不含它。
+            if (bytes != 0 || rune.Value != 0xFEFF) Append(rune);
+            bytes = checked(bytes + used);
+            data = data[used..];
         }
-
-        if (start < text.Length)
-        {
-            Accumulate(
-                text[start..],
-                ref lines, ref empty, ref nonempty, ref longest,
-                ref b040, ref b4180, ref b81120, ref b121,
-                path, longerThan, hits);
-        }
-
-        return new LineStats(lines, empty, nonempty, longest, b040, b4180, b81120, b121);
+        return 0;
     }
 
-    /// <summary>剥离 UTF-8 BOM 后严格解码并统计。非法 UTF-8 抛 <see cref="LinexException"/>。</summary>
-    internal static LineStats CountUtf8(ReadOnlySpan<byte> utf8, string source)
-        => CountUtf8(utf8, source, longerThan: null, hits: null);
+    private void Append(Rune rune)
+    {
+        bool whitespace = Rune.IsWhiteSpace(rune);
+        if (textMetrics)
+        {
+            scalars++;
+            if (!whitespace && !inWord) words++;
+            inWord = !whitespace;
+        }
 
-    /// <summary>同 <see cref="CountUtf8(ReadOnlySpan{byte}, string)"/>，可选收集超长行。</summary>
-    internal static LineStats CountUtf8(
-        ReadOnlySpan<byte> utf8,
-        string source,
-        int? longerThan,
-        List<LongLineHit>? hits)
+        // CR 立即结行，下一块开头的 LF 仅计入量度。
+        bool pairedLf = afterCr && rune.Value == '\n';
+        afterCr = rune.Value == '\r';
+        if (pairedLf) return;
+        if (afterCr || rune.Value == '\n')
+        {
+            EndLine();
+            return;
+        }
+        if (length == int.MaxValue) throw LinexException.CountOverflow();
+        length++;
+        hasText |= !whitespace;
+    }
+
+    private void EndLine()
+    {
+        if (lines == int.MaxValue) throw LinexException.CountOverflow();
+        lines++;
+        if (!hasText) empty++;
+        longest = Math.Max(longest, length);
+        if (length <= 40) b040++;
+        else if (length <= 80) b4180++;
+        else if (length <= 120) b81120++;
+        else b121++;
+
+        if (longerThan is int limit && length > limit)
+            (pendingHits ??= []).Add(new LongLineHit(source, lines, length));
+        length = 0;
+        hasText = false;
+    }
+
+    /// <summary>读取成功后才提交此文件的命中，截断或非法文本不能污染别的文件。</summary>
+    internal Utf8Count Finish(int remaining, List<LongLineHit>? hits)
+    {
+        if (invalid || remaining != 0) throw LinexException.InvalidEncoding(source);
+        if (length != 0) EndLine();
+        if (pendingHits is not null) hits?.AddRange(pendingHits);
+        var stats = new LineStats(lines, empty, lines - empty, longest, b040, b4180, b81120, b121);
+        return new Utf8Count(stats, textMetrics ? new TextMetrics(bytes, scalars, words) : null);
+    }
+
+    /// <summary>已解码文本不再剥离 BOM。</summary>
+    internal static LineStats Count(ReadOnlySpan<char> text, string path = "-", int? longerThan = null,
+        List<LongLineHit>? hits = null)
+    {
+        var counter = new LineCounter(path, longerThan, false);
+        foreach (Rune rune in text.EnumerateRunes()) counter.Append(rune);
+        return counter.Finish(0, hits).Stats;
+    }
+
+    internal static LineStats CountUtf8(ReadOnlySpan<byte> utf8, string source, int? longerThan = null,
+        List<LongLineHit>? hits = null)
         => CountUtf8(utf8, source, longerThan, hits, textMetrics: false).Stats;
 
-    /// <summary>
-    /// 一次严格解码，同时走现有行统计。textMetrics 为真时，用同一份解码结果计算量度，不再读第二遍字节。
-    /// </summary>
-    internal static Utf8Count CountUtf8(
-        ReadOnlySpan<byte> utf8,
-        string source,
-        int? longerThan,
-        List<LongLineHit>? hits,
-        bool textMetrics)
+    internal static Utf8Count CountUtf8(ReadOnlySpan<byte> utf8, string source, int? longerThan,
+        List<LongLineHit>? hits, bool textMetrics)
     {
-        ReadOnlySpan<byte> payload = StripBom(utf8);
-        string text;
-        try
-        {
-            text = Utf8Strict.GetString(payload);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw LinexException.InvalidEncoding(source);
-        }
-
-        LineStats stats = Count(text, source, longerThan, hits);
-        TextMetrics? metrics = textMetrics ? Measure(utf8, text) : null;
-        return new Utf8Count(stats, metrics);
-    }
-
-    /// <summary>
-    /// bytes 为成功解码前的原始 UTF-8 长度（含唯一前导 BOM 与换行）。
-    /// scalars 为去掉该 BOM 后的全部 Unicode 标量，换行计入，CRLF 计两个。
-    /// words 为 <see cref="Rune.IsWhiteSpace"/> 划分的最长非空白序列数。
-    /// 组合字符与 ZWJ 不另起一词；这是空白分词，不是自然语言分词。
-    /// </summary>
-    internal static TextMetrics Measure(ReadOnlySpan<byte> rawUtf8, ReadOnlySpan<char> decodedWithoutLeadingBom)
-    {
-        long scalars = 0;
-        long words = 0;
-        bool inWord = false;
-        foreach (Rune rune in decodedWithoutLeadingBom.EnumerateRunes())
-        {
-            scalars = checked(scalars + 1);
-            if (Rune.IsWhiteSpace(rune))
-            {
-                inWord = false;
-                continue;
-            }
-
-            if (!inWord)
-            {
-                words = checked(words + 1);
-                inWord = true;
-            }
-        }
-
-        long bytes = checked((long)rawUtf8.Length);
-        return new TextMetrics(bytes, scalars, words);
+        var counter = new LineCounter(source, longerThan, textMetrics);
+        return counter.Finish(counter.AppendUtf8(utf8), hits);
     }
 
     /// <summary>前 8 KiB 是否含 NUL（目录展开时视为二进制）。</summary>
     internal static bool HasNulPrefix(ReadOnlySpan<byte> bytes, int prefixLength = 8192)
-    {
-        int n = Math.Min(bytes.Length, prefixLength);
-        return bytes[..n].IndexOf((byte)0) >= 0;
-    }
-
-    internal static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
-    {
-        if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
-        {
-            return utf8[3..];
-        }
-
-        return utf8;
-    }
-
-    private static void Accumulate(
-        ReadOnlySpan<char> line,
-        ref int lines,
-        ref int empty,
-        ref int nonempty,
-        ref int longest,
-        ref int b040,
-        ref int b4180,
-        ref int b81120,
-        ref int b121,
-        string path,
-        int? longerThan,
-        List<LongLineHit>? hits)
-    {
-        lines++;
-        int runes = 0;
-        bool isEmpty = true;
-        foreach (Rune rune in line.EnumerateRunes())
-        {
-            runes++;
-            if (!Rune.IsWhiteSpace(rune))
-            {
-                isEmpty = false;
-            }
-        }
-
-        if (isEmpty)
-        {
-            empty++;
-        }
-        else
-        {
-            nonempty++;
-        }
-
-        if (runes > longest)
-        {
-            longest = runes;
-        }
-
-        if (runes <= 40)
-        {
-            b040++;
-        }
-        else if (runes <= 80)
-        {
-            b4180++;
-        }
-        else if (runes <= 120)
-        {
-            b81120++;
-        }
-        else
-        {
-            b121++;
-        }
-
-        if (hits is not null && longerThan is int n && runes > n)
-        {
-            hits.Add(new LongLineHit(path, lines, runes));
-        }
-    }
+        => bytes[..Math.Min(bytes.Length, prefixLength)].Contains((byte)0);
 }

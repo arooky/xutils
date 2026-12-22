@@ -119,7 +119,7 @@ def run(folder, output, repeat, report, size=None, scenario=None):
     exe = BASE['identify'](folder, 'linex')
     report.update(version=exe['version'], sha256=exe['sha256'], timer_sha256=digest(TIMER),
                   script_sha256=digest(Path(__file__)))
-    check(exe['version'] == '0.7.0', '本次设计要求 Linex 0.7.0')
+    check(exe['version'] == '0.7.1', '本次设计要求 Linex 0.7.1')
     with tempfile.TemporaryDirectory(prefix='linex-scale-') as tmp:
         work = Path(tmp)
         prepare(work)
@@ -144,7 +144,7 @@ def run(folder, output, repeat, report, size=None, scenario=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--bin', type=Path, required=True, help='包含 Linex 0.7.0 的可信程序目录')
+    parser.add_argument('--bin', type=Path, required=True, help='包含 Linex 0.7.1 的可信程序目录')
     parser.add_argument('--output', type=Path, required=True, help='新建的结果目录')
     parser.add_argument('--repeat', type=int, default=3, choices=(1, 2, 3, 4, 5), help='每个场景运行次数')
     parser.add_argument('--count', type=int, choices=SIZES, help='只测指定记录数')

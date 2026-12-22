@@ -28,7 +28,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按行号对齐，区分仅一侧、两侧都有和均缺失 |
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
 | [Headx](../schemas/headx-output.schema.json) | 文件头 | 按文件记录识别结果和失败，空清单不退回默认输入 |
-| [Linex](../schemas/linex-output.schema.json) | 行统计 | 统计非负，清单格式错误要整体拒绝 |
+| [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
 | [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按command区分，批量处理另核对顺序 |
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标探测 | 本机回环端口夹具验证范围与可达状态 |

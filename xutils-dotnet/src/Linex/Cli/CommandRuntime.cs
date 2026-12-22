@@ -2,7 +2,6 @@ using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
-using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace Linex;
@@ -151,9 +150,11 @@ internal static partial class CommandRuntime
         bool textMetrics)
     {
         FileAttributes attr;
+        string lookup;
         try
         {
-            attr = File.GetAttributes(raw);
+            lookup = ResolveParentPrefix(raw);
+            attr = File.GetAttributes(lookup);
         }
         catch (LinexException)
         {
@@ -201,7 +202,7 @@ internal static partial class CommandRuntime
 
         if (isDir)
         {
-            WalkDirectory(raw, extensions, items, errors, seen, longerThan, hits, textMetrics);
+            WalkDirectory(raw, lookup, extensions, items, errors, seen, longerThan, hits, textMetrics);
             return;
         }
 
@@ -216,7 +217,7 @@ internal static partial class CommandRuntime
             return;
         }
 
-        CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits, textMetrics);
+        CountFile(raw, lookup, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits, textMetrics);
     }
 
     /// <summary>
@@ -227,6 +228,7 @@ internal static partial class CommandRuntime
     /// </summary>
     private static void WalkDirectory(
         string dir,
+        string lookup,
         HashSet<string>? extensions,
         List<FileStat> items,
         List<SkipError> errors,
@@ -256,8 +258,12 @@ internal static partial class CommandRuntime
                     catch (IOException) { errors.Add(new SkipError(display, "permission_denied", $"permission denied: '{display}'")); continue; }
                     if ((attr & FileAttributes.ReparsePoint) != 0) continue;
                     if ((attr & FileAttributes.Directory) != 0) children.Add((entry, display));
-                    else CountFile(display, extensions, applyFilter: true, items, fileErrors, seen,
-                        topLevel: false, longerThan, hits, textMetrics, resourcePath: entry);
+                    else
+                    {
+                        string lookupPath = lookup == dir ? display : lookup + display[dir.Length..];
+                        CountFile(display, lookupPath, extensions, applyFilter: true, items, fileErrors, seen,
+                            topLevel: false, longerThan, hits, textMetrics, resourcePath: entry);
+                    }
                 }
                 var result = (pin, children, children.Count - 1);
                 pin = null;
@@ -306,6 +312,7 @@ internal static partial class CommandRuntime
 
     private static void CountFile(
         string path,
+        string lookup,
         HashSet<string>? extensions,
         bool applyFilter,
         List<FileStat> items,
@@ -325,7 +332,7 @@ internal static partial class CommandRuntime
         string key;
         try
         {
-            key = Path.GetFullPath(path);
+            key = Path.GetFullPath(lookup);
         }
         catch (ArgumentException)
         {
@@ -337,10 +344,20 @@ internal static partial class CommandRuntime
             return;
         }
 
-        byte[] bytes;
         try
         {
-            bytes = ReadRegularBytes(resourcePath ?? path, path);
+            using Stream input = OpenRegularInput(resourcePath ?? path, path, followLinks: false);
+            if (CountStream(input, path, applyFilter, longerThan, hits, textMetrics) is not Utf8Count counted)
+            {
+                errors.Add(new SkipError(path, "binary_file", $"skipped binary file: '{path}'"));
+                return;
+            }
+            items.Add(ToFileStat(path, counted));
+        }
+        catch (LinexException e) when (e.Code == "invalid_encoding")
+        {
+            if (topLevel) throw;
+            errors.Add(new SkipError(path, e.Code, e.Message));
         }
         catch (LinexException error) when (error.Code == "not_a_file")
         {
@@ -371,36 +388,17 @@ internal static partial class CommandRuntime
             errors.Add(new SkipError(path, "permission_denied", $"permission denied: '{path}'"));
             return;
         }
-
-        if (applyFilter && LineCounter.HasNulPrefix(bytes))
-        {
-            errors.Add(new SkipError(path, "binary_file", $"skipped binary file: '{path}'"));
-            return;
-        }
-
-        try
-        {
-            Utf8Count counted = LineCounter.CountUtf8(bytes, path, longerThan, hits, textMetrics);
-            LineStats stats = counted.Stats;
-            items.Add(new FileStat(
-                path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
-                stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus,
-                counted.Metrics));
-        }
-        catch (LinexException e) when (e.Code == "invalid_encoding")
-        {
-            if (topLevel) throw;
-            errors.Add(new SkipError(path, e.Code, e.Message));
-        }
     }
 
     private static FileStat CountStdin(int? longerThan, List<LongLineHit>? hits, bool textMetrics)
+        => ReadInput(input => ToFileStat("-",
+            CountStream(input, "-", checkBinary: false, longerThan, hits, textMetrics)!.Value));
+
+    private static FileStat ToFileStat(string path, Utf8Count counted)
     {
-        byte[] utf8 = ReadStdinBytes();
-        Utf8Count counted = LineCounter.CountUtf8(utf8, "-", longerThan, hits, textMetrics);
         LineStats stats = counted.Stats;
         return new FileStat(
-            "-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
+            path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
             stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus,
             counted.Metrics);
     }
@@ -410,34 +408,6 @@ internal static partial class CommandRuntime
 
     /// <summary>供测试在替换 <see cref="Console.In"/> 之前调用，固定 <see cref="InitialIn"/>。</summary>
     internal static void PrepareStdinCapture() => _ = InitialIn;
-
-    /// <summary>
-    /// stdin 按原始字节做严格 UTF-8。重定向（管道或文件）不走控制台解码，
-    /// 否则非法字节会被换成 U+FFFD，退出码 3 无法发生。
-    /// 进程内测试用 <see cref="Console.SetIn"/> 注入的文本读取器已是 Unicode。
-    /// </summary>
-    private static byte[] ReadStdinBytes()
-    {
-        if (ReferenceEquals(Console.In, InitialIn) && (Console.IsInputRedirected || !OperatingSystem.IsWindows()))
-        {
-            try
-            {
-                using var input = new FileStream(new SafeFileHandle(OperatingSystem.IsWindows() ? GetInputStandardHandle(-10) : 0, ownsHandle: false), FileAccess.Read);
-                return ReadToEnd(input);
-            }
-            catch (Exception error) when (error is ArgumentException or UnauthorizedAccessException)
-            { throw new IOException("standard input cannot be read", error); }
-        }
-
-        return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
-    }
-
-    private static byte[] ReadToEnd(Stream stream)
-    {
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
-    }
 
     private static bool ExtensionMatches(string path, HashSet<string> extensions)
     {
@@ -665,7 +635,7 @@ internal static partial class CommandRuntime
 
     /// <summary>
     /// CreateFileW 只请求 FILE_READ_ATTRIBUTES。命名管道、NUL/CON 等由 GetFileType 拒绝。
-    /// 确认之后才 ReadAllBytes。目录遍历不走这里。
+    /// 确认之后才打开文本流。目录遍历不走这里。
     /// </summary>
     private static bool IsWindowsRegularFile(string path)
     {

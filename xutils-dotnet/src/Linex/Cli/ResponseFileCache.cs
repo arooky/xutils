@@ -40,7 +40,7 @@ internal sealed class ResponseFileCache
         var result = new List<string>();
         void Push(string path)
         {
-            string key = Path.GetFullPath(path);
+            string key = Path.GetFullPath(CommandRuntime.ResolveParentPrefix(path));
             if (!active.Add(key)) throw LinexException.Usage($"响应文件出现循环引用：'{key}'");
             if (!contents.TryGetValue(key, out string[]? values))
             {

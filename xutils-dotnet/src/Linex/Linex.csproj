@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>linex</AssemblyName>
     <RootNamespace>Linex</RootNamespace>
-    <Version>0.7.0</Version>
+    <Version>0.7.1</Version>
     <XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>
     <!-- AOT 兼容性分析在普通 build 即生效，IL2xxx/IL3xxx 警告随 TreatWarningsAsErrors 视为错误（conventions §9.1） -->
     <IsAotCompatible>true</IsAotCompatible>

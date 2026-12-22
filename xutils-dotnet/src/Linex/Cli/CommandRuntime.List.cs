@@ -8,10 +8,18 @@ internal static partial class CommandRuntime
         try
         {
             byte[] bytes;
-            if (source == "-") bytes = ReadStdinBytes();
+            if (source == "-")
+            {
+                bytes = ReadInput(static input =>
+                {
+                    using var buffer = new MemoryStream();
+                    input.CopyTo(buffer);
+                    return buffer.ToArray();
+                });
+            }
             else
             {
-                if ((File.GetAttributes(source) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                if ((File.GetAttributes(ResolveParentPrefix(source)) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                     throw LinexException.NotAFile(source);
                 AcceptRegularFile(source, topLevel: true, []);
                 bytes = ReadRegularBytes(source, source);

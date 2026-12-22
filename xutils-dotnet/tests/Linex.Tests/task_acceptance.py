@@ -21,7 +21,7 @@ def run(name,args,expected=0,check=lambda v,e:True,data=None,cwd=root,channels='
  except (ValueError,KeyError,TypeError,UnicodeError) as error:row['failure']=repr(error)
  save();return r
 
-def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.7.0' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
+def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.7.1' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
 for name,text in [('linex','首文件\n\n标识最长\n'),('linex.exe','另一文件\n第二行\n')]:
  (root/name).write_text(text,encoding='utf-8')
 run('首linex路径混合stdin',['linex','-','--json'],data=b'stdin\nsecond\n',check=stat(2,5))
@@ -101,6 +101,9 @@ bad_input=os.open(root/'不可读输入.txt',os.O_CREAT|os.O_TRUNC|os.O_WRONLY,0
 try:r=subprocess.run([str(exe),'--json','-'],stdin=bad_input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=root,env=env,timeout=15)
 finally:os.close(bad_input)
 rows.append(dict(name='不可读stdin句柄失败',exit=r.returncode,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=r.returncode==1 and not r.stdout and '管道或重定向' in r.stderr.decode('utf-8','strict') and b'System.' not in r.stderr));save()
+with (root/'不可读输入.txt').open('wb') as bad_list:
+ r=subprocess.run([str(exe),'--json','--files0-from','-'],stdin=bad_list,stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=root,env=env,timeout=15)
+rows.append(dict(name='不可读清单句柄失败',exit=r.returncode,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=r.returncode==5 and not r.stderr and json.loads(r.stdout)['error']['code']=='permission_denied'));save()
 # exec前关闭fd0可能被AOT启动复用为有效随机设备，不能据此声称Main收到无效句柄。
 # 原始linux-ux-v2-tasks红证据保留；本门禁使用上面的同句柄不可读负例，不更改设备输入兼容。
 if os.name=='posix':
