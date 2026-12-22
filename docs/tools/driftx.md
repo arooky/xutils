@@ -1,6 +1,10 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.11.0 项目环境要求验证 · 技术栈：Go · 版本目标：0.11.0
+> 状态：v0.11.1 工具清单路径校验 · 技术栈：Go · 版本目标：0.11.1
+
+## 0.11.1 校验显式传入的工具清单路径
+
+`driftx snapshot --tools-file= state.json` 返回 `invalid_path` / 3，不采集环境、不探测版本，也不覆盖已有文件。省略选项或提供真正的空文件仍使用默认名单。与 `--vars-file` 一样，按 pflag 的 `Changed` 判断是否指定了选项，再校验最终值。这样能区分未传与显式空串。缺值仍返回用法错误 2。`check` 先检查基线，`diff` 忽略清单。
 
 ## 0.11.0 验证项目环境要求
 
@@ -161,7 +165,7 @@ verify 只读验证项目环境要求，检查工具、可选版本、变量状�
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.11.0` |
+| `-V, --version` | 版本，输出 `driftx 0.11.1` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -240,7 +244,7 @@ diff：只比较选中类。未选中类的差异**不计入** `identical`：`pa
 - `--scope` 不含 `tools`：仍读文件；`tools` 仍为 `[]`，不 LookPath、不 spawn。
 - 与 `diff` 同现时忽略（不读文件；diff 只比较已写入的 `tools[]`）。
 - 与 `check` 同现时：基线必须先通过校验；然后读取该文件。文件失败则不采集、不探测。`--scope` 不含 `tools` 时仍读文件，但 `tools` 仍为 `[]`，不 LookPath、不 spawn。
-- 不可重复；后出现的 `--tools-file` 覆盖先前值（pflag 默认）。不接受逗号分隔多路径。
+- 重复指定时只校验最后一个 `--tools-file` 的值，末次为空串也会被拒绝。不接受逗号分隔多路径。
 - 额外名仍走 `exec.LookPath`，不调用 whichx。
 
 #### 2.1.4 `--vars-file`
@@ -403,7 +407,7 @@ driftx check --scope env --vars-file vars.txt env.json
 
 1. 校验参数。缺参、多余参数、非法 `--scope`、flag 缺值 → 退出码 **2**。此时不读基线、不读工具表或变量表、不采集。
 2. 完整读取并验证 `<baseline>`（普通文件、UTF-8、JSON、`schema`、`path`/`tools`/`env` 必须是数组）。scope 关闭也不能跳过相应字段校验。失败立即返回，不读 `--tools-file` / `--vars-file`，零采集、零探测。
-3. 仅当命令行给出 `--tools-file` 时读取并校验该清单。失败不读 vars-file，不采集、不探测。
+3. 仅当 pflag `Changed("tools-file")` 时读取并校验最终路径和清单。显式空路径是 `invalid_path` / **3**。失败不读 vars-file，不采集、不探测。
 4. 仅当 pflag `Changed("vars-file")` 时读取并完整校验最终 `--vars-file` 路径与内容。显式空路径是 `invalid_path` / **3**；`env` 关闭仍读校验。失败零采集、零探测，不写文件。
 5. **恰好一次 `CaptureEx`**，通过 `CaptureConfig.ExtraVars` 注入追加变量名。只按冻结名和本次显式清单调用 `Probe.LookupEnv`，绝不按基线名字扩大查询，不枚举/修改环境。版本探测只使用本次 `LookPath` 得到的路径和既定 `VersionArgs`。超时、非零、空输出仍是 `version=null` 加 stderr 警告；`-q` / `--json` 抑制警告。绝不执行基线文档中的路径或参数。
 6. 用 `CompareDocuments` 比较选中记录。左标识是用户给出的基线路径，右标识是逻辑 `current`（不是文件路径，也不创建这个名字的文件）。
@@ -496,7 +500,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -532,7 +536,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -569,7 +573,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "check",
   "ok": false,
   "result": {
@@ -735,8 +739,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 当前版本 `0.11.0`，目标本地附注标签 `driftx-v0.11.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `driftx 0.11.0`。
+- 当前版本 `0.11.1`，目标本地附注标签 `driftx-v0.11.1`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `driftx 0.11.1`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含三条状态快照示例；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 

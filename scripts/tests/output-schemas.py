@@ -412,6 +412,11 @@ def contract(tool, executable, schemas, cwd):
         run("verify", "--json", rules.name, code=3)
         (cwd / "vars.txt").write_bytes(b"XR_SELECTED\n")
         run("snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "--json", "states.json")
+        baseline = (cwd / "states.json").read_bytes()
+        for command in ("snapshot", "check"):
+            invalid = run(command, "--tools-file=", "--json", "states.json", code=3)
+            check(invalid["error"]["code"] == "invalid_path" and invalid["result"] is None, "空工具清单路径")
+            check((cwd / "states.json").read_bytes() == baseline, "无效路径不得覆盖快照")
         checked = run("check", "--use-snapshot-scope", "--json", "states.json")
         result = checked["result"]
         check(result["use_snapshot_scope"] and result["scope"] == ["env"] and not result["probe_version"]

@@ -37,6 +37,7 @@ type Options struct {
 	Scope            core.Scope
 	ProbeVersion     bool
 	ToolsFile        string
+	ToolsFileSet     bool
 	VarsFile         string
 	VarsFileSet      bool
 	Completion       string
@@ -178,7 +179,7 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		return out
 	}
 	var extra []string
-	if opts.ToolsFile != "" {
+	if opts.ToolsFileSet {
 		names, e := core.ReadToolsFile(opts.ToolsFile)
 		if e != nil {
 			out.ExitCode = core.ExitCodeFor(e)
@@ -318,7 +319,7 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		}
 	}
 	var extra []string
-	if opts.ToolsFile != "" {
+	if opts.ToolsFileSet {
 		names, te := core.ReadToolsFile(opts.ToolsFile)
 		if te != nil {
 			out.ExitCode = core.ExitCodeFor(te)
@@ -439,6 +440,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 		return opts, cmd, nil, emitFatal(stdout, stderr, opts, commandOrTool(cmd), se, core.ExitUsage), true
 	}
 	opts.Scope = scope
+	opts.ToolsFileSet = fs.Changed("tools-file")
 	opts.VarsFileSet = fs.Changed("vars-file")
 
 	rest = fs.Args()
@@ -468,7 +470,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 		e := &core.Error{Code: core.CodeUsageError, Message: "--use-snapshot-scope 仅适用于 check"}
 		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
 	}
-	if opts.UseSnapshotScope && (fs.Changed("scope") || fs.Changed("tools-file") || fs.Changed("vars-file") ||
+	if opts.UseSnapshotScope && (fs.Changed("scope") || opts.ToolsFileSet || opts.VarsFileSet ||
 		fs.Changed("native-path") || fs.Changed("probe-version") || fs.Changed("env-state-only") && !opts.EnvStateOnly) {
 		e := &core.Error{Code: core.CodeUsageError, Message: "复用快照范围时不能另选范围、清单、PATH 模式、变量原值或版本探测"}
 		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true

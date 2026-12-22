@@ -79,7 +79,7 @@ func varsAssertUnchanged(t *testing.T, dir, path string, before []byte, names []
 func varsDecodeSnapshot(t *testing.T, raw string) core.SnapshotReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if !env.OK || env.Tool != "driftx" || env.Version != "0.11.0" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
+	if !env.OK || env.Tool != "driftx" || env.Version != "0.11.1" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
 		t.Fatalf("snapshot envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)

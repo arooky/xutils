@@ -16,6 +16,12 @@ driftx check --scope path paths.json
 
 没有变化时显示 `identical true` 并返回 0，有差异时返回 1。比较不会覆盖原快照。
 
+## 追加检查的工具
+
+先在当前目录准备 UTF-8 文件 `tools.txt`，每行一个程序名，再运行 `driftx snapshot --scope tools --tools-file tools.txt tools.json`。已有的 `tools.json` 会被替换。空文件表示只检查默认名单。
+
+显式传入空路径会返回 3，快照保持不变。请检查脚本中存放清单路径的变量。只需默认名单时可以省略 `--tools-file`。
+
 ## 只记录变量是否设置
 
 在私有空目录中运行以下命令。已有的 `states.json` 会被替换。第一条保存常用变量的状态，第二条对照当前终端。
