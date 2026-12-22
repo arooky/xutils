@@ -3,7 +3,7 @@ namespace Runx;
 internal static class ManPage
 {
     internal static string Text => $"""
-        .TH RUNX 1 "2026-12-20" "runx {JsonOut.ToolVersion}" "用户命令"
+        .TH RUNX 1 "2026-12-22" "runx {JsonOut.ToolVersion}" "用户命令"
         .mso zh.tmac
         .ad l
         .SH 名称
@@ -27,6 +27,7 @@ internal static class ManPage
         --dry-run不启动、不写文件，但--env仍按要求读取环境。--json输出同一模型；-q仅退出码，-v增加命令与路径；--no-color禁用颜色，NO_COLOR及非TTY也禁色；-h帮助，-V版本。
         写入前独占目录并设置 .runx-incomplete，发布后移除。中断或失败后禁止按旧记录读取，核对命令副作用后可再次运行覆盖恢复。
         .SH 历史读取
+        run.json 按 UTF-8 严格读取，兼容 UTF-8 BOM 和带 BOM 的 UTF-16、UTF-32。编码损坏返回 3（invalid_record），不导出捕获内容。捕获文件可包含任意字节。
         show只读记录，支持--tail-bytes/--json/-q/-v/--no-color；拒绝执行选项与执行分隔符。读取成功返回0，即使原命令失败或超时。
         output读取已存stdout或stderr；--stream默认stdout，--offset默认0，--limit默认4096。数值只接受ASCII十进制，offset最大Int64.MaxValue，limit限1..1048576。超EOF返回空范围。--raw必须重定向且不能与JSON组合，未指定limit时固定缓冲导出到EOF，原字节不转码。预览转义控制字符。-v元数据写stderr。
         output拒绝最终链接和非普通记录子项，核对schema、记录版本和捕获长度；记录来自单独文件，不保证整体原子快照或内容认证。中途失败已导出的字节不能撤回。不执行记录中的命令，不迁移或修改记录。

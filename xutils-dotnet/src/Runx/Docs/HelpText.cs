@@ -54,6 +54,7 @@ internal static class HelpText
         -- 后的命令不经 shell 解释。用 --out 保存原始字节。
         run.json 超过 1 MiB 时返回 3。命令已执行，本次记录未保存。
         记录中的argv可能含秘密。show/output/compare只读历史，不重新执行命令。
+        run.json 编码损坏时返回 3（invalid_record），不会导出捕获内容。
         .runx-incomplete 表示写入未完成。新版记录核验两路内容，旧记录仅验长度。
         compare 比较命令、参数、退出状态和两路输出，忽略耗时波动。
         可给 compare 提供 Driftx 和 Whichx 报告做脱敏诊断，参见 runx compare --help。

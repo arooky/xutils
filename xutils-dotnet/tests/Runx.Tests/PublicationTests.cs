@@ -62,6 +62,7 @@ public partial class ShowTests
         AssertInvalid(Run("show", dir, "--json"));
         AssertInvalid(Run("show", dir, "--tail-bytes", "1", "--json"));
         Assert.Equal(3, Run("compare", dir, dir).Exit);
+        AssertInvalid(Run("compare", dir, Path.Combine(dir, "missing"), "--byte-diff", "--json"));
         Assert.Throws<RunxException>(() => OutputReader.Read(dir, "stdout", 0, null,
             (_, _) => Assert.Fail("验证失败前不得写出任何原字节")));
     }

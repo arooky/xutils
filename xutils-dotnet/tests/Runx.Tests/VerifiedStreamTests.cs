@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Xunit.Abstractions;
 
 namespace Runx.Tests;
@@ -31,13 +30,19 @@ public class VerifiedStreamTests(ITestOutputHelper output)
         foreach (bool text in new[] { false, true })
         {
             left.Position = right.Position = 0;
-            var diff = RecordComparison.CompareStream(left, right, text, first, second, byteDiff: true);
+            using var before = new RecordComparison.Capture(left, first);
+            using var after = new RecordComparison.Capture(right, second);
+            var diff = RecordComparison.Scan(before, after, text, byteDiff: true);
             Assert.Equal(expected, diff.ByteDiff!.FirstChangedOffset);
             Assert.Equal(expected.HasValue, diff.ContentChanged);
             Assert.Equal(text, diff.TextDiff != null);
             long bound = expected is long offset ? (offset / 65536 + 1) * 65536 : n;
             Assert.InRange(left.Position, 0, Math.Min(n, bound));
             Assert.InRange(right.Position, 0, Math.Min(m, bound));
+            before.Verify();
+            after.Verify();
+            Assert.Equal(n, left.Position);
+            Assert.Equal(m, right.Position);
             if (text && change >= 65536) Assert.Equal("prefix_equal", diff.TextDiff!.Status);
         }
     }
@@ -96,32 +101,59 @@ public class VerifiedStreamTests(ITestOutputHelper output)
             Assert.True(baseline.ContentChanged);
             Assert.Equal(length, left.Position);
             left.Position = right.Position = 0;
-            var result = RecordComparison.CompareStream(left, right, text, a, b);
+            using var before = new RecordComparison.Capture(left, a);
+            using var after = new RecordComparison.Capture(right, b);
+            var result = RecordComparison.Scan(before, after, text, byteDiff: false);
             Assert.Equal(baseline, result);
             Assert.Equal(text ? 65536 : 0, left.Position);
             Assert.Equal(left.Position, right.Position);
+            before.Verify();
+            after.Verify();
+            Assert.Equal(length, left.Position);
+            Assert.Equal(length, right.Position);
             left.Position = right.Position = 0;
         }
 
         // 模拟摘要碰撞和 v1 混用，均不能跳过最终字节比较。
-        Assert.True(RecordComparison.CompareStream(left, right, false, a, a).ContentChanged);
+        using var first = new RecordComparison.Capture(left, a);
+        using var second = new RecordComparison.Capture(right, a);
+        Assert.True(RecordComparison.Scan(first, second, false, false).ContentChanged);
+        Assert.Equal("invalid_record", Assert.Throws<RunxException>(second.Verify).Code);
         left.Position = right.Position = 0;
         Assert.True(RecordComparison.CompareStream(left, right, false, null, b).ContentChanged);
         Assert.Equal(length, right.Position);
 
-        // 同一对流，已经过 SHA-256 验证。只度量验证之后的第二次读取，不给整条命令设时限。
-        foreach (bool reuse in new[] { false, true })
+        left.Position = right.Position = 0;
+        Assert.Equal("invalid_record", Assert.Throws<RunxException>(() =>
+            RecordComparison.CompareStream(left, right, true, null, a, true)).Code);
+    }
+
+    [Fact]
+    public void EarlyDifference_StillChecksLongerTailAndRejectsTruncation()
+    {
+        using var left = new MemoryStream(new byte[] { 1 });
+        using var right = new MemoryStream(new byte[131073]);
+        string digest = CaptureDigests.Compute(right);
+        right.Position = right.Length - 1;
+        right.WriteByte(2);
+        foreach (bool text in new[] { true, false })
+        foreach (bool bytes in new[] { true, false })
         {
-            long read = 0;
-            var timer = Stopwatch.StartNew();
-            for (int i = 0; i < 8; i++)
-            {
-                left.Position = right.Position = 0;
-                var result = RecordComparison.CompareStream(left, right, false, reuse ? a : null, reuse ? b : null);
-                Assert.True(result.ContentChanged);
-                read += left.Position + right.Position;
-            }
-            output.WriteLine($"末字节不同，复用已核验摘要={reuse}，8 轮比较读取 {read} 字节，{timer.Elapsed.TotalMilliseconds:F3} ms");
+            left.Position = right.Position = 0;
+            var error = Assert.Throws<RunxException>(() =>
+                RecordComparison.CompareStream(left, right, text, null, digest, bytes));
+            Assert.Equal("invalid_record", error.Code);
+            Assert.Equal(right.Length, right.Position);
         }
+
+        left.Position = 0;
+        using var truncated = new TruncatedStream();
+        Assert.Throws<EndOfStreamException>(() =>
+            RecordComparison.CompareStream(left, truncated, false, null, digest, true));
+    }
+
+    private sealed class TruncatedStream() : MemoryStream(new byte[65536])
+    {
+        public override long Length => 131073;
     }
 }

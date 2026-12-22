@@ -276,6 +276,7 @@
 
 [用法](docs/user/tools/runx.md) · [完整参考](docs/tools/runx.md)
 
+- **[0.11.1](docs/tools/runx.md#v0111-读取历史记录)** `show`、`output` 和 `compare` 读取 `run.json` 时，遇到损坏的字符编码会返回 3 和 `invalid_record`，不再用替换字符继续读取。请从可信副本恢复记录。二进制捕获内容仍按原字节导出和比较。比较时同步核验完整性，确认内容相同或定位靠后的差异时减少重复读取。
 - **[0.11.0](docs/tools/runx.md#v0110-定位两路输出的首个不同字节)** `compare --byte-diff` 分别定位完整 stdout 和 stderr 的首个差异，偏移从 0 开始，相同则为 `null`。只读已有记录，不重跑命令。原有 `--text-diff` 继续可用。
 - **0.10.0** `compare` 可读取一份 driftx 差异报告和两份 whichx 查询结果，给出脱敏后的环境与命令解析差异，不改变两路输出的比较结论。
 - **0.9.0** `--context` 显式记录工作目录、平台和可执行文件来源。加强已保存内容的核验，离线比较输出无需重新执行命令。

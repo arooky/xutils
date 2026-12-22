@@ -42,7 +42,7 @@ internal static class CompareCommand
             Comparison result;
             try
             {
-                result = RecordComparison.Compare(p.GetRequiredValue(before), p.GetRequiredValue(after),
+                result = RunRecordStore.Compare(p.GetRequiredValue(before), p.GetRequiredValue(after),
                     p.GetValue(text), p.GetValue(bytes), reports);
             }
             catch (RunxException error)

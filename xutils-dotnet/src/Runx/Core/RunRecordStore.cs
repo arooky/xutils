@@ -116,6 +116,45 @@ internal static class RunRecordStore
     }
 
     internal static T WithCaptures<T>(string dir, bool strict, Func<string, RunReport, Stream, Stream, T> read)
+        => WithOpenCaptures(dir, strict, (full, report, stdout, stderr) =>
+        {
+            Verify(report, stdout, stderr);
+            return read(full, report, stdout, stderr);
+        });
+
+    private static void Verify(RunReport report, Stream stdout, Stream stderr)
+    {
+        if (report.Digests is { } expected &&
+            (CaptureDigests.Compute(stdout) != expected.Stdout || CaptureDigests.Compute(stderr) != expected.Stderr))
+            throw RunxException.InvalidRecord("捕获文件内容与记录不符");
+    }
+
+    internal static Comparison Compare(string before, string after, bool textDiff, bool byteDiff, ComparisonInputs? reports)
+        => WithOpenCaptures(before, true, (_, left, leftOut, leftErr) =>
+        {
+            bool verified = false;
+            try
+            {
+                return WithOpenCaptures(after, true, (_, right, rightOut, rightErr) =>
+                {
+                    var stdout = RecordComparison.CompareStream(leftOut, rightOut, textDiff,
+                        left.Digests?.Stdout, right.Digests?.Stdout, byteDiff);
+                    var stderr = RecordComparison.CompareStream(leftErr, rightErr, textDiff,
+                        left.Digests?.Stderr, right.Digests?.Stderr, byteDiff);
+                    verified = true;
+                    return RecordComparison.Result(left, right, stdout, stderr, reports);
+                });
+            }
+            catch (Exception e) when (!verified && e is IOException or RunxException { Code: not "invalid_record" })
+            {
+                // 后一目录缺失或读取失败时，保留前一份记录损坏优先的错误分类。
+                Verify(left, leftOut, leftErr);
+                throw;
+            }
+        });
+
+    // 只固定句柄并复核版本与长度。两个调用方都必须在交付结果前核验完整内容。
+    private static T WithOpenCaptures<T>(string dir, bool strict, Func<string, RunReport, Stream, Stream, T> read)
     {
         string full = ResolvePath(dir);
         try
@@ -132,12 +171,7 @@ internal static class RunRecordStore
             }
             Validate();
             EnsurePublished(full);
-            if (report.Digests is { } expected)
-            {
-                if (CaptureDigests.Compute(stdout) != expected.Stdout || CaptureDigests.Compute(stderr) != expected.Stderr)
-                    throw RunxException.InvalidRecord("捕获文件内容与记录不符");
-            }
-            else CheckLegacy(path, strict);
+            if (report.Digests is null) CheckLegacy(path, strict);
             T result = read(full, report, stdout, stderr);
             Validate();
             return result;
@@ -182,13 +216,32 @@ internal static class RunRecordStore
             byte[] bytes = new byte[(int)length];
             stream.ReadExactly(bytes);
             if (stream.Length != length) throw RunxException.InvalidRecord("run.json 长度发生变化");
-            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, true);
-            return RunRecord.Parse(reader.ReadToEnd());
+            return RunRecord.Parse(DecodeRecord(bytes));
+        }
+        catch (DecoderFallbackException)
+        {
+            throw RunxException.InvalidRecord("run.json 字符编码无效");
         }
         catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             throw RunxException.RecordNotFound(path);
         }
+    }
+
+    private static string DecodeRecord(ReadOnlySpan<byte> bytes)
+    {
+        // 保留 StreamReader 原先识别的 BOM，但不能让自动检测换回使用替换字符的解码器。
+        // 小端 UTF-32 与小端 UTF-16 的前两个字节相同，先检查较长的 BOM。
+        Encoding encoding = bytes switch
+        {
+            [0xff, 0xfe, 0, 0, ..] => new UTF32Encoding(false, true, true),
+            [0, 0, 0xfe, 0xff, ..] => new UTF32Encoding(true, true, true),
+            [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
+            [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
+            [0xef, 0xbb, 0xbf, ..] => new UTF8Encoding(true, true),
+            _ => new UTF8Encoding(false, true),
+        };
+        return encoding.GetString(bytes[encoding.Preamble.Length..]);
     }
 
     private static FileStream OpenCapture(string full, string name, bool strict)

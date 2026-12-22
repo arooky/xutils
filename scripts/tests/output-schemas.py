@@ -191,6 +191,14 @@ def contract(tool, executable, schemas, cwd):
               and "private-body" not in json.dumps(corrupt), "损坏记录没有被完整拒绝")
         check((cwd / "launches").read_bytes() == b"++", "离线比较重新执行了命令")
         run("output", "record", "--stream", "stdout", "--json")
+        # 只破坏元数据字符串的编码。已捕获的二进制流仍可按原字节比较。
+        metadata = cwd / "record" / "run.json"
+        original = metadata.read_bytes()
+        check(b"print" in original, "缺少待损坏的命令参数")
+        metadata.write_bytes(original.replace(b"print", b"pr\xffnt"))
+        invalid = run("show", "record", "--json", code=3)
+        check(invalid["error"]["code"] == "invalid_record" and invalid["result"] is None,
+              "记录元数据不能以替换字符掩盖损坏字节")
         fail = run("--json", "--", sys.executable, "-I", "-c", "raise SystemExit(3)", code=1)
         check(fail["result"]["exit_code"] == 3 and fail["error"]["code"] == "nonzero_exit", "退出码")
         reject({**fail, "error": None})
