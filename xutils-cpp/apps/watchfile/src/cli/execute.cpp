@@ -4,6 +4,7 @@
 #include "core/content_hash.hpp"
 #include "core/debounce.hpp"
 #include "core/diagnostics.hpp"
+#include "core/duration.hpp"
 #include "core/exit_codes.hpp"
 #include "core/ext.hpp"
 #include "core/fsx.hpp"
@@ -223,10 +224,6 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
-    std::optional<clock::time_point> deadline;
-    if (opts.timeout) {
-        deadline = start + *opts.timeout;
-    }
 
     std::vector<core::TimedEvent> pending;
     clock::time_point pending_last = start;
@@ -266,23 +263,12 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         }
 
         const auto now = clock::now();
-        auto wait = std::chrono::milliseconds{24 * 60 * 60 * 1000};
-        bool timed_out = false;
-        if (deadline) {
-            if (now >= *deadline) {
-                timed_out = true;
-                wait = std::chrono::milliseconds{0};
-            } else {
-                wait = std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - now);
-                if (wait.count() < 0) {
-                    wait = std::chrono::milliseconds{0};
-                }
-            }
-        }
+        auto wait = opts.timeout ? core::remaining_wait(*opts.timeout, now - start) : std::chrono::hours{24};
+        const bool timed_out = wait.count() == 0;
 
         if (!pending.empty() && !no_debounce && !timed_out) {
-            const auto quiet = std::chrono::duration_cast<std::chrono::milliseconds>(now - pending_last);
-            if (quiet >= opts.debounce) {
+            const auto remain = core::remaining_wait(opts.debounce, now - pending_last);
+            if (remain.count() == 0) {
                 const int rc = flush_group(pending, opts, render, backend);
                 if (rc >= 0) {
                     g_watcher.store(nullptr);
@@ -290,7 +276,6 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
                 }
                 continue;
             }
-            const auto remain = opts.debounce - quiet;
             if (remain < wait) {
                 wait = remain;
             }

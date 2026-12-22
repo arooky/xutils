@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.8.4 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.4 · 日期：2026-12-12
+> 状态：v0.8.5 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.5 · 日期：2026-12-22
 
 [日常用法与示例](../user/tools/watchfile.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -13,6 +13,12 @@
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。v0.8.0 新增显式 opt-in **`--poll <interval>`**（下限 **50ms**）：用 `std::filesystem` 快照对比作为监视后端，产出与原生后端相同的事件模型，并复用同一条过滤、防抖、`--hash`、`--diff`、`--then` 流水线。不传 `--poll` 时原生后端与事件流不变（envelope `version` 升为 `0.8.0`）。不自动降级。轮询不识别重命名（`deleted` + `created`），路径分隔符固定为 `/`。不做完整 `.gitignore`、macOS FSEvents。
 
 </details>
+
+## v0.8.5 长时限
+
+`--timeout` 和 `--poll` 接受的毫秒上限保持不变。用单调时钟记录经过的时间，先换算已经过去的整毫秒，再从原时长扣除。即使传入 `9223372036854775807ms`，也不会直接把整个时长换成纳秒加到时钟上。轮询不会因等待分段提前扫描。总时限到达时，已有待输出事件仍先输出，没有事件才返回 124。
+
+[Linux poll(2)](https://man7.org/linux/man-pages/man2/poll.2.html) 用负值表示无限等待，[Windows WaitForMultipleObjects](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitformultipleobjects) 为此保留 `INFINITE`。两平台每次最多等待 `INT_MAX` 毫秒，醒来后按实际经过时间重算。这样 `2147483648ms` 和 `4294967295ms` 也有明确上限。等待期间仍可响应停止请求。
 
 ## v0.8.4 日常用法
 

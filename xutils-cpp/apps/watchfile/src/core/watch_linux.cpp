@@ -1,6 +1,7 @@
 #include "watch.hpp"
 #include "diagnostics.hpp"
 
+#include "duration.hpp"
 #include "exit_codes.hpp"
 #include "fsx.hpp"
 
@@ -104,10 +105,7 @@ public:
         pollfd pfd{};
         pfd.fd = fd_;
         pfd.events = POLLIN;
-        int to = -1;
-        if (timeout.count() >= 0) {
-            to = static_cast<int>(timeout.count());
-        }
+        const int to = timeout.count() < 0 ? -1 : wait_slice_ms(timeout);
         const int pr = poll(&pfd, 1, to);
         if (stop_.load()) {
             out.stopped = true;

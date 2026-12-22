@@ -94,4 +94,17 @@ ParsedDuration parse_duration(std::string_view input) {
     return out;
 }
 
+std::chrono::milliseconds remaining_wait(std::chrono::milliseconds budget, std::chrono::steady_clock::duration elapsed) {
+    const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed);
+    return spent >= budget ? std::chrono::milliseconds::zero() : budget - spent;
+}
+
+int wait_slice_ms(std::chrono::milliseconds remaining) {
+    constexpr int limit = std::numeric_limits<int>::max();
+    if (remaining.count() <= 0) {
+        return 0;
+    }
+    return remaining.count() > limit ? limit : static_cast<int>(remaining.count());
+}
+
 }  // namespace watchfile::core

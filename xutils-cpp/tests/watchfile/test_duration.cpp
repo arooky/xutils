@@ -46,6 +46,38 @@ unsigned long long rep_limit() {
 
 }  // namespace
 
+TEST_CASE("剩余等待只扣除已过去的整毫秒，最大时长不会变成立即超时") {
+    using namespace std::chrono_literals;
+    using watchfile::core::remaining_wait;
+    const auto limit = std::chrono::milliseconds::max();
+    CHECK(remaining_wait(0ms, 0ms).count() == 0);
+    CHECK(remaining_wait(1ms, 999us).count() == 1);
+    CHECK(remaining_wait(10ms, 9999us).count() == 1);
+    CHECK(remaining_wait(10ms, 10ms).count() == 0);
+    CHECK(remaining_wait(10ms, 11ms).count() == 0);
+    CHECK(remaining_wait(limit, 0ms).count() == limit.count());
+    CHECK(remaining_wait(limit, 3ms).count() == limit.count() - 3);
+}
+
+TEST_CASE("等待分段避开 Linux 负值和 Windows INFINITE，分段结束仍可继续等待") {
+    using namespace std::chrono_literals;
+    using watchfile::core::remaining_wait;
+    using watchfile::core::wait_slice_ms;
+    constexpr int cap = std::numeric_limits<int>::max();
+    const auto chunk = std::chrono::milliseconds{cap};
+    CHECK(wait_slice_ms(0ms) == 0);
+    CHECK(wait_slice_ms(chunk - 1ms) == cap - 1);
+    CHECK(wait_slice_ms(chunk) == cap);
+    CHECK(wait_slice_ms(chunk + 1ms) == cap);
+    CHECK(wait_slice_ms(4294967294ms) == cap);
+    CHECK(wait_slice_ms(4294967295ms) == cap);
+    CHECK(wait_slice_ms(4294967296ms) == cap);
+    CHECK(wait_slice_ms(std::chrono::milliseconds::max()) == cap);
+    CHECK(wait_slice_ms(remaining_wait(chunk + 1ms, chunk)) == 1);
+    CHECK(wait_slice_ms(remaining_wait(4294967295ms, chunk * 2)) == 1);
+    CHECK(wait_slice_ms(remaining_wait(4294967295ms, chunk * 2 + 1ms)) == 0);
+}
+
 TEST_CASE("parse_duration 各单位恰好可表示") {
     const auto limit = rep_limit();
 

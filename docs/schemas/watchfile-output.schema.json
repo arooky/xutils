@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:watchfile:output:0.8.4",
-  "title": "watchfile 0.8.4 单条观察事件",
+  "$id": "urn:xutils:watchfile:output:0.8.5",
+  "title": "watchfile 0.8.5 单条观察事件",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "watchfile"},
-    "version": {"const": "0.8.4"},
+    "version": {"const": "0.8.5"},
     "command": {"enum": ["watchfile"]},
     "ok": {"type": "boolean"},
     "result": {},

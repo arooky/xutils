@@ -1,6 +1,7 @@
 #include "watch.hpp"
 #include "diagnostics.hpp"
 
+#include "duration.hpp"
 #include "exit_codes.hpp"
 #include "fsx.hpp"
 #include "snapshot.hpp"
@@ -8,7 +9,6 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
-#include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -172,36 +172,22 @@ public:
 
     // 睡满返回 true。停止返回 false。slice <= 0 时不睡。
     bool sleep_for(std::chrono::milliseconds slice) {
-        if (stopped()) {
-            return false;
-        }
-        if (slice.count() <= 0) {
-            return !stopped();
-        }
-        const auto deadline = std::chrono::steady_clock::now() + slice;
+        const auto start = std::chrono::steady_clock::now();
         while (!stopped()) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= deadline) {
-                return true;
-            }
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
-            if (left.count() <= 0) {
+            const int ms = wait_slice_ms(remaining_wait(slice, std::chrono::steady_clock::now() - start));
+            if (ms == 0) {
                 return true;
             }
 #ifdef _WIN32
-            const auto cap = static_cast<std::chrono::milliseconds::rep>(0xFFFFFFFE);
-            const DWORD ms = static_cast<DWORD>(left.count() > cap ? cap : left.count());
-            const DWORD wr = WaitForSingleObject(event_, ms);
+            const DWORD wr = WaitForSingleObject(event_, static_cast<DWORD>(ms));
             if (stopped() || wr == WAIT_OBJECT_0) {
                 return false;
             }
             if (wr == WAIT_TIMEOUT) {
-                return true;
+                continue;
             }
             return !stopped();
 #else
-            const auto cap = static_cast<std::chrono::milliseconds::rep>(std::numeric_limits<int>::max());
-            const int ms = static_cast<int>(left.count() > cap ? cap : left.count());
             pollfd pfd{};
             pfd.fd = rfd_;
             pfd.events = POLLIN;
@@ -209,10 +195,7 @@ public:
             if (stopped()) {
                 return false;
             }
-            if (pr == 0) {
-                return true;
-            }
-            if (pr < 0 && errno == EINTR) {
+            if (pr == 0 || (pr < 0 && errno == EINTR)) {
                 continue;
             }
             if (pr > 0) {
@@ -415,9 +398,7 @@ Snapshot capture_snapshot(const WatchConfig& cfg, const Snapshot& prev, CaptureS
 class PollWatcher final : public Watcher {
 public:
     PollWatcher(WatchConfig cfg, Snapshot baseline)
-        : cfg_(std::move(cfg)),
-          last_(std::move(baseline)),
-          next_(std::chrono::steady_clock::now() + *cfg_.poll_interval) {}
+        : cfg_(std::move(cfg)), last_(std::move(baseline)), last_poll_(std::chrono::steady_clock::now()) {}
 
     std::string backend() const override { return "poll"; }
 
@@ -431,26 +412,19 @@ public:
             out.stopped = true;
             return out;
         }
-        const auto now = std::chrono::steady_clock::now();
-        auto wake = next_;
-        if (timeout.count() >= 0) {
-            const auto caller_end = now + timeout;
-            if (caller_end < wake) {
-                wake = caller_end;
-            }
-        }
-        auto slice = std::chrono::duration_cast<std::chrono::milliseconds>(wake - now);
-        if (slice.count() < 0) {
-            slice = std::chrono::milliseconds{0};
+        auto slice = remaining_wait(*cfg_.poll_interval, std::chrono::steady_clock::now() - last_poll_);
+        if (timeout.count() >= 0 && timeout < slice) {
+            slice = timeout;
         }
         if (!sleeper_.sleep_for(slice)) {
             out.stopped = true;
             return out;
         }
-        if (std::chrono::steady_clock::now() < next_) {
+        const auto now = std::chrono::steady_clock::now();
+        if (remaining_wait(*cfg_.poll_interval, now - last_poll_).count() > 0) {
             return out;
         }
-        next_ = std::chrono::steady_clock::now() + *cfg_.poll_interval;
+        last_poll_ = now;
         CaptureStatus status;
         Snapshot snap = capture_snapshot(cfg_, last_, status);
         if (sleeper_.stopped()) {
@@ -475,7 +449,7 @@ public:
 private:
     WatchConfig cfg_;
     Snapshot last_;
-    std::chrono::steady_clock::time_point next_;
+    std::chrono::steady_clock::time_point last_poll_;
     PollSleeper sleeper_;
 };
 

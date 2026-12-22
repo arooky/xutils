@@ -1,5 +1,6 @@
 #include "watch.hpp"
 
+#include "duration.hpp"
 #include "exit_codes.hpp"
 #include "fsx.hpp"
 #include "diagnostics.hpp"
@@ -89,10 +90,7 @@ public:
             return out;
         }
 
-        DWORD to = INFINITE;
-        if (timeout.count() >= 0 && timeout.count() < static_cast<std::chrono::milliseconds::rep>(INFINITE)) {
-            to = static_cast<DWORD>(timeout.count());
-        }
+        const DWORD to = timeout.count() < 0 ? INFINITE : static_cast<DWORD>(wait_slice_ms(timeout));
         HANDLE waits[2] = {io_event_, stop_event_};
         const DWORD wr = WaitForMultipleObjects(2, waits, FALSE, to);
         observe("wait-result", wr, to);
