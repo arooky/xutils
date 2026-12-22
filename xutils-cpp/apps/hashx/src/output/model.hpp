@@ -52,8 +52,10 @@ struct ManifestFileJson {
     std::string path;
     std::uint64_t size = 0;
     std::string hash;
+    // GNU 及部分旧 v1 清单不含大小。显式的零字节也必须核对。
+    bool has_size = true;
 };
-inline auto row_fields(ManifestFileJson& row) { return std::tie(row.path, row.size, row.hash); }
+inline auto row_fields(ManifestFileJson& row) { return std::tie(row.path, row.size, row.hash, row.has_size); }
 
 struct ManifestSkipJson {
     std::string path;

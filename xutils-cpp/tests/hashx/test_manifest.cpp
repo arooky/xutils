@@ -52,6 +52,23 @@ TEST_CASE("parse_manifest_envelope 合法相对路径") {
     CHECK(ok.report.files[0].hash == "ab");
 }
 
+TEST_CASE("verify spill 外存清单仍区分未声明大小和零字节") {
+    std::string rows = "[";
+    for (int i = 0; i < 1030; ++i) {
+        if (i) rows += ',';
+        rows += R"({"path":"file)" + std::to_string(i) + R"(","hash":"abc")";
+        rows += (i % 2) ? R"(,"size":0})" : "}";
+    }
+    const auto parsed = parse_files(rows + "]");
+    REQUIRE(parsed.ok);
+    REQUIRE(parsed.report.files.size() == 1030);
+    CHECK_FALSE(parsed.report.files[0].has_size);
+    CHECK(parsed.report.files[1].has_size);
+    CHECK_FALSE(parsed.report.files[1028].has_size);
+    CHECK(parsed.report.files[1029].has_size);
+    CHECK(parsed.report.files[1029].size == 0);
+}
+
 TEST_CASE("parse_manifest_envelope 非对象 files 项与错误字段类型") {
     const char* bad_items[] = {
         R"([1])",
@@ -96,6 +113,30 @@ TEST_CASE("parse_manifest_envelope 非对象 files 项与错误字段类型") {
     const auto neg_size = parse_files(R"([{"path":"a.txt","size":-1,"hash":"ab"}])");
     CHECK_FALSE(neg_size.ok);
     CHECK(neg_size.error_code == "invalid_manifest");
+}
+
+TEST_CASE("verify 拒绝缺项、非成功、字段重复及计数矛盾的 v1 清单") {
+    for (const auto fields : {
+            R"("schema":"hashx/manifest/v1")",
+            R"("schema":"hashx/manifest/v1","files":[{"path":"a","size":1}])",
+            R"("schema":"hashx/manifest/v1","files":[{"path":"a","hash":""}])",
+            R"("schema":"hashx/manifest/v1","files":[],"files":[])",
+            R"("schema":"hashx/manifest/v1","files":[],"errors":[{"path":"b"}])",
+            R"("schema":"hashx/manifest/v1","files":[],"errors":null)",
+            R"("schema":"hashx/manifest/v1","files":[],"file_count":1)",
+            R"("schema":"hashx/manifest/v1","files":[],"file_count":"0")",
+            R"("schema":"hashx/manifest/v1","files":[],"directory_count":0)",
+            R"("schema":"hashx/manifest/v1","files":[],"root":"bad\u0000name")"}) {
+        CAPTURE(fields);
+        std::string doc = R"({"tool":"hashx","command":"manifest","result":{)";
+        const auto parsed = hashx::output::parse_manifest_envelope(doc + fields + "}}");
+        CHECK_FALSE(parsed.ok);
+        CHECK(parsed.error_code == "invalid_manifest");
+    }
+    for (const auto failure : {R"("ok":false)", R"("error":{"code":"partial_failure"})"}) {
+        const auto doc = std::string("{") + failure + "," + manifest_with_files("[]").substr(1);
+        CHECK_FALSE(hashx::output::parse_manifest_envelope(doc).ok);
+    }
 }
 
 TEST_CASE("parse_manifest_envelope 拒绝绝对路径与 ..") {

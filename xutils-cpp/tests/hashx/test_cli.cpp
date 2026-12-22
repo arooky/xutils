@@ -1935,6 +1935,139 @@ TEST_CASE("diff 根目录不可读时退出 5") {
 }
 #endif
 
+TEST_CASE("verify 严格核对先检查根目录，空清单也不能把失败当成功") {
+    TempTree tree("hashx-strict-root");
+    const auto root = path_to_utf8(tree.root);
+    const auto empty = manifest_envelope(root, nlohmann::json::array()).dump();
+    const auto gone = path_to_utf8(tree.root / "gone");
+    REQUIRE(run_hashx({"verify", "--strict", "-"}, empty).exit_code == 0);
+    CHECK(run_hashx({"verify", "--root", gone, "-"}, empty).exit_code == 0);
+    tree.write_file(tree.root / "file", "abc");
+    for (const auto& body : {empty, std::string(kAbcSha256) + "  file\n"}) {
+        const auto missing = run_hashx({"verify", "--strict", "--json", "--root", gone, "-"}, body);
+        REQUIRE(missing.exit_code == 4);
+        const auto doc = nlohmann::json::parse(missing.out);
+        CHECK(doc["error"]["code"] == "not_found");
+        CHECK(doc["result"].is_null());
+        const auto file = run_hashx({"verify", "--strict", "--root", path_to_utf8(tree.root / "file"), "-"}, body);
+        CHECK(file.exit_code == 3);
+        CHECK(file.out.empty());
+        CHECK_FALSE(file.err.empty());
+    }
+}
+
+TEST_CASE("verify link 纯文件清单忽略目录链接，结构清单保留跳过记录") {
+    TempTree tree("hashx-strict-link");
+    const auto dir = tree.root / "tree";
+    tree.write_file(dir / "file", "abc");
+    tree.write_file(tree.root / "outside" / "hidden", "abc");
+    const auto root = path_to_utf8(dir);
+    const auto v1 = run_hashx({"manifest", "--json", root});
+    const auto v2 = run_hashx({"manifest", "--directories", "--json", root});
+    REQUIRE(v1.exit_code == 0);
+    REQUIRE(v2.exit_code == 0);
+    REQUIRE(tree.add_dir_link(dir / "linked", tree.root / "outside"));
+    CHECK(run_hashx({"verify", "--strict", "-"}, v1.out).exit_code == 0);
+    const auto gnu = std::string(kAbcSha256) + "  file\n";
+    CHECK(run_hashx({"verify", "--strict", "--root", root, "-"}, gnu).exit_code == 0);
+    const auto result = run_hashx({"verify", "--strict", "--json", "-"}, v2.out);
+    REQUIRE(result.exit_code == 1);
+    const auto doc = nlohmann::json::parse(result.out);
+    CHECK(doc["result"]["directories"][0]["error"]["code"] == "partial_failure");
+    CHECK(doc["result"]["extra"] == 0);
+    CHECK(run_hashx({"verify", "--strict", "--exclude", "linked", "-"}, v2.out).exit_code == 0);
+}
+
+TEST_CASE("verify 严格扫描保留可读项和深层错误，排除目录仅过滤额外扫描") {
+    const auto check = [](const auto& root, const auto& denied) {
+        const auto base = path_to_utf8(root);
+        const auto body = manifest_envelope(base, nlohmann::json::array({{{"path", "file"}, {"hash", kAbcSha256}}})).dump();
+        for (const auto& input : {body, std::string(kAbcSha256) + "  file\n"}) {
+            const auto top = run_hashx({"verify", "--strict", "--root", path_to_utf8(denied), "--json", "-"}, input);
+            REQUIRE(top.exit_code == 5);
+            const auto error = nlohmann::json::parse(top.out);
+            CHECK(error["result"].is_null());
+            CHECK(error["error"]["code"] == "permission_denied");
+            const auto deep = run_hashx({"verify", "--strict", "--root", base, "--json", "-"}, input);
+            REQUIRE(deep.exit_code == 1);
+            const auto doc = nlohmann::json::parse(deep.out);
+            CHECK(doc["error"]["code"] == "verify_failed");
+            const auto& result = doc["result"];
+            CHECK(result["checked"] == 2);
+            CHECK(result["matched"] == 1);
+            CHECK(result["errored"] == 1);
+            CHECK(result["extra"] == 0);
+            REQUIRE(result["files"].size() == 2);
+            CHECK(result["files"][1]["status"] == "error");
+            CHECK(result["files"][1]["path"] == "denied");
+            CHECK(result["files"][1]["error"]["code"] == "permission_denied");
+            const auto quiet = run_hashx({"verify", "--strict", "--root", base, "-q", "-"}, input);
+            CHECK(quiet.exit_code == 1);
+            CHECK(strip_cr(quiet.out) == "denied\n");
+            const auto omitted = run_hashx({"verify", "--strict", "--root", base, "--exclude", "denied", "-"}, input);
+            CHECK(omitted.exit_code == 0);
+            CHECK(strip_cr(omitted.out) == "file: OK\n");
+        }
+    };
+#ifdef _WIN32
+    TempTree tree("hashx-strict-permission");
+    tree.write_file(tree.root / "file", "abc");
+    const auto denied = tree.root / "denied";
+    tree.write_file(denied / "hidden", "abc");
+    WinListingLock lock(denied);
+    REQUIRE(lock.armed);
+    REQUIRE(lock.blocked);
+#else
+    UnixTemp tree("hashx-strict-permission");
+    write_utf8_file(tree.root / "file", "abc");
+    const auto denied = tree.root / "denied";
+    write_utf8_file(denied / "hidden", "abc");
+    tree.lock_listing(denied);
+    if (!listing_denied(denied)) {
+        WARN("当前用户能绕过目录权限，SKIP，请以普通用户复验");
+        return;
+    }
+#endif
+    check(tree.root, denied);
+}
+
+TEST_CASE("verify 检查实际字节数，兼容不带大小的 v1 和 GNU，并拒绝部分清单") {
+    TempTree tree("hashx-verify-size");
+    const auto root = path_to_utf8(tree.root);
+    tree.write_file(tree.root / "file", "abc");
+    auto v1 = manifest_envelope(root, nlohmann::json::array({{{"path", "file"}, {"hash", kAbcSha256}}}));
+    CHECK(run_hashx({"verify", "--strict", "-"}, v1.dump()).exit_code == 0);
+    CHECK(run_hashx({"verify", "--strict", "--root", root, "-"}, std::string(kAbcSha256) + "  file\n").exit_code == 0);
+    for (bool structure : {false, true}) {
+        auto doc = v1;
+        auto& r = doc["result"];
+        if (structure) {
+            r["schema"] = "hashx/manifest/v2";
+            r["directories"] = nlohmann::json::array();
+            r["directory_count"] = 0;
+        }
+        r["file_count"] = 1;
+        r["files"][0]["size"] = 0;
+        const auto mismatch = run_hashx({"verify", "--json", "-"}, doc.dump());
+        REQUIRE(mismatch.exit_code == 1);
+        const auto actual = nlohmann::json::parse(mismatch.out);
+        CHECK(actual["result"]["matched"] == 0);
+        CHECK(actual["result"]["mismatched"] == 1);
+        CHECK(actual["result"]["files"][0]["status"] == "mismatch");
+        CHECK(actual["result"]["files"][0]["error"]["code"] == "size_mismatch");
+        const auto human = run_hashx({"verify", "-v", "--no-color", "-"}, doc.dump());
+        CHECK(human.exit_code == 1);
+        CHECK(strip_cr(human.out) == "file: FAILED\n");
+        CHECK(human.err.find("实读 3 字节") != std::string::npos);
+        r["files"][0]["size"] = 3;
+        CHECK(run_hashx({"verify", "--strict", "-"}, doc.dump()).exit_code == 0);
+        r["file_count"] = 2;
+        const auto bad = run_hashx({"verify", "--json", "-"}, doc.dump());
+        CHECK(bad.exit_code == 3);
+        CHECK(nlohmann::json::parse(bad.out)["error"]["code"] == "invalid_manifest");
+    }
+}
+
 namespace {
 
 bool contains_path(const nlohmann::json& files, std::string_view path) {

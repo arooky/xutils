@@ -137,7 +137,8 @@ inline std::string_view help_examples(std::string_view command) {
   hashx manifest demo --json | hashx verify --strict -
   hashx manifest --directories demo --json | hashx verify --strict -
 
-退出 0 表示核对通过，1 表示不一致或存在读取失败。--strict 还检查未收录文件，v2 同时检查目录；--root 指定核对目录。
+退出 0 表示核对通过，1 表示不一致或扫描不完整。JSON 中声明的大小也会核对。
+--strict 检查未收录文件，v2 同时检查目录。--root 指定核对目录。严格核对时根目录不存在返回 4，无权列举返回 5。
 )";
     if (command == "duplicates") return R"(
 在 demo 目录中放入两个内容相同的文件。

@@ -59,7 +59,7 @@ void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view 
 }  // namespace
 
 ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::span<const std::string> exclude,
-                                  DiskRows<std::string>* directories) {
+                                  DiskRows<std::string>* directories, WalkPurpose purpose) {
     ListedFiles out;
     if (root_utf8.empty()) {
         out.exit_code = kExitInvalid;
@@ -74,14 +74,20 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
     const auto lst = std::filesystem::symlink_status(root_path, ec);
     if (ec || !std::filesystem::exists(lst)) {
         const bool perm = ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted;
-        out.exit_code = perm ? kExitPermission : kExitNotFound;
-        out.top_code = perm ? "permission_denied" : "not_found";
-        out.top_message = perm ? ("权限不足：" + std::string(root_utf8)) : ("路径不存在：" + std::string(root_utf8));
+        const bool missing = !ec || ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory;
+        out.exit_code = perm ? kExitPermission : missing ? kExitNotFound : kExitNo;
+        out.top_code = perm ? "permission_denied" : missing ? "not_found" : "io_error";
+        out.top_message = (perm ? "权限不足：" : missing ? "路径不存在：" : "无法检查目录：") + std::string(root_utf8);
         return out;
     }
 
-    // 非目录：--strict 无「根下」可扫的普通文件树。
+    // 重新检查本次实际枚举的根，避免预检之后目录被文件替换却报告扫描成功。
     if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
+        if (purpose == WalkPurpose::verify) {
+            out.exit_code = kExitInvalid;
+            out.top_code = "invalid_input";
+            out.top_message = "严格核对要求目录根：" + std::string(root_utf8);
+        }
         return out;
     }
 
@@ -128,8 +134,9 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
             const bool perm =
                 it_ec == std::errc::permission_denied || it_ec == std::errc::operation_not_permitted;
             if (dir == root_path) {
-                out.exit_code = perm ? kExitPermission : kExitNo;
-                out.top_code = perm ? "permission_denied" : "partial_failure";
+                const bool missing = it_ec == std::errc::no_such_file_or_directory;
+                out.exit_code = perm ? kExitPermission : missing ? kExitNotFound : kExitNo;
+                out.top_code = perm ? "permission_denied" : missing ? "not_found" : "partial_failure";
                 out.top_message = perm ? ("无法遍历：" + std::string(root_utf8)) : ("遍历失败：" + std::string(root_utf8));
                 return out;
             }
@@ -139,11 +146,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
             continue;
         }
         const auto end = std::filesystem::directory_iterator();
-        for (; it != end; it.increment(it_ec)) {
-            if (it_ec) {
-                it_ec.clear();
-                continue;
-            }
+        for (; it != end && !it_ec; it.increment(it_ec)) {
             const auto& p = it->path();
             if (is_private_workspace(p)) continue;
             const auto rel = generic_relative_utf8(p, root_path);
@@ -153,6 +156,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
             }
             if (is_directory_link(p)) {
                 if (!follow) {
+                    if (purpose == WalkPurpose::verify && !directories) continue;
                     out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
                     out.exit_code = std::max(out.exit_code, kExitNo);
                     continue;
@@ -167,7 +171,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
                 out.exit_code = std::max(out.exit_code, kExitNo);
                 continue;
             }
-            if (directories && st_ec) {
+            if (st_ec) {
                 out.errors.push_back(ManifestSkip{rel, "io_error", "无法读取目录项：" + rel});
                 out.exit_code = kExitNo;
                 continue;
@@ -181,7 +185,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
             }
             out.paths.push_back(rel);
         }
-        if (directories && it_ec) {
+        if (it_ec) {
             const auto rel = dir == root_path ? "." : generic_relative_utf8(dir, root_path);
             out.errors.push_back(ManifestSkip{rel, "io_error", "目录枚举中断：" + rel});
             out.exit_code = kExitNo;

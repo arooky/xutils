@@ -50,11 +50,14 @@ struct ListedFiles {
     std::string top_message;
 };
 
+enum class WalkPurpose { enumerate, verify };
+
 // 列出 root 下普通文件相对路径，不哈希。缺省不跟随目录链接；follow 时进入并按祖先链判环。
 // exclude 非空时，相对 root、分隔符归一为 / 的路径命中则跳过；目录命中则不入队（整棵子树剪枝）。
-// 扫描根自身不参与匹配。root 不是目录时 paths 为空。
+// 扫描根自身不参与匹配。严格核对要求目录根，纯文件清单不把跳过目录链接视为扫描错误。
 ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow = false,
-                                  std::span<const std::string> exclude = {}, DiskRows<std::string>* directories = nullptr);
+                                  std::span<const std::string> exclude = {}, DiskRows<std::string>* directories = nullptr,
+                                  WalkPurpose purpose = WalkPurpose::enumerate);
 
 struct ManifestInput {
     std::string path;

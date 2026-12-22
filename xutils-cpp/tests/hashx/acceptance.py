@@ -23,7 +23,7 @@ exe, repo = a.executable.resolve(), a.repo.resolve()
 a.out.mkdir(parents=True, exist_ok=False)
 records, groups = [], []
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-version = '0.14.0'
+version = '0.14.1'
 
 def run(args, expected=0, body=b'', cwd=repo):
     result = subprocess.run([str(exe), *map(str, args)], input=body, cwd=cwd,

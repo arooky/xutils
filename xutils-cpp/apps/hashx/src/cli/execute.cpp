@@ -354,7 +354,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
         output::ParsedManifest result;
         result.ok = gnu.ok; result.error_code = gnu.error_code; result.error_message = gnu.error_message;
         result.report.algorithm = gnu.file.algorithm; result.report.root = ".";
-        if (gnu.ok) for (const auto& row : gnu.file.files) result.report.files.push_back({row.path, 0, row.hash});
+        if (gnu.ok) for (const auto& row : gnu.file.files) result.report.files.push_back({row.path, 0, row.hash, false});
         return result;
     };
     if (manifest_file == "-") {
@@ -408,7 +408,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     core::ListedFiles listed;
     core::DiskRows<std::string> directories;
     report.structure = parsed.report.schema == output::structure_schema;
-    if (report.structure) {
+    if (report.structure || strict) {
         const auto root = core::inspect_path(report.root);
         if (root.kind != core::PathKind::Directory) {
             report.exit_code = root.kind == core::PathKind::RegularFile ? core::kExitInvalid : root.exit_code;
@@ -418,7 +418,19 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
             report.suppress_result = true;
             return report;
         }
-        if (strict) listed = core::list_regular_relpaths(report.root, false, exclude, &directories);
+    }
+    if (strict) {
+        // 纯文件清单按原约定忽略目录链接。读取失败则必须保留，不能用空的 paths 代替完成的扫描。
+        listed = core::list_regular_relpaths(report.root, false, exclude, report.structure ? &directories : nullptr,
+                                               core::WalkPurpose::verify);
+        if (!listed.top_code.empty()) {
+            report.exit_code = listed.exit_code;
+            report.error = output::ErrorInfo{listed.top_code, listed.top_message};
+            report.suppress_result = true;
+            return report;
+        }
+    }
+    if (report.structure) {
         for (const auto& path : parsed.report.directories) {
             // 对无法完整扫描的目录只报告下方的具体错误，避免同一路径同时出现成功与失败。
             if (listed.errors.contains(path)) continue;
@@ -476,6 +488,16 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
                 row.error = output::ErrorInfo{hashed.error_code, hashed.error_message};
                 ++report.errored;
             }
+        } else if (item.has_size && !hashed.size) {
+            row.status = "error";
+            row.error = output::ErrorInfo{"io_error", "无法确认实读字节数：" + item.path};
+            ++report.errored;
+        } else if (item.has_size && *hashed.size != item.size) {
+            row.status = "mismatch";
+            row.actual = hashed.hash;
+            row.error = output::ErrorInfo{"size_mismatch", "文件大小与清单不符，预期 " + std::to_string(item.size) +
+                                          " 字节，实读 " + std::to_string(*hashed.size) + " 字节"};
+            ++report.mismatched;
         } else if (hashed.hash && ascii_ieq(*hashed.hash, item.hash)) {
             row.status = "match";
             row.actual = hashed.hash;
@@ -489,14 +511,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     }
 
     if (strict) {
-        if (!report.structure) listed = core::list_regular_relpaths(report.root, false, exclude);
         if (report.structure) {
-            if (listed.exit_code != 0 && !listed.top_code.empty()) {
-                report.exit_code = listed.exit_code;
-                report.error = output::ErrorInfo{listed.top_code, listed.top_message};
-                report.suppress_result = true;
-                return report;
-            }
             for (const auto& rel : directories) {
                 if (parsed.report.directories.contains(rel) || listed.errors.contains(rel)) continue;
                 output::VerifyFileJson row;
@@ -506,15 +521,15 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
                 ++report.extra;
                 report.directories.push_back(row);
             }
-            for (const auto& issue : listed.errors) {
-                output::VerifyFileJson row;
-                row.path = issue.path;
-                row.status = "error";
-                row.error = output::ErrorInfo{issue.code, issue.message};
-                ++report.errored;
-                ++report.checked;
-                report.directories.push_back(row);
-            }
+        }
+        for (const auto& issue : listed.errors) {
+            output::VerifyFileJson row;
+            row.path = issue.path;
+            row.status = "error";
+            row.error = output::ErrorInfo{issue.code, issue.message};
+            ++report.errored;
+            ++report.checked;
+            (report.structure ? report.directories : report.files).push_back(row);
         }
         for (const auto& rel : listed.paths) {
             if (parsed.report.files.contains(rel)) {

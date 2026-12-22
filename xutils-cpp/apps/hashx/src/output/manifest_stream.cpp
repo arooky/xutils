@@ -17,7 +17,7 @@ struct ManifestSax final : nlohmann::json_sax<Json> {
     core::DiskRows<ManifestFileJson> rows;
     core::DiskRows<std::string> directories;
     std::string row_error, syntax_error;
-    bool incomplete = false, duplicate = false, skipped = false, bad_directory = false;
+    bool missing_size = false, duplicate = false, skipped = false, bad_directory = false;
 
     void scalar(Json value) {
         if (frames.empty()) { metadata = std::move(value); return; }
@@ -69,10 +69,13 @@ struct ManifestSax final : nlohmann::json_sax<Json> {
             if (!row.contains("path") || !row["path"].is_string()) row_error = "清单字段类型无效";
             else if (!core::is_json_manifest_relative_path(row["path"].get<std::string>())) row_error = "清单 path 不是非空相对路径";
             else if ((row.contains("size") && !row["size"].is_number_unsigned()) ||
-                     (row.contains("hash") && !row["hash"].is_string())) row_error = "清单字段类型无效";
+                     !row.contains("hash") || !row["hash"].is_string() || row["hash"] == "")
+                row_error = "清单文件缺少摘要或字段类型无效";
             else {
-                if (!row.contains("size") || !row.contains("hash")) incomplete = true;
-                rows.push_back({row["path"].get<std::string>(), row.value("size", std::uint64_t{0}), row.value("hash", std::string{})});
+                const bool has_size = row.contains("size");
+                if (!has_size) missing_size = true;
+                rows.push_back({row["path"].get<std::string>(), row.value("size", std::uint64_t{0}),
+                                row["hash"].get<std::string>(), has_size});
             }
         }
         frames.pop_back(); return true;
@@ -128,25 +131,28 @@ ParsedManifest validate(ManifestSax& sax, bool offline) {
     ParsedManifest parsed;
     auto& report = parsed.report;
     report.schema = r["schema"].get<std::string>();
-    report.root = r.value("root", std::string{});
+    report.root = r.value("root", std::string{"."});
     const auto algorithm = core::parse_algorithm(r.value("algorithm", std::string{"sha256"}));
     if (!algorithm) return fail("不支持清单声明的算法");
     report.algorithm = core::algorithm_name(*algorithm);
     const bool structure = report.schema == structure_schema;
+    const auto count_matches = [&](const char* key, std::size_t count) {
+        return r.contains(key) && r[key].is_number_unsigned() && r[key].get<std::uint64_t>() == count;
+    };
+    // verify 也必须拒绝生产者已明确报告的部分失败，不能把缺少 files 当作空目录。
+    if (sax.duplicate || sax.skipped || (doc.contains("ok") && doc["ok"] != true) ||
+        (doc.contains("error") && !doc["error"].is_null()) || (r.contains("errors") && !r["errors"].is_array()) ||
+        !r.contains("files") || report.root.empty() || report.root.find('\0') != report.root.npos ||
+        (r.contains("file_count") && !count_matches("file_count", sax.rows.size()))) {
+        return fail("清单含重复字段、失败项或缺失字段，或文件计数不符");
+    }
+    if (!structure && (r.contains("directories") || r.contains("directory_count"))) return fail("v1 不记录目录结构");
     if (offline || structure) {
-        const auto count_matches = [&](const char* key, std::size_t count) {
-            return r.contains(key) && r[key].is_number_unsigned() && r[key].get<std::uint64_t>() == count;
-        };
-        if (sax.duplicate || sax.incomplete || sax.skipped || (doc.contains("ok") && doc["ok"] != true) ||
-            (doc.contains("error") && !doc["error"].is_null()) || (r.contains("errors") && !r["errors"].is_array()) ||
-            !r.contains("algorithm") || !r.contains("files") || report.root.empty() || report.root.find('\0') != report.root.npos ||
-            (r.contains("file_count") && !count_matches("file_count", sax.rows.size()))) {
-            return fail("清单含重复字段、失败项或缺失字段，或文件计数不符");
-        }
+        if (sax.missing_size || !r.contains("algorithm") || !r.contains("root")) return fail("清单缺少字段");
         if (structure) {
             if (sax.bad_directory || !r.contains("directories") || !r["directories"].is_array() ||
                 !count_matches("directory_count", sax.directories.size())) return fail("目录条目或计数无效");
-        } else if (r.contains("directories") || r.contains("directory_count")) return fail("v1 不记录目录结构");
+        }
 
         const auto valid_parent = [&](std::string_view path) {
             auto slash = path.rfind('/');

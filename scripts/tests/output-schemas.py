@@ -548,6 +548,24 @@ def contract(tool, executable, schemas, cwd):
         manifest = run("manifest", "--json", "tree")
         (cwd / "list.json").write_text(json.dumps(manifest), encoding="utf-8")
         run("verify", "--json", "list.json")
+        empty = cwd / "empty"
+        empty.mkdir()
+        snapshot = run("manifest", "--json", "empty")
+        (cwd / "empty.json").write_text(json.dumps(snapshot), encoding="utf-8")
+        empty.rmdir()
+        missing = run("verify", "--json", "--strict", "empty.json", code=4)
+        check(missing["result"] is None and missing["error"]["code"] == "not_found",
+              "空清单也必须核实严格扫描的根目录")
+        invalid = deepcopy(manifest)
+        invalid["result"]["file_count"] = 2
+        (cwd / "count.json").write_text(json.dumps(invalid), encoding="utf-8")
+        run("verify", "--json", "count.json", code=3)
+        wrong = deepcopy(manifest)
+        wrong["result"]["files"][0]["size"] += 1
+        (cwd / "size.json").write_text(json.dumps(wrong), encoding="utf-8")
+        mismatch = run("verify", "--json", "size.json", code=1)
+        check(mismatch["result"]["mismatched"] == 1 and
+              mismatch["result"]["files"][0]["error"]["code"] == "size_mismatch", "清单大小必须与实读字节相等")
         run("duplicates", "--json", "tree")
         run("diff", "--json", "tree", "tree")
         run("diff", "--json", "--manifests", "list.json", "list.json")
