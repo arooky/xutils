@@ -38,7 +38,7 @@ class Chain:
     def write(self, name, data):
         (self.cwd / name).write_bytes(data.encode('utf-8') if isinstance(data, str) else data)
 
-    def invoke(self, name, *args, code=0, data=b''):
+    def invoke(self, name, *args, code=0, data=b'', hidden=()):
         if name == 'git':
             program = self.git
         else:
@@ -51,6 +51,8 @@ class Chain:
         if name == 'logx' and '--group-with' in args:
             with (self.cwd / '统计调用').open('ab') as marker:
                 marker.write(b'+')
+        require(not any(value in result.stdout or value in result.stderr for value in hidden),
+                '结果或诊断含有应隐藏的字段值')
         if name in ('ownx', 'pidofx', 'proctree') and result.returncode == 5:
             raise Blocked('系统拒绝观察本次练习进程')
         require(result.returncode == code, '退出码不符合预期')
@@ -59,8 +61,7 @@ class Chain:
         return result.stdout
 
     def machine(self, name, *args, code=0, data=b'', hidden=()):
-        raw = self.invoke(name, *args, '--json', code=code, data=data)
-        require(not any(value in raw for value in hidden), '结果含有应隐藏的字段值')
+        raw = self.invoke(name, *args, '--json', code=code, data=data, hidden=hidden)
         row = json.loads(raw.decode('utf-8'))
         require(row['tool'] == name and row['ok'] is (code == 0), '工具身份或成功状态错误')
         return row['result']
@@ -106,14 +107,15 @@ class Chain:
         for source in ('staged', 'unstaged', 'untracked'):
             self.file_list(('--' + source, '--files-only', '-0'), {})
 
-        self.write('app source.txt', '索引\n')
+        staged = '{"msg":"索引"}\n'.encode()
+        self.write('app source.txt', staged)
         self.invoke('git', 'add', '--', 'app source.txt')
         self.invoke('git', 'mv', 'rename.txt', 'new name.txt')
         self.invoke('git', 'rm', '-q', '--', 'remove.txt')
-        self.write('app source.txt', '磁盘\r\n第二行\r\n第三行')
+        self.write('app source.txt', '{"msg":"磁盘"}\r\n{"msg":"第二行"}\r\n{"msg":"第三行"}')
         self.write('中文.txt', '仅工作树\n第二行\n')
         self.write('未跟踪 文件.txt', '新文件\n')
-        require(self.invoke('git', 'show', ':app source.txt') == '索引\n'.encode(), '索引样本错误')
+        require(self.invoke('git', 'show', ':app source.txt') == staged, '索引样本错误')
         cases = [
             ('staged', ('--renames',), [('M', 'app source.txt'), ('R', 'new name.txt'), ('D', 'remove.txt')],
              {'app source.txt': 3, 'new name.txt': 1}),
@@ -131,6 +133,37 @@ class Chain:
                 deleted = self.invoke('gitrecent', *args, '--status', 'D', '--files-only', '-0')
                 require(deleted == b'remove.txt\0', '未保留删除前的路径')
             self.file_list((*args, '--existing', '--files-only', '-0'), files)
+
+        self.phase = '暂存内容阻断'
+        start = len(self.steps)
+        self.staged_content('未跟踪 文件.txt', b'', code=4)
+        require(len(self.steps) == start + 1, '索引中没有该文件时仍启动了检查')
+        utf16 = b'\xff\xfe' + '{"msg":"索引"}\n'.encode('utf-16le')
+        self.write('编码.jsonl', utf16)
+        self.invoke('git', 'add', '--', '编码.jsonl')
+        start = len(self.steps)
+        self.staged_content('编码.jsonl', utf16, encoding_code=1)
+        require([s['tool'] for s in self.steps[start:]] == ['gitrecent', 'encx'], '编码错误后仍继续检查')
+        self.phase = '暂存内容检查'
+        self.staged_content('app source.txt', staged)
+
+    def staged_content(self, path, expected, code=0, encoding_code=0):
+        raw = self.invoke('gitrecent', '--staged-content', path, code=code)
+        require(raw == expected, '暂存内容字节不符或错误时有部分输出')
+        if self.steps[-1]['exitCode']:
+            return
+        # 这里是同一个索引对象的内容，只有路径清单才用 --files0-from。
+        entry, = self.machine('encx', '--expect-encoding', 'utf-8', '-', data=raw, code=encoding_code)['files']
+        if self.steps[-1]['exitCode']:
+            require(entry['error']['code'] == 'expect_mismatch', '编码不符未被识别')
+            return
+        require(entry['ok'] and entry['valid_utf8'] and not entry['binary'] and entry['size'] == len(raw),
+                '未按暂存字节检查编码')
+        lines = self.machine('linex', '-', data=raw)
+        require(lines['files'] == lines['lines'] == 1 and not lines['errors'], '暂存内容应只有一行')
+        report = self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--duplicate-keys',
+                              '--assert', 'string:/msg', '-', data=raw, hidden=('索引'.encode(),))
+        require(report['records'] == report['valid'] == 1, '暂存内容应只有一条有效消息')
 
     def file_list(self, args, expected, code=0):
         raw = self.invoke('gitrecent', *args, code=code)

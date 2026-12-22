@@ -18,17 +18,21 @@
 
 [六个可复现的跨工具练习](task-chains.md)覆盖提交前检查、构建产物、运行环境、磁盘增长、端口归属和部署配置。先用 `--version` 核对版本，旧安装可能不包含新增选项。
 
+暂存后又改了文件？`gitrecent --staged --files-only --existing -0` 交给 Linex 的是路径，读到的是磁盘上的新内容。要核对索引中的字节，用 `gitrecent --staged-content` 指定单个文件，见[只检查准备提交的内容](task-chains.md#只检查准备提交的内容)。
+
 ## 从一条线索继续排查
 
 ### 查看这次运行里哪个服务最常出现
 
-先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求该命令在标准输出中每行写一个 JSON 对象，且含有字符串 msg 和用于分组的 service 字段。记录可能包含敏感内容。
+先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求标准输出每行是一个 JSON 对象，`msg` 和 `service` 都是字符串。记录和导出的日志可能包含敏感内容。下面用 Bash 将原始字节保存到新文件，每一步成功才运行下一步。
 
 ```sh
-runx output record --stream stdout --raw | logx --input-format jsonl --stats --group-by service --top 5 --json -
+runx output record --stream stdout --raw > run.jsonl &&
+  jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/service --assert string:/msg run.jsonl &&
+  logx --input-format jsonl --stats --group-by service --top 5 --json run.jsonl
 ```
 
-先检查管道两端的退出状态。按出现次数查看 `groups`，`omitted` 是未展示的命中条数。若记录输出不完整，不能用后端的成功推断前端完整。
+在 `result.stats.by_field` 中按出现次数查看 `groups`，`omitted` 是未展示的命中条数。字段检查通过后，Logx 仍可能因时间格式或级别类型错误返回 3。若日志还含数字 `status`，可以[按服务和状态码统计次数](task-chains.md#确认日志质量后再统计)，或[比较各服务的 503 占比](task-chains.md#各服务的请求中有多少返回-503)。
 
 ### 区分模板缺项、环境未设置和运行环境变化
 

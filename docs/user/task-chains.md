@@ -23,11 +23,27 @@ gitrecent --untracked --files-only --existing -0
 
 第一条查看暂存区，改名只交出新路径。第二条查看已跟踪文件在暂存后发生的变化。第三条列出没有被忽略的未跟踪文件。三条都只保留当前存在的普通文件。需要核对删除项时，用 `gitrecent --staged --status D --json` 查看原路径。
 
-脚本先等 Gitrecent 成功退出，再把同一份原始字节分别交给 `encx --files0-from - --json` 和 `linex --files0-from - --json`。两个工具都读取**磁盘当前内容**。练习把一行文字暂存后改成三行，同一路径出现在前两份清单里，两次都应读到三行。要检查即将提交的字节，需另行读取索引内容。
+脚本先等 Gitrecent 成功退出，再把同一份路径清单分别交给 `encx --files0-from - --json` 和 `linex --files0-from - --json`。两个工具都读取**磁盘当前内容**。练习把一行 JSON 暂存后改成三行，同一路径出现在前两份清单里，两次都读到三行。
 
 练习也保留两个已提交端点的对照。用 `gitrecent --files-only --net --range HEAD~1..HEAD --existing -0` 找出仍存在的净变化文件。空清单应得到零个文件。无效范围或同时指定两个来源时，脚本不会启动下游。清单中的路径也可能敏感。
 
 只查看新增项时给两条 Gitrecent 调用都加 `--status A`。练习将结构化变更路径与给下游使用的 NUL 路径逐项对照。
+
+### 只检查准备提交的内容
+
+假设仓库根目录的 `app source.txt` 已暂存一行 `{"msg":"索引"}`，磁盘上已改成三行。给 `--staged-content` 一个相对仓库根目录的字面文件名。输出是这个文件的内容，直接用 `-` 读取。不要传给 `--files0-from`。
+
+下面的 Bash 命令用 `mktemp` 创建私有文件，三个工具都读取同一份暂存内容。文件可能含敏感信息，检查完后请移除本次创建的临时文件。
+
+```sh
+staged=$(mktemp) &&
+  gitrecent --staged-content 'app source.txt' > "$staged" &&
+  encx --expect-encoding utf-8 --json - < "$staged" &&
+  linex --json - < "$staged" &&
+  jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/msg --json - < "$staged"
+```
+
+Linex 应报告一行，Jsoncheck 应报告一条有效记录。如果文件只在磁盘上、尚未加入索引，Gitrecent 返回 4，后面的检查都不运行。练习还暂存了一个 UTF-16 文件，Encx 返回 1 后不再计行和校验 JSON。
 
 ## D02 检查构建产物
 
