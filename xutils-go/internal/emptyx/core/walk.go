@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -241,7 +242,8 @@ func enterDir(ctx context.Context, root, path, display string, report *EmptyRepo
 	}
 
 	report.VisitedDirs++
-	entries, readErr := os.ReadDir(path)
+	boundary := req.MaxDepth != nil && childDepth(root, path) > *req.MaxDepth
+	entries, readErr := readChildren(path, boundary)
 	if readErr != nil {
 		if path == root {
 			return readErr
@@ -252,13 +254,10 @@ func enterDir(ctx context.Context, root, path, display string, report *EmptyRepo
 	if len(entries) == 0 && withinDepth(req.MaxDepth, nodeDepth(root, path)) {
 		addItem(report, seen, display, KindDir, req.Kinds)
 	}
-	if req.MaxDepth != nil && childDepth(root, path) > *req.MaxDepth {
+	if boundary {
 		return nil
 	}
 
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() < entries[j].Name()
-	})
 	for _, e := range entries {
 		child := childPath(path, e.Name())
 		if err := visit(ctx, root, child, report, seen, req, ancestors); err != nil {
@@ -266,6 +265,24 @@ func enterDir(ctx context.Context, root, path, display string, report *EmptyRepo
 		}
 	}
 	return nil
+}
+
+// 普通遍历由 os.ReadDir 按名称排序。深度边界只判断物理目录是否为空，
+// 即使首项被排除、隐藏或指向链接，该目录也不为空。
+func readChildren(path string, boundary bool) ([]os.DirEntry, error) {
+	if !boundary {
+		return os.ReadDir(path)
+	}
+	dir, err := os.OpenFile(path, os.O_RDONLY|directoryFlag, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(1)
+	if err == io.EOF && len(entries) == 0 {
+		return nil, nil
+	}
+	return entries, err
 }
 
 func withinDepth(max *int, depth int) bool {

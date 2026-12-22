@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// 与 os.ReadDir 一样只打开目录，防止目录被换成管道后阻塞。
+const directoryFlag = syscall.O_DIRECTORY
+
 // dirKey 是目录目标的唯一标识，供 --follow 祖先链判环。
 type dirKey string
 

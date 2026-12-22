@@ -43,7 +43,7 @@ emptyx -0 --kind file demo | hashx hash --files0-from -
 
 ## 控制扫描范围
 
-`emptyx --max-depth 0 demo` 只查顶层。在 Linux 上，文件名中的反斜杠不增加深度。排除模式仍将反斜杠视为分隔符。
+`emptyx --max-depth 0 demo` 只查顶层。直接子目录只要含有任意一项，即使只有隐藏文件、链接或被排除的文件，也不算空目录。在 Linux 上，文件名中的反斜杠不增加深度。排除模式仍将反斜杠视为分隔符。
 
 默认跳过目录链接，即使传入的链接路径以分隔符结尾。需要进入目录链接或 Windows junction 时加 `-L`。遇到指回祖先的链接会跳过该链接并退出 1。
 

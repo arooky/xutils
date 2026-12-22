@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -380,9 +381,91 @@ func TestScanMaxDepthZeroIsDirectChildren(t *testing.T) {
 	if _, ok := got["sub"]; ok {
 		t.Fatalf("非空的直接子目录不应报空：%+v", out.Report.Items)
 	}
-	// 直接子目录仍 ReadDir 以判断是否为空，但其子树不再访问。
+	// 直接子目录仍要判断是否为空，但其子树不再访问。
 	if out.Report.VisitedFiles != 1 {
 		t.Fatalf("不应访问更深层文件 visited files=%d", out.Report.VisitedFiles)
+	}
+}
+
+func TestScanDepthBoundaryCountsPhysicalEntries(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"空", "隐藏", "排除", "子目录/下层"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"隐藏/.hidden", "排除/skip.txt"} {
+		if err := os.WriteFile(filepath.Join(root, path), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zero := 0
+	out := Scan(t.Context(), ScanRequest{Roots: []string{root}, MaxDepth: &zero, Kinds: AllKinds(), Exclude: []string{"skip.txt", "下层"}})
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("检查失败：%+v", out)
+	}
+	report := out.Report
+	if len(report.Items) != 1 || report.Items[0].Path != filepath.Join(root, "空") ||
+		report.EmptyDirs != 1 || report.VisitedFiles != 0 || report.VisitedDirs != 5 {
+		t.Fatalf("边界目录按实际条目判空，不访问下层：%+v", report)
+	}
+}
+
+func TestScanDepthBoundaryLinksAndErrorOrder(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"z", "a"} {
+		dir := filepath.Join(root, name)
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !makeDirLink(t, filepath.Join(dir, "回环"), root) {
+			t.Skip("本机无法创建目录链接或 junction")
+		}
+	}
+
+	req := ScanRequest{Roots: []string{root}, Kinds: AllKinds(), Follow: true, MaxDepth: new(int)}
+	out := Scan(t.Context(), req)
+	if out.ExitCode != ExitOK || out.Report == nil || len(out.Report.Items) != 0 ||
+		out.Report.SkippedLinks != 0 || out.Report.VisitedDirs != 3 {
+		t.Fatalf("边界内有链接应判非空，且不跟随链接：%+v", out.Report)
+	}
+
+	req.MaxDepth = nil
+	out = Scan(t.Context(), req)
+	if out.ExitCode != ExitPartial || out.Report == nil || len(out.Report.Errors) != 2 {
+		t.Fatalf("完整遍历应报告两个祖先环：%+v", out)
+	}
+	for i, name := range []string{"a", "z"} {
+		e := out.Report.Errors[i]
+		if e.Code != CodeSymlinkLoop || e.Path != filepath.Join(root, name, "回环") {
+			t.Fatalf("应按名称顺序报告环：%+v", out.Report.Errors)
+		}
+	}
+}
+
+func BenchmarkScanDepthBoundary(b *testing.B) {
+	for _, width := range []int{1, 512} {
+		b.Run(strconv.Itoa(width), func(b *testing.B) {
+			root := b.TempDir()
+			sub := filepath.Join(root, "边界")
+			if err := os.Mkdir(sub, 0o755); err != nil {
+				b.Fatal(err)
+			}
+			for i := range width {
+				if err := os.WriteFile(filepath.Join(sub, strconv.Itoa(i)), nil, 0o600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			zero := 0
+			req := ScanRequest{Roots: []string{root}, MaxDepth: &zero, Kinds: AllKinds()}
+			b.ReportAllocs()
+			for b.Loop() {
+				out := Scan(b.Context(), req)
+				if out.ExitCode != ExitOK || len(out.Report.Items) != 0 || out.Report.VisitedDirs != 2 {
+					b.Fatalf("检查结果不符：%+v", out)
+				}
+			}
+		})
 	}
 }
 

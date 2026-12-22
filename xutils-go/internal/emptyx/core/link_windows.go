@@ -9,6 +9,9 @@ import (
 	"syscall"
 )
 
+// Windows 的 os.OpenFile 无需额外的目录标志。
+const directoryFlag = 0
+
 // dirKey 是目录目标的唯一标识，供 --follow 祖先链判环。
 type dirKey string
 

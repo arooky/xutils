@@ -17,7 +17,7 @@ import (
 // TestDirectoryListPermissionContract 使用真实权限，防止 Lstat 成功掩盖 ReadDir 失败。
 // 外部测试包同时检查核心结果与 CLI 双轨，不让 core 生产代码反向依赖 cli。
 func TestDirectoryListPermissionContract(t *testing.T) {
-	for _, name := range []string{"root", "multiple_denied_last", "multiple_denied_first", "follow_root", "deep", "unfollowed_root", "follow_trailing", "unfollowed_trailing"} {
+	for _, name := range []string{"root", "multiple_denied_last", "multiple_denied_first", "follow_root", "deep", "deep_boundary", "unfollowed_root", "follow_trailing", "unfollowed_trailing"} {
 		t.Run(name, func(t *testing.T) {
 			base := t.TempDir()
 			root := filepath.Join(base, "root")
@@ -32,6 +32,7 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 			roots := []string{denied}
 			errorRoot := denied
 			follow := false
+			var maxDepth *int
 			wantExit, wantCode := core.ExitPermission, core.CodePermissionDenied
 			switch name {
 			case "multiple_denied_last":
@@ -50,8 +51,11 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 				if !follow {
 					wantExit, wantCode = core.ExitOK, ""
 				}
-			case "deep":
+			case "deep", "deep_boundary":
 				roots = []string{root}
+				if name == "deep_boundary" {
+					maxDepth = new(int)
+				}
 				wantExit, wantCode = core.ExitPartial, core.CodePartialFailure
 			}
 			denyDirectoryList(t, denied)
@@ -68,7 +72,7 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 				}
 			}
 
-			outcome := core.Scan(context.Background(), core.ScanRequest{Roots: roots, Kinds: core.AllKinds(), Follow: follow})
+			outcome := core.Scan(context.Background(), core.ScanRequest{Roots: roots, Kinds: core.AllKinds(), Follow: follow, MaxDepth: maxDepth})
 			if outcome.ExitCode != wantExit {
 				t.Fatalf("核心退出码=%d，期望=%d；结果=%+v", outcome.ExitCode, wantExit, outcome)
 			}
@@ -81,6 +85,9 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 			}
 
 			args := append([]string{}, roots...)
+			if maxDepth != nil {
+				args = append([]string{"--max-depth", "0"}, args...)
+			}
 			if follow {
 				args = append([]string{"-L"}, args...)
 			}
@@ -91,7 +98,7 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 			if wantExit == core.ExitPermission && (stdout.Len() != 0 || !strings.Contains(stderr.String(), outcome.Err.Message)) {
 				t.Fatalf("顶层失败只能在 stderr 报错：stdout=%q stderr=%q", stdout.String(), stderr.String())
 			}
-			if name == "deep" && !strings.Contains(stdout.String(), "file\t"+good) {
+			if (name == "deep" || name == "deep_boundary") && !strings.Contains(stdout.String(), "file\t"+good) {
 				t.Fatalf("深层失败应保留成功路径：%q", stdout.String())
 			}
 			stdout.Reset()
@@ -117,7 +124,7 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 func checkPermissionReport(t *testing.T, name string, report *core.EmptyReport, good, denied string) {
 	t.Helper()
 	switch name {
-	case "deep":
+	case "deep", "deep_boundary":
 		if report == nil || len(report.Items) != 1 || report.Items[0].Path != good || report.EmptyFiles != 1 || len(report.Errors) != 1 || report.Errors[0].Path != denied || report.Errors[0].Code != core.CodePermissionDenied {
 			t.Fatalf("深层失败必须保留成功项与权限错误：%+v", report)
 		}
