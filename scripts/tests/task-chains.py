@@ -48,9 +48,6 @@ class Chain:
         result = subprocess.run([program, *args], cwd=self.cwd, env=self.env,
                                 capture_output=True, input=data, timeout=20)
         self.steps.append(dict(phase=self.phase, tool=name, exitCode=result.returncode, expected=code))
-        if name == 'logx' and '--group-with' in args:
-            with (self.cwd / '统计调用').open('ab') as marker:
-                marker.write(b'+')
         require(not any(value in result.stdout or value in result.stderr for value in hidden),
                 '结果或诊断含有应隐藏的字段值')
         if name in ('ownx', 'pidofx', 'proctree') and result.returncode == 5:
@@ -215,8 +212,8 @@ class Chain:
         require(Path(selected).samefile(sys.executable) and Path(context['executable_path']).samefile(selected),
                 '当前解析命令与受控执行记录不符')
         raw = self.invoke('runx', 'output', 'record', '--stream', 'stdout', '--raw')
-        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--assert', 'string:/service',
-                     '-', data=raw)
+        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--duplicate-keys',
+                     '--assert', 'string:/service', '--assert', 'string:/msg', '-', data=raw)
         report = self.machine('logx', '--input-format', 'jsonl', '--stats', '--group-by', 'service',
                               '--top', '1', '-', data=raw)
         field = report['stats']['by_field']
@@ -240,8 +237,6 @@ class Chain:
                               hidden=(b'private-example', b'XM_CHANGE'))['diagnostics']
         require(not detail['drift']['identical'] and not detail['resolution']['selected_changed'],
                 '环境差异和相同解析结果未分开报告')
-        self.phase = '下游负例'
-        self.machine('logx', '--input-format', 'jsonl', '-', data=raw + b'!\n', code=3)
         self.shadowing()
         self.quality()
 
@@ -285,54 +280,113 @@ class Chain:
                         for k in ('before', 'after')), '未识别遮蔽导致的选中路径变化')
 
     def quality(self):
-        self.phase = '质量检查阻断'
         raw = (Path(__file__).resolve().parents[2] / 'xutils-go/internal/logx/cli/testdata/requests.jsonl').read_bytes()
-        require(raw.endswith(b'\n') and all('msg' in json.loads(line) for line in raw.splitlines()),
-                '日志样本缺少消息或换行')
-        rules = dict(schema='jsoncheck.rules.v1', assertions=['string:/service', 'number:/status'])
+        require(raw.endswith(b'\n'), '日志样本缺少末尾换行')
+        assertions = ['string:/service', 'number:/status', 'string:/msg']
+        rules = dict(schema='jsoncheck.rules.v1', assertions=assertions, duplicate_keys=True)
         self.write('质量 规则.json', json.dumps(rules))
+        request_rules = dict(rules, min_records=1, non_empty=['/msg'], enums={'/service': ['api', 'web']})
+        self.write('requests.rules.json', json.dumps(request_rules))
         self.write('bad-rules.json', json.dumps({**rules, 'extra': 'hidden-rule'}))
         check = ('--input-format', 'jsonl', '--quality')
-        marker = self.cwd / '统计调用'
+        inline = ('--duplicate-keys', *(arg for item in assertions for arg in ('--assert', item)))
+        file = ('--rules', '质量 规则.json')
+        requests = ('--rules', 'requests.rules.json')
+        hidden = (b'hidden-rule', b'hidden-msg', b'hidden-time', b'hidden-key', b'hidden-service')
 
-        def process(data, code, path='质量 规则.json'):
-            report = self.machine('jsoncheck', *check, '--rules', path, '-', data=data, code=code,
-                                  hidden=(b'hidden-rule', b'hidden-msg'))
+        def process(data, options, code=0, log_code=0):
+            report = self.machine('jsoncheck', *check, *options, '-', data=data, code=code, hidden=hidden)
             if self.steps[-1]['exitCode']:
                 return report
-            inline = self.machine('jsoncheck', *check, '--assert', 'string:/service', '--assert', 'number:/status',
-                                  '-', data=data)
-            require(report == inline and report['records'] == report['valid'] == 4, '两种规则检查结果不符')
-            args = ('--input-format', 'jsonl', '--stats', '--group-by', 'service', '--group-with', 'status')
+            args = ('--input-format', 'jsonl', '--stats', '--group-by', 'service')
             expected = [dict(values=[dict(type='string', value=s), dict(type='number', value=n)], count=c)
                         for s, n, c in [('api', '503', 2), ('api', '200', 1), ('web', '503', 1)]]
             for top, flags in [(None, ()), (1, ('--top', '1'))]:
-                stats = self.machine('logx', *args, *flags, '-', data=data)
+                stats = self.machine('logx', *args, '--group-with', 'status', *flags, '-',
+                                     data=data, code=log_code, hidden=hidden)
+                if self.steps[-1]['exitCode']:
+                    require(stats is None, '失败时交付了部分统计')
+                    return report
                 pair = stats['stats']['by_pair']
-                require(stats['matched'] == 4 and pair['fields'] == ['service', 'status']
+                require(stats['matched'] == 4 and stats['events'] == [] and pair['fields'] == ['service', 'status']
                         and pair['distinct'] == 3 and pair['top'] == top and pair['groups'] == expected[:top]
                         and pair['omitted'] == (2 if top else 0), '双字段排名或未展示命中数不符')
 
-        for bad, problem in [(b'{"msg":"hidden-msg","service":"api"}', 'missing'),
-                             (b'{"msg":"ok","service":"api","status":null}', 'null'),
-                             (b'{"msg":"ok","service":"api","status":"503"}', 'string'), (b'!', 'invalid_json')]:
+            stats = self.machine('logx', *args, '--ratio-field', 'status=503', '-', data=data, hidden=hidden)
+            field = stats['stats']['by_field']
+            require(stats['matched'] == 4 and stats['events'] == [] and field['field'] == 'service'
+                    and field['ratio_key'] == 'status' and field['distinct'] == 2 and field['omitted'] == 0
+                    and field['groups'] == [
+                        dict(type='string', value='api', count=3, ratio_count=2, ratio_pct=66.67),
+                        dict(type='string', value='web', count=1, ratio_count=1, ratio_pct=100),
+                    ], '各服务的 503 次数、组内总数或百分比不符')
+            return report
+
+        def tools_since(start):
+            return [step['tool'] for step in self.steps[start:]]
+
+        self.phase = '质量检查阻断'
+        for bad, pointer, problem in [
+            (b'{"msg":"hidden-msg","service":"api"}', '/status', 'missing'),
+            (b'{"msg":"ok","service":"api","status":null}', '/status', 'null'),
+            (b'{"msg":"ok","service":"api","status":"503"}', '/status', 'string'),
+            (b'{"service":"api","status":503}', '/msg', 'missing'),
+            (b'{"service":"api","status":503,"msg":null}', '/msg', 'null'),
+            (b'{"service":"api","status":503,"msg":123}', '/msg', 'number'),
+            (b'{"service":"api","status":503,"msg":"hidden-msg","msg":"ok"}', None, 'duplicate_keys'),
+            (b'{"service":"api","status":503,"msg":"ok","hidden-key":0,"hidden-key":1}', None, 'duplicate_keys'),
+            (b'{"msg":"hidden-msg",!', None, 'invalid_json'),
+        ]:
             start = len(self.steps)
-            report = process(raw + bad + b'\r\n', 1)
+            data = raw + bad + b'\r\n'
+            report = process(data, file, code=1)
+            require(report == process(data, inline, code=1) and tools_since(start) == ['jsoncheck', 'jsoncheck'],
+                    '坏记录仍触发了统计或两种检查不一致')
             require(report['records'] == 5 and report['valid'] == 4 and report['invalid'] == 1
-                    and len(self.steps) == start + 1 and not marker.exists(), '坏记录仍触发了统计或汇总错误')
-            status = report['pointers'][1]
-            require(status['pointer'] == '/status' and status['missing'] == int(problem == 'missing')
-                    and report['invalid_json'] == int(problem == 'invalid_json')
-                    and status['type_mismatches'] == int(problem in ('null', 'string'))
-                    and all(status['types'][k] == int(problem == k) for k in ('null', 'string')),
-                    '字段缺失、类型不符和语法错误未区分')
+                    and report['samples'][0]['record_line'] == 5 and report['samples'][0]['pointer'] == pointer,
+                    '坏记录计数或定位错误')
+            if pointer is None:
+                require(report[problem] == 1, '重复键和语法错误未区分')
+            else:
+                field = next(p for p in report['pointers'] if p['pointer'] == pointer)
+                require(field['missing'] == int(problem == 'missing')
+                        and field['type_mismatches'] == int(problem != 'missing')
+                        and (problem == 'missing' or field['types'][problem] == 1), '字段缺失和类型不符未区分')
         start = len(self.steps)
-        require(process(raw, 3, 'bad-rules.json') is None and len(self.steps) == start + 1
-                and not marker.exists(), '非法规则仍触发了统计')
+        require(process(raw, ('--rules', 'bad-rules.json'), code=3) is None
+                and tools_since(start) == ['jsoncheck'], '非法规则仍触发了统计')
+
+        self.phase = '记录数与字段值阻断'
+        start = len(self.steps)
+        empty = process(b'', requests, code=1)
+        require(empty['min_records_met'] is False and empty['records'] == empty['invalid'] == 0
+                and not empty['samples'] and tools_since(start) == ['jsoncheck'], '空批次触发统计或虚构了坏行')
+        for bad, pointer, counter in [
+            (b'{"service":"api","status":503,"msg":""}', '/msg', 'empty_strings'),
+            (b'{"service":"hidden-service","status":503,"msg":"hidden-msg"}', '/service', 'enum_mismatches'),
+        ]:
+            start = len(self.steps)
+            report = process(raw + bad, requests, code=1)
+            field = next(p for p in report['pointers'] if p['pointer'] == pointer)
+            require(report['min_records_met'] is True and report['valid'] == 4 and report['invalid'] == 1
+                    and field[counter] == 1 and tools_since(start) == ['jsoncheck'], '字段值不合格时未正确阻断')
+
+        self.phase = '日志解析阻断'
+        for extra in (b'"time":"hidden-time"', b'"time":"2026-02-30T00:00:00Z"', b'"time":42', b'"level":false'):
+            start = len(self.steps)
+            bad = b'{"msg":"hidden-msg","service":"api","status":503,' + extra + b'}'
+            report = process(raw + bad, requests, log_code=3)
+            require(report['records'] == report['valid'] == 5 and tools_since(start) == ['jsoncheck', 'logx'],
+                    '可选字段异常后仍继续统计')
+
         self.phase = '质量检查后统计'
-        process(raw, 0)
-        require(marker.read_bytes() == b'++' and [s['tool'] for s in self.steps[start + 1:]] ==
-                ['jsoncheck', 'jsoncheck', 'logx', 'logx'], '质量检查与统计调用顺序不符')
+        start = len(self.steps)
+        basic = self.machine('jsoncheck', *check, *inline, '-', data=raw, hidden=hidden)
+        require(basic == self.machine('jsoncheck', *check, *file, '-', data=raw, hidden=hidden)
+                and basic['records'] == basic['valid'] == 4, '两种基础规则检查结果不符')
+        report = process(raw, requests)
+        require(report['min_records_met'] is True and report['records'] == report['valid'] == 4
+                and tools_since(start) == ['jsoncheck'] * 3 + ['logx'] * 3, '请求规则与统计调用顺序不符')
 
     def inventory(self):
         payload = b'candidate\n'
