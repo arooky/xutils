@@ -1306,10 +1306,14 @@ def main():
     for repo, modern in zip(repos, [False, True]):
         create_repo(repo, original, chunks, stub, modern)
     # TabExpansion2 实际消费候选；覆盖 all、logx、大小写前缀和未知前缀。
+    # 日志名在大小写不敏感的磁盘上也要唯一，保留每条原命令和双流。
+    completion_cases = (("", "all"), ("lo", "lower"), ("Lo", "mixed"), ("a", "a"), ("invalid", "invalid"))
+    assert len({name.casefold() for _, name in completion_cases}) == len(completion_cases)
     for repo in repos:
-        for prefix in ("", "lo", "Lo", "a", "invalid"):
+        for prefix, name in completion_cases:
             completion = "$line='& ''" + str(repo / 'scripts/smoke.ps1').replace("'", "''") + "'' -Tool " + prefix + "'; $matches=@((TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches | ForEach-Object CompletionText); ConvertTo-Json -InputObject $matches -Compress"
-            result = run_command([shutil.which("pwsh"), "-NoProfile", "-Command", completion], repo / "away", env, run / ("completion-" + (prefix or "all") + "-" + repo.name))
+            result = run_command([shutil.which("pwsh"), "-NoProfile", "-Command", completion],
+                                 repo / "away", env, run / f"completion-{name}-{repo.name}")
             assert result.returncode == 0
             expected = {n for n in set(chunks) | {"all"} if n.lower().startswith(prefix.lower())}
             assert set(json.loads(result.stdout.decode("utf-8-sig"))) == expected, (repo.name, prefix, result.stdout)
