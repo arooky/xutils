@@ -11,6 +11,7 @@ const helpHeader = `exitx — 解释退出码和状态码
 
 可输入十进制或 0x 十六进制。用 --domain 限定 POSIX/shell、NTSTATUS 或 Win32。
 last 读取环境变量 LASTEXITCODE。run -- 会直接启动指定程序并解释其退出码。
+Unix 子进程被信号终止时，run 显示信号名称和编号，-q 只显示名称，exitx 返回 0。
 
 用法：
   exitx [选项] <code>
@@ -22,7 +23,7 @@ last 读取环境变量 LASTEXITCODE。run -- 会直接启动指定程序并解�
 const helpExamples = `更多示例：
   # JSON 机器轨解释 NTSTATUS 访问违例
   exitx --json 0xC0000005
-  #   {"tool":"exitx","version":"0.4.3","command":"exitx","ok":true,...}
+  #   {"tool":"exitx","version":"0.5.0","command":"exitx","ok":true,...}
 
   # 只看 POSIX/shell 域（码 1 缺省会同时命中 Win32）
   exitx --domain posix 1
@@ -42,7 +43,7 @@ const helpExamples = `更多示例：
 
   # JSON 机器轨 run
   exitx --json run -- cmd /c exit 1
-  #   {"tool":"exitx","version":"0.4.3","command":"run","ok":true,...}
+  #   {"tool":"exitx","version":"0.5.0","command":"run","ok":true,...}
 
 退出码：
   0 成功解释（含未收录的常见码、含 --domain 滤空、含 run 子进程非 0；与被解释的码是否为 0 无关）

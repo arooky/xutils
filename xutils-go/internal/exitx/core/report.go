@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName    = "exitx"
-	Version     = "0.4.3"
+	Version     = "0.5.0"
 	CommandName = "exitx"
 	CommandLast = "last"
 	CommandRun  = "run"
@@ -49,13 +49,20 @@ type Match struct {
 	Meaning string `json:"meaning"`
 }
 
+// TerminationSignal 来自内核等待状态，独立于退出码表。
+type TerminationSignal struct {
+	Number int    `json:"number"`
+	Name   string `json:"name"`
+}
+
 // ExplainReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type ExplainReport struct {
-	Input   string    `json:"input"`
-	Argv    []string  `json:"argv,omitempty"`
-	Code    *int      `json:"code,omitempty"`
-	Value   ValueBits `json:"value"`
-	Matches []Match   `json:"matches"`
+	Input   string             `json:"input,omitempty"`
+	Argv    []string           `json:"argv,omitempty"`
+	Code    *int               `json:"code,omitempty"`
+	Value   ValueBits          `json:"value,omitzero"`
+	Signal  *TerminationSignal `json:"signal,omitempty"`
+	Matches []Match            `json:"matches"`
 }
 
 // Error 是 exitx 自身的结构化错误。

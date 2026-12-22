@@ -52,6 +52,12 @@ func FormatResult(report *core.ExplainReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
+	if signal := report.Signal; signal != nil {
+		if quiet {
+			return signal.Name
+		}
+		return fmt.Sprintf("命令：%s\n终止信号：%s（%d）", strings.Join(report.Argv, " "), signal.Name, signal.Number)
+	}
 	if quiet {
 		if len(report.Matches) == 0 {
 			return "unknown"
@@ -125,6 +131,9 @@ func FormatError(msg string) string {
 func FormatSummary(report *core.ExplainReport) string {
 	if report == nil {
 		return "exitx: explain"
+	}
+	if signal := report.Signal; signal != nil {
+		return fmt.Sprintf("exitx: signal=%s number=%d", signal.Name, signal.Number)
 	}
 	return fmt.Sprintf("exitx: input=%s bits=%d matches=%d", report.Input, report.Value.Unsigned, len(report.Matches))
 }

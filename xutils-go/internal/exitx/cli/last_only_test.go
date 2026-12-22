@@ -117,8 +117,8 @@ func TestLastDoesNotSeePreviousProcessExit(t *testing.T) {
 	}
 	bin := helperPath(t)
 	code, startErr := (RealRunner{}).Run(bin, []string{"exit", "9"}, nil, nil, nil)
-	if startErr != nil || code != 9 {
-		t.Fatalf("合成进程应退出 9，code=%d err=%v", code, startErr)
+	if startErr != nil || code.Signal != nil || code.Code != 9 {
+		t.Fatalf("合成进程应退出 9，status=%+v err=%v", code, startErr)
 	}
 	if _, present := os.LookupEnv(core.EnvLastExit); present {
 		t.Fatal("子进程退出后环境里仍不应出现 LASTEXITCODE")

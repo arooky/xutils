@@ -1,30 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:exitx:output:0.4.3",
-  "title": "exitx 0.4.3 退出码解释",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:exitx:output:0.5.0",
+  "title": "exitx 0.5.0 退出状态解释",
+  "description": "每次解释输出一个对象。run 的数字退出状态和 Unix 终止信号互斥。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "exitx"},
-    "version": {"const": "0.4.3"},
-    "command": {"enum": ["exitx"]},
+    "version": {"const": "0.5.0"},
+    "command": {"enum": ["exitx", "last", "run"]},
     "ok": {"type": "boolean"},
     "result": {},
     "error": {}
   },
+  "additionalProperties": false,
   "if": {"properties": {"ok": {"const": true}}},
   "then": {
-    "type": "object",
-    "required": ["ok", "result", "error"],
-    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+    "properties": {"error": {"type": "null"}},
+    "if": {"properties": {"command": {"const": "run"}}},
+    "then": {"properties": {"result": {"oneOf": [{"$ref": "#/$defs/exited"}, {"$ref": "#/$defs/signaled"}]}}},
+    "else": {"properties": {"result": {"$ref": "#/$defs/number"}}}
   },
   "else": {
-    "type": "object",
-    "required": ["ok", "result", "error"],
     "properties": {
-      "ok": {"const": false},
-      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "result": {"type": "null"},
       "error": {"$ref": "#/$defs/error"}
     }
   },
@@ -32,34 +31,78 @@
     "error": {
       "type": "object",
       "required": ["code", "message"],
-      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+      "properties": {
+        "code": {"enum": ["usage_error", "invalid_input", "no_last", "command_not_found", "spawn_failed"]},
+        "message": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
     },
-    "result": {
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string"}
+    },
+    "number": {
       "type": "object",
       "required": ["input", "value", "matches"],
       "properties": {
-        "input": {"type": "string"},
-        "value": {
+        "input": {"type": "string", "minLength": 1},
+        "value": {"$ref": "#/$defs/value"},
+        "matches": {"$ref": "#/$defs/matches"}
+      },
+      "additionalProperties": false
+    },
+    "exited": {
+      "type": "object",
+      "required": ["input", "argv", "code", "value", "matches"],
+      "properties": {
+        "input": {"type": "string", "minLength": 1},
+        "argv": {"$ref": "#/$defs/argv"},
+        "code": {"type": "integer", "minimum": -2147483648, "maximum": 4294967295},
+        "value": {"$ref": "#/$defs/value"},
+        "matches": {"$ref": "#/$defs/matches"}
+      },
+      "additionalProperties": false
+    },
+    "signaled": {
+      "type": "object",
+      "required": ["argv", "signal", "matches"],
+      "properties": {
+        "argv": {"$ref": "#/$defs/argv"},
+        "signal": {
           "type": "object",
-          "required": ["unsigned", "signed", "hex"],
+          "required": ["number", "name"],
           "properties": {
-            "unsigned": {"type": "integer", "minimum": 0},
-            "signed": {"type": "integer"},
-            "hex": {"type": "string", "minLength": 1}
-          }
+            "number": {"type": "integer", "minimum": 1},
+            "name": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
         },
-        "matches": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["domain", "name", "meaning"],
-            "properties": {
-              "domain": {"type": "string", "minLength": 1},
-              "name": {"type": "string", "minLength": 1},
-              "meaning": {"type": "string"}
-            }
-          }
-        }
+        "matches": {"type": "array", "maxItems": 0}
+      },
+      "additionalProperties": false
+    },
+    "value": {
+      "type": "object",
+      "required": ["unsigned", "signed", "hex"],
+      "properties": {
+        "unsigned": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+        "signed": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+        "hex": {"type": "string", "pattern": "^0x[0-9A-F]{1,8}$"}
+      },
+      "additionalProperties": false
+    },
+    "matches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["domain", "name", "meaning"],
+        "properties": {
+          "domain": {"enum": ["posix", "win32", "ntstatus", "errno"]},
+          "name": {"type": "string", "minLength": 1},
+          "meaning": {"type": "string"}
+        },
+        "additionalProperties": false
       }
     }
   }

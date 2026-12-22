@@ -142,10 +142,10 @@ func TestBuiltBinaryExactBytes(t *testing.T) {
 		args   []string
 		stdout string
 	}{
-		{"version", []string{"--version"}, "exitx 0.4.3\n"},
+		{"version", []string{"--version"}, "exitx 0.5.0\n"},
 		{"quiet_unknown", []string{"-q", "42"}, "unknown\n"},
-		{"json_unknown", []string{"--json", "42"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.3\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"42\",\n    \"value\": {\n      \"unsigned\": 42,\n      \"signed\": 42,\n      \"hex\": \"0x2A\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
-		{"json_min_int32", []string{"--json", "-2147483648"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.3\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"-2147483648\",\n    \"value\": {\n      \"unsigned\": 2147483648,\n      \"signed\": -2147483648,\n      \"hex\": \"0x80000000\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
+		{"json_unknown", []string{"--json", "42"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.5.0\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"42\",\n    \"value\": {\n      \"unsigned\": 42,\n      \"signed\": 42,\n      \"hex\": \"0x2A\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
+		{"json_min_int32", []string{"--json", "-2147483648"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.5.0\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"-2147483648\",\n    \"value\": {\n      \"unsigned\": 2147483648,\n      \"signed\": -2147483648,\n      \"hex\": \"0x80000000\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -241,7 +241,7 @@ func TestRunBogusExecutableIsSpawnFailed(t *testing.T) {
 	}
 	code, startErr := (RealRunner{}).Run(resolved, nil, nil, io.Discard, io.Discard)
 	if startErr == nil {
-		t.Fatalf("无效可执行文件应启动失败，却得到退出码 %d", code)
+		t.Fatalf("无效可执行文件应启动失败，却得到状态 %+v", code)
 	}
 	var ee *exec.ExitError
 	if errors.As(startErr, &ee) {

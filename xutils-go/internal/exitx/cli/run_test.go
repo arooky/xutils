@@ -27,9 +27,9 @@ func (s *stubRunner) LookPath(file string) (string, error) {
 	return file, nil
 }
 
-func (s *stubRunner) Run(path string, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+func (s *stubRunner) Run(path string, args []string, stdin io.Reader, stdout, stderr io.Writer) (ChildStatus, error) {
 	s.ran = true
-	return s.code, s.startErr
+	return ChildStatus{Code: s.code}, s.startErr
 }
 
 func runCLIWith(runner Runner, args ...string) (stdout, stderr string, exit int) {
@@ -171,5 +171,14 @@ func TestSignedCodeNotConfusedWithRunDashDash(t *testing.T) {
 	}
 	if env.Result.Argv != nil || env.Result.Code != nil {
 		t.Fatalf("平坦解释不应含 argv/code：%+v", env.Result)
+	}
+}
+
+func TestNormalExit143IsNotSignal(t *testing.T) {
+	stdout, stderr, code := runCLI("--json", "run", "--", helperPath(t), "exit", "143")
+	var env output.Envelope
+	if code != 0 || stderr != "" || json.Unmarshal([]byte(stdout), &env) != nil || !env.OK || env.Command != core.CommandRun || env.Result == nil ||
+		env.Result.Code == nil || *env.Result.Code != 143 || env.Result.Input != "143" || env.Result.Value.Hex != "0x8F" || strings.Contains(stdout, "\"signal\":") {
+		t.Fatalf("exit=%d out=%s err=%s", code, stdout, stderr)
 	}
 }

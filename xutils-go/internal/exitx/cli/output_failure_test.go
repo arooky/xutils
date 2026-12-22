@@ -99,11 +99,11 @@ type childStreamIdentityRunner struct {
 }
 
 func (r childStreamIdentityRunner) LookPath(file string) (string, error) { return file, nil }
-func (r childStreamIdentityRunner) Run(_ string, _ []string, _ io.Reader, stdout, stderr io.Writer) (int, error) {
+func (r childStreamIdentityRunner) Run(_ string, _ []string, _ io.Reader, stdout, stderr io.Writer) (ChildStatus, error) {
 	if stdout != r.writer || stderr != r.writer {
 		r.t.Error("CLI结果跟踪不得接管子进程流")
 	}
-	return 127, nil
+	return ChildStatus{Code: 127}, nil
 }
 func TestResultTrackingPreservesChildStreams(t *testing.T) {
 	var stdout, stderr bytes.Buffer

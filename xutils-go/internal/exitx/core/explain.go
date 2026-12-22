@@ -100,3 +100,12 @@ func catalogMatches(bits uint32, domain string) []Match {
 	}
 	return out
 }
+
+// ExplainSignal 保留真实终止信号，不将它送入退出码查表。
+func ExplainSignal(argv []string, signal TerminationSignal) Outcome {
+	return Outcome{
+		Command:  CommandRun,
+		ExitCode: ExitOK,
+		Report:   &ExplainReport{Argv: append([]string(nil), argv...), Signal: &signal, Matches: []Match{}},
+	}
+}

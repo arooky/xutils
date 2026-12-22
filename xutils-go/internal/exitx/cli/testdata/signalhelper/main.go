@@ -1,6 +1,6 @@
 //go:build unix
 
-// 仅供 Unix 测试启动。向自己发送 SIGTERM，用来观察 RealRunner 拿到的 ExitCode。
+// 仅供 Unix 测试启动。向自己发送 SIGTERM，用于验证真实的信号终止状态。
 package main
 
 import (

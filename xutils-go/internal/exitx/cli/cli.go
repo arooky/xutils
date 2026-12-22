@@ -85,14 +85,18 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, runner R
 		if len(argv) > 1 {
 			childArgs = argv[1:]
 		}
-		exitCode, startErr := runner.Run(resolved, childArgs, os.Stdin, childStderr, childStderr)
+		status, startErr := runner.Run(resolved, childArgs, os.Stdin, childStderr, childStderr)
 		if startErr != nil {
 			return emitFatal(stdout, stderr, opts, core.CommandRun, &core.Error{
 				Code:    core.CodeSpawnFailed,
 				Message: fmt.Sprintf("无法启动 %s：%v", argv[0], startErr),
 			}, core.ExitSpawnFailed)
 		}
-		outcome = core.ExplainRun(argv, exitCode, domains)
+		if status.Signal != nil {
+			outcome = core.ExplainSignal(argv, *status.Signal)
+		} else {
+			outcome = core.ExplainRun(argv, status.Code, domains)
+		}
 	case core.CommandLast:
 		if len(rest) > 1 {
 			return emitFatal(stdout, stderr, opts, core.CommandLast, &core.Error{

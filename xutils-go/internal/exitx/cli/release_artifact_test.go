@@ -94,7 +94,7 @@ func TestReleaseArtifact(t *testing.T) {
 		if err := dec.Decode(&extra); err != io.EOF {
 			t.Fatalf("stdout含额外内容：%v", err)
 		}
-		if len(env) != 6 || env["tool"] != "exitx" || env["version"] != "0.4.3" || env["command"] != command || env["ok"] != (want == 0) {
+		if len(env) != 6 || env["tool"] != "exitx" || env["version"] != "0.5.0" || env["command"] != command || env["ok"] != (want == 0) {
 			t.Fatalf("envelope=%v", env)
 		}
 		if errorCode != "" {
@@ -135,7 +135,7 @@ func TestReleaseArtifact(t *testing.T) {
 	}
 	t.Run("版本帮助", func(t *testing.T) {
 		out, errb, code := invoke(t, nil, "", "--version")
-		if code != 0 || out != "exitx 0.4.3\n" || errb != "" {
+		if code != 0 || out != "exitx 0.5.0\n" || errb != "" {
 			t.Fatal("版本不符")
 		}
 		out, errb, code = invoke(t, nil, "", "--help")

@@ -3,19 +3,19 @@
 package cli
 
 import (
-	"bytes"
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"reflect"
+	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/xutils/xutils-go/internal/exitx/core"
+	"github.com/xutils/xutils-go/internal/exitx/output"
 )
 
-// TestRealRunnerUnixSignalExitCode 只记录 RealRunner 的原始返回值。
-// 不调用 ExplainRun，不断言退出码 0 或位模式 0xFFFFFFFF，也不断言 128+signal。
 func TestRealRunnerUnixSignalExitCode(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows 没有 Unix 信号终止")
-	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "signal-helper")
 	cmd := exec.Command("go", "build", "-o", bin, "./internal/exitx/cli/testdata/signalhelper")
@@ -24,12 +24,28 @@ func TestRealRunnerUnixSignalExitCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构建 signalhelper：%v\n%s", err, out)
 	}
-	var stdout, stderr bytes.Buffer
-	code, startErr := (RealRunner{}).Run(bin, nil, nil, &stdout, &stderr)
-	if startErr != nil {
-		t.Fatalf("信号终止应是已启动后的 ExitError，而不是启动失败：%v stderr=%s", startErr, stderr.String())
+	status, err := (RealRunner{}).Run(bin, nil, nil, nil, nil)
+	want := core.TerminationSignal{Number: int(syscall.SIGTERM), Name: "SIGTERM"}
+	if err != nil || status.Signal == nil || *status.Signal != want {
+		t.Fatalf("信号终止状态 %+v 错误 %v", status.Signal, err)
 	}
-	if code != -1 {
-		t.Fatalf("ExitCode()=%d，Go 在信号终止时的记录值是 -1；stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	stdout, stderr, exit := runCLI("--json", "--domain", "win32", "run", "--", bin)
+	var env output.Envelope
+	if exit != 0 || stderr != "" || json.Unmarshal([]byte(stdout), &env) != nil || env.Command != core.CommandRun || !env.OK || env.Error != nil ||
+		!reflect.DeepEqual(env.Result, &core.ExplainReport{Argv: []string{bin}, Signal: &want, Matches: []core.Match{}}) {
+		t.Fatalf("exit=%d out=%s err=%s", exit, stdout, stderr)
+	}
+	for _, field := range []string{"code", "input", "value"} {
+		if strings.Contains(stdout, "\""+field+"\":") {
+			t.Fatalf("信号报告不应含 %q：%s", field, stdout)
+		}
+	}
+	stdout, stderr, exit = runCLI("-v", "run", "--", bin)
+	if exit != 0 || stdout != "命令："+bin+"\n终止信号：SIGTERM（15）\n" || !strings.Contains(stderr, "signal=SIGTERM number=15") || strings.Contains(stderr, "bits=") {
+		t.Fatalf("exit=%d out=%s err=%s", exit, stdout, stderr)
+	}
+	stdout, stderr, exit = runCLI("-q", "run", "--", bin)
+	if exit != 0 || stdout != "SIGTERM\n" || stderr != "" {
+		t.Fatalf("exit=%d out=%s err=%s", exit, stdout, stderr)
 	}
 }

@@ -744,7 +744,29 @@ def contract(tool, executable, schemas, cwd):
                   "子进程自行退出须透传退出码，不能仅凭数字判作取消")
             reject({**failed, "error": None})
     elif tool == "exitx":
-        malformed(run("--json", "127"), "matches", {})
+        lookup = run("--json", "127")
+        malformed(lookup, "matches", {})
+        reject({**lookup, "command": "run"})
+        env = {**os.environ, "LASTEXITCODE": "127"}
+        last = run("--json", "last")
+        check(last["command"] == "last" and last["result"] == lookup["result"], "按环境值解释相同退出码")
+        env["LASTEXITCODE"] = "invalid"
+        run("--json", "last", code=3)
+        child = (sys.executable, "-I", "-c", "raise SystemExit(143)")
+        normal = run("--json", "run", "--", *child)
+        check(normal["command"] == "run" and normal["result"]["code"] == 143
+              and normal["result"]["argv"] == list(child) and "signal" not in normal["result"],
+              "主动退出 143 应保留原码")
+        malformed(normal, "code", "143")
+        if sys.platform.startswith("linux"):
+            killed = run("--json", "run", "--", sys.executable, "-I", "-c",
+                         "import os, signal; os.kill(os.getpid(), signal.SIGTERM)")
+            detail = killed["result"]
+            check(killed["ok"] and detail["signal"] == {"number": 15, "name": "SIGTERM"}
+                  and detail["matches"] == [] and not ({"code", "value", "input"} & detail.keys()),
+                  "信号终止不能伪装成普通退出码")
+            malformed(killed, "signal", {"number": 0, "name": ""})
+            reject({**killed, "result": {**detail, "code": -1}})
     elif tool == "waitx":
         (cwd / "data").touch()
         run("--json", "--once", "file", "data")

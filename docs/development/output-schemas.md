@@ -23,7 +23,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | 端口查询的命令名沿用 ownx。诊断范围须与查询一致，显式说明中的 PID 只来自已确认的归属 |
 | [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 本地字面地址可离线检查，记录与显式解析器诊断分开 |
 | [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | 按动作验证。清单只供只读命令使用，备份冲突的 `result` 为 null |
-| [Exitx](../schemas/exitx-output.schema.json) | 退出值解释 | 有符号、无符号、十六进制与匹配列表 |
+| [Exitx](../schemas/exitx-output.schema.json) | 数字解释、`last` 和 `run` | 正常退出核对有符号、无符号、十六进制与匹配列表。Unix 信号终止单列信号编号和名称 |
 | [Gitrecent](../schemas/gitrecent-output.schema.json) | 提交与文件汇总 | 路径列表为纯文本或NUL时不套用JSON信封 |
 | [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按字面路径查询历史。区间按行号对齐，区分仅一侧、两侧都有和均缺失 |
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
