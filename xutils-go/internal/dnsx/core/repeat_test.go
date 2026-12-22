@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/miekg/dns"
@@ -199,25 +201,122 @@ func TestRepeatTimeout(t *testing.T) {
 	}
 }
 
-// 旧版lookupChannel先把无记录置空slice，再复制成nil；JSON必须保留records:null。
-func TestRepeatTimeoutPreservesLegacyNullRecords(t *testing.T) {
-	for _, limit := range []int{1, storeMemoryBytes} {
-		out := Lookup(context.Background(), Options{Name: "synthetic.test", Types: []string{"A"}, Repeat: 10, Timeout: time.Millisecond, HistoryMemoryBytes: limit, TemporaryRoot: t.TempDir(), Lookup: func(ctx context.Context, _, _ string) ([]net.IP, error) { <-ctx.Done(); return nil, ctx.Err() }})
-		if out.ExitCode != ExitTimeout || out.Report.AttemptCount() != 10 {
-			t.Fatalf("%+v", out)
+// 0.12.3 的 TestRepeatTimeoutPreservesLegacyNullRecords 曾要求 records:null，
+// 但正式 Schema 的两层 records 都是数组。用相同的首轮超时保留这个反例。
+func TestRepeatTimeoutHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		success, repeat, limit int
+	}{
+		{"首轮超时", 0, 10, storeMemoryBytes},
+		{"首轮超时溢写", 0, 10, 1},
+		{"成功后到期", 1, 4, storeMemoryBytes},
+		{"压缩尾段", 0, 18, storeMemoryBytes},
+		{"成功后压缩并溢写", 1, 20, 1},
+		{"最后一次超时", 1, 2, storeMemoryBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				root := t.TempDir()
+				calls := 0
+				out := Lookup(context.Background(), Options{
+					Name: "synthetic.test", Types: []string{"A"}, Repeat: tc.repeat,
+					Timeout: time.Second, HistoryMemoryBytes: tc.limit, TemporaryRoot: root,
+					Lookup: func(ctx context.Context, _, _ string) ([]net.IP, error) {
+						calls++
+						if calls <= tc.success {
+							return []net.IP{net.ParseIP("192.0.2.1")}, nil
+						}
+						<-ctx.Done()
+						return nil, ctx.Err()
+					},
+				})
+				r := out.Report
+				if out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout ||
+					r == nil || r.Match == nil || *r.Match || r.ElapsedMs != 1000 || calls != tc.success+1 {
+					t.Fatalf("共用期限内查询 %d 次，结果 %+v，报告 %+v", calls, out, r)
+				}
+				defer func() {
+					if err := r.CloseHistory(); err != nil {
+						t.Error(err)
+					}
+					if files, err := os.ReadDir(root); err != nil || len(files) != 0 {
+						t.Errorf("历史未清理：%v %v", files, err)
+					}
+				}()
+				if r.AttemptCount() != tc.repeat || (r.history.file != nil) != (tc.limit == 1) {
+					t.Fatalf("历史长度或存储错误：%d，溢写 %t", r.AttemptCount(), r.history.file != nil)
+				}
+				check := func(i int, records []Record) {
+					t.Helper()
+					if i < tc.success {
+						if len(records) != 1 || records[0].Value != "192.0.2.1" {
+							t.Errorf("第 %d 次记录丢失：%#v", i+1, records)
+						}
+					} else if records == nil || len(records) != 0 {
+						t.Errorf("第 %d 次空记录必须为 []，得到 %#v", i+1, records)
+					}
+				}
+				check(0, r.Records)
+				count := 0
+				err := r.EachAttempt(func(i int, a Attempt) error {
+					check(i, a.Records)
+					count++
+					return nil
+				})
+				if err != nil || count != tc.repeat {
+					t.Fatal(count, err)
+				}
+				if tc.repeat-calls > 16 && r.history.physical != calls+1 {
+					t.Errorf("超时尾段未合并：%d 段", r.history.physical)
+				}
+			})
+		})
+	}
+}
+
+func TestRepeatTimeoutBetweenQueries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		out := Lookup(context.Background(), Options{
+			Name: "synthetic.test", Types: []string{"A"}, Repeat: 3, Timeout: time.Second,
+			Lookup: func(ctx context.Context, _, _ string) ([]net.IP, error) {
+				calls++
+				// 首个结果可用时，下一次查询已经没有预算。
+				<-ctx.Done()
+				return []net.IP{net.ParseIP("192.0.2.1")}, nil
+			},
+		})
+		r := out.Report
+		if calls != 1 || out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout ||
+			r == nil || r.Match == nil || *r.Match || len(r.Records) != 1 || len(r.Attempts) != 3 {
+			t.Fatalf("到期后不应再调用解析器：调用 %d 次，结果 %+v，报告 %+v", calls, out, r)
 		}
-		count := 0
-		if err := out.Report.EachAttempt(func(_ int, a Attempt) error {
-			count++
-			if a.Records != nil {
-				t.Fatalf("超时历史必须保持nil记录，得到%#v", a.Records)
+		for _, a := range r.Attempts[1:] {
+			if a.Records == nil || len(a.Records) != 0 {
+				t.Fatalf("未执行的查询只保留空数组：%#v", a)
 			}
-			return nil
-		}); err != nil || count != 10 {
-			t.Fatal(count, err)
 		}
-		if err := out.Report.CloseHistory(); err != nil {
-			t.Fatal(err)
-		}
+	})
+}
+
+func TestRepeatTimeoutBeforeDeadline(t *testing.T) {
+	calls := 0
+	out := Lookup(context.Background(), Options{
+		Name: "synthetic.test", Types: []string{"A"}, Repeat: 2, Timeout: time.Minute,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			calls++
+			if calls == 1 {
+				return nil, &net.DNSError{IsTimeout: true}
+			}
+			return []net.IP{net.ParseIP("192.0.2.1")}, nil
+		},
+	})
+	r := out.Report
+	if calls != 2 || out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout ||
+		r == nil || r.Match == nil || *r.Match || r.Records == nil || len(r.Records) != 0 ||
+		len(r.Attempts) != 2 || r.Attempts[0].Records == nil || len(r.Attempts[0].Records) != 0 ||
+		len(r.Attempts[1].Records) != 1 {
+		t.Fatalf("单次超时后仍有预算：调用 %d 次，结果 %+v，报告 %+v", calls, out, r)
 	}
 }

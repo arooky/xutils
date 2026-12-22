@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.12.3"
+	Version     = "0.12.4"
 	CommandName = "dnsx"
 )
 
@@ -64,7 +64,7 @@ type SOAData struct {
 	Minimum uint32
 }
 
-// Attempt 是 --repeat 的一次查询（设计文档 §4.2 attempts[]）。
+// Attempt 是 --repeat 的一个历史位置，包含整体到期后未执行的空项。
 type Attempt struct {
 	Records []Record `json:"records"`
 }

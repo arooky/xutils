@@ -222,6 +222,7 @@
 
 [用法](docs/user/tools/dnsx.md) · [完整参考](docs/tools/dnsx.md)
 
+- **[0.12.4](docs/tools/dnsx.md#v0124-重复查询超时)** `--repeat` 超时仍返回 124 和 `match=false`。首轮有结果时保留记录，超时和未执行轮次的 `records` 由 `null` 修正为 `[]`。请通过 `error.code` 判断超时，空数组也可能表示查询成功但没有记录。
 - **[0.12.3](docs/tools/dnsx.md#v0123-截断应答)** 指定服务器时，UDP 应答截断后在剩余时间内改用 TCP 查询一次。若仍截断，丢弃部分记录并返回 `lookup_failed`（退出 1）。超时仍退出 124，超时历史保持原样。
   单查无所选类型的记录仍返回 `no_records`（退出 1），单查和批量对应行的 `records` 改为 `[]`。`--repeat` 把 NODATA 和 NXDOMAIN 都视为空集合，两次空集合仍匹配（`match=true`，退出 0）。首轮和各次尝试的空集合、查找失败的记录都用 `[]` 表示。脚本请按 `error.code` 和 `match` 判断结果，避免依赖 `null`。
 - **0.12.2** 帮助先用 `localhost` 演示系统解析，再介绍指定解析器的方法。结果取决于解析配置。

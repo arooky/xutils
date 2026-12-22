@@ -30,10 +30,11 @@ func (r *LookupReport) appendEmptyAttempts(ctx context.Context, n int) error {
 	if n == 0 {
 		return nil
 	}
+	empty := Attempt{Records: []Record{}}
 	// 小结果不因超时就强制要求磁盘；仍在相同小块预算中追加。
 	if n <= 16 && (r.history == nil || r.history.file == nil) {
 		for i := 0; i < n; i++ {
-			if err := r.appendAttempt(ctx, Attempt{Records: nil}); err != nil {
+			if err := r.appendAttempt(ctx, empty); err != nil {
 				return err
 			}
 		}
@@ -42,7 +43,11 @@ func (r *LookupReport) appendEmptyAttempts(ctx context.Context, n int) error {
 	if r.history == nil {
 		r.history = newRecordStore(ctx, storeMemoryBytes, "")
 	}
-	if err := r.history.append([]byte(`{"records":null}`), n); err != nil {
+	raw, err := json.Marshal(empty)
+	if err != nil {
+		return err
+	}
+	if err := r.history.append(raw, n); err != nil {
 		return err
 	}
 	r.Attempts = nil

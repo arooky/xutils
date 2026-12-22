@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -22,13 +23,22 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 	repeatOpts.Repeat = 0
 
 	for i := 0; i < n; i++ {
-		recs, chain, code, exit := lookupChannel(ctx, repeatOpts, types)
-		// 空集合和查找失败都输出 []，避免复制空切片时变成 nil。超时历史仍保留 null。
-		if code == CodeNoRecords || code == CodeNotFound || code == CodeLookupFailed {
-			recs = []Record{}
-		} else {
-			recs = append([]Record(nil), recs...)
+		// 即使上一轮成功，剩余预算也可能已耗尽。只补历史，不再调用解析器。
+		if err := ctx.Err(); err != nil {
+			if err == context.Canceled {
+				interrupted = true
+				break
+			}
+			anyTimeout = true
+			if err := report.appendEmptyAttempts(opts.historyContext, n-i); err != nil {
+				_ = report.CloseHistory()
+				return Outcome{Err: &Error{Code: CodeIOError, Message: "无法保存超时历史：" + err.Error()}, ExitCode: ExitNo}
+			}
+			break
 		}
+		recs, chain, code, exit := lookupChannel(ctx, repeatOpts, types)
+		// lookupChannel 已将无记录统一为非 nil 的空切片，复制时保留它。
+		recs = slices.Clone(recs)
 		if err := report.appendAttempt(opts.historyContext, Attempt{Records: recs}); err != nil {
 			_ = report.CloseHistory()
 			if ctx.Err() == context.Canceled {
@@ -50,13 +60,6 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		}
 		if exit == ExitTimeout {
 			anyTimeout = true
-			if ctx.Err() == context.DeadlineExceeded {
-				if err := report.appendEmptyAttempts(opts.historyContext, n-i-1); err != nil {
-					_ = report.CloseHistory()
-					return Outcome{Err: &Error{Code: CodeIOError, Message: "无法保存超时历史：" + err.Error()}, ExitCode: ExitNo}
-				}
-				break
-			}
 			continue
 		}
 		if code == CodeLookupFailed {

@@ -18,15 +18,17 @@ def check(condition, detail):
         raise AssertionError(detail)
 
 
-def answer_empty_dns(server, rcode, count):
-    """只回答 none.test 的 A 查询，按约定次数发送完整空应答。"""
+def answer_dns(server, rcode, count, *, with_address=False):
+    """只回答 none.test 的 A 查询。达到约定次数后保持端口打开，供超时用例使用。"""
     question = b"\x04none\x04test\x00\x00\x01\x00\x01"
     for _ in range(count):
         query, peer = server.recvfrom(4096)
         check(peer[0] == "127.0.0.1" and query[4:6] == b"\x00\x01"
               and query[12:].lower().startswith(question), "回环桩未收到预期的 A 查询")
-        # 沿用事务 ID 和原问题。TC 和三段资源记录计数均为零。
-        response = query[:2] + bytes((0x81, 0x80 | rcode, 0, 1)) + bytes(6) + query[12:12 + len(question)]
+        # 沿用事务 ID 和原问题。需要有效记录时，在答案段写入 192.0.2.1。
+        answer = bytes.fromhex("c00c 0001 0001 0000003c 0004 c0000201") if with_address else b""
+        header = query[:2] + bytes((0x81, 0x80 | rcode, 0, 1, 0, int(with_address))) + bytes(4)
+        response = header + query[12:12 + len(question)] + answer
         server.sendto(response, peer)
 
 
@@ -567,7 +569,7 @@ def contract(tool, executable, schemas, cwd):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, ThreadPoolExecutor(max_workers=1) as pool:
                 server.bind(("127.0.0.1", 0))
                 server.settimeout(5)
-                reply = pool.submit(answer_empty_dns, server, rcode, 2 if repeat else 1)
+                reply = pool.submit(answer_dns, server, rcode, 2 if repeat else 1)
                 address = f"127.0.0.1:{server.getsockname()[1]}"
                 flags = ("--repeat", "2") if repeat else ()
                 row = run("--server", address, "--type", "A", "--json", "--timeout", "2s", *flags, "none.test",
@@ -587,6 +589,25 @@ def contract(tool, executable, schemas, cwd):
                   "两次空集合应匹配，首轮和每轮记录均应是空数组")
             malformed(row, "records", None)
             row["result"]["attempts"][1]["records"] = None
+            reject(row)
+        # 首次超时与首次成功后超时。后者还会经过未执行尾段的压缩和展开。
+        for count, answered in ((3, 0), (20, 1)):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, ThreadPoolExecutor(max_workers=1) as pool:
+                server.bind(("127.0.0.1", 0))
+                server.settimeout(5)
+                reply = pool.submit(answer_dns, server, 0, answered, with_address=True)
+                address = f"127.0.0.1:{server.getsockname()[1]}"
+                row = run("--server", address, "--type", "A", "--repeat", str(count),
+                          "--json", "--timeout", "500ms", "none.test", code=124)
+                reply.result()
+            first = [{"type": "A", "value": "192.0.2.1"}] if answered else []
+            result = row["result"]
+            check(row["ok"] is False and row["error"]["code"] == "timeout" and result["match"] is False
+                  and result["records"] == first
+                  and [a["records"] for a in result["attempts"]] == [first] + [[]] * (count - 1),
+                  "超时必须保留首轮记录，将超时和剩余轮次表示为空数组")
+            malformed(row, "records", None)
+            result["attempts"][-1]["records"] = None
             reject(row)
     elif tool == "urlx":
         row = run("--json", "https://user@example.com:8443/a?a=1&a=2#result")

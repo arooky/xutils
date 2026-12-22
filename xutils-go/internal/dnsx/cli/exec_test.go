@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,7 +163,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.12.3" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.12.4" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -410,5 +411,55 @@ func TestExec_StubTimeoutStill124(t *testing.T) {
 	}
 	if elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("超时应接近 400ms，耗时 %s", elapsed)
+	}
+}
+
+func TestExec_RepeatTimeoutRecords(t *testing.T) {
+	bin := buildDnsx(t)
+	for _, tc := range []struct {
+		name             string
+		repeat, answered int
+	}{
+		{"首轮超时", 3, 0},
+		{"首轮成功后超时并压缩尾段", 20, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var queries atomic.Int32
+			addr, stop, err := dnstest.Listen(func(w dns.ResponseWriter, r *dns.Msg) {
+				if int(queries.Add(1)) <= tc.answered {
+					dnstest.Handler(w, r)
+				}
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(stop)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, bin, "--json", "--type", "A", "--server", addr,
+				"--repeat", strconv.Itoa(tc.repeat), "--timeout", "400ms", dnstest.StubName)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			exit, ok := cmd.Run().(*exec.ExitError)
+			if !ok || exit.ExitCode() != 124 || stderr.Len() != 0 || int(queries.Load()) != tc.answered+1 {
+				t.Fatalf("退出 %v，查询 %d 次，stdout=%q stderr=%q", exit, queries.Load(), stdout.String(), stderr.String())
+			}
+			env := mustOneEnvelope(t, stdout.String())
+			r := env.Result
+			if env.OK || env.Error == nil || env.Error.Code != "timeout" || r == nil ||
+				r.Match == nil || *r.Match || len(r.Attempts) != tc.repeat ||
+				r.Records == nil || len(r.Records) != tc.answered {
+				t.Fatal(stdout.String())
+			}
+			for i, a := range r.Attempts {
+				if i < tc.answered {
+					if len(a.Records) != 1 || a.Records[0].Value != "192.0.2.1" || a.Records[0] != r.Records[0] {
+						t.Fatal(stdout.String())
+					}
+				} else if a.Records == nil || len(a.Records) != 0 {
+					t.Fatalf("第 %d 项应为空数组：%s", i+1, stdout.String())
+				}
+			}
+		})
 	}
 }

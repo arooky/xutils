@@ -91,7 +91,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.12.3" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.12.4" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -307,7 +307,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.12.3" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.12.4" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -420,7 +420,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.12.3" || env.Result.Server != addr {
+	if env.Version != "0.12.4" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -554,7 +554,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.12.3" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.12.4" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -680,7 +680,7 @@ func TestJSONSOAStub(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.12.3" || env.Result == nil || len(env.Result.Records) != 1 {
+	if env.Version != "0.12.4" || env.Result == nil || len(env.Result.Records) != 1 {
 		t.Fatalf("%+v", env)
 	}
 	rec := env.Result.Records[0]

@@ -32,7 +32,8 @@ const helpExamples = `更多示例：
   printf 'localhost\nlocalhost\n' | dnsx --jobs 4 --type A -
 
 比较结果：一致退出0，不一致退出1。名字不存在退出4，查询超时退出124。
-超时时检查名字、服务器地址或--timeout；重复查询的全部次数共用这一份DNS时间预算。
+超时时检查名字、服务器地址或 --timeout。重复查询共用这份时间预算，到期后停止查询。
+--repeat 超时时仍列出指定次数，未执行的位置留空，比较结果为 false。
 指定服务器的应答截断时会改用 TCP 查询一次，仍截断则查询失败，退出 1。
 输入错误会指出行号；修正后可重新提交清单。-q只显示记录值或比较判断。
 用 dnsx --completion bash 生成补全脚本；也支持zsh与pwsh，需加载到对应shell。
