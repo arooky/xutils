@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,6 +90,10 @@ func TestRetryxExecCancellationHelper(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &env); err != nil || env.OK || env.Result == nil || env.Result.AttemptsUsed != 1 || env.Result.FinalExitCode != want {
 		t.Fatalf("取消JSON不完整：%v %s", err, stdout.String())
 	}
+	if env.Error == nil || env.Error.Code != "interrupted" || !strings.Contains(env.Error.Message, "取消") ||
+		len(env.Result.History) != 1 || env.Result.History[0].ExitCode != want || env.Result.History[0].TimedOut {
+		t.Fatalf("取消错误或历史不完整：%s", stdout.String())
+	}
 	deadline = time.Now().Add(time.Second)
 	for procAlive(pids[0]) || procAlive(pids[1]) {
 		if time.Now().After(deadline) {
@@ -100,6 +105,18 @@ func TestRetryxExecCancellationHelper(t *testing.T) {
 		t.Fatal("取消误伤无关自建哨兵")
 	}
 	fmt.Printf("mode=%s signal=%s exit=%d elapsed=%s children=%v sentinel=%d alive=true\n", mode, signalName, want, time.Since(start), pids, sentinel.Process.Pid)
+}
+
+func TestChildExitIsNotCancellation(t *testing.T) {
+	bin, helper := buildRetryx(t), buildTaskHelper(t)
+	for _, want := range []int{130, 143} {
+		out, _, code := runRetryxBounded(t, 5*time.Second, bin, "--json", "-n", "2", "-d", "0", "--", helper, "exit", fmt.Sprint(want))
+		env := decodeEnvelope(t, out)
+		if code != want || env.OK || env.Error == nil || env.Error.Code != "retries_exhausted" ||
+			env.Result == nil || len(env.Result.History) != 2 || env.Result.FinalExitCode != want {
+			t.Fatalf("普通退出 %d 应正常重试，得到 %d %s", want, code, out)
+		}
+	}
 }
 
 func TestExecCancellationTerminatesOwnedTreeAndKeepsSentinel(t *testing.T) {

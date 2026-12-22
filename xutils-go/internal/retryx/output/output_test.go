@@ -2,12 +2,37 @@ package output
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/xutils/xutils-go/internal/retryx/core"
 )
+
+func TestCancellationBeforeStartJSON(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signals := make(chan os.Signal, 1)
+	signals <- os.Interrupt
+	out := core.Retry(context.Background(), core.Options{
+		MaxAttempts: 1, Argv: []string{exe, "-test.run=^$"}, Signals: signals, Backoff: core.BackoffConstant,
+	})
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, out.Report, out.ExitCode == 0, out.Err); err != nil {
+		t.Fatal(err)
+	}
+	var env Envelope
+	if err := json.Unmarshal(buf.Bytes(), &env); err != nil || out.ExitCode != 130 || env.OK ||
+		env.Error == nil || env.Error.Code != "interrupted" || !strings.Contains(env.Error.Message, "取消") ||
+		env.Result == nil || env.Result.FinalExitCode != 130 || env.Result.AttemptsUsed != 0 ||
+		env.Result.History == nil || len(env.Result.History) != 0 {
+		t.Fatalf("启动前取消应保留空数组和错误说明：%v %s", err, buf.String())
+	}
+}
 
 func TestWriteJSON_SuccessEnvelope(t *testing.T) {
 	rep := &core.RetryReport{

@@ -609,8 +609,17 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "retryx":
         row = run("--json", "--", sys.executable, "-I", "-c", "pass")
         malformed(row, "attempts_used", -1)
-        failed = run("--json", "--max-attempts", "1", "--", sys.executable, "-I", "-c", "raise SystemExit(2)", code=2)
-        check(failed["result"]["final_exit_code"] == 2, "子进程退出码透传")
+        child = ("--", sys.executable, "-I", "-c", "from pathlib import Path; Path('started').touch()")
+        for option in ("--delay", "--max-delay", "--timeout", "--timeout-total"):
+            invalid = run("--json", option + "=", *child, code=3)
+            check(invalid["error"]["code"] == "invalid_input" and invalid["result"] is None
+                  and not (cwd / "started").exists(), f"{option} 空值必须在启动前失败")
+        for code in (2, 130, 143):
+            failed = run("--json", "--max-attempts", "1", "--", sys.executable, "-I", "-c",
+                         f"raise SystemExit({code})", code=code)
+            check(failed["result"]["final_exit_code"] == code and failed["error"]["code"] == "retries_exhausted",
+                  "子进程自行退出须透传退出码，不能仅凭数字判作取消")
+            reject({**failed, "error": None})
     elif tool == "exitx":
         malformed(run("--json", "127"), "matches", {})
     elif tool == "waitx":

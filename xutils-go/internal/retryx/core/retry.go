@@ -128,6 +128,12 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		report.TotalDurationMs = DurationMs(now().Sub(start))
 		return Outcome{Report: report, Err: e, ExitCode: code}
 	}
+	interrupted := func(code int) Outcome {
+		return finish(code, &Error{
+			Code:    CodeInterrupted,
+			Message: fmt.Sprintf("已取消重试，已尝试 %d 次（退出码 %d）", report.AttemptsUsed, code),
+		})
+	}
 	resourceFailure := func(err error) Outcome {
 		_ = report.Close()
 		return Outcome{ExitCode: 1, Err: &Error{Code: CodeResourceError, Message: fmt.Sprintf("无法完整保存重试历史，已停止后续尝试：%v", err)}}
@@ -144,11 +150,11 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			}
 			sig, serr := sleep(workCtx, delayBefore, opts.Signals)
 			if sig != nil {
-				return finish(ExitCodeForSignal(sig), nil)
+				return interrupted(ExitCodeForSignal(sig))
 			}
 			if serr != nil {
 				if ctx.Err() != nil {
-					return finish(ExitInterrupted, nil)
+					return interrupted(ExitInterrupted)
 				}
 				if opts.Observer != nil {
 					opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", report.AttemptsUsed))
@@ -159,7 +165,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 
 		if workCtx.Err() != nil {
 			if ctx.Err() != nil {
-				return finish(ExitInterrupted, nil)
+				return interrupted(ExitInterrupted)
 			}
 			if opts.Observer != nil {
 				opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", report.AttemptsUsed))
@@ -185,22 +191,17 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		attemptCancel()
 		dur := now().Sub(runStart)
 
+		// Runner 将执行上下文结束记为超时。调用方取消与单次、全局计时器分开判定。
+		canceledRun := res.TimedOut && ctx.Err() != nil
+		if canceledRun {
+			res.ExitCode, res.TimedOut = ExitInterrupted, false
+		}
+		// 启动前已收到信号或取消，没有子进程，也不应产生尝试记录。
+		if (res.Signaled || canceledRun) && res.PID == 0 {
+			return interrupted(res.ExitCode)
+		}
 		if opts.Observer != nil {
 			opts.Observer.VerboseProcess(res.PID, attempt, opts.MaxAttempts)
-		}
-
-		if res.Signaled {
-			rec := AttemptRecord{
-				Attempt:       attempt,
-				ExitCode:      res.ExitCode,
-				DurationMs:    DurationMs(dur),
-				DelayBeforeMs: DurationMs(delayBefore),
-				TimedOut:      false,
-			}
-			if err := report.AppendAttempt(rec); err != nil {
-				return resourceFailure(err)
-			}
-			return finish(res.ExitCode, nil)
 		}
 
 		exitCode := res.ExitCode
@@ -219,6 +220,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		if err := report.AppendAttempt(rec); err != nil {
 			return resourceFailure(err)
 		}
+		if res.Signaled {
+			return interrupted(res.ExitCode)
+		}
 
 		// 全局超时：无论本次成功与否都结束（设计文档 §3.2）。
 		if workCtx.Err() != nil && ctx.Err() == nil {
@@ -233,7 +237,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, report.AttemptsUsed))
 		}
 		if ctx.Err() != nil {
-			return finish(ExitInterrupted, nil)
+			return interrupted(ExitInterrupted)
 		}
 
 		retry, failHit := ShouldRetry(exitCode, res.StderrMatched, opts.RetryOnExit, opts.FailOnExit)

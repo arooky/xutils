@@ -13,6 +13,8 @@ const helpHeader = `retryx — 失败时按间隔重试命令，可限制总时�
   retryx -- hostname
 
 默认最多尝试3次，失败后间隔1秒；成功立即结束。
+间隔和超时可填 0、500ms 或 1m30s。省略选项使用默认值。
+时长为空或格式无效时退出 3，缺少参数时退出 2，均不启动命令。
 --后面的命令和参数原样传递，不经过shell；命令自身输出直接显示。
 stdin是一次性流，后续尝试只读剩余内容。--json时命令输出改走stderr。
 
@@ -51,5 +53,6 @@ func helpExamples() string {
 结果：
   成功为0；尝试耗尽或命中停止条件时透传命令退出码。
   超时为124，找不到命令为127，Ctrl+C为130。
+  Unix 收到 SIGTERM 时退出 143。取消时 --json 返回 error.code=interrupted。
 `
 }

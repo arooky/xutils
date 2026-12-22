@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -244,7 +245,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 	fs.StringVar(&opts.Completion, "completion", "", "生成bash、zsh或pwsh补全脚本（须独立使用）")
 
 	fs.IntVarP(&opts.MaxAttempts, "max-attempts", "n", 3, "最大尝试次数（含首次执行）")
-	fs.StringVarP(&opts.Delay, "delay", "d", "1s", "基础延迟（Go duration，如 500ms、2s）")
+	fs.StringVarP(&opts.Delay, "delay", "d", "1s", "基础延迟（如 500ms、2s，0 表示立即重试）")
 	fs.StringVarP(&opts.Backoff, "backoff", "b", "constant", "退避策略：constant / linear / exponential")
 	fs.Float64Var(&opts.BackoffFactor, "backoff-factor", 2.0, "指数退避因子（仅 --backoff exponential 时有效）")
 	fs.StringVarP(&opts.MaxDelay, "max-delay", "m", "0s", "单次延迟封顶；0 表示不封顶")
@@ -265,7 +266,28 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 
 	fs.Usage = func() {}
 
-	if err := fs.Parse(args); err != nil {
+	// 保留 pflag 对合法重复值的覆盖规则，但不能用后面的值掩盖非法时长。
+	// 最后一次赋值由 Run 校验，等输出选项解析完再报告错误。
+	var durationErr *core.Error
+	dash := slices.Index(args, "--")
+	set := func(flag *pflag.Flag, value string) error {
+		switch flag.Name {
+		case "delay", "max-delay", "timeout", "timeout-total":
+			// pflag 会把紧随选项的分隔符当成值。显式 --timeout=-- 仍是非法时长。
+			if value == "--" && dash > 0 {
+				prev := args[dash-1]
+				short := flag.Shorthand != "" && strings.HasPrefix(prev, "-") && !strings.HasPrefix(prev, "--") && strings.HasSuffix(prev, flag.Shorthand)
+				if prev == "--"+flag.Name || short {
+					return fmt.Errorf("选项 --%s 需要一个值", flag.Name)
+				}
+			}
+			if flag.Changed && durationErr == nil {
+				_, durationErr = parseDurationFlag("--"+flag.Name, flag.Value.String())
+			}
+		}
+		return fs.Set(flag.Name, value)
+	}
+	if err := fs.ParseAll(args, set); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printHelp(stdout, fs)
 			return opts, nil, core.ExitOK, true
@@ -292,7 +314,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 		return opts, nil, core.ExitOK, true
 	}
 
-	if !containsDashDash(args) {
+	if dash < 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "必须使用 -- 分隔 retryx 选项与外部命令",
@@ -304,6 +326,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 			Code:    core.CodeUsageError,
 			Message: "缺少要执行的命令",
 		}, core.ExitUsage), true
+	}
+	if durationErr != nil {
+		return opts, nil, emitFatal(stdout, stderr, opts, durationErr, core.ExitInvalidInput), true
 	}
 	opts.Seed = seedFlag.n
 	opts.SeedSet = seedFlag.set
@@ -340,14 +365,11 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 }
 
 func parseDurationFlag(name, s string) (time.Duration, *core.Error) {
-	if s == "" || s == "0" {
-		return 0, nil
-	}
 	d, err := time.ParseDuration(s)
 	if err != nil {
 		return 0, &core.Error{
 			Code:    core.CodeInvalidInput,
-			Message: fmt.Sprintf("%s 非法 duration：%s", name, s),
+			Message: fmt.Sprintf("%s 时长无效 %q，请填写 0 或带单位的时长，如 500ms", name, s),
 		}
 	}
 	if d < 0 {
@@ -381,15 +403,6 @@ func parseExitList(name, s string) ([]int, error) {
 		out = append(out, n)
 	}
 	return out, nil
-}
-
-func containsDashDash(args []string) bool {
-	for _, a := range args {
-		if a == "--" {
-			return true
-		}
-	}
-	return false
 }
 
 func containsArg(args []string, want string) bool {

@@ -1,8 +1,18 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
+> 状态：v0.4.3 时长校验和取消报告补丁 · 技术栈：Go · 版本目标：0.4.3
 
 [日常用法与示例](../user/tools/retryx.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.4.3 时长校验
+
+`--delay`、`--max-delay`、`--timeout`、`--timeout-total` 及其短选项按 §3.2 的默认值和 Go 时长语法处理。每次提供的值都必须有效。重复指定合法值时沿用最后一个。显式空串（含等号后留空和独立空参数）、纯空白、格式错误、溢出或负时长均在查找命令前返回 3，JSON 为 `invalid_input` 且 `result=null`。选项末尾缺值或紧跟分隔符 `--` 返回 2（`usage_error`）。分隔符后的参数原样传递。`--retry-on-stderr` 的空串仍表示关闭匹配。
+
+本机对照 WSL 的 uutils coreutils 0.10.0。运行 `timeout 1s true` 和 `timeout 0 true` 均无输出且返回 0，`timeout 0.1s sleep 1` 返回 124，`timeout '' true` 和 `timeout 1z true` 均诊断错误并返回 125。Retryx 同样区分零和空串，保留 Go 的毫秒和组合单位，以及本工具的输入错误码 3。验收用自建命令记录启动次数，非法输入必须为零次，显式零值和省略选项分别验证间隔与重试。
+
+## v0.4.3 取消报告
+
+Retryx 收到中断或终止信号时，`--json` 保留完整结果，并在 `error` 中返回 `interrupted` 和中文取消说明。按实际取消事件判定，详见 §8.4。保留原有退出码、进程隔离、信号转发和超时规则。
 
 ## v0.4.2 日常使用
 
@@ -76,7 +86,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.4.2`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.4.3`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -189,7 +199,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.4.2","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.4.3","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -219,7 +229,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -254,7 +264,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -278,7 +288,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -301,7 +311,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -319,7 +329,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 |------|------|-----------|------|
 | `attempts_used` | integer | 非空 | 实际执行的尝试次数 |
 | `attempts_max` | integer | 非空 | `--max-attempts` 配置值 |
-| `final_exit_code` | integer | 非空 | 最后一次尝试的命令退出码（超时为 124） |
+| `final_exit_code` | integer | 非空 | 最后一次尝试的退出码（单次超时为 124）。尚无尝试时使用调度器的退出码 |
 | `total_duration_ms` | float | 非空 | 从首次尝试开始到最后一次尝试结束的总耗时（含所有延迟），单位毫秒 |
 | `backoff` | string | 非空 | 使用的退避策略名：`"constant"` / `"linear"` / `"exponential"` |
 | `history` | array | 非空 | 每次尝试的记录，元素 schema 见下表 |
@@ -336,14 +346,11 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 
 ### 4.3 错误码（error.code）
 
-`retries_exhausted` · `timeout` · `command_not_found` · `usage_error` · `invalid_input` · `fail_on_triggered`
-
-一一对应：
-
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
 | `retries_exhausted` | 透传最后一次命令退出码 | 所有尝试均失败，重试次数耗尽 |
 | `timeout` | 124 | `--timeout-total` 全局超时触发 |
+| `interrupted` | 130 或 143 | Retryx 收到中断或终止信号，或调用方取消调度 |
 | `command_not_found` | 127 | PATH 未命中（`exec.ErrNotFound`）、显式路径不存在（`fs.ErrNotExist`），或 `exec.ErrDot`。不可执行与目录不是此码 |
 | `usage_error` | 2 | flag 解析失败、非法选项组合、`--max-attempts < 1`、`--seed` 缺值/重复/非法/溢出或未与 `--jitter` 同用 |
 | `invalid_input` | 3 | duration 格式非法、正则表达式编译失败 |
@@ -437,6 +444,8 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 
 - retryx 收到 SIGINT/SIGTERM 时：转发信号给当前**进程树**，等待退出，然后 retryx 自身以退出码 130（SIGINT）/ 143（SIGTERM）退出（shell 惯例）。Windows 上将 Ctrl+C 视为中断，用 Job Object 终止整树（无 POSIX 信号）。
 - **不重试**信号终止（非命令逻辑失败）。
+- 取消时 `ok=false`，`error.code="interrupted"`，`error.message` 用中文说明取消及已尝试次数。启动前取消时 `attempts_used=0`、`history=[]`。正在运行时取消，记录本次退出 130 或 143，`timed_out=false`。间隔中取消不追加尝试，`final_exit_code` 保留上一次尝试的退出码，Retryx 自身仍退出 130 或 143。
+- 子命令自行退出 130 或 143 时，仍按重试策略处理。默认重试耗尽返回 `retries_exhausted`。总超时返回 `timeout` 和 124。验收分别覆盖运行中、开始前和间隔中取消，核对历史与实际启动次数，另以同码普通退出对照。
 
 ### 8.5 `--retry-on-stderr` 实现
 
@@ -610,8 +619,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 源码版本 `0.4.2`。保留附注标签 `retryx-v0.4.1` 以及 `retryx-v0.4.0` 等历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `retryx 0.4.2`。
+- 源码版本 `0.4.3`。保留附注标签 `retryx-v0.4.1` 以及 `retryx-v0.4.0` 等历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `retryx 0.4.3`。
 - 本版不改 CI / workflow，本地标签不代表远端 Release。
 
 ## 15. 退出码表
@@ -629,6 +638,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 | 124 | 超时 | `--timeout-total` 全局超时触发；或最后一次尝试因 `--timeout` 超时且重试耗尽 |
 | 126 | 找到但无法启动 | 命令已定位但 `Start` 失败。来源：Unix 上含分隔符且不可执行（`EACCES` / `fs.ErrPermission`）或目录（`EISDIR`）时，LookPath 错误进入尝试循环后由 Start 得到 126，并进入重试判定。Windows 上已存在的普通文件仍是 LookPath 成功后再由 Start 失败得到 126 |
 | 127 | 命令未找到 | `exec.LookPath` 返回 `exec.ErrNotFound`（PATH 未命中）或 `fs.ErrNotExist`（显式路径不存在）。`exec.ErrDot` 维持 127 且不进入重试 |
+| 130、143 | 取消 | 收到中断退出 130，Unix 收到 SIGTERM 退出 143。子命令也可能自行返回相同数字 |
 
 v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗尽后透传 126。实际可能出现的退出码：**0、2、3、124、126、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。相对 v0.2.2，不可执行的显式路径与目录不再误报为 127。v0.3.0 不新增退出码；`--seed` 的用法错误仍是 2，且发生在启动子进程之前。
 
