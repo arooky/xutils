@@ -4,6 +4,7 @@
   "title": "Kvx 数据命令的单份 JSON 报告",
   "description": "check 和 diff --keys-only 不暴露原值。inspect、get 和普通 diff 可含配置值，不应作为脱敏报告分享。",
   "type": "object",
+  "additionalProperties": false,
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": { "const": "kvx" },
@@ -13,6 +14,7 @@
     "result": { "type": ["null", "object"] },
     "error": {
       "type": ["null", "object"],
+      "additionalProperties": false,
       "required": ["code", "message"],
       "properties": { "code": { "type": "string" }, "message": { "type": "string", "minLength": 1 } }
     }
@@ -124,6 +126,7 @@
     },
     "inspect": {
       "type": "object", "required": ["source", "count", "duplicate_count", "keys", "entries"],
+      "additionalProperties": false,
       "properties": {
         "source": { "type": "string" }, "keys": { "$ref": "#/$defs/keys" },
         "count": { "$ref": "#/$defs/count" }, "duplicate_count": { "$ref": "#/$defs/count" },
@@ -131,6 +134,7 @@
           "type": "array",
           "items": {
             "type": "object", "required": ["key", "section", "value", "line", "occurrences"],
+            "additionalProperties": false,
             "properties": {
               "key": { "$ref": "#/$defs/key" }, "section": { "type": "string" }, "value": { "type": "string" },
               "line": { "$ref": "#/$defs/positive" }, "occurrences": { "$ref": "#/$defs/positive" }
@@ -141,29 +145,39 @@
     },
     "get": {
       "type": "object", "required": ["source", "key", "section", "exists", "line", "value"],
-      "properties": { "source": { "type": "string" }, "key": { "$ref": "#/$defs/key" }, "section": { "type": "string" } }
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string" }, "key": { "$ref": "#/$defs/key" }, "section": { "type": "string" },
+        "exists": { "type": "boolean" }, "line": { "type": ["integer", "null"] }, "value": { "type": ["string", "null"] }
+      }
     },
     "diff": {
       "type": "object", "required": ["identical", "only_left", "only_right"],
       "properties": {
         "identical": { "type": "boolean" }, "only_left": { "$ref": "#/$defs/keys" }, "only_right": { "$ref": "#/$defs/keys" }
       },
+      "if": { "properties": { "identical": { "const": true } } },
+      "then": { "properties": {
+        "only_left": { "maxItems": 0 }, "only_right": { "maxItems": 0 }, "different": { "maxItems": 0 }
+      } },
+      "else": { "anyOf": [
+        { "properties": { "only_left": { "minItems": 1 } } },
+        { "properties": { "only_right": { "minItems": 1 } } },
+        { "required": ["different"], "properties": { "different": { "minItems": 1 } } },
+        { "required": ["duplicates"], "properties": { "duplicates": { "minItems": 1 } } }
+      ] },
       "oneOf": [
-    {
-      "description": "规则文件的结构或内容无效。",
-      "properties": {
-        "command": { "const": "check" }, "ok": { "const": false }, "result": { "type": "null" },
-        "error": { "type": "object", "properties": { "code": { "const": "invalid_rules" } } }
-      }
-    },
         {
           "required": ["left", "right", "different"],
+          "additionalProperties": false,
           "properties": {
-            "keys_only": false, "left": { "type": "string" }, "right": { "type": "string" },
+            "identical": true, "only_left": true, "only_right": true,
+            "left": { "type": "string" }, "right": { "type": "string" },
             "different": {
               "type": "array",
               "items": {
                 "type": "object", "required": ["key", "left", "right"],
+                "additionalProperties": false,
                 "properties": { "key": { "$ref": "#/$defs/key" }, "left": { "type": "string" }, "right": { "type": "string" } }
               }
             }
@@ -180,7 +194,11 @@
                 "type": "object", "required": ["key", "left_count", "right_count"], "additionalProperties": false,
                 "properties": {
                   "key": { "$ref": "#/$defs/key" }, "left_count": { "$ref": "#/$defs/count" }, "right_count": { "$ref": "#/$defs/count" }
-                }
+                },
+                "anyOf": [
+                  { "properties": { "left_count": { "minimum": 2 } } },
+                  { "properties": { "right_count": { "minimum": 2 } } }
+                ]
               }
             }
           }

@@ -364,20 +364,87 @@ def contract(tool, executable, schemas, cwd):
         row["result"]["changes"][1]["before_type"] = "string"
         reject(row)
     elif tool == "kvx":
+        def kvx(command, *args, code=0, error=None, text=""):
+            row = run(command, "--json", *args, code=code, text=text)
+            check(row["command"] == command and row["ok"] == (code == 0)
+                  and (row["error"] or {}).get("code") == error
+                  and (row["result"] is None) == (code >= 2), (command, code, error))
+            if command == "check" or "--keys-only" in args:
+                check("secret" not in json.dumps(row), "键比较和检查不得披露配置值")
+            return row
+
+        def without(row, field):
+            damaged = deepcopy(row)
+            del damaged["result"][field]
+            reject(damaged)
+
         (cwd / "example.env").write_bytes(b"PORT=80\nNAME=\n")
-        (cwd / "target.env").write_bytes(b"PORT=secret\nOTHER=1\n")
-        cmd = ("check", "--template", "example.env", "--type", "PORT:integer", "--reject-extra", "--json")
-        run(*cmd, "example.env")
+        target = "中文 配置.env"
+        (cwd / target).write_bytes("\ufeffPORT=secret1\r\nPORT=secret2\r\nOTHER=中文\r\n".encode())
+        inspected = kvx("inspect", target)
+        result = inspected["result"]
+        check(result["count"] == 2 and result["duplicate_count"] == 1 and result["keys"] == ["PORT", "OTHER"]
+              and result["entries"][0] == dict(key="PORT", section="", value="secret2", line=2, occurrences=2)
+              and result["entries"][1]["value"] == "中文", "重复键取最后一次赋值")
+        without(inspected, "duplicate_count")
+        inspected["result"]["entries"][0]["occurrences"] = 0
+        reject(inspected)
+        kvx("inspect", "absent.env", code=4, error="not_found")
+        got = kvx("get", target, "PORT")
+        check(got["result"]["value"] == "secret2" and got["result"]["line"] == 2, "查询重复键")
+        malformed(got, "line", None)
+        missing = kvx("get", target, "NAME", code=1, error="missing_key")
+        malformed(missing, "value", "")
+        reject({**missing, "result": None})
+
+        same = kvx("diff", target, target)
+        without(same, "different")
+        malformed(same, "only_left", ["PORT"])
+        reject({**same, "result": {**same["result"], "duplicates": []}})
+        changed = kvx("diff", "example.env", target, code=1, error="not_identical")
+        result = changed["result"]
+        check(result["only_left"] == ["NAME"] and result["only_right"] == ["OTHER"]
+              and result["different"] == [dict(key="PORT", left="80", right="secret2")], "普通差异方向与原值")
+        reject({**changed, "result": {**result, "only_left": [], "only_right": [], "different": []}})
+        result["different"][0]["right_count"] = 2
+        reject(changed)
+
+        keys = ("diff", "--keys-only", target, "-")
+        equal = kvx(*keys, text="PORT=secret3\nPORT=secret4\nOTHER=secret5\n")
+        check(equal["result"]["duplicates"] == [dict(key="PORT", left_count=2, right_count=2)],
+              "次数相同仍列出重复键，忽略值差异")
+        without(equal, "duplicates")
+        without(equal, "keys_only")
+        for field, value in (("left", target), ("different", []), ("value", "secret")):
+            reject({**equal, "result": {**equal["result"], field: value}})
+        unequal = kvx(*keys, text="PORT=secret3\nOTHER=secret5\n", code=1, error="not_identical")
+        check(unequal["result"] == dict(keys_only=True, identical=False, only_left=[], only_right=[],
+              duplicates=[dict(key="PORT", left_count=2, right_count=1)]), "仅重复次数不同也算差异")
+        malformed(unequal, "duplicates", [dict(key="PORT", left_count=1, right_count=1)])
+        unequal["result"]["duplicates"][0]["value"] = "secret"
+        reject(unequal)
+        kvx(*keys, text="secret-invalid\n", code=3, error="invalid_line")
+
+        cmd = ("check", "--template", "example.env", "--type", "PORT:integer", "--reject-extra")
+        kvx(*cmd, "example.env")
         (cwd / "rules.json").write_bytes(b'{"required":["PORT"],"types":{"PORT":"integer"}}')
-        rules = ("check", "--rules", "rules.json", "--json")
-        run(*rules, "example.env")
-        run(*rules, "target.env", code=1)
-        bad = run(*cmd, "target.env", code=1)
+        rules = ("check", "--rules", "rules.json")
+        kvx(*rules, "example.env")
+        failed = kvx(*rules, target, code=1, error="check_failed")
+        check(failed["result"]["type_mismatches"] == [dict(key="PORT", expected_type="integer")], "类型不符")
+        failed["result"]["type_mismatches"][0]["value"] = "secret"
+        reject(failed)
+        bad = kvx(*cmd, target, code=1, error="check_failed")
         result = bad["result"]
-        check("secret" not in json.dumps(bad) and result["missing"] and result["extra"]
-              and result["type_mismatches"], "模板检查不披露原值")
-        result["valid"] = True
-        reject(bad)
+        check(result["missing"] == ["NAME"] and result["extra"] == ["OTHER"] and result["type_mismatches"]
+              and result["duplicates"] == [dict(key="PORT", template_count=1, actual_count=2)], "模板检查")
+        malformed(bad, "valid", True)
+        kvx(*rules, "--non-empty", target, code=2, error="usage")
+        (cwd / "rules.json").write_bytes(b'{"required":[],"required":["secret"]}')
+        invalid = kvx(*rules, target, code=3, error="invalid_rules")
+        reject({**invalid, "command": "diff"})
+        reject({**invalid, "result": result})
+        reject({**invalid, "error": {**invalid["error"], "value": "secret"}})
     elif tool == "envx":
         (cwd / "test.env").write_bytes(b"A=secret\nB=\n")
         args = ("--json", "--file", "test.env")

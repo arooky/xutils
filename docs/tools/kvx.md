@@ -695,6 +695,8 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 ### 4.2 各子命令 result schema
 
+[机器输出契约](../schemas/kvx-output.schema.json) 使用 JSON Schema 2020-12。校验时传入完整报告。普通比较和仅键比较的 `result` 必须恰好符合下表中的一种结构，两者都要保留空数组。仅键比较可在 `identical=true` 时列出重复键。两侧次数是否相等由实物测试核对。
+
 | 子命令 | result 字段 |
 |--------|-------------|
 | inspect | `source`；`count`；`duplicate_count`；`keys`（限定名，首次出现序）；`entries[]`：`key`（限定名）、`section`（无节时 `""`）、`value`（原文 / TOML 标量规范化字符串）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
@@ -709,7 +711,7 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 `invalid_rules` · `check_failed` · `invalid_line` · `invalid_encoding` · `invalid_path` · `invalid_key` · `invalid_section` · `not_a_file` · `not_found` · `permission_denied` · `missing_key` · `not_identical` · `usage` · `unsupported_format`（v0.6）
 
-`missing_key` / `not_identical` / `check_failed` 与 `result` 同时出现。未知 `--format`（含 `AUTO` 等非小写）走解析期 `usage`（退出码 2），不保证 envelope。`unsupported_format`（退出码 3）只由 `--format auto` 产生，`result` 为 `null`。
+`missing_key` / `not_identical` / `check_failed` 与 `result` 同时出现。只有 `check` 的规则文件无效时会返回 `invalid_rules`（退出码 3），此时 `result` 为 `null`。未知 `--format`（含 `AUTO` 等非小写）走解析期 `usage`（退出码 2），不保证 envelope。`unsupported_format`（退出码 3）只由 `--format auto` 产生，`result` 为 `null`。
 
 ## 5. 平台与编码规则
 
