@@ -126,6 +126,15 @@ def main():
                                        channel='stdout' if code == 0 else 'stderr', redirects=redirect)
                     row['passed'] = all(row[k] for k in ['has_expected', 'controls_ok', 'routes_ok', 'bytes_ok', 'modes_preserved', 'all_expected']) and row['cp_before'] == row['cp_after'] and row['exit_code'] == code
                     rows.append(dict(name=report.stem, passed=row['passed'], evidence=str(report)))
+    for cp in [936, 65001]:
+        report = root / f'content-{cp}.json'
+        row = child_worker([str(exe), '--repo', str(repo), '--staged-content', '中文 文件.cs'],
+                           report, cp=cp, expected='原始字节', expected_all=['管道', '原始字节'],
+                           channel='stderr', redirects='console')
+        passed = (row['exit_code'] == 2 and row['all_expected'] and row['controls_ok']
+                  and row['modes_preserved'] and row['cp_before'] == row['cp_after']
+                  and '合成内容' not in row['rendered'])
+        rows.append(dict(name=report.stem, passed=passed, evidence=str(report)))
     after = [kernel.GetConsoleCP(), kernel.GetConsoleOutputCP()]
     result = dict(executable=str(exe), sha256=digest, completed=True, screen_worker_sha256=hashlib.sha256(a.screen_worker.read_bytes()).hexdigest(),
                   input_worker_sha256=hashlib.sha256(a.input_worker.read_bytes()).hexdigest() if a.input_worker else None,

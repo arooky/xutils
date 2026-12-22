@@ -20,6 +20,8 @@ internal sealed record QueryOptions(
     Option<string[]> Range,
     Option<bool> FilesOnly,
     Option<bool> Net,
+    Option<string?> StagedContent,
+    Option<string?> ContentRepo,
     Option<bool> Staged,
     Option<bool> Unstaged,
     Option<bool> Untracked,
@@ -63,7 +65,8 @@ internal static class RootCommand
           gitrecent --files-only --net --range base..topic
           gitrecent --net --range base..topic --renames --status AMR --json
           gitrecent --net --range base..topic --renames --status R --files-only -0
-          下列重定向会创建或覆盖文件。
+          下列重定向会创建或覆盖文件。第一条要求索引中有 README.md。
+          gitrecent --staged-content README.md > staged.bin
           gitrecent --completion bash > gitrecent-completion.bash
           gitrecent --man > gitrecent.1
         """;
@@ -154,6 +157,16 @@ internal static class RootCommand
         {
             Description = "比较 --range A..B 两端，显示变更或用 --files-only 列路径",
         };
+        var stagedContent = new Option<string?>("--staged-content")
+        {
+            HelpName = "路径", Arity = ArgumentArity.ExactlyOne,
+            Description = "按仓库根相对的字面路径读取索引普通文件，只向管道或文件写原始字节",
+        };
+        var contentRepo = new Option<string?>("--repo")
+        {
+            HelpName = "目录", Arity = ArgumentArity.ExactlyOne,
+            Description = "为 --staged-content 指定仓库，可用其中的子目录",
+        };
         var staged = new Option<bool>("--staged")
         {
             Description = "查看已暂存变化（HEAD 到索引），首次提交前也可用",
@@ -185,6 +198,8 @@ internal static class RootCommand
         };
         root.Options.Add(filesOnly);
         root.Options.Add(net);
+        root.Options.Add(stagedContent);
+        root.Options.Add(contentRepo);
         root.Options.Add(staged);
         root.Options.Add(unstaged);
         root.Options.Add(untracked);
@@ -217,7 +232,7 @@ internal static class RootCommand
 
         query = new QueryOptions(
             limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption,
-            heatmapOption, rangeOption, filesOnly, net, staged, unstaged, untracked, renames, status, zero, existing,
+            heatmapOption, rangeOption, filesOnly, net, stagedContent, contentRepo, staged, unstaged, untracked, renames, status, zero, existing,
             repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)

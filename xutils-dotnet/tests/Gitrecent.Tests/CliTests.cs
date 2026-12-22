@@ -361,7 +361,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.11.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.12.0\n", r.StdOut);
     }
 
     [Theory]
@@ -442,7 +442,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.11.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));

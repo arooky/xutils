@@ -46,7 +46,11 @@ cases = [
     ('历史文件清单', ['--files-o'], ['--files-only']),
     ('净变化打开改名', ['--net', '--ren'], ['--renames']),
     ('净变化按状态筛选', ['--net', '--sta'], ['--status']),
-    ('暂存区', ['--stag'], ['--staged']),
+    ('暂存区', ['--stag'], ['--staged', '--staged-content']),
+    ('指定仓库再读索引', ['--repo', 'subdir', '--sta'], ['--staged-content']),
+    ('索引后指定仓库', ['--staged-content', 'a', '--re'], ['--repo']),
+    ('索引与摘要互斥', ['--staged-content', 'a', '--js'], []),
+    ('索引不猜工作树', ['--staged-content', 'not-in-index'], []),
     ('未暂存', ['--unst'], ['--unstaged']),
     ('未跟踪', ['--untr'], ['--untracked']),
     ('范围互斥', ['--unstaged', '--stag'], []),
@@ -202,7 +206,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
                 read()
                 os.write(fd, b'\x18')
                 observed = read()
-                target = query if not expected else ' '.join(query.split(' ')[:-1] + expected)
+                target = query if not expected else ' '.join(query.split(' ')[:-1] + [os.path.commonprefix(expected)])
                 if name.startswith('普通仓库'): target += '/'
                 if name in ('显式子目录回到仓库根路径', '隐式仓库根路径'): target = None
                 buffers = re.findall(r'BUFFER:([^\r\n]*)', observed)

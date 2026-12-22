@@ -4,23 +4,26 @@ namespace Gitrecent;
 
 internal static partial class FileList
 {
-    internal static void Write(string repo, FileItem[] files, bool zero, bool existing)
+    internal static void Write(string repo, IEnumerable<string> paths, bool zero, bool existing)
     {
         string prefix = Path.GetRelativePath(Environment.CurrentDirectory, repo);
         if (OperatingSystem.IsWindows()) prefix = prefix.Replace('\\', '/');
         prefix = prefix == "." ? "" : prefix.TrimEnd('/') + "/";
         List<string>? selected = existing ? [] : null;
-        foreach (FileItem file in files)
+        // 来源只有已排序的内存集合。无过滤的 NUL 清单无需再遍历一遍。
+        if (!zero || existing)
         {
-            if (existing && !IsRegular(repo, file.Path)) continue;
-            if (!zero && (prefix.AsSpan().ContainsAny('\r', '\n') || file.Path.AsSpan().ContainsAny('\r', '\n')))
-                throw new GitrecentException("invalid_path", "路径包含换行，请改用 --files-only -0。", ExitCodes.InvalidInput);
-            selected?.Add(file.Path);
+            foreach (string path in paths)
+            {
+                if (existing && !IsRegular(repo, path)) continue;
+                if (!zero && (prefix.AsSpan().ContainsAny('\r', '\n') || path.AsSpan().ContainsAny('\r', '\n')))
+                    throw new GitrecentException("invalid_path", "路径包含换行，请改用 --files-only -0。", ExitCodes.InvalidInput);
+                selected?.Add(path);
+            }
         }
 
         GitProcess.ThrowIfInterrupted();
-        IEnumerable<string> paths = selected ?? files.Select(file => file.Path);
-        foreach (string path in paths)
+        foreach (string path in selected ?? paths)
         {
             Console.Write(prefix.Length == 0 && path == "-" ? "./" : prefix);
             Console.Write(path);

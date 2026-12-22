@@ -88,7 +88,7 @@ if ($needGitrecent) {
 
         Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
             -CliArgs @('--version') `
-            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.11.0' }
+            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.12.0' }
 
         Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
             -CliArgs @($gitrecentRepo) `
@@ -98,7 +98,7 @@ if ($needGitrecent) {
             -CliArgs @('--json', $gitrecentRepo) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.11.0' -and
+                $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.12.0' -and
                     $o.command -eq 'gitrecent' -and $null -eq $o.error -and
                     $o.result.commit_count -ge 1 -and [int]$o.result.limit -eq 10 -and
                     $null -eq $o.result.PSObject.Properties['extensions'] -and
@@ -130,7 +130,7 @@ if ($needGitrecent) {
             -CliArgs @('--group', 'directory', '--limit', '5', '--json', $gitrecentRepo) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.11.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                     $o.result.group -eq 'directory' -and
                     $null -ne $o.result.groups -and $o.result.groups.Count -ge 1 -and
                     $o.result.groups[0].name -and $o.result.groups[0].files -ge 1 -and
@@ -144,7 +144,7 @@ if ($needGitrecent) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $files = @($o.result.files)
                 @($o.result.extensions) -join ',' -eq '.cs' -and
-                    $o.ok -eq $true -and $o.version -eq '0.11.0' -and
+                    $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                     $o.result.commit_count -eq 1 -and
                     $files.Count -eq 1 -and $files[0].path -eq 'src/App.cs' -and
                     $o.result.commits[0].subject -eq 'add source'
@@ -167,7 +167,7 @@ if ($needGitrecent) {
                 $days = @($o.result.heatmap)
                 $sum = 0
                 foreach ($d in $days) { $sum += [int]$d.commits }
-                $r.Exit -eq 0 -and $o.ok -eq $true -and $o.version -eq '0.11.0' -and
+                $r.Exit -eq 0 -and $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                     $days.Count -eq 2 -and
                     $days[0].date -eq '2024-01-01' -and [int]$days[0].commits -eq 2 -and
                     $days[1].date -eq '2024-01-03' -and [int]$days[1].commits -eq 1 -and
@@ -283,6 +283,12 @@ if ($needGitrecent) {
             -Validate { param($r)
                 $r.StdOut.TrimEnd() -ceq "已暂存 1 项`nM`t`"src/App.cs`"" -and $r.StdErr.Length -eq 0
             }
+        Invoke-Case -Name '--staged-content 只读取暂存内容' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'src/App.cs') `
+            -Validate { param($r) $r.StdOut -ceq "class Staged {}`n" -and $r.StdErr.Length -eq 0 }
+        Invoke-Case -Name '--staged-content 缺失项' -Exe $Gitrecent -Expect 4 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'missing') `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('索引') }
         Invoke-Case -Name '--unstaged 同一路径继续修改' -Exe $Gitrecent -Expect 0 `
             -CliArgs @('--unstaged', '--json', $gitrecentRepo) `
             -Validate { param($r)

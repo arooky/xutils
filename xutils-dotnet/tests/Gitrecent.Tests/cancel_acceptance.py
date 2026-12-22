@@ -40,7 +40,9 @@ def worker(q):
   before=[k.GetConsoleCP(),k.GetConsoleOutputCP()]
  child=None;events=[];result=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),completed=False,passed=False)
  try:
-  child=subprocess.Popen([str(exe),'--json',str(root/'repo')],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=os.name=='posix')
+  args=['--repo',str(root/'repo'),'--staged-content','a'] if q['content'] else ['--json',str(root/'repo')]
+  result['args']=args
+  child=subprocess.Popen([str(exe),*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,start_new_session=os.name=='posix')
   deadline=time.monotonic()+10
   while time.monotonic()<deadline:
    try:events=[json.loads(line) for line in journal.read_text(encoding='utf-8').splitlines()]
@@ -74,9 +76,9 @@ def worker(q):
  return 0 if result['passed'] else 1
 
 def main():
- p=argparse.ArgumentParser(description=__doc__);p.add_argument('executable',nargs='?',type=Path);p.add_argument('--helper',type=Path);p.add_argument('--fixtures',type=Path);p.add_argument('--report',type=Path);p.add_argument('--worker',type=Path);a=p.parse_args()
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('executable',nargs='?',type=Path);p.add_argument('--helper',type=Path);p.add_argument('--fixtures',type=Path);p.add_argument('--report',type=Path);p.add_argument('--worker',type=Path);p.add_argument('--content',action='store_true');a=p.parse_args()
  if a.worker:return worker(json.loads(a.worker.read_text(encoding='utf-8')))
- q=dict(executable=str(a.executable.resolve()),helper=str(a.helper.resolve()),fixtures=str(a.fixtures.resolve()),report=str(a.report.resolve()))
+ q=dict(content=a.content,executable=str(a.executable.resolve()),helper=str(a.helper.resolve()),fixtures=str(a.fixtures.resolve()),report=str(a.report.resolve()))
  if os.name!='nt':return worker(q)
  request=a.report.with_suffix('.request.json');request.write_text(json.dumps(q,ensure_ascii=False),encoding='utf-8')
  startup=subprocess.STARTUPINFO();startup.dwFlags=subprocess.STARTF_USESHOWWINDOW;startup.wShowWindow=0

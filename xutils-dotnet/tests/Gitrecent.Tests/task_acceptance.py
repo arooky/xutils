@@ -40,8 +40,8 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.11.0' and v['result']['commit_count']==n
-help=run('帮助任务语言及20例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.12.0' and v['result']['commit_count']==n
+help=run('帮助任务语言及21例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
 run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
 run('例2近7天JSON',['--days','7','--json'],check=count(3))
 run('例3原始时间串',['--since','2 weeks ago','--json'],check=count(3))
@@ -54,6 +54,8 @@ run('例9两点范围',['--range','base..topic','--json'],check=lambda v,e:v['re
 run('例10补全文件',['--completion','bash'],check=lambda v,e:'complete -o filenames -F _gitrecent_complete gitrecent' in v)
 run('例11完整手册',['--man'],check=lambda v,e:'.TH GITRECENT 1' in v and '64MiB' in v and '退出码:' in v)
 files=['README.md','docs/说明.md','src/中文 文件.cs']
+# 夹具用 write_text 的默认换行，索引和输出都须保留宿主行尾。
+run('例21索引文件原始内容',['--staged-content','README.md'],check=lambda v,e:v=='合成内容'+os.linesep)
 run('例12触及文件清单',['--files-only'],check=lambda v,e:v=='\n'.join(files)+'\n')
 run('例13逐条NUL终止',['--files-only','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')
 run('例14仅现有普通文件',['--files-only','--existing','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')

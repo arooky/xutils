@@ -3,9 +3,10 @@ using System.Globalization;
 namespace Gitrecent;
 
 /// <summary>--name-status -z 的每条记录是状态及一个路径，改名则依次为原路径、新路径。</summary>
-internal sealed class NetChanges(bool renames, string? filter, string[]? extensions, bool untracked = false) : NulFields
+internal sealed class NetChanges(bool renames, string? filter, string[]? extensions, bool untracked = false, bool filesOnly = false) : NulFields
 {
-    private readonly List<NetChange> items = [];
+    private readonly List<NetChange>? items = filesOnly ? null : [];
+    private readonly List<string>? paths = filesOnly ? [] : null;
     private string? status;
     private string? oldPath;
     private int? similarity;
@@ -26,7 +27,7 @@ internal sealed class NetChanges(bool renames, string? filter, string[]? extensi
         {
             CheckPath(field);
             if (GitLogParser.MatchesExtension(field, extensions))
-                items.Add(new NetChange("?", field, null, null));
+                Add("?", field);
             return;
         }
         if (status is null)
@@ -54,15 +55,43 @@ internal sealed class NetChanges(bool renames, string? filter, string[]? extensi
         }
         if (oldPath == field) throw GitrecentException.GitFailed("Git 改名记录的路径相同");
         if ((filter is null || filter.Contains(status[0])) && GitLogParser.MatchesExtension(field, extensions))
-            items.Add(new NetChange(status, field, oldPath, similarity));
+            Add(status, field);
         status = oldPath = null;
         similarity = null;
     }
 
-    internal NetChange[] Complete()
+    private void Add(string kind, string path)
+    {
+        if (paths is not null) paths.Add(path);
+        else items!.Add(new NetChange(kind, path, oldPath, similarity));
+    }
+
+    private void CheckComplete()
     {
         CheckTerminator();
         if (status is not null) throw GitrecentException.GitFailed("Git 净变化记录缺少路径");
+    }
+
+    internal IReadOnlyList<string> CompletePaths()
+    {
+        CheckComplete();
+        if (paths is null) throw new InvalidOperationException();
+        paths.Sort(StringComparer.Ordinal);
+        int unique = 0;
+        for (int i = 0; i < paths.Count; i++)
+        {
+            if (unique > 0 && paths[i] == paths[unique - 1]) continue;
+            if (unique != i) paths[unique] = paths[i];
+            unique++;
+        }
+        paths.RemoveRange(unique, paths.Count - unique);
+        return paths;
+    }
+
+    internal NetChange[] Complete()
+    {
+        CheckComplete();
+        if (items is null) throw new InvalidOperationException();
         items.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
         return items.ToArray();
     }

@@ -441,6 +441,9 @@ def contract(tool, executable, schemas, cwd):
         row = run("--json")
         check(row["result"]["commit_count"] == 2, "样本提交数")
         malformed(row, "commit_count", -1)
+        conflict = run("--staged-content", "data", "--json", code=2)
+        check(conflict["error"]["code"] == "usage" and conflict["result"] is None,
+              "原始暂存内容不能混入 JSON 输出")
         run("--json", "--group", "directory")
         pair = ("--json", "--net", "--range", "HEAD~1..HEAD")
         net = run(*pair, "--status", "M")

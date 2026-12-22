@@ -19,6 +19,8 @@ internal static class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            if (parseResult.GetResult(query.StagedContent) is not null || parseResult.GetResult(query.ContentRepo) is not null)
+                return ReadContent(parseResult, globals, query, dashPaths);
             if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
             bool filesOnly = parseResult.GetValue(query.FilesOnly);
             bool net = parseResult.GetValue(query.Net);
@@ -56,16 +58,16 @@ internal static class CommandRuntime
 
             if (source is not null || net && (!filesOnly || renames || status is not null))
             {
-                NetChange[] changes = source is null
-                    ? GitProcess.Changes(identity.TopLevel, logQuery, resolved!, renames, status)
-                    : GitProcess.WorkingChanges(identity, logQuery, source, renames, status);
+                var parser = new NetChanges(renames, status, logQuery.Extensions, source == "untracked", filesOnly);
+                if (source is null) GitProcess.Changes(identity.TopLevel, logQuery, resolved!, renames, parser);
+                else GitProcess.WorkingChanges(identity, logQuery, source, renames, parser);
                 if (filesOnly)
                 {
-                    FileList.Write(identity.TopLevel, changes.Select(c => new FileItem(c.Path, 1)).ToArray(), zero, existing);
+                    FileList.Write(identity.TopLevel, parser.CompletePaths(), zero, existing);
                     return ExitCodes.Ok;
                 }
                 var result = new NetSummary(identity.TopLevel, resolved, renames, status, logQuery.Paths,
-                    logQuery.Extensions, changes, source);
+                    logQuery.Extensions, parser.Complete(), source);
                 GitProcess.ThrowIfInterrupted();
                 if (ctx.Json) Console.WriteLine(JsonOut.Envelope(result));
                 else Console.Write(result.ToHuman(ctx.Quiet, ctx.Verbose > 0));
@@ -77,7 +79,7 @@ internal static class CommandRuntime
                 FileItem[] files = net ? GitProcess.NetFiles(identity.TopLevel, logQuery, resolved!)
                     : identity.Head is null && resolved is null ? []
                     : GitProcess.HistoryFiles(identity.TopLevel, logQuery, resolved);
-                FileList.Write(identity.TopLevel, files, zero, existing);
+                FileList.Write(identity.TopLevel, files.Select(file => file.Path), zero, existing);
                 return ExitCodes.Ok;
             }
 
@@ -102,6 +104,29 @@ internal static class CommandRuntime
         {
             return Fail(ctx, e);
         }
+    }
+
+    private static int ReadContent(ParseResult parsed, GlobalOptions globals, QueryOptions query, string[] dashPaths)
+    {
+        if (parsed.GetResult(query.StagedContent) is not { IdentifierTokenCount: 1 }
+            || parsed.GetResult(query.ContentRepo) is { IdentifierTokenCount: > 1 }
+            || parsed.GetValue(query.Repo) is not null || parsed.GetValue(query.Paths) is { Length: > 0 }
+            || dashPaths.Length > 0 || parsed.CommandResult.Command.Options.Any(option =>
+                option != query.StagedContent && option != query.ContentRepo && option != globals.NoColor
+                && parsed.GetResult(option) is { Implicit: false }))
+            throw GitrecentException.Usage("--staged-content 只接受一个路径，可配合 --repo 和 --no-color。");
+
+        string path = StagedEntry.ValidatePath(parsed.GetValue(query.StagedContent)!);
+        if (!Console.IsOutputRedirected)
+            throw GitrecentException.Usage("--staged-content 输出原始字节，请使用管道或重定向到文件。");
+        string? directory = parsed.GetValue(query.ContentRepo);
+        if (directory is not null && string.IsNullOrWhiteSpace(directory))
+            throw GitrecentException.InvalidPath(directory);
+        string repo = ResolveRepo(directory);
+        ReadOnlyMemory<byte> bytes = GitProcess.StagedContent(repo, path);
+        GitProcess.ThrowIfInterrupted();
+        RawOutput.Write(bytes.Span);
+        return ExitCodes.Ok;
     }
 
     private static string? WorkingSource(ParseResult parsed, QueryOptions query)

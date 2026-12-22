@@ -1,10 +1,24 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-20。
+> 版本：v0.12.0 · 技术栈：C#/.NET · 修订：2026-12-22。
 
 [日常用法与示例](../user/tools/gitrecent.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.12.0 读取一个暂存文件
+
+`gitrecent [--repo <目录>] --staged-content <路径>` 将索引中一个 stage 0 普通文件的原始 blob 写入管道或重定向文件。路径相对仓库根，大小写精确，不展开通配符、修订、路径魔法或链接。名称与选项相同时用等号。只允许附加 `--repo` 和 `--no-color`，不接受位置参数、查询、路径筛选、清单、JSON、静默或详细模式。终端和用法冲突退出 2。显式要求 JSON 时按原错误外壳报告 usage。原有清单仍只传路径。
+
+- 本地对照用无 HEAD 仓库，给 a 暂存一行后改成三行。`git show :a` 给出一行，缺项报 128，但对 `git add -N` 的占位项也成功输出零字节。`git --literal-pathspecs ls-files --stage -z -- a` 给出模式、完整对象号、阶段、TAB、原路径和 NUL，缺项为空，目录可能命中多个后代。加 `--debug` 在同一次读取中检查 flags 的意向位 0x20000000，避免把意向和真正空文件混淆。调试记录不是稳定协议，无法识别时失败关闭。普通稀疏项即使标记 skip-worktree 仍取索引内容，按 Git 默认展开稀疏索引。
+- 以 `git cat-file blob <完整对象号>` 为字节对照。产品通过 `git --no-replace-objects cat-file --batch` 只请求刚核实的一个完整对象号，同时验回显、类型、长度和终止符，避免替换引用、标签解引用和重新按路径查索引。禁用延迟抓取、Git 传输、可选锁、文件系统监视器。不读工作树文件，不用外部过滤、文本转换或 shell。依赖本地 Git 与可信仓库配置，不承诺和下一次查询共用快照。
+- 0 含空文件，1 含冲突、Git 协议异常或写失败，3 含非法路径、目录、符号链接、子模块、非 blob 或超限，4 含索引缺项、意向添加或本地对象缺失，5 权限不足，124 单次 Git 超过 30 秒。沿用 64 MiB 查询保护，内容最多 64 MiB，另计批协议头尾。先核实再输出，写入中断仍需检查退出状态。按原约定清理被取消的 Git 进程。
+
+### 清单的分配与验收
+
+提交前查询和需要状态明细的净变化使用同一个 NUL 解析器。清单只存筛选后的结果路径，按 Ordinal 排序并去重，不保留每条变化的明细对象，也不构建带次数的第二份列表。历史清单保持触及次数排序。行模式继续在首字节之前检查所有换行，`--existing` 先完成全部类型检查，再使用同一份筛选结果输出。
+
+用同一组 12000 条倒序改名记录对照明细投影和清单，逐字节核对 UTF-8 与 NUL。记录当前线程托管分配及耗时，包含解析、排序和内存写出，不包括 Git、文件系统和终端。计时受 JIT、GC 和调度影响，只断言输出相等且分配减少。
 
 ## v0.11.0 提交前的变更
 
@@ -75,6 +89,7 @@
 
 ```
 gitrecent [options] [repo] [--] [pathspec...]
+gitrecent [--repo <目录>] --staged-content <路径>
 gitrecent --completion <bash|zsh|pwsh>
 gitrecent --man
 ```
@@ -95,7 +110,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.11.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.12.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -103,6 +118,7 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 
 | Flag | 说明 |
 |------|------|
+| `--staged-content <路径>` | 只向管道或文件输出一个索引普通文件，可用 `--repo <目录>` 指定仓库 |
 | `--net` | 配合 `--range A..B` 比较端点，可选 `--files-only` |
 | `--staged` / `--unstaged` / `--untracked` | 分别查询暂存、未暂存或未跟踪变化，一次选一种 |
 | `--renames` | 净变化或已跟踪差异按 Git 相似度识别改名 |
@@ -338,7 +354,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -383,7 +399,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -538,7 +554,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.0`。
 
 ## 9. 实现与测试要点
 

@@ -31,6 +31,21 @@ gitrecent --untracked --files-only --existing -0
 
 三个范围均支持 `--extensions` 和仓库根相对的路径限定，例如 `gitrecent --staged --extensions cs -- src/`。不要与 `--net`、`--range` 或提交筛选和统计选项混用。已跟踪的两种查询支持 `--status` 和 `--renames`，未跟踪查询不接受这两个选项。只在磁盘移动一个文件时，原路径可能显示为未暂存删除，新路径要另查未跟踪文件。已跟踪查询遇到范围内的合并冲突会退出 1，请先解决冲突或缩小路径范围。
 
+## 读取即将提交的文件内容
+
+在 Bash 中，假设索引里已有 `README.md`，下面两条命令分别统计暂存行数、保存暂存原件。重定向会创建或覆盖 `staged.bin`。
+
+```bash
+(set -o pipefail; gitrecent --staged-content README.md | wc -l)
+gitrecent --staged-content README.md > staged.bin
+```
+
+如果暂存了以 LF 结束的一行，随后把工作树文件改成三行，第一条仍输出 1。第二条保留暂存时的原始字节，包括 CRLF、NUL 和非 UTF-8 数据，不额外加换行。只向管道或文件输出，直接写终端会退出 2。请检查退出码再用输出文件，空文件也会成功。
+
+路径始终从仓库根算起，大小写要完全一致。可用 `gitrecent --repo 项目 --staged-content 'src/中 文.cs' > staged.bin`，也可在子目录执行。一次只读一个文件，不展开通配符。与选项同名时用 `--staged-content=--help`。不要和其他查询、清单或 JSON 混用。首次提交前、文件改名后或从工作树删除后都能按索引中的现名读取。
+
+路径未暂存到索引、仅用过 `git add -N` 或本地缺少对象时退出 4，不会联网下载。合并冲突先解决再读（退出 1）。链接、子模块、目录、越界路径和超过 64 MiB 的内容退出 3。此命令也能读取索引中与 HEAD 相同的普通文件。
+
 ## 只看说明文件的改动
 
 ```sh

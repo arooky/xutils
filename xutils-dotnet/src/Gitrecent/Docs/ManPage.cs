@@ -84,6 +84,15 @@ internal static class ManPage
         已跟踪查询遇到范围内未解决的冲突退出1。每次查询两流合计最多64MiB。
         清单下游读取的是工作树当前字节，可能与暂存内容不同。
         .TP
+        .BI \-\-staged\-content " 路径"
+        将索引中一个普通文件的原始字节写到管道或文件，不转码，不加换行。直接输出到终端退出2。
+        路径相对仓库根，区分大小写，通配符按字面处理。与选项同名时写成 \-\-staged\-content=文件名。
+        仅能配合 \-\-repo 目录、\-\-no\-color 使用。
+        .br
+        首次提交前也可用，无需工作树文件。空文件成功，路径缺失、只有添加意向或本地对象不存在返回4。
+        未解决的冲突返回1，非法路径、链接、子模块、目录和超过64MiB的内容返回3。
+        每次Git查询限30秒。使用本地原始对象号，不使用替换引用、过滤器或网络。
+        .TP
         .B \-\-renames
         净变化和已跟踪差异按Git的50%相似度门槛识别改名。路径筛选先由Git处理，可能只匹配改名的一侧。
         未暂存查询不查未跟踪的新名。
@@ -166,6 +175,7 @@ internal static class ManPage
         gitrecent \-\-files\-only \-0
         gitrecent \-\-files\-only \-\-existing \-0
         gitrecent \-\-staged
+        gitrecent \-\-staged\-content README.md > staged.bin
         gitrecent \-\-unstaged \-\-json
         gitrecent \-\-untracked \-\-files\-only \-\-existing \-0
         gitrecent \-\-range base..topic \-\-json

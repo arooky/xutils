@@ -33,7 +33,7 @@ VERSION_UPDATES = {
     "emptyx": ("0.4.4", "0.5.1", 2),
     "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
-    "gitrecent": ("0.7.0", "0.11.0", 5),
+    "gitrecent": ("0.7.0", "0.12.0", 5),
     "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
@@ -351,6 +351,12 @@ def verify_structure(original, run):
             -Validate { param($r)
                 $r.StdOut.TrimEnd() -ceq "已暂存 1 项`nM`t`"src/App.cs`"" -and $r.StdErr.Length -eq 0
             }
+        Invoke-Case -Name '--staged-content 只读取暂存内容' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'src/App.cs') `
+            -Validate { param($r) $r.StdOut -ceq "class Staged {}`n" -and $r.StdErr.Length -eq 0 }
+        Invoke-Case -Name '--staged-content 缺失项' -Exe $Gitrecent -Expect 4 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'missing') `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('索引') }
         Invoke-Case -Name '--unstaged 同一路径继续修改' -Exe $Gitrecent -Expect 0 `
             -CliArgs @('--unstaged', '--json', $gitrecentRepo) `
             -Validate { param($r)

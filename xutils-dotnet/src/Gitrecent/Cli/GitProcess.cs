@@ -122,17 +122,14 @@ internal static class GitProcess
         return parser.Complete();
     }
 
-    internal static NetChange[] Changes(string repoPath, LogQuery query, ResolvedRange range, bool renames, string? status)
+    internal static void Changes(string repoPath, LogQuery query, ResolvedRange range, bool renames, NetChanges parser)
     {
-        var parser = new NetChanges(renames, status, query.Extensions);
         ReadDiff(repoPath, query, range, renames, "--name-status", parser);
-        return parser.Complete();
     }
 
-    internal static NetChange[] WorkingChanges(GitIdentity repo, LogQuery query, string source, bool renames, string? status)
+    internal static void WorkingChanges(GitIdentity repo, LogQuery query, string source, bool renames, NetChanges parser)
     {
         bool untracked = source == "untracked";
-        var parser = new NetChanges(renames, status, query.Extensions, untracked);
         string[] args;
         if (untracked)
         {
@@ -149,7 +146,6 @@ internal static class GitProcess
         GitRun run = RunRaw(repo.TopLevel, args, boundOutput: true, parser);
         // Git 遇到不可读目录、跳过改名检测等情况仍可能返回 0，不能把部分结果作为完整清单。
         if (run.Exit != 0 || run.Stderr.Length != 0) ThrowGitError(repo.TopLevel, run);
-        return parser.Complete();
     }
 
     private static void ReadDiff(string repoPath, LogQuery query, ResolvedRange range, bool renames,
@@ -222,7 +218,27 @@ internal static class GitProcess
         return parser;
     }
 
-    private static bool IsFullOid(string value)
+    internal static ReadOnlyMemory<byte> StagedContent(string repoPath, string path)
+    {
+        GitRun root = RunRaw(repoPath, ["rev-parse", "--show-toplevel"], localOnly: true);
+        if (root.Exit != 0 || root.Stderr.Length != 0) ThrowGitError(repoPath, root);
+        string repo = TopLevelPath(root.Stdout, OperatingSystem.IsWindows());
+        if (!Path.IsPathFullyQualified(repo)) throw GitrecentException.NotARepo(repoPath);
+
+        GitRun index = RunRaw(repo, ["--literal-pathspecs", "ls-files", "--stage", "-z", "--debug", "--", path],
+            boundOutput: true, localOnly: true);
+        if (index.Exit != 0 || index.Stderr.Length != 0) ThrowGitError(repo, index);
+        string oid = StagedEntry.ObjectId(index.Stdout, path);
+
+        // 只提交完整对象号。批协议同时确认类型和长度，失败或有诊断时不写出部分内容。
+        using var response = new MemoryStream();
+        GitRun blob = RunRaw(repo, ["--no-replace-objects", "cat-file", "--batch"],
+            localOnly: true, objectId: oid, binary: response);
+        if (blob.Exit != 0 || blob.Stderr.Length != 0) ThrowGitError(repo, blob);
+        return StagedEntry.Blob(response.GetBuffer().AsMemory(0, (int)response.Length), oid);
+    }
+
+    internal static bool IsFullOid(string value)
     {
         if (value.Length is not (40 or 64))
         {
@@ -319,14 +335,23 @@ internal static class GitProcess
         => detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
-    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false, IGitStream? parser = null)
+    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false, IGitStream? parser = null,
+        bool localOnly = false, string? objectId = null, MemoryStream? binary = null)
     {
         ThrowIfInterrupted();
-        using Process process = StartGit(repoPath, gitArgs);
+        using Process process = StartGit(repoPath, gitArgs, localOnly);
         try
         {
             ThrowIfInterrupted();
-            return ReadOutput(process, boundOutput ? MaxRangeOutputBytes : null, parser);
+            try
+            {
+                // 单行对象号小于管道容量，不读取调用者的 stdin。
+                if (objectId is not null) process.StandardInput.Write(objectId + "\n");
+                process.StandardInput.Close();
+            }
+            catch (IOException) { /* Git 可能已退出，以下读取原始退出码和诊断。 */ }
+            int? cap = binary is not null ? MaxRangeOutputBytes + 102 : boundOutput ? MaxRangeOutputBytes : null;
+            return ReadOutput(process, cap, parser, binary);
         }
         finally
         {
@@ -338,7 +363,7 @@ internal static class GitProcess
         }
     }
 
-    private static Process StartGit(string repoPath, IReadOnlyList<string> gitArgs)
+    private static Process StartGit(string repoPath, IReadOnlyList<string> gitArgs, bool localOnly)
     {
         var psi = new ProcessStartInfo
         {
@@ -357,7 +382,17 @@ internal static class GitProcess
         psi.ArgumentList.Add("core.quotepath=false");
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("i18n.logOutputEncoding=utf-8");
-        if (gitArgs[0] is "diff" or "ls-files")
+        if (localOnly)
+        {
+            // 查询稀疏目录下的普通文件本来就需要 Git 展开索引。只关闭这条性能提示。
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("advice.sparseIndexExpanded=false");
+            psi.StandardInputEncoding = Encoding.ASCII;
+            psi.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+            foreach (string variable in new[] { "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS" })
+                psi.Environment.Remove(variable);
+        }
+        if (localOnly || gitArgs[0] is "diff" or "ls-files")
         {
             psi.ArgumentList.Add("-c");
             psi.ArgumentList.Add("diff.autoRefreshIndex=false");
@@ -408,20 +443,11 @@ internal static class GitProcess
             throw;
         }
 
-        try
-        {
-            process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-            // 忽略：部分 git 在关闭 stdin 时已退出
-        }
-
         return process;
     }
 
     /// <summary>进程退出和双管道读取共享原30秒预算；范围仍只限制原stdout+stderr合计上限。</summary>
-    private static GitRun ReadOutput(Process process, int? cap, IGitStream? parser)
+    private static GitRun ReadOutput(Process process, int? cap, IGitStream? parser, MemoryStream? binary)
     {
         using var deadline = new CancellationTokenSource(TimeoutMs);
         long total = 0;
@@ -429,6 +455,13 @@ internal static class GitProcess
         Task? all = null;
         var stdout = new GitOutput(parser);
         var stderr = new GitOutput();
+        void CheckLimit()
+        {
+            if (Volatile.Read(ref overflow) == 0) return;
+            throw binary is null ? GitrecentException.RangeTooLarge()
+                : new GitrecentException("range_too_large", "暂存内容查询超过 64 MiB。", ExitCodes.InvalidInput);
+        }
+
         async Task Pump(Stream source, GitOutput target)
         {
             byte[] buffer = new byte[8192];
@@ -443,7 +476,8 @@ internal static class GitProcess
                     KillOurProcess(process);
                     return;
                 }
-                target.Append(buffer.AsSpan(0, count), flush: count == 0);
+                if (binary is not null && target == stdout) binary.Write(buffer, 0, count);
+                else target.Append(buffer.AsSpan(0, count), flush: count == 0);
                 if (count == 0) return;
             }
         }
@@ -454,7 +488,7 @@ internal static class GitProcess
                 Pump(process.StandardError.BaseStream, stderr), process.WaitForExitAsync(deadline.Token));
             all.GetAwaiter().GetResult();
             ThrowIfInterrupted();
-            if (Volatile.Read(ref overflow) != 0) throw GitrecentException.RangeTooLarge();
+            CheckLimit();
             if (stdout.InvalidEncoding || stderr.InvalidEncoding)
                 throw GitrecentException.GitFailed("git output is not valid UTF-8");
             if (process.ExitCode == 0)
@@ -468,7 +502,7 @@ internal static class GitProcess
         catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException)
         {
             ThrowIfInterrupted();
-            if (Volatile.Read(ref overflow) != 0) throw GitrecentException.RangeTooLarge();
+            CheckLimit();
             if (deadline.IsCancellationRequested) throw GitrecentException.Timeout();
             throw GitrecentException.GitFailed("git output could not be read");
         }

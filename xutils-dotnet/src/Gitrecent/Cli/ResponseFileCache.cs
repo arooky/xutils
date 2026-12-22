@@ -75,7 +75,9 @@ internal sealed class ResponseFileCache
                 }
                 string value = frame.Tokens.Current;
                 // 嵌套文件仍相对进程cwd，保留官方响应文件路径语义。
-                if (value.Length > 1 && value[0] == '@') Push(value[1..]);
+                if (value.StartsWith('@') && result.Count > 0 && result[^1] == "--staged-content")
+                    result[^1] += "=" + value;
+                else if (value.Length > 1 && value[0] == '@') Push(value[1..]);
                 else result.Add(value);
             }
         }

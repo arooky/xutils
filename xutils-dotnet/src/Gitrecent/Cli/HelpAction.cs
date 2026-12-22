@@ -24,6 +24,7 @@ internal sealed class GitrecentHelpAction : SynchronousCommandLineAction
         Console.WriteLine(command.Description);
         Console.WriteLine("\n用法:");
         Console.WriteLine("  gitrecent [options] [repo] [--] [pathspec...]");
+        Console.WriteLine("  gitrecent [--repo <目录>] --staged-content <路径>");
         Console.WriteLine("  gitrecent --completion <bash|zsh|pwsh>");
         Console.WriteLine("  gitrecent --man");
         Console.WriteLine();
