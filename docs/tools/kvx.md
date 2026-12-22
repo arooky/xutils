@@ -1,6 +1,6 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
+> 版本：v0.11.1 · 技术栈：C#/.NET · 修订：2026-12-22 · 规则检查任务
 
 [日常用法与示例](../user/tools/kvx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -12,6 +12,12 @@
 > 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。v0.6 只加显式 `--format auto`：按文件名后缀白名单（`.toml` / `.env` / `.ini`）选既有两种方言，不嗅探内容、不回退、不读 stdin；缺省仍是 env/INI。不覆盖 `kvx-v0.5.0`。
 
 </details>
+
+## v0.11.1 升级 YAML 解析依赖
+
+将 YamlDotNet 从 18.1.0 升至 [18.1.2](https://www.nuget.org/packages/YamlDotNet/18.1.2)，解决 [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h) 引起的 NuGet 审计错误 NU1903。公告涉及表示模型的节点哈希计算。Kvx 只读取 `Core.Parser` 事件，不调用 `YamlStream.Load`。审计仍覆盖直接和传递依赖，最低级别为 low。
+
+命令、配置投影和退出码保持不变。`kvx check --format yaml --template required.yaml app.yaml` 遇到不支持的锚点、别名或复杂键时返回 3。JSON 报告的 `error.code` 为 `invalid_line`，`result` 为 null，文本及 JSON 均不回显配置值。
 
 ## v0.11 复用检查规则
 
@@ -81,7 +87,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 本版目标 `0.7.0`：同一份有限 YAML 配置投影接入 inspect/get/diff，保留 v0.6 全部旧方言、stdin、文件安全及输出契约。不是完整 YAML 验证器或编辑器。
 
 - `--format toml|auto|yaml`（取值 ordinal 小写）。缺省仍 env/INI；显式 `yaml` 无视后缀、支持 `-`。只有显式 auto 新增 `.yaml` / `.yml`（OrdinalIgnoreCase）；auto stdin 和跨方言 diff 仍在读取前拒绝，不嗅探、不回退。
-- 使用锁定的 YamlDotNet `18.1.0` 低层 `Core.Parser` 事件 API，仅在 Kvx csproj 加依赖；不用对象反序列化、反射、RepresentationModel 或自写 YAML 语法解析器。NuGet 注册实查发布于 2026-06-26，MIT 许可，成熟且持续维护；正式包元数据与实际 Release Native AOT 是本版选型证据，不据名字猜最新版。先证明 win-x64 Release AOT 可用，失败则保留工作停下，不关闭警告或走反射兜底。
+- 仅在 Kvx 项目引用 YamlDotNet `18.1.2`，使用低层 `Core.Parser` 事件 API。不使用对象反序列化、反射、RepresentationModel 或自写 YAML 语法解析器。
 - 单个文档，根必须映射；允许 block/flow 嵌套映射和标量叶子，空映射无叶子；空流或省略根值不是映射，拒绝。引号、转义、注释、literal/folded 块标量由解析器解出。所有值保存解出的 scalar 文本，不转换数字/布尔类型；plain 空值、`~`、`null`/`Null`/`NULL` 拒绝，引用的 `"null"` 与 `""` 有效。
 - 键段须为 `[A-Za-z_][A-Za-z0-9_-]*`，段内点禁止；嵌套限定名为父路径加点加本地键，`section` 为完整父路径，根叶子为空串。quoted key 解出后按同一模式验证。键的 parser Mark 行号按实际 API 一基输出。
 - 标量重复限定名保留首次顺序、最后值、最后键行号、全部 occurrences。重复映射键（包括空映射）与标量/映射形状冲突拒绝，不合并。限制映射深度 64（根为 1）及最多 100000 次叶子赋值（重复也占预算）；100000 个唯一叶子亦允许，超界退出 3。
@@ -91,7 +97,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 - 更新本工具设计、help 示例、静态 completion/man、版本、README kvx 行及 smoke kvx 段；不改全局规范、NuGet 源、共享构建配置、CI、其他工具、用户环境。
 - 验收：纯解析与 inspect/get/diff 人类/JSON 命令级、真实 stdin、结构拒绝、资源边界、顺序/重复/行号、null/空串、Unicode/CRLF/BOM/非法 UTF-8、section、脱敏、旧方言和静态工件回归；所有新增 help 示例对应外部进程测试。Windows/普通用户 Linux 全量 Release tests、各平台实际 Native AOT 并实跑 YAML inspect/get/diff，FIFO/socket/权限及链接目标打开前拒绝，零 IL2xxx/IL3xxx；smoke 辅助，不替代断言。macOS 未运行单列。必需门禁不齐不集成。
 
-依赖评估：YamlDotNet `18.1.0` 用途仅词法/语法事件；替选为其他成熟 YAML 库，但本版已批准此库且禁止自造语法。完整 YAML 解析能力不等于投影支持完整 YAML；AOT 可达面限定 Core 事件 API，反射对象绑定不进入可达调用链；体积随最终发布实测。许可、包元数据与平台证据见 §8.1。
+依赖评估见 §7.1。只将 YAML 投影为键和字符串，支持范围以本节为准。
 
 ## v0.8.1 兼容补丁
 
@@ -187,7 +193,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.11.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.11.1` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -597,7 +603,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -620,7 +626,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -642,7 +648,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "get",
   "ok": false,
   "result": {
@@ -665,7 +671,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -743,7 +749,7 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 |----|------|------|------|----------|-----------|
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/jsoncheck/envx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable；`--format` 用 `AcceptOnlyFromAmong("toml", "auto", "yaml")` 把未知取值映射为退出码 2 | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
-| YamlDotNet | YAML 词法/语法事件 | 18.1.0 | 其他成熟 YAML 库（本版已批准此库）；不自造语法 | NuGet 与 nuspec 实查 MIT；正式包发布 2026-06-26，net10.0 无传递依赖；持续维护；投影范围与库完整 YAML 能力分离 | 已通过 SDK 10.0.404 / ILCompiler 10.0.15 首次 win-x64 Release Native AOT；最终平台证据见验收 |
+| YamlDotNet | YAML 词法与语法事件 | 18.1.2 | 其他成熟 YAML 库 | MIT 许可，net10.0 无额外包依赖，沿用已有事件接口 | 用固定 SDK 10.0.115 和 ILCompiler 10.0.15 在 Windows、Linux x64 校验 Native AOT |
 | （不引入）Tomlyn 等 TOML 库 | 完整 TOML | — | 自写子集 `TomlParser` | 本版只要 `#` / `[table]` / 标量；拉全家桶会把数组、日期、inline table 带进发布物与 AOT 裁剪面。子集自行实现，测试覆盖拒绝形 | — |
 
 YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用对象反序列化或反射绑定。测试依赖（xunit 等）不入发布物。不抽取 envx / jsoncheck 代码（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。不改 envx / jsoncheck。
@@ -757,7 +763,7 @@ YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用
 | `docs/user/tools/kvx.md` | 改 | 补充键结构比较示例 |
 | `scripts/smoke/cases/kvx.ps1` 与 `scripts/tests/smoke-contract.Tests.py` | 改 | 增加键比较、无值输出及参数冲突用例，更新版本，逐字核对冻结内容 |
 | `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
-| `README.md` | 改 | 只改 kvx 行，升到 v0.11.0 |
+| `README.md` | 无 | 本次依赖升级不改变首页用法 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -773,7 +779,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.0`。不覆盖任何既有标签。YamlDotNet 18.1.0 为既有 v0.7 引入依赖；本版不新增依赖。
+体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.1`。不覆盖任何既有标签。本次仅升级既有的 YAML 解析依赖。
 
 ## 9. 实现与测试要点
 

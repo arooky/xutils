@@ -222,4 +222,23 @@ public sealed class CheckTests
         Report(KvxCli.Run("check", "--template", good, bad, "--json"), 3, "invalid_line");
         Report(KvxCli.Run("check", "--template", good, missing, "--type", "B:integer", "--json"), 2, "usage");
     }
+
+    [Theory]
+    [InlineData("port: &default 8080\nother: *default\n")]
+    [InlineData("port: *unknown\n")]
+    [InlineData("? [host, port]\n: example\n")]
+    public void YamlCheck_RejectsUnsupportedNodesWithoutExposingValues(string unsupported)
+    {
+        using var temp = new FormatAutoCliTests.TempDir();
+        string template = temp.Write("required.yaml", "password: ''\n");
+        string actual = temp.Write("app.yaml", $"password: {Marker}\n{unsupported}");
+        string[] args = ["check", "--format", "yaml", "--template", template, actual];
+
+        var human = KvxCli.Run([.. args, "-v"]);
+        Assert.Equal(3, human.Exit);
+        Assert.Empty(human.StdOut);
+        Assert.NotEmpty(human.StdErr);
+        Assert.DoesNotContain(Marker, human.StdErr);
+        Assert.Equal(JsonValueKind.Null, Report(KvxCli.Run([.. args, "--json"]), 3, "invalid_line").ValueKind);
+    }
 }
