@@ -82,6 +82,13 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 
 以下命令中的尖括号替换为本次路径。显式指定工具链、实物和新证据位置。私存完整提交号、平台、配置、工作目录、实际命令、stdout、stderr、原进程退出码及产物路径和 SHA-256。PowerShell 及时读取 `$LASTEXITCODE`，Bash 管道逐段取 `PIPESTATUS`，避免末端成功掩盖上游失败。复用时保留原提交和摘要，说明输入、平台和检查为何等价。失败原件与复验结果分别保留。
 
+在实际运行专项的环境中，按需使用[本机预检](../../scripts/tests/native-preflight.py)（Python 3.12+）。每次只查一项。结果以退出码和 UTF-8 JSON 的 `ok` 为准。退出 0 表示该前提已确认，1 表示检查失败，2 表示用法错误。预检不会安装依赖或修改系统配置。
+
+- Windows 运行 `python -B scripts/tests/native-preflight.py --cross-drive`。检查系统临时目录所在盘和另一个可切换的本地固定卷，比较卷标识，排除同卷别名。只切换子进程目录，不枚举卷内文件。Whichx 仍须在测试报告中核对 `Resolve_Relative_CrossDrive_Null` 确实通过。没有可用卷时该用例列为跳过。
+- Linux 运行 `python3 -B scripts/tests/native-preflight.py --zsh zsh`。末项可换成实际消费补全的程序路径。预检用 `-f` 执行临时脚本，沿用当前 `FPATH`，实际加载 `zsh/complete` 与 `compinit` 并检查补全注册。缺模块或函数目录时先核对私有 Zsh 的模块路径及 `FPATH`。即使退出 0，若子进程有诊断或缺少预期结果也会失败。产品脚本的补全候选和真实终端交互另验。
+
+预检脚本的独立回归用 `python -B scripts/tests/native-preflight.Tests.py`，Linux 用 `python3`。
+
 - **.NET 全栈和发布**。先运行 `python scripts/dotnet-toolchain.py --work <任务缓存> prepare`，再运行 `python scripts/dotnet-toolchain.py --work <任务缓存> run -- test xutils-dotnet/XUtils.slnx -c Release`。单工具另用同一入口执行 `run -- publish <项目.csproj> -c Release -r <本机RID> -p:PublishAot=true -o <产物目录>`。需要目标平台编译器、固定 SDK/runtime、官方依赖恢复与审计。[.NET 准备与恢复](dotnet-toolchain.md)
 - **.NET 构建输入专项**。复用可用的固定 SDK，缺 SDK 时显式执行上述 prepare；预先创建本任务独占缓存父目录，再运行 `python scripts/regression.py run --profile dotnet --input dotnet=<固定SDK-host> --input dotnet-cache=<任务缓存目录> --evidence <新证据目录>`，随后 `verify --evidence <同目录>`。每次只在缓存父目录下创建并清理独占缓存；原始构建日志归档在证据目录。单独 `--check dotnet-checkout` 仅验证检出；该 ID 的通过不能代替 dotnet 集合。原脚本 `--dotnet <host>` 追加模式继续可用，`--sdk-only` 缺 host 必须拒绝。
 - **Go 全模块**。选用与策略匹配的原生 Go、govulncheck、C 编译器，准备任务专属缓存目录，然后运行 `python scripts/regression.py run --check go-native --input go=<Go路径> --input govulncheck=<扫描器路径> --input cc=<编译器路径> --input cache=<任务缓存目录> --evidence <新目录>`。内层脚本执行全模块 test/vet、适用 race 与三组漏洞扫描；另行执行真实负控制时，向 `python scripts/tests/go-quality.Tests.py` 同时传入 `--go`、`--govulncheck`、`--cc`、`--cache`、`--output` 五个路径。[Go 原生门禁与覆盖边界](go-quality.md)

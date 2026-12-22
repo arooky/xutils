@@ -180,17 +180,32 @@ public class CliV5Tests
         using var temp = new TempPath();
         string d1 = temp.Dir("bin");
         TempPath.Exe(d1, ExeName("tool"));
-        // 与 WindowsCrossVolumeFact 同一判据：临时目录盘之外的 C: 或 D:
-        string tempRoot = Path.GetPathRoot(Path.GetFullPath(d1))!;
-        char tempDrive = char.ToUpperInvariant(tempRoot[0]);
-        char otherDrive = tempDrive == 'C' ? 'D' : 'C';
-        string otherRoot = $@"{otherDrive}:\";
+        // 发现后若设备消失，执行阶段必须失败，不将其记为成功。
+        string? otherRoot = CrossDrive.Find(d1);
+        Assert.NotNull(otherRoot);
         // cwd 切换在 CliRunner 全局锁内完成，避免进程级状态泄漏（Fix 5）
         CliResult r = RunInCwd(otherRoot, null, JoinPath(d1), TestPathExt, "resolve", "tool", "--relative", "--json");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("\"relative\":null", r.StdOut);
         CliResult human = RunInCwd(otherRoot, null, JoinPath(d1), TestPathExt, "resolve", "tool", "--relative", "--no-color");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Empty(human.StdErr);
+        Assert.Contains("tool", human.StdOut);
         Assert.DoesNotContain("relative:", human.StdOut);
+    }
+
+    [Fact]
+    public void CrossDrive_SkipsUnavailableAndAliasedRoots()
+    {
+        string? Volume(string root) => root switch
+        {
+            @"C:\" or @"H:\" => "vol1",
+            @"I:\" => "vol2",
+            _ => null
+        };
+        Assert.Equal(@"I:\", CrossDrive.Select(@"C:\", [@"C:\", @"D:\", @"H:\", @"I:\"], Volume));
+        Assert.Null(CrossDrive.Select(@"C:\", [@"D:\", @"H:\"], Volume));
+        Assert.Null(CrossDrive.Select(@"D:\", [@"I:\"], Volume));
     }
 
     /// <summary>--relative PATH 含相对目录项：候选路径为相对路径时 relative 字段正确输出，不误判为跨根（Fix 1 回归）。</summary>

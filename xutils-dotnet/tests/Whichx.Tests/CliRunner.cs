@@ -30,18 +30,8 @@ internal sealed class WindowsCrossVolumeFactAttribute : FactAttribute
             Skip = "仅 Windows：跨盘符 relative";
             return;
         }
-        string tempRoot = Path.GetPathRoot(Path.GetTempPath()) ?? "";
-        if (tempRoot.Length < 2 || tempRoot[1] != ':')
-        {
-            Skip = "无法判断临时目录盘符，跳过跨根 relative 断言";
-            return;
-        }
-        char tempDrive = char.ToUpperInvariant(tempRoot[0]);
-        char otherDrive = tempDrive == 'C' ? 'D' : 'C';
-        if (!Directory.Exists($@"{otherDrive}:\"))
-        {
-            Skip = $"无跨盘根 {otherDrive}:\\，跳过跨根 relative 断言";
-        }
+        if (CrossDrive.Find(Path.GetTempPath()) is null)
+            Skip = "无法确认临时目录与另一处已就绪的本地固定卷，请运行 native-preflight.py --cross-drive";
     }
 }
 
