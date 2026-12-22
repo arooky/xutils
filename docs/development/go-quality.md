@@ -61,7 +61,23 @@ python scripts/go-quality.py --go "$taskRoot/go/bin/go.exe" --govulncheck "$task
 
 `--output` 必须全新；`--cache` 应是任务私有目录，可复用本任务的模块/构建缓存，不凭缓存命中跳过测试（固定 `-count=1`）。脚本显式清除外部 GO/CGO 选项、旧产物覆盖，保持官方代理和校验。临时目录由本次独占创建并清理；不删除指定的缓存和证据。每个子命令 900 秒上限，超时终止进程树并失败，不能用扩大超时代替排障。
 
-`report.json` 给出源码 SHA/文件 hash、工具 hash、平台、命令/耗时/退出码、stdout/stderr hash、跳过明细、三组漏洞结果和临时目录清理结果。退出 0 只表示本地范围通过；若存在模块/包级公告，仍要阅读 `vulnerabilities.*.findings`。原始双流留在同目录。没有数据库连通时，修复官方服务连接后用新输出目录重跑，不能用旧报告冒充新扫描。
+`report.json` 给出源码 SHA/文件 hash、工具 hash、平台、命令/耗时/退出码、stdout/stderr hash、跳过明细、三组漏洞结果和临时目录清理结果。退出 0 只表示本地范围通过。若存在模块/包级公告，仍要阅读 `vulnerabilities.*.findings`。原始双流留在同目录。
+
+### 官方数据库偶发缺少更新时间
+
+默认调用和统一回归入口遇到缺失的 `db_last_modified` 仍会失败。要在同一次运行中保留已通过的准备、test、vet 和 race，可在启动门禁时显式加上 `--retry-missing-db-time`。沿用上面的工具路径，另选全新输出目录。
+
+```powershell
+python scripts/go-quality.py --go "$taskRoot/go/bin/go.exe" --govulncheck "$taskRoot/bin/govulncheck.exe" --cc "$taskRoot/compiler/w64devkit/bin/gcc.exe" --cache $taskRoot --output "$taskRoot/gate-02" --retry-missing-db-time
+```
+
+仅当官方扫描进程退出 0、stderr 为空、配置中缺失该键、其他协议和扫描范围检查通过且没有可达发现时，才允许重扫。空值、无效时间、非零退出、损坏输出、缺包和可达发现均直接阻断。重扫从产品 CGO=0 开始，重新运行产品 CGO=1 和含测试 CGO=1，即使先前有部分扫描通过也全部重做。三组共用 **120 秒**，只重扫一轮，任一失败即停止。若服务仍不可用，待其恢复后用新目录完整执行。没有跨运行导入报告的入口。
+
+同一进程固定使用已核对的原生目标、命令参数、环境和私有缓存。启用此选项时，`gopath`、`mod`、`build` 不得重定向，三者与临时目录、原件目录互不嵌套。重扫前和最终通过前复核干净提交、源码、策略、脚本、工具、平台和目录身份，并对照内存中的命令记录重读双流、校验 SHA-256 和退出码。任何错配均失败。仍需保证工作树与缓存独占。
+
+在 `report.json` 中检查 `databaseRetry.trigger`。值为 `null` 表示未触发，触发时记录首轮失败的命令名、`reason` 和首轮 `firstResults`，其中缺时间的一组标为 `passed: false`。在 `commands` 中按名称核对退出码与同名的 `.stdout`、`.stderr` 文件。重扫命令名加 `-retry`，保留首轮原件。确认最终 `status` 为 `passed` 且 `vulnerabilities` 中三组均有有效数据库时间。扫描进程退出 0 本身不足以判定通过。
+
+### 协议与负控制
 
 修改门禁后先运行协议回归，再在两个平台运行真实负控制：
 
@@ -70,7 +86,7 @@ python scripts/tests/go-quality.Tests.py
 python scripts/tests/go-quality.Tests.py --go "$taskRoot/go/bin/go.exe" --govulncheck "$taskRoot/bin/govulncheck.exe" --cc "$taskRoot/compiler/w64devkit/bin/gcc.exe" --cache $taskRoot --output "$taskRoot/controls-01"
 ```
 
-负控制使用独立合成模块和本地合成 OSV 数据库，验证真实 race 能失败、正常对照能通过、扫描器退出 0 的可达发现仍被拒绝、数据库缺失被拒绝。合成公告不是项目安全发现，不会提交到公共数据库；正式门禁固定官方数据库，不接受替换参数。
+无参数时用模拟子进程验证三处缺时间都只重做漏洞扫描、首轮原件可复核、超出共用时限或再次缺时间均失败，并注入可达发现、扫描器故障、源码和双流变化。提供全部五个路径时追加真实负控制，使用独立合成模块和本地合成 OSV 数据库，验证真实 race 能失败、正常对照能通过、扫描器退出 0 的可达发现仍被拒绝、数据库缺失被拒绝。合成公告仅用于本地测试。两类专项均不替代两端全模块和官方数据库实跑。
 
 ## 首次基线与限制
 

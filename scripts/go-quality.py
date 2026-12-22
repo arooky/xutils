@@ -15,7 +15,17 @@ import tempfile
 import time
 
 REPO = Path(__file__).resolve().parents[1]
-POLICY = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf-8'))
+POLICY_FILE = Path(__file__).with_suffix('.json')
+POLICY = json.loads(POLICY_FILE.read_text(encoding='utf-8'))
+RETRY_SECONDS = 120
+
+
+class MissingDatabaseTime(ValueError):
+    """扫描正常结束、范围完整且无可达发现，唯独配置未返回数据库时间。"""
+
+    def __init__(self, result):
+        super().__init__('缺少数据库时间')
+        self.result = result
 
 
 def require(ok, message):
@@ -47,6 +57,9 @@ def objects(text):
 def vulnerability_result(text, code, expected_roots, database=None):
     require(code == 0, '漏洞扫描未正常结束')
     messages = objects(text)
+    for message in messages:
+        require(len(message) == 1 and next(iter(message)) in {'config', 'SBOM', 'osv', 'progress', 'finding'}
+                and isinstance(next(iter(message.values())), dict), '未知/损坏消息')
     require(set(messages[0]) == {'config'}, '缺少首条扫描配置')
     configs = [m['config'] for m in messages if 'config' in m]
     require(len(configs) == 1, '扫描配置缺失或重复')
@@ -55,8 +68,6 @@ def vulnerability_result(text, code, expected_roots, database=None):
                     scanner_version=POLICY['govulncheckVersion'], go_version=POLICY['goVersion'],
                     scan_level='symbol', scan_mode='source', db=database or POLICY['database'])
     require(all(config.get(k) == v for k, v in expected.items()), '扫描器/Go/数据库/扫描层次不符')
-    modified = config.get('db_last_modified', '')
-    require(modified and datetime.fromisoformat(modified.replace('Z', '+00:00')).tzinfo, '缺少数据库时间')
     sboms = [m['SBOM'] for m in messages if 'SBOM' in m]
     require(len(sboms) == 1, '缺少或重复扫描范围')
     sbom = sboms[0]
@@ -65,18 +76,27 @@ def vulnerability_result(text, code, expected_roots, database=None):
     osv_ids = {m['osv']['id'] for m in messages if 'osv' in m}
     findings = []
     for message in messages:
-        require(len(message) == 1 and next(iter(message)) in {'config', 'SBOM', 'osv', 'progress', 'finding'}, '未知/损坏消息')
         if 'finding' not in message:
             continue
         finding = message['finding']
         require(finding.get('osv') in osv_ids, '发现缺少对应公告')
         frames = finding.get('trace')
-        require(isinstance(frames, list) and frames and frames[0].get('module'), '发现缺少调用/依赖轨迹')
+        require(isinstance(frames, list) and frames and isinstance(frames[0], dict)
+                and frames[0].get('module'), '发现缺少调用/依赖轨迹')
         frame = frames[0]
         level = 'symbol' if frame.get('function') else 'package' if frame.get('package') else 'module'
         findings.append(dict(level=level, **finding))
     reachable = sorted({f['osv'] for f in findings if f['level'] == 'symbol'})
-    return dict(passed=not reachable, reachable=reachable, findings=findings, config=config, sbom=sbom)
+    result = dict(passed=False, reachable=reachable, findings=findings, config=config, sbom=sbom)
+    # 时间缺失不能遮住同一条流里的范围错误、损坏数据或真实发现。
+    if 'db_last_modified' not in config:
+        require(not reachable, '可达漏洞阻断：'+', '.join(reachable))
+        raise MissingDatabaseTime(result)
+    modified = config['db_last_modified']
+    require(isinstance(modified, str) and modified and datetime.fromisoformat(modified.replace('Z', '+00:00')).tzinfo,
+            '数据库时间无效')
+    result['passed'] = not reachable
+    return result
 
 
 def test_result(text, code, expected_packages, excluded=None):
@@ -117,39 +137,69 @@ def environment(go, cc, cache, temporary):
     return env
 
 
-def run_gate(repo, go, scanner, cc, cache, output):
+def retry_inputs(cache, temporary, output):
+    """绑定本次进程使用的目录和策略，不接受其他运行生成的报告。"""
+    root = cache.resolve(strict=True)
+    children = [root/name for name in ('gopath', 'mod', 'build')]
+    require(all(p.resolve(strict=True) == p for p in children), '缓存子目录重定向')
+    directories = {}
+    for path in (*children, temporary, output):
+        resolved = path.resolve(strict=True)
+        require(resolved.is_dir() and all(not resolved.is_relative_to(p) and not Path(p).is_relative_to(resolved)
+                                          for p in directories), '缓存、临时目录和原件目录必须隔离')
+        stat = resolved.stat()
+        directories[str(resolved)] = [stat.st_dev, stat.st_ino]
+    require(json.loads(POLICY_FILE.read_text(encoding='utf-8')) == POLICY, '检查期间策略变化')
+    return dict(directories=directories, policyHash=digest(POLICY_FILE), driverHash=digest(__file__),
+                platform=platform.platform())
+
+
+def verify_streams(output, commands):
+    for row in commands:
+        require(row['exitCode'] == 0, '前置命令失败：'+row['name'])
+        for stream in ('stdout', 'stderr'):
+            path = output/(row['name']+'.'+stream)
+            require(path.is_file() and not path.is_symlink() and digest(path) == row[stream+'Hash'],
+                    '命令原件缺失或变化：'+path.name)
+
+
+def run_gate(repo, go, scanner, cc, cache, output, *, retry_missing_db_time=False):
     require(all(p.is_file() for p in (go, scanner, cc)), 'Go/govulncheck/C 编译器缺失')
     output.mkdir(parents=True, exist_ok=False)
     cache.mkdir(parents=True, exist_ok=True)
     for child in ('gopath', 'mod', 'build'):
         (cache/child).mkdir(exist_ok=True)
+    report = dict(schema=1, status='failed', started=datetime.now(timezone.utc).isoformat(),
+                  commands=[], source={}, platform=platform.platform(),
+                  tools={str(p): digest(p) for p in (go, scanner, cc)}, policy=POLICY)
     # Go 将 GOTMPDIR 用于测试临时文件；Linux 必须短路径，避免 AF_UNIX 的 108 字节限制。
     temporary = Path(tempfile.mkdtemp(prefix='xg-', dir=None if os.name == 'nt' else '/tmp'))
+    report['temporary'] = str(temporary)
     env = environment(go, cc, cache, temporary)
-    report = dict(schema=1, status='failed', started=datetime.now(timezone.utc).isoformat(),
-                  commands=[], source={}, platform=platform.platform(), temporary=str(temporary),
-                  tools={str(p): digest(p) for p in (go, scanner, cc)}, policy=POLICY)
 
-    def command(name, argv, cwd=None, cgo='1'):
+    def command(name, argv, cwd=None, cgo='1', deadline=None):
         out, err = output/(name+'.stdout'), output/(name+'.stderr')
         start = time.monotonic()
-        row = dict(name=name, command=[str(a) for a in argv], cwd=str(cwd or repo/'xutils-go'), cgo=cgo)
+        require(deadline is None or start < deadline, '重扫时间已用尽')
+        row = dict(name=name, command=[str(a) for a in argv], cwd=str(cwd or repo/'xutils-go'), cgo=cgo,
+                   exitCode=None)
         report['commands'].append(row)
-        with out.open('xb') as stdout, err.open('xb') as stderr:
-            process = subprocess.Popen(row['command'], cwd=row['cwd'], env=dict(env, CGO_ENABLED=cgo),
-                                       stdout=stdout, stderr=stderr, start_new_session=os.name != 'nt')
-            try:
-                code = process.wait(timeout=900)
-            except (subprocess.TimeoutExpired, KeyboardInterrupt):
-                if os.name == 'nt':
-                    subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
-                else:
-                    os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
-                row['timedOutOrInterrupted'] = True
-                raise
-        row.update(exitCode=code, seconds=round(time.monotonic()-start, 3),
-                   stdoutHash=digest(out), stderrHash=digest(err))
+        try:
+            with out.open('xb') as stdout, err.open('xb') as stderr:
+                process = subprocess.Popen(row['command'], cwd=row['cwd'], env=dict(env, CGO_ENABLED=cgo),
+                                           stdout=stdout, stderr=stderr, start_new_session=os.name != 'nt')
+                try:
+                    code = row['exitCode'] = process.wait(timeout=900 if deadline is None else max(0, deadline-time.monotonic()))
+                except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                    row['timedOutOrInterrupted'] = True
+                    if os.name == 'nt':
+                        subprocess.run(['taskkill', '/PID', str(process.pid), '/T', '/F'], capture_output=True)
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    row['exitCode'] = process.wait()
+                    raise
+        finally:
+            row.update(seconds=round(time.monotonic()-start, 3), stdoutHash=digest(out), stderrHash=digest(err))
         print(name + ': ' + str(code), flush=True)
         return code, out.read_text(encoding='utf-8')
 
@@ -158,7 +208,33 @@ def run_gate(repo, go, scanner, cc, cache, output):
         require(code == 0, name + ' 失败')
         return text
 
+    def verify_inputs(stage):
+        require(report['source']['files'] == {p:digest(repo/p) for p in inputs}, '检查期间源码输入变化')
+        require(sha == checked(stage+'-head', ['git', 'rev-parse', 'HEAD'], cwd=repo).strip(), '检查期间提交变化')
+        require(not checked(stage+'-status', ['git', 'status', '--porcelain'], cwd=repo).strip(), '检查后工作树发生变化')
+        if retry_missing_db_time:
+            require(retry_inputs(cache, temporary, output) == retry['inputs'], '策略、平台、脚本或目录变化')
+            require(report['tools'] == {str(p): digest(p) for p in (go, scanner, cc)}, '检查期间工具链变化')
+            verify_streams(output, report['commands'])
+
+    def scan(suffix='', deadline=None):
+        report['vulnerabilities'] = {}
+        for name, cgo, args, expected in [('product-cgo0','0',['./cmd/...'],roots), ('product-cgo1','1',['./cmd/...'],roots),
+                                          ('tests-cgo1','1',['-test','./...'],{p['ImportPath'] for p in packages})]:
+            code, text = command('vuln-'+name+suffix, [scanner, '-json', '-db', POLICY['database'], *args],
+                                 cgo=cgo, deadline=deadline)
+            try:
+                result = vulnerability_result(text, code, expected)
+            except MissingDatabaseTime as error:
+                report['vulnerabilities'][name] = error.result
+                raise
+            report['vulnerabilities'][name] = result
+            require(result['passed'], '可达漏洞阻断：'+', '.join(result['reachable']))
+
     try:
+        if retry_missing_db_time:
+            retry = report['databaseRetry'] = dict(trigger=None, timeoutSeconds=RETRY_SECONDS,
+                                                   inputs=retry_inputs(cache, temporary, output))
         require(not checked('source-status', ['git', 'status', '--porcelain'], cwd=repo).strip(), '门禁要求已提交的干净工作树')
         sha = checked('source-head', ['git', 'rev-parse', 'HEAD'], cwd=repo).strip()
         inputs = checked('source-files', ['git', 'ls-files', 'xutils-go', 'samples/generate.ps1'], cwd=repo).splitlines()
@@ -188,16 +264,17 @@ def run_gate(repo, go, scanner, cc, cache, output):
         excluded = POLICY['raceExcludedTest']
         code, text = command('race', [go, 'test', '-race', '-count=1', '-json', '-skip', '^'+excluded+'$', './...'])
         report['race'] = test_result(text, code, with_tests, excluded)
-        report['vulnerabilities'] = {}
-        for name, cgo, args, expected in [('product-cgo0','0',['./cmd/...'],roots), ('product-cgo1','1',['./cmd/...'],roots),
-                                          ('tests-cgo1','1',['-test','./...'],{p['ImportPath'] for p in packages})]:
-            code, text = command('vuln-'+name, [scanner, '-json', '-db', POLICY['database'], *args], cgo=cgo)
-            result = vulnerability_result(text, code, expected)
-            report['vulnerabilities'][name] = result
-            require(result['passed'], '可达漏洞阻断：'+', '.join(result['reachable']))
-        require(report['source']['files'] == {p:digest(repo/p) for p in inputs}, '检查期间源码输入变化')
-        require(sha == checked('final-head', ['git', 'rev-parse', 'HEAD'], cwd=repo).strip(), '检查期间提交变化')
-        require(not checked('final-status', ['git', 'status', '--porcelain'], cwd=repo).strip(), '检查后工作树发生变化')
+        try:
+            scan()
+        except MissingDatabaseTime as error:
+            failed = report['commands'][-1]
+            if not retry_missing_db_time or (output/(failed['name']+'.stderr')).stat().st_size:
+                raise
+            retry.update(trigger=failed['name'], reason=str(error), firstResults=report['vulnerabilities'])
+            verify_inputs('retry')
+            print('官方数据库未返回更新时间，重新执行三组扫描（仅一次）', file=sys.stderr, flush=True)
+            scan('-retry', time.monotonic()+RETRY_SECONDS)
+        verify_inputs('final')
         report['status'] = 'passed'
     except (ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
         report['error'] = str(error)
@@ -218,11 +295,14 @@ def run_gate(repo, go, scanner, cc, cache, output):
 def main():
     parser = argparse.ArgumentParser(description='原生 Go 全模块质量门禁；不会触发 CI 或更新安装。')
     parser.add_argument('--repo', type=Path, default=REPO)
+    parser.add_argument('--retry-missing-db-time', action='store_true',
+                        help='仅当官方数据库缺更新时间且其余检查通过时，在本次门禁内重扫三组一次（共 120 秒）')
     for option in ('go', 'govulncheck', 'cc', 'cache', 'output'):
         parser.add_argument('--'+option, required=True, type=Path)
     args = parser.parse_args()
     try:
-        report = run_gate(*(p.absolute() for p in (args.repo,args.go,args.govulncheck,args.cc,args.cache,args.output)))
+        report = run_gate(*(p.absolute() for p in (args.repo,args.go,args.govulncheck,args.cc,args.cache,args.output)),
+                          retry_missing_db_time=args.retry_missing_db_time)
         print('Go 本地门禁：'+report['status']+'；原件：'+str(args.output/'report.json'))
         if 'error' in report:
             print(report['error'], file=sys.stderr)
