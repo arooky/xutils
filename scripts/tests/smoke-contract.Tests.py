@@ -41,7 +41,7 @@ VERSION_UPDATES = {
     "kvx": ("0.8.0", "0.11.0", 5),
     "linex": ("0.6.0", "0.7.0", 4),
     "newerx": ("0.5.0", "0.5.3", 3),
-    "ownx": (r"0\.10\.2", r"0\.12\.0", 1),
+    "ownx": (r"0\.10\.2", r"0\.12\.1", 1),
     "pathx": ("0.8.3", "0.8.6", 1),
     "pidofx": (r"0\.6\.3", r"0\.7\.0", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
@@ -773,9 +773,9 @@ def verify_structure(original, run):
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "ownx":
             # 保留原用例，逐字核对本版新增断言和场景。
-            old_help = " -match 'ownx 0\\.12\\.0' }"
+            old_help = " -match 'ownx 0\\.12\\.1' }"
             assert expected_chunk.count(old_help) == 1
-            expected_chunk = expected_chunk.replace(old_help, ".TrimEnd() -ceq 'ownx 0.12.0' -and $r.StdErr.Length -eq 0 }")
+            expected_chunk = expected_chunk.replace(old_help, ".TrimEnd() -ceq 'ownx 0.12.1' -and $r.StdErr.Length -eq 0 }")
             anchor = "\n    Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `\n"
             assert expected_chunk.count(anchor) == 1
             extra = r"""
@@ -822,7 +822,7 @@ def verify_structure(original, run):
                 -Validate { param($r)
                     $o = $r.StdOut | ConvertFrom-Json
                     $d = $o.diagnostics
-                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.12.0' -and
+                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.12.1' -and
                         $o.result.port -eq $ownxPort -and $o.result.listeners.pid -contains $PID -and
                         $d.observation -ceq 'observed' -and $d.scope -ceq 'tcp_listeners' -and
                         $d.limited -is [bool] -and (

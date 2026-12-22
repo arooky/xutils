@@ -2,6 +2,7 @@
 
 #include "exit_codes.hpp"
 #include "parse.hpp"
+#include "socket_owners.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -188,22 +189,12 @@ PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned lo
     return PidFdStatus::Ok;
 }
 
-// 同一 socket inode 对应去重后的多个 PID。扫描顺序保留：向量首元素即旧 emplace 会留下的那个 PID。
-using InodePidMap = std::unordered_map<unsigned long long, std::vector<std::uint32_t>>;
-
-void remember_inode_pid(InodePidMap& map, unsigned long long inode, std::uint32_t pid) {
-    auto& pids = map[inode];
-    if (std::find(pids.begin(), pids.end(), pid) == pids.end()) {
-        pids.push_back(pid);
-    }
-}
-
-InodePidMap inode_to_pid(Gap& gap) {
-    InodePidMap map;
+// 共享套接字可能有多个持有者，找到一个后仍要继续遍历。
+void scan_socket_fds(Gap& gap, const auto& accept) {
     DIR* proc = opendir("/proc");
     if (proc == nullptr) {
         note_read_gap(gap, errno);
-        return map;
+        return;
     }
     while (dirent* ent = read_entry(proc, gap)) {
         if (!is_digits(ent->d_name)) {
@@ -232,12 +223,15 @@ InodePidMap inode_to_pid(Gap& gap) {
             if (std::sscanf(target, "socket:[%llu]", &inode) != 1) {
                 continue;
             }
-            remember_inode_pid(map, inode, pid);
+            accept(inode, pid);
         }
         closedir(fds);
     }
     closedir(proc);
-    return map;
+}
+
+SocketOwners inode_to_pid(const std::vector<ProcTcpRow>& rows, Gap& gap) {
+    return socket_owners(rows, [&](const auto& accept) { scan_socket_fds(gap, accept); });
 }
 
 bool process_exists(std::uint32_t pid) {
@@ -700,10 +694,7 @@ Snapshot take_snapshot(std::uint16_t port) {
         return s;
     }
 
-    Gap ownership_gap = Gap::None;
-    const auto inodes = inode_to_pid(ownership_gap);
-    // 端口表中没有该端口时，其他进程的 fd 读取限制不妨碍判断本次未命中。
-    if (!rows.empty()) note_gap(s.gap, ownership_gap);
+    const auto inodes = inode_to_pid(rows, s.gap);
     for (const auto& row : rows) {
         const auto it = inodes.find(row.inode);
         if (it == inodes.end() || it->second.empty()) {
@@ -1159,10 +1150,7 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
         return s;
     }
 
-    Gap ownership_gap = Gap::None;
-    const auto inodes = inode_to_pid(ownership_gap);
-    // 端口表中没有该端口时，其他进程的 fd 读取限制不妨碍判断本次未命中。
-    if (!rows.empty()) note_gap(s.gap, ownership_gap);
+    const auto inodes = inode_to_pid(rows, s.gap);
     for (const auto& row : rows) {
         UdpHolderRecord rec;
         rec.proto = "udp";

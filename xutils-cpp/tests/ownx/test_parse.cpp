@@ -1,4 +1,5 @@
 #include "core/parse.hpp"
+#include "core/socket_owners.hpp"
 
 #include <doctest/doctest.h>
 
@@ -30,6 +31,30 @@ using ownx::core::sort_and_unique_holders;
 using ownx::core::sort_and_unique_pid_listeners;
 using ownx::core::sort_and_unique_udp_holders;
 using ownx::core::UdpHolderRecord;
+
+TEST_CASE("端口无记录时不扫描进程，命中时仅收集候选套接字的所有持有者") {
+    int scans = 0;
+    const auto scan = [&](const auto& accept) {
+        ++scans;
+        accept(101, 42);
+        accept(101, 42);  // 同进程有两个 fd。
+        accept(999, 66);  // 其他端口。
+        accept(101, 73);  // 另一进程共享套接字。
+    };
+    CHECK(ownx::core::socket_owners({}, scan).empty());
+    CHECK(scans == 0);
+
+    std::vector<ownx::core::ProcTcpRow> rows(3);
+    rows[0].inode = 101;
+    rows[1].inode = 101;
+    rows[2].inode = 102;  // 没有可见持有者。
+    const auto owners = ownx::core::socket_owners(rows, scan);
+    CHECK(scans == 1);
+    REQUIRE(owners.size() == 2);
+    CHECK((owners.at(101) == std::vector<std::uint32_t>{42, 73}));
+    CHECK(owners.at(102).empty());
+    CHECK_FALSE(owners.contains(999));
+}
 
 TEST_CASE("parse_port 合法端口") {
     const auto a = parse_port("80");
