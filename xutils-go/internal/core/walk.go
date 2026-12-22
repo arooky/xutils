@@ -71,9 +71,8 @@ type walkState struct {
 	dirs               int64 // 进度：累计已处理目录数
 	bytes              int64 // 进度：累计已处理字节数
 	jobs               int   // 归一后的并行度（至少 1）
-	// tokens 是额外 worker 令牌（容量 jobs-1）。当前 goroutine 占用第 1 个名额，
-	// 子目录仅在 tryWorker 成功时另起 goroutine，避免持锁等待子任务死锁。
-	tokens  chan struct{}
+	// workers 记录已占用的额外名额。当前 goroutine 占第一个名额。
+	workers chan struct{}
 	ranking *topFilesCollector // 本顶层唯一榜单，串行/并行共用
 }
 
@@ -152,11 +151,8 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 			st.jobs = 1
 		}
 		if st.jobs > 1 {
-			// 当前 goroutine 占用 1 个名额，其余 jobs-1 个令牌供兄弟子目录抢。
-			st.tokens = make(chan struct{}, st.jobs-1)
-			for i := 0; i < st.jobs-1; i++ {
-				st.tokens <- struct{}{}
-			}
+			// 空结构体不占元素空间。只在有工作时发送，避免按 --jobs 的数值预填名额。
+			st.workers = make(chan struct{}, st.jobs-1)
 		}
 		st.dirs = 1 // 顶层目录自身
 		if opts.Follow {

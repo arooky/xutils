@@ -2,14 +2,18 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 本文件是命令级（os/exec）门禁测试（conventions §6 / go-stack 硬要求）：go build 出真实二进制后运行，
@@ -41,7 +45,7 @@ func buildBinary(t *testing.T) string {
 	return binPath
 }
 
-// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.9.2" 且退出码 0（无 ExitError）。
+// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.9.3" 且退出码 0（无 ExitError）。
 func TestExec_Version(t *testing.T) {
 	bin := buildBinary(t)
 	cmd := exec.Command(bin, "--version")
@@ -50,8 +54,42 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束（无 ExitError），实际 err=%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "sizex 0.9.2" {
-		t.Errorf("--version 输出 = %q, 期望 'sizex 0.9.2'", got)
+	if got := strings.TrimSpace(out.String()); got != "sizex 0.9.3" {
+		t.Errorf("--version 输出 = %q, 期望 'sizex 0.9.3'", got)
+	}
+}
+
+// 启动成本不能随并行度的字面值增长。用独立进程限制旧实现预填巨量令牌时的等待。
+func TestExec_JobsLargestInt(t *testing.T) {
+	bin := buildBinary(t)
+	root := t.TempDir()
+	for _, dir := range []string{"甲", "乙", "c/d"} {
+		path := filepath.Join(root, dir)
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "示例.txt"), []byte(dir), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var serial []byte
+	for _, jobs := range []string{"1", "4", strconv.Itoa(math.MaxInt)} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		cmd := exec.CommandContext(ctx, bin, "--jobs", jobs, "--max-depth", "2", "--top-files", "3", "--json", root)
+		got, err := cmd.Output()
+		timedOut := ctx.Err() == context.DeadlineExceeded
+		cancel()
+		if timedOut {
+			t.Fatalf("--jobs %s 未在时限内完成小目录统计", jobs)
+		}
+		if err != nil {
+			t.Fatalf("--jobs %s 运行失败：%v", jobs, err)
+		}
+		if jobs == "1" {
+			serial = got
+		} else if !bytes.Equal(serial, got) {
+			t.Fatalf("--jobs %s 改变了目录顺序或统计结果：\n%s\n%s", jobs, serial, got)
+		}
 	}
 }
 

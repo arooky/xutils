@@ -321,11 +321,11 @@ func cloneVisited(src map[dirKey]struct{}) map[dirKey]struct{} {
 }
 
 func (st *walkState) tryWorker() bool {
-	if st == nil || st.tokens == nil {
+	if st == nil || st.workers == nil {
 		return false
 	}
 	select {
-	case <-st.tokens:
+	case st.workers <- struct{}{}:
 		return true
 	default:
 		return false
@@ -333,7 +333,7 @@ func (st *walkState) tryWorker() bool {
 }
 
 func (st *walkState) releaseWorker() {
-	st.tokens <- struct{}{}
+	<-st.workers
 }
 
 func (st *walkState) addProgress(files, dirs, nBytes int64) {

@@ -23,6 +23,25 @@ func reportsEqualJSON(t *testing.T, a, b *SizeReport) {
 	}
 }
 
+func TestWorkerSlots(t *testing.T) {
+	if (&walkState{jobs: 1}).tryWorker() {
+		t.Fatal("串行遍历不应占用额外名额")
+	}
+	st := &walkState{jobs: 4, workers: make(chan struct{}, 3)}
+	for range 3 {
+		if !st.tryWorker() {
+			t.Fatal("未达上限应能占用名额")
+		}
+	}
+	if st.tryWorker() {
+		t.Fatal("三个子任务加当前任务已达上限")
+	}
+	st.releaseWorker()
+	if !st.tryWorker() || st.tryWorker() {
+		t.Fatal("只应重新获得已归还的一个名额")
+	}
+}
+
 // TestStatPath_Jobs1EqualsJobs4 同一夹具并行与串行结果必须一致（文档 §5.11）。
 func TestStatPath_Jobs1EqualsJobs4(t *testing.T) {
 	tree := buildFixture(t)

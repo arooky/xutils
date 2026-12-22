@@ -1,6 +1,6 @@
 {
   "tool": "sizex",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "sizex",
   "ok": false,
   "result": null,
