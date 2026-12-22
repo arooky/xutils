@@ -54,7 +54,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.11.1", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
-    "logx": ("0.11.3", "0.16.0", 14),
+    "logx": ("0.11.3", "0.17.0", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
@@ -688,6 +688,24 @@ def verify_structure(original, run):
         }
     Invoke-Case -Name 'JSONL 双字段不与时间桶混用' -Exe $Logx -Expect 2 `
         -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--bucket','5m','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+    Invoke-Case -Name 'JSONL 按服务统计 503 占比' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--ratio-field','status=503','--json','-') `
+        -StdIn @('{"service":"api","status":503,"msg":"重试"}','{"service":"api","status":503,"msg":"重试"}',
+                 '{"service":"api","status":200,"msg":"完成"}','{"service":"web","status":503,"msg":"重试"}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $a, $w = $f.groups
+            $o.ok -and $o.result.matched -eq 4 -and $f.ratio_key -ceq 'status' -and $f.groups.Count -eq 2 -and
+                $a.value -ceq 'api' -and $a.count -eq 3 -and $a.ratio_count -eq 2 -and $a.ratio_pct -eq 66.67 -and
+                $w.value -ceq 'web' -and $w.count -eq 1 -and $w.ratio_count -eq 1 -and $w.ratio_pct -eq 100
+        }
+    Invoke-Case -Name 'JSONL 占比不与双字段混用' -Exe $Logx -Expect 2 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--ratio-field','status=503','--group-with','status','--json',$logxApp) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'

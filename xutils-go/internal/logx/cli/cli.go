@@ -317,6 +317,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	buckets := fs.StringArray("bucket", nil, "静态统计的时间间隔，1s 到 24h 的整秒值，例如 5m")
 	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
 	partners := fs.StringArray("group-with", nil, "与 --group-by 一起按两个顶层键的组合统计")
+	ratios := fs.StringArray("ratio-field", nil, "按组计算符合 KEY=VALUE 的比例，只指定一次")
 	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
 	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 	fs.Usage = func() {}
@@ -364,6 +365,15 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	}
 	if opts.Stats && opts.Follow {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
+	}
+	if len(*ratios) != 0 {
+		if len(*ratios) != 1 || !opts.Stats || opts.Input.Format != "jsonl" || len(*groups) != 1 ||
+			len(*partners) != 0 || len(*windows) != 0 || len(*buckets) != 0 {
+			return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--ratio-field 仅可指定一次，需要 --input-format jsonl --stats --group-by KEY，不能与 --group-with、--bucket 或 --compare-window 同用"}, core.ExitUsage), true
+		}
+		if errObj := opts.Input.SetRatioField((*ratios)[0]); errObj != nil {
+			return opts, nil, emitFatal(stdout, stderr, opts, errObj, core.ExitFor(errObj)), true
+		}
 	}
 	if len(*partners) > 0 && (len(*windows) > 0 || len(*buckets) > 0) {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--group-with 不能与 --bucket 或 --compare-window 同用"}, core.ExitUsage), true

@@ -54,6 +54,8 @@ try:
         ("logx --compare-w", "logx --compare-window"),
         ("logx --group-b", "logx --group-by"),
         ("logx --group-w", "logx --group-with"),
+        ("logx --ratio-f", "logx --ratio-field"),
+        ("logx --ratio-field --lev", "logx --ratio-field --lev"),
         ("logx --top", "logx --top"),
         ("logx --complet", "logx --completion"),
         ("logx --completion z", "logx --completion zsh"),

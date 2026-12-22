@@ -1,10 +1,24 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.16.0 JSONL 双字段统计 · 技术栈：Go · 版本目标：0.16.0
+> 状态：v0.17.0 JSONL 分组占比 · 技术栈：Go · 版本目标：0.17.0
 
 [日常用法与示例](../user/tools/logx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.17.0 各服务的 503 占多少
+
+`logx --input-format jsonl --stats --group-by service --ratio-field status=503 --json requests.jsonl` 读取[四行样本](../user/tools/logx.md#按服务和状态一起统计)。`result.matched` 为 4，`result.stats.by_field` 为
+
+```json
+{"field":"service","top":null,"ratio_key":"status","distinct":2,"omitted":0,"groups":[{"type":"string","value":"api","count":3,"ratio_count":2,"ratio_pct":66.67},{"type":"string","value":"web","count":1,"ratio_count":1,"ratio_pct":100}]}
+```
+
+- 本机 PowerShell 7.6.11 对照 `Get-Content requests.jsonl | ConvertFrom-Json | Group-Object service | ForEach-Object { "$($_.Name) $(@($_.Group | Where-Object status -eq 503).Count)/$($_.Count)" }` 得到 api 2/3、web 1/1。默认分组保留成员，缺键与 null 合并，坏行 `!` 在转换时报错。Logx 沿用单字段的类型区分，单遍累计，不留成员。旧命令加 `--field status=503` 会把总命中降到 3，无法单独给出原分母。
+- 仅限静态 `--input-format jsonl --stats --group-by KEY`。分子条件只能指定一次，沿用 `--field` 的顶层字面键、首个等号和标量比较规则。`key=` 匹配空字符串，缺键、null、对象和数组不计入分子。缺参数、重复或与 `--group-with`、`--bucket`、`--compare-window`、跟随混用返回 2。显式空条件、缺等号或空键返回 3。读取前校验。
+- 跨输入汇总通过全部原筛选的直接命中，邻居不计。每组 `count` 为分母，`ratio_count` 为分子，`ratio_pct` 为百分数，按整数分数四舍五入到百分数小数点后两位。人类轨显示分子/分母与两位百分数。只输出条件键名 `ratio_key`，分组值及原有 `--field` 条件仍可见。未选占比时三个新字段均省略。
+- 沿用 `count` 降序、同次按类型名和值的 UTF-8 字节升序，百分比不参与排序。先计全量再取 `--top N`，并列不扩展，`omitted` 按未展示组分母求和。分子为零仍显示，分母为零不建组。无直接命中时成功返回空数组。quiet 只给命中总数，JSON 优先。
+- 分子计数的键仅来自已通过 65536 组、4 MiB 值总量校验的全局分组表。错误时不交付部分统计。双平台验收覆盖多文件、管道、筛选、同分、空值、类型、舍入、超限、坏行、输出失败、帮助和三种补全。保留普通测试堆预算，不扩展到时间统计。
 
 ## v0.16.0 哪些服务和状态组合最常见
 
@@ -210,6 +224,7 @@ logx [选项] <file>...
 | v0.9.0（已发布） | `-A/--after-context <n>`、`-B/--before-context <n>`、`-C/--context <n>`。静态扫描在每个文件 `Extract` 之后、`sortMatched` 之前，用 `Filter.Apply` 确定直接命中，再按事件下标取 `[i-B, i+A]` 的并集。`matched` 只计直接命中；`events` 是并集。未指定时不输出 `role` / `before_context` / `after_context` | 已发布 `logx-v0.9.0`（本版不覆盖）。当时不与 `-f` 同用 |
 | **v0.10.0** | `-A` / `-B` / `-C` 可与 `-f` 同用（流式上下文，§2.2.5）。初始阶段沿用 v0.9 静态窗口；跟随阶段按文件独立维护前缓冲与 after 剩余计数，已输出事件不重复，初始窗口延续到跟随阶段，轮转/截断时清空。启用上下文时 `-f` 人类轨也有角色列，JSONL 每条输出事件一行并带 `role` 与上下文回显 | 附注标签 `logx-v0.11.0`。不改静态上下文语义、Extractor、`Filter.Apply` 谓词、轮转/截断规则、JSONL 完整 envelope 形状（§4.5 仍待裁决）、`go.mod` |
 | **v0.11.0（已交付）** | JSONL 显式输入与字段映射 | 见文首结构化日志输入契约 |
+| **v0.17.0** | JSONL 单字段分组的条件命中占比 | 见文首 |
 | **v0.16.0** | JSONL 按两个字段组合统计与排名 | 见文首 |
 | **v0.15.0** | 两段时间的次数、速率与分组差异 | 见文首 |
 | **v0.14.0** | 静态时间桶统计及目录路径修正 | 见文首 |
@@ -231,7 +246,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5 与文首） |
 | `--bucket D` | `--stats` 每 D 统计一次直接命中，详见文首 |
-| `-V, --version` | 版本，输出 `logx 0.16.0` |
+| `-V, --version` | 版本，输出 `logx 0.17.0` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -244,6 +259,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `--compare-window START/END` | 静态统计时指定两次，比较两窗次数与速率，详见文首 |
 | `--group-by KEY` | JSONL 静态统计增加顶层字段分组 |
 | `--group-with KEY` | 与 `--group-by` 的键一起按组合排名，不与时间桶或两窗比较同用 |
+| `--ratio-field KEY=VALUE` | 静态 JSONL 单字段分组，统计各组直接命中中满足此条件的次数和百分比 |
 | `--top N` | 只展示排名最前的 N 个字段组 |
 | `--completion SHELL` | 独立输出 bash、zsh 或 pwsh 脚本 |
 | `--level <name>` | 最低级别（含）。合法值（大小写不敏感）：`trace`、`debug`、`info`、`warn`（`warning`）、`error`（`err`）、`fatal`（`critical`、`panic`）。未给出则不过滤级别。 |
@@ -572,7 +588,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -612,7 +628,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -628,7 +644,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -642,7 +658,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.17.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -681,8 +697,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f -C 1` 的 JSONL（每行 compact；示意 app.log 初始阶段的前两行，`matched` 为发出该行时已输出的直接命中数，前文行先于命中，故第 1 行为 0）：
 
 ```json
-{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
-{"tool":"logx","version":"0.16.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
+{"tool":"logx","version":"0.17.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
+{"tool":"logx","version":"0.17.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
 ```
 
 ### 4.2 result schema
@@ -823,8 +839,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/logx ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` | `logx` |
 
-- 源码版本 `0.16.0`，版本核对见[版本说明](../workflow/version-index.md)。
-- `-V/--version` 输出 `logx 0.16.0`。
+- 源码版本 `0.17.0`，版本核对见[版本说明](../workflow/version-index.md)。
+- `-V/--version` 输出 `logx 0.17.0`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 定向验证运行 `go test -count=1 ./internal/logx/... ./cmd/logx` 和 `go vet ./internal/logx/... ./cmd/logx`。每条 `--help` 示例都有对应测试，覆盖人类轨与机器轨。完整模块另按 Go 门禁验收。
 

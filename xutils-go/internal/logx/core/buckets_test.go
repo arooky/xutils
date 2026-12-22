@@ -62,9 +62,9 @@ func TestRankingMatchesFullSort(t *testing.T) {
 			counts[groupKey{kind, strconv.Itoa(i)}] = 1 + i%11
 		}
 	}
-	all := rankGroups(counts, nil)
+	all := rankGroups(counts, nil, nil)
 	for _, n := range []int{1, 5, 31, 512, 2048, 2049, 65536} {
-		got := rankGroups(counts, &n)
+		got := rankGroups(counts, &n, nil)
 		keep := min(n, len(counts))
 		omitted := 0
 		for _, row := range all.Groups[keep:] {

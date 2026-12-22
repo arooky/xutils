@@ -1,10 +1,54 @@
 package core
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+func TestRatioPercent(t *testing.T) {
+	for _, tc := range []struct {
+		n, total int
+		want     float64
+	}{
+		{0, 1, 0}, {1, 32, 3.13}, {1, 3, 33.33}, {2, 3, 66.67},
+		{1, 20000, 0.01}, {1, 20001, 0}, {math.MaxInt, math.MaxInt, 100},
+	} {
+		if got := ratioPercent(tc.n, tc.total); got != tc.want {
+			t.Errorf("%d/%d 得到 %g，预期 %g", tc.n, tc.total, got, tc.want)
+		}
+	}
+}
+
+func TestRatioGroupBudget(t *testing.T) {
+	in := Input{GroupBy: "service"}
+	if err := in.SetRatioField("status=503"); err != nil {
+		t.Fatal(err)
+	}
+	s := in.NewStats(new(1))
+	for i := range maxGroups {
+		if err := s.Add(Event{group: &groupKey{"string", strconv.Itoa(i)}, ratioMatch: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev := Event{group: &groupKey{"string", "0"}}
+	if err := s.Add(ev); err != nil {
+		t.Fatal(err)
+	}
+	ev.Role, ev.ratioMatch = RoleContext, true
+	if err := s.Add(ev); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(Event{group: &groupKey{"string", "extra"}, ratioMatch: true}); err == nil || err.Code != CodeInvalidInput || len(s.ratioCounts) != maxGroups {
+		t.Fatalf("超限后分子表有误 %d %v", len(s.ratioCounts), err)
+	}
+	s.Finish()
+	g := s.ByField.Groups[0]
+	if g.Count != 2 || g.RatioCount != 1 || g.RatioPct != 50 || s.ByField.Omitted != maxGroups-1 || s.ratioCounts != nil {
+		t.Fatalf("前一组或省略数有误 %+v", s.ByField)
+	}
+}
 
 func TestGroupingBounds(t *testing.T) {
 	top := 1

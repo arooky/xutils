@@ -144,7 +144,7 @@ func TestLogxCompletion(t *testing.T) {
 		if code != 0 || status != 0 || diag != "" || diag2 != "" || out != equiv || !strings.HasSuffix(out, "\n") {
 			t.Fatalf("%s 补全失败", shell)
 		}
-		for _, s := range []string{"--field", "--stats", "--bucket", "--compare-window", "--group-by", "--group-with", "--top", "--follow", "-C", "--completion", "--input-format", "--level", "jsonl", "fatal"} {
+		for _, s := range []string{"--field", "--stats", "--bucket", "--compare-window", "--group-by", "--group-with", "--ratio-field", "--top", "--follow", "-C", "--completion", "--input-format", "--level", "jsonl", "fatal"} {
 			if !strings.Contains(out, s) {
 				t.Errorf("%s 缺 %s", shell, s)
 			}

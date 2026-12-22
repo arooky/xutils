@@ -163,6 +163,7 @@
 
 [用法](docs/user/tools/logx.md) · [完整参考](docs/tools/logx.md)
 
+- **[0.17.0](docs/user/tools/logx.md#各服务有多少请求返回-503)** 静态 JSONL 统计可在 `--stats --group-by service` 后加 `--ratio-field status=503`，同时查看每组的 503 次数、总数和百分比。要保留全部请求作分母，请移除筛掉其他状态的 `--field status=503`。需要服务和状态的组合排名时继续用 `--group-with status`，两个选项不能混用。
 - **[0.16.0](docs/user/tools/logx.md#按服务和状态一起统计)** 静态 JSONL 统计支持 `--group-by service --group-with status`，`--top` 截取排名并保留未展示的命中次数。重复 `--group-by` 仍返回 2。修复空时限可能让跟随一直运行、空筛选值被忽略的问题。显式传入空的时限、级别或起止时间返回 3，非跟随模式误用时限返回 2。脚本无需限制时请省略选项。
 - **0.15.0** 连用两次 `--compare-window` 对比两个不重叠时段的命中数与每秒速率。按字段分组时可看到新增和消失的组。基线为零时百分比为 null。
 - **0.14.0** 可以按时间和字段组合分组，只取前几名时减少排序。修正目录路径识别，补充标准输入和时间边界说明。

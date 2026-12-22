@@ -226,10 +226,28 @@ def contract(tool, executable, schemas, cwd):
         grouped = run(*common, "--stats", "--group-by", "service", "--top", "1", "-", text=data)
         stats = grouped["result"]["stats"]["by_field"]
         check(stats["distinct"] == 2 and stats["omitted"] == 1 and len(stats["groups"]) == 1, "分组及未展示条数")
+        check("ratio_key" not in stats and {"ratio_count", "ratio_pct"}.isdisjoint(stats["groups"][0]),
+              "未启用占比时不应出现占比字段")
         stats["groups"][0]["count"] = 0
         reject(grouped)
         requests = (Path(__file__).resolve().parents[2] /
                     "xutils-go/internal/logx/cli/testdata/requests.jsonl").read_text(encoding="utf-8")
+        ratio = run(*common, "--stats", "--group-by", "service", "--ratio-field", "status=503", "-", text=requests)
+        field = ratio["result"]["stats"]["by_field"]
+        check(ratio["result"]["matched"] == 4 and field["ratio_key"] == "status"
+              and [(g["value"], g["ratio_count"], g["count"], g["ratio_pct"]) for g in field["groups"]]
+              == [("api", 2, 3, 66.67), ("web", 1, 1, 100)], "按全部命中分组计算占比")
+        for key, value in (("ratio_pct", 101), ("ratio_count", -1), ("ratio_count", 0.5),
+                           ("ratio_pct", None), ("ratio_count", None)):
+            broken = deepcopy(ratio)
+            group = broken["result"]["stats"]["by_field"]["groups"][0]
+            if value is None:
+                group.pop(key)
+            else:
+                group[key] = value
+            reject(broken)
+        field.pop("ratio_key")
+        reject(ratio)
         pair = run(*common, "--stats", "--group-by", "service", "--group-with", "status",
                    "--top", "1", "-", text=requests)
         pairs = pair["result"]["stats"]["by_pair"]

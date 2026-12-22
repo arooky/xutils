@@ -11,6 +11,24 @@ type fieldQuery struct {
 	raw   []string
 }
 
+func parseFieldTest(flag, item string) (fieldTest, *Error) {
+	key, value, ok := strings.Cut(item, "=")
+	if !ok || key == "" {
+		return fieldTest{}, &Error{Code: CodeInvalidInput, Message: flag + " 需要 KEY=VALUE，键不能为空"}
+	}
+	return fieldTest{key, value}, nil
+}
+
+// SetRatioField 单独保存分子条件，不能把它并入决定分母的筛选。
+func (in *Input) SetRatioField(item string) *Error {
+	test, err := parseFieldTest("--ratio-field", item)
+	if err != nil {
+		return err
+	}
+	in.ratio = &test
+	return nil
+}
+
 // WithFields 只在装配时切分键和值；重复条件与其他筛选取交集。
 func WithFields(f Filter, raw []string) (Filter, *Error) {
 	if len(raw) == 0 {
@@ -23,11 +41,11 @@ func WithFields(f Filter, raw []string) (Filter, *Error) {
 		query.raw = append(query.raw, f.fields.raw...)
 	}
 	for _, item := range raw {
-		key, value, ok := strings.Cut(item, "=")
-		if !ok || key == "" {
-			return Filter{}, &Error{Code: CodeInvalidInput, Message: "--field 需要 KEY=VALUE，键不能为空"}
+		test, err := parseFieldTest("--field", item)
+		if err != nil {
+			return Filter{}, err
 		}
-		query.tests = append(query.tests, fieldTest{key, value})
+		query.tests = append(query.tests, test)
 		query.raw = append(query.raw, item)
 	}
 	f.fields = query

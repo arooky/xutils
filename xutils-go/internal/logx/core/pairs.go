@@ -31,7 +31,12 @@ type GroupValue struct {
 
 func (in Input) NewStats(top *int) *Stats {
 	if in.GroupWith == "" {
-		return NewStats(in.GroupBy, top)
+		s := NewStats(in.GroupBy, top)
+		if in.ratio != nil && s.ByField != nil {
+			s.ByField.RatioKey = in.ratio.key
+			s.ratioCounts = make(map[groupKey]int)
+		}
+		return s
 	}
 	s := NewStats("", nil)
 	s.ByPair = &PairStats{

@@ -13,6 +13,7 @@ type Input struct {
 	GroupBy      string
 	GroupWith    string
 	fields       *fieldQuery
+	ratio        *fieldTest
 	Format       string
 	TimeField    string
 	LevelField   string
@@ -86,6 +87,9 @@ func (in Input) record(line string, lineNo int) (Event, bool, *Error) {
 			return bad("分组字段无效")
 		}
 		ev.group = &key
+		if in.ratio != nil {
+			ev.ratioMatch = matchFields(obj, []fieldTest{*in.ratio})
+		}
 		if in.GroupWith != "" {
 			second, err := classifyGroup(obj[in.GroupWith])
 			if err != nil {

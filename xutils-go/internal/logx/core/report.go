@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.16.0"
+	Version     = "0.17.0"
 	CommandName = "logx"
 )
 
@@ -50,6 +50,7 @@ type Event struct {
 	secondGroup   *groupKey
 	checkedFields *fieldQuery // 仅在本次解析和筛选间有效，留存或换条件时可从 Raw 重新比较。
 	fieldMismatch bool
+	ratioMatch    bool
 	Structured    bool      `json:"-"`
 	Path          string    `json:"path"`
 	Line          int       `json:"line"`

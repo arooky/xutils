@@ -36,6 +36,11 @@ func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
 		if _, err := fmt.Fprintf(w, "字段\t%q\t展示 %d/%d 组\t未展示 %d 次命中\n", field.Field, len(field.Groups), field.Distinct, field.Omitted); err != nil {
 			return err
 		}
+		if field.RatioKey != "" {
+			if _, err := fmt.Fprintf(w, "占比字段\t%q\t符合次数/组内命中\t百分比\n", field.RatioKey); err != nil {
+				return err
+			}
+		}
 		if err := writeGroups(w, field.Groups); err != nil {
 			return err
 		}
@@ -78,6 +83,12 @@ func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
 func writeGroups(w io.Writer, groups []core.Group) error {
 	for _, row := range groups {
 		value := groupValue(row.Type, row.Value)
+		if row.GroupRatio != nil {
+			if _, err := fmt.Fprintf(w, "分组\t%s\t%s\t%d/%d\t%.2f%%\n", row.Type, value, row.RatioCount, row.Count, row.RatioPct); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := fmt.Fprintf(w, "分组\t%s\t%s\t%d\n", row.Type, value, row.Count); err != nil {
 			return err
 		}

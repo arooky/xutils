@@ -94,7 +94,7 @@ func (t *TimeStats) finish(field *FieldStats) {
 		b := t.counts[start]
 		row := TimeBucket{Start: time.Unix(start, 0).UTC().Format(time.RFC3339), Count: b.count}
 		if field != nil {
-			rank := rankGroups(b.groups, field.Top)
+			rank := rankGroups(b.groups, field.Top, nil)
 			row.ByField = &rank
 		}
 		t.Buckets = append(t.Buckets, row)

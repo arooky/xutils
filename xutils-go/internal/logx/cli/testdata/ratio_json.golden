@@ -1,0 +1,51 @@
+{
+  "tool": "logx",
+  "version": "0.17.0",
+  "command": "logx",
+  "ok": true,
+  "result": {
+    "path": "requests.jsonl",
+    "paths": [
+      "requests.jsonl"
+    ],
+    "scanned": 4,
+    "matched": 4,
+    "level": null,
+    "since": null,
+    "until": null,
+    "stats": {
+      "by_level": {
+        "unknown": 4
+      },
+      "by_source": {
+        "requests.jsonl": 4
+      },
+      "by_field": {
+        "field": "service",
+        "top": null,
+        "ratio_key": "status",
+        "distinct": 2,
+        "omitted": 0,
+        "groups": [
+          {
+            "type": "string",
+            "value": "api",
+            "count": 3,
+            "ratio_count": 2,
+            "ratio_pct": 66.67
+          },
+          {
+            "type": "string",
+            "value": "web",
+            "count": 1,
+            "ratio_count": 1,
+            "ratio_pct": 100
+          }
+        ]
+      }
+    },
+    "exclude": null,
+    "events": []
+  },
+  "error": null
+}

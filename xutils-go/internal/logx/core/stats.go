@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"container/heap"
 	"encoding/json"
+	"math/bits"
 	"slices"
 	"strconv"
 )
@@ -15,19 +16,21 @@ const (
 
 // Stats 只累计直接命中。计数表保留类型，输出用排序后的切片。
 type Stats struct {
-	ByLevel    map[string]int `json:"by_level"`
-	BySource   map[string]int `json:"by_source"`
-	ByField    *FieldStats    `json:"by_field,omitempty"`
-	ByPair     *PairStats     `json:"by_pair,omitempty"`
-	ByTime     *TimeStats     `json:"by_time,omitempty"`
-	Comparison *Comparison    `json:"comparison,omitempty"`
-	counts     map[groupKey]int
-	keyBytes   int
+	ByLevel     map[string]int `json:"by_level"`
+	BySource    map[string]int `json:"by_source"`
+	ByField     *FieldStats    `json:"by_field,omitempty"`
+	ByPair      *PairStats     `json:"by_pair,omitempty"`
+	ByTime      *TimeStats     `json:"by_time,omitempty"`
+	Comparison  *Comparison    `json:"comparison,omitempty"`
+	counts      map[groupKey]int
+	ratioCounts map[groupKey]int
+	keyBytes    int
 }
 
 type FieldStats struct {
-	Field string `json:"field"`
-	Top   *int   `json:"top"`
+	Field    string `json:"field"`
+	Top      *int   `json:"top"`
+	RatioKey string `json:"ratio_key,omitempty"`
 	GroupRanking
 }
 
@@ -35,6 +38,23 @@ type Group struct {
 	Type  string  `json:"type"`
 	Value *string `json:"value"`
 	Count int     `json:"count"`
+	*GroupRatio
+}
+
+// 分母沿用 Group.Count，指针区分未请求占比和分子为零。
+type GroupRatio struct {
+	RatioCount int     `json:"ratio_count"`
+	RatioPct   float64 `json:"ratio_pct"`
+}
+
+// 分母为组内直接命中数，必为正。按万分之一取整，避免浮点误差和大计数乘法溢出。
+func ratioPercent(n, total int) float64 {
+	hi, lo := bits.Mul64(uint64(n), 10000)
+	q, r := bits.Div64(hi, lo, uint64(total))
+	if 2*r >= uint64(total) {
+		q++
+	}
+	return float64(q) / 100
 }
 
 type groupKey struct {
@@ -136,6 +156,8 @@ func (s *Stats) Add(ev Event) *Error {
 			}
 		} else if err := addGroup(s.counts, key, len(key.value), &s.keyBytes); err != nil {
 			return err
+		} else if s.ratioCounts != nil && ev.ratioMatch {
+			s.ratioCounts[key]++
 		}
 	}
 	if s.ByTime != nil {
@@ -236,11 +258,15 @@ func (k groupKey) outputValue() *string {
 	return nil
 }
 
-func rankGroups(counts map[groupKey]int, top *int) GroupRanking {
+func rankGroups(counts map[groupKey]int, top *int, ratioCounts map[groupKey]int) GroupRanking {
 	keys, omitted := rank(counts, top)
 	groups := make([]Group, len(keys))
 	for i, row := range keys {
 		groups[i] = Group{Type: row.key.kind, Value: row.key.outputValue(), Count: row.count}
+		if ratioCounts != nil {
+			n := ratioCounts[row.key]
+			groups[i].GroupRatio = &GroupRatio{RatioCount: n, RatioPct: ratioPercent(n, row.count)}
+		}
 	}
 	return GroupRanking{Distinct: len(counts), Omitted: omitted, Groups: groups}
 }
@@ -248,7 +274,8 @@ func rankGroups(counts map[groupKey]int, top *int) GroupRanking {
 // Finish 在所有输入验证通过后确定全局及桶内排名。
 func (s *Stats) Finish() {
 	if f := s.ByField; f != nil {
-		f.GroupRanking = rankGroups(s.counts, f.Top)
+		f.GroupRanking = rankGroups(s.counts, f.Top, s.ratioCounts)
+		s.ratioCounts = nil
 		s.counts = nil
 	}
 	if s.ByPair != nil {

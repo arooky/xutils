@@ -16,6 +16,12 @@ import (
 const pairFlags = "--input-format jsonl --stats --group-by service --group-with status"
 
 func TestPairHelpExampleAndPipe(t *testing.T) {
+	testGroupExampleAndPipe(t, pairFlags+" --top 1 requests.jsonl", "pair_human.golden",
+		pairFlags+" --top 1 --json -q -vv -", "pair_json.golden")
+}
+
+func testGroupExampleAndPipe(t *testing.T, example, fileGolden, pipe, pipeGolden string) {
+	t.Helper()
 	bin := os.Getenv("LOGX_BIN")
 	if bin == "" {
 		bin = filepath.Join(t.TempDir(), "logx")
@@ -26,9 +32,8 @@ func TestPairHelpExampleAndPipe(t *testing.T) {
 			t.Fatalf("构建失败 %v %s", err, out)
 		}
 	}
-	const example = pairFlags + " --top 1 requests.jsonl"
 	if help, _, _ := runCLI("--help"); !strings.Contains(help, "logx "+example) {
-		t.Fatal("帮助缺少双字段示例")
+		t.Fatal("帮助缺少示例", example)
 	}
 	read := func(name string) []byte {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
@@ -38,8 +43,8 @@ func TestPairHelpExampleAndPipe(t *testing.T) {
 		return bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 	}
 	for _, tc := range []struct{ args, golden string }{
-		{example, "pair_human.golden"},
-		{pairFlags + " --top 1 --json -q -vv -", "pair_json.golden"},
+		{example, fileGolden},
+		{pipe, pipeGolden},
 	} {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		cmd := exec.CommandContext(ctx, bin, strings.Fields(tc.args)...)
