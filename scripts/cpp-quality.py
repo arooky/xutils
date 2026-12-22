@@ -64,7 +64,7 @@ def release_smoke(build, report):
 
 def check_suite(planned, actual, linux, sanitized):
     expected = {tool + "_tests" for tool in TOOLS}
-    expected.add("encx_atomic_failure_tests")
+    expected.update(("encx_atomic_failure_tests", "encx_backup_plan"))
     for tool in ("hashx", "headx"):
         expected.update((tool + "_completion_tests", tool + "_bash_completion_tests"))
     for mode in ("limited", "full", "json", "quiet", "dot", "pretty", "human", "mixed", "ancestors", "duplicate"):

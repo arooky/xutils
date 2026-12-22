@@ -594,6 +594,15 @@ def contract(tool, executable, schemas, cwd):
             run("find", "--json", "--not", "utf-8", "data")
             run("convert", "--json", "--from", "utf-8", "--to", "utf-8-bom", "--dry-run", "data")
             run("newline", "--json", "--to", "crlf", "--dry-run", "data")
+            (cwd / "data.bak").write_bytes(b"old\n")
+            for cmd in [("convert", "--from", "utf-8", "--to", "utf-8-bom"), ("newline", "--to", "crlf")]:
+                for mode in [("--dry-run",), ()]:
+                    rejected = run(*cmd, "--backup", "--json", *mode, "data", "data.bak", code=3)
+                    check(rejected["result"] is None and rejected["error"]["code"] == "backup_conflict",
+                          "写入与预演均应识别同批备份冲突")
+                    check((cwd / "data").read_bytes() == "中文\n".encode()
+                          and (cwd / "data.bak").read_bytes() == b"old\n"
+                          and not (cwd / "data.bak.bak").exists(), "冲突不能改动原件或已有备份")
         if tool in ("linex", "headx", "encx"):
             run("--json", "--files0-from", "-", text="data\0")
             run("--json", "--files0-from", "-", text="data", code=3)

@@ -104,7 +104,7 @@ class GateTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
 
     def test_missing_tests(self):
-        with self.assertRaisesRegex(ValueError, "缺少必需"):
+        with self.assertRaisesRegex(ValueError, "缺少必需.*encx_backup_plan"):
             quality.check_suite({"hashx_tests"}, ET.Element("testsuite"), True, False)
 
     def test_empty_ctest(self):

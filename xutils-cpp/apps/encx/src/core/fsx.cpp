@@ -412,6 +412,7 @@ ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
     ReadResult r;
+    r.source_mode = st.st_mode & 0777;
     r.bytes.resize(static_cast<std::size_t>(st.st_size));
     std::size_t got = 0;
     while (got < r.bytes.size()) {
@@ -454,7 +455,8 @@ ReadResult read_stdin_bytes() {
     return r;
 }
 
-bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err) {
+static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err,
+                              [[maybe_unused]] std::optional<unsigned> backup_mode) {
     const auto dest = utf8_to_path(dest_utf8);
     auto parent = dest.parent_path();
     if (parent.empty()) parent = ".";
@@ -550,7 +552,21 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
         ::rmdir(tmp.c_str());
     };
     PosixFd file;
-    file.fd = ::openat(directory.fd, "payload", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666);
+    // 备份在创建时就限制权限。源权限来自读取原字节的同一 fd，并与现有备份取交集。
+    // 不修改进程 umask，也不通过事后 chmod 放宽创建时的限制。
+    mode_t create_mode = 0666;
+    if (backup_mode) {
+        create_mode &= *backup_mode;
+        struct stat previous{};
+        if (::lstat(dest.c_str(), &previous) == 0) {
+            if (S_ISREG(previous.st_mode)) create_mode &= previous.st_mode;
+        } else if (errno != ENOENT) {
+            cleanup();
+            err = "无法检查已有备份权限：" + std::string(dest_utf8);
+            return false;
+        }
+    }
+    file.fd = ::openat(directory.fd, "payload", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, create_mode);
     if (file.fd < 0) {
         cleanup();
         err = "无法独占创建临时文件：" + std::string(dest_utf8);
@@ -558,7 +574,7 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
     }
     owns_payload = true;
     struct stat original{};
-    if (::stat(dest.c_str(), &original) == 0 && S_ISREG(original.st_mode) &&
+    if (!backup_mode && ::stat(dest.c_str(), &original) == 0 && S_ISREG(original.st_mode) &&
         ::fchmod(file.fd, original.st_mode & 0777) != 0) {
         cleanup();
         err = "无法保留目标权限：" + std::string(dest_utf8);
@@ -595,11 +611,16 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
     return true;
 }
 
-bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err) {
+bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err) {
+    return atomic_write_impl(dest_utf8, bytes, err, std::nullopt);
+}
+
+bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err,
+                  unsigned source_mode) {
     // 同目录 <文件名>.bak；已存在则覆盖。读写是 I/O。
     std::string bak(dest_utf8);
     bak += ".bak";
-    return atomic_write(bak, original, err);
+    return atomic_write_impl(bak, original, err, source_mode);
 }
 
 }  // namespace encx::core

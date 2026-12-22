@@ -1,6 +1,6 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.13.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.13.0 · 日期：2026-12-13
+> 状态：v0.13.1 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.13.1 · 日期：2026-12-22
 
 [日常用法与示例](../user/tools/encx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -9,6 +9,15 @@
 ## 现行契约
 
 直接给文件名只检查编码和换行。筛选文件用 `find`。改写前先查[编码名](#22-编码名)，再对 `convert` 或 `newline` 使用 `--dry-run` 预览。实际改写针对文件路径，单独的 `-` 采用[标准输入过滤](#27-stdin)。
+
+### v0.13.1 批量备份写入保护
+
+在 GNU sed 4.9 上，单文件调用 `sed -i.bak s/A/C/ a` 会保留原件的权限，但把 `a` 和 `a.bak` 同时交给 `sed -i.bak` 时，第二次读到的可能是刚写出的备份。Encx 为整批改写增加以下约束。
+
+- `convert` 或 `newline` 指定 `--backup` 后，先按目录遍历和 `--exclude` 规则展开一次路径，再同时检查所有输入及其 `.bak`。重复输入、输入与备份重合、不同路径指向同一普通文件均拒绝。显式指定但暂不存在的名字也为输入保留。检查不依赖内容是否会变化，`--dry-run` 与实际写入相同。发现冲突返回 `backup_conflict` / 3，`result=null`，本批不写入任何文件。
+- 解析父目录后比较末段名称，Windows 忽略大小写。能取得文件标识时再比较文件身份，覆盖硬链接和符号链接别名。只指定单个链接时仍读链接目标并替换链接所在目录项，其它硬链接保留原字节。路径检查要求额外保存整批文件名，文件内容仍逐个读取。
+- 无冲突时仍只在内容改变后备份，已有同名普通备份可覆盖。POSIX 以 `0666`、原件读取句柄的权限位、已有普通备份的权限位取交集后创建备份，创建时仍受系统权限策略限制。不复制执行位、所有者或 ACL。原件替换规则不变。
+- 检查只约束本批，无法阻止后续外部改名或并发写入。单文件替换仍是原子操作。后续文件读取、转换、备份或替换失败沿用逐项错误处理，不回滚已完成项。回归见[批量备份实物测试](../../xutils-cpp/tests/encx/backup-plan.py)。
 
 ### v0.13.0 只读 NUL 路径清单
 
@@ -78,7 +87,7 @@ JSON 的 `command` 记录实际操作（`inspect` / `find` / `convert` / `newlin
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.13.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.13.1` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -477,7 +486,7 @@ encx convert samples/fixtures/tree/src/main.cpp --from cp1252 --to utf-8 --dry-r
 | 0 | 成功 | inspect 全部成功（含 expect 匹配；含 `--control-characters` 报出控制字符；含 `inspect -`）；find 扫描完成且无命中（检测 canonical 等于 `--not`；缺省 utf-8，故无非 utf-8 命中，含 `find -` 为 utf-8、含纯 ASCII）；convert/newline 全部写完或已是目标或 dry-run 报告成功；stdin 过滤器成功写出转换体；completion / man 正常输出脚本或 roff |
 | 1 | 一般性失败 / 结果为否 | find 发现至少 1 个 canonical 不等于 `--not` 的文件（缺省即非 utf-8，含 stdin、含 binary/unknown）；`--expect-*` 不匹配；目录遍历跳过（目录链接、内部 binary）；批次部分失败 |
 | 2 | 用法错误 | 未知子命令/flag、缺路径、缺 `--to`、非法编码名/换行名、`find --not` 不在编码白名单、`-` 与真实路径混用或多个 `-`、`--exclude` 缺值、对 `-` 传 `--backup`、`inspect`/`find` 传 `--backup`；completion 缺 shell、shell 非法或多余参数；man 多余参数；向 completion / man 传入 `--json` 或数据命令专属选项 |
-| 3 | 输入无效 | 空路径；单文件或 stdin binary/unknown 无法转；显式 `--from` 解码失败；`--exclude` 空模式或 glob 语法非法 |
+| 3 | 输入无效 | 批量备份路径冲突、空路径；单文件或 stdin binary/unknown 无法转；显式 `--from` 解码失败；`--exclude` 空模式或 glob 语法非法 |
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 顶层路径无权限：顶层目录无法列出，或顶层显式文件打开被拒绝 |
 | 10-63 | 工具自定义 | 暂无占用 |
@@ -504,7 +513,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -550,6 +559,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag/参数组合、缺 `--to`、`find --not` 不在编码白名单、`-` 与真实路径混用或多个 `-`、`--exclude` 缺值、对 `-` 传 `--backup`、`inspect`/`find` 传 `--backup` |
 | `invalid_input` | 3 | 空路径 |
+| `backup_conflict` | 3 | 启用备份时输入或备份路径重复或重合，整批未写入 |
 | `invalid_exclude` | 3 | `--exclude` 空模式或 glob 语法非法 |
 | `not_found` | 4 | 顶层不存在 |
 | `permission_denied` | 5 | 顶层无权限：顶层目录无法列出，或顶层显式文件打开被拒绝。深层不用此码 |
@@ -719,14 +729,14 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 
 ### 8.3 smoke
 
-`scripts/smoke/tools.ps1` 已登记 `encx`。`scripts/smoke/cases/encx.ps1` 检查 `-V` 输出 `encx 0.13.0`。其余检查包括 inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.13.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。旧版 `release-cpp.yml` 已移除。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
+`scripts/smoke/tools.ps1` 已登记 `encx`。`scripts/smoke/cases/encx.ps1` 检查 `-V` 输出 `encx 0.13.1`。其余检查包括 inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.13.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。旧版 `release-cpp.yml` 已移除。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.13.0`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
+- `-V/--version` 输出 `encx 0.13.1`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

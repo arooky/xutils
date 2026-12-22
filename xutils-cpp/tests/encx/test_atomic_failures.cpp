@@ -168,7 +168,7 @@ TEST_CASE("写入刷新关闭替换各阶段失败均保全目标和旁侧文件
             fault = f; fault_hits = 0;
             std::string error;
             const std::vector<std::byte> payload(9, std::byte{'X'});
-            const bool ok = backup ? encx::core::write_backup(encx::core::path_to_utf8(dest), payload, error)
+            const bool ok = backup ? encx::core::write_backup(encx::core::path_to_utf8(dest), payload, error, 0600)
                                    : encx::core::atomic_write(encx::core::path_to_utf8(dest), payload, error);
             CHECK_FALSE(ok);
             CHECK(fault_hits == 1);

@@ -35,7 +35,7 @@ TEST_CASE("atomic_write 和 backup 真实文件限额写入失败保留原目标
             const std::vector<std::byte> payload(4, std::byte{'N'});
             std::string error;
             const bool ok = backup
-                ? encx::core::write_backup(encx::core::path_to_utf8(base), payload, error)
+                ? encx::core::write_backup(encx::core::path_to_utf8(base), payload, error, 0600)
                 : encx::core::atomic_write(encx::core::path_to_utf8(base), payload, error);
             ::_exit(!ok && !error.empty() ? 0 : 101);
         }

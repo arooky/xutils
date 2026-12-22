@@ -32,7 +32,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.13\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.13\.1' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -98,7 +98,7 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.13.0' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.13.1' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
@@ -145,7 +145,7 @@ if ($needEncx) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
                 $after = [System.IO.File]::ReadAllBytes($encxSjisTmp)
-                $o.ok -eq $true -and $o.version -eq '0.13.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.13.1' -and
                     $f.encoding_from -eq 'shift-jis' -and $f.encoding_to -eq 'utf-8' -and
                     $after.Length -eq 3 -and $after[0] -eq 0xE3 -and $after[1] -eq 0x81 -and $after[2] -eq 0x82
             }
@@ -170,7 +170,7 @@ if ($needEncx) {
                 -Validate { param($r)
                     $o = $r.StdOut | ConvertFrom-Json
                     $f = $o.result.files[0]
-                    $o.ok -eq $true -and $o.version -eq '0.13.0' -and
+                    $o.ok -eq $true -and $o.version -eq '0.13.1' -and
                         $f.encoding_from -eq $codec.Name -and $f.encoding_to -eq 'utf-8' -and
                         [System.IO.File]::ReadAllText($encxCodecTmp) -ceq $codec.Text -and
                         [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxCodecBak)) -eq [Convert]::ToHexString($codec.Bytes)
@@ -235,7 +235,7 @@ if ($needEncx) {
     Invoke-Case -Name 'man roff' -Exe $Encx -Expect 0 `
         -CliArgs @('man') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.13\.0' }
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.13\.1' }
 
     Invoke-Case -Name 'man 多余参数' -Exe $Encx -Expect 2 `
         -CliArgs @('man', 'extra') `

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:encx:output:0.13.0",
-  "title": "encx 0.13.0 编码检测",
+  "$id": "urn:xutils:encx:output:0.13.1",
+  "title": "encx 0.13.1 编码检测",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "encx"},
-    "version": {"const": "0.13.0"},
+    "version": {"const": "0.13.1"},
     "command": {"enum": ["inspect", "convert", "newline", "find"]},
     "ok": {"type": "boolean"},
     "result": {},

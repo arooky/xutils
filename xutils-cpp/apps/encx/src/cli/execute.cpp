@@ -322,6 +322,59 @@ Converted newline_buffer(std::string display, const std::vector<std::byte>& byte
     return c;
 }
 
+// 仅 --backup 需要先冻结整批文件名。转换仍逐文件读取，不保留整批原文。
+template <class Transform>
+void rewrite_files(output::Report& report, const std::vector<std::string>& paths, bool backup,
+                   std::span<const std::string> exclude, Transform transform) {
+    std::vector<core::ListResult> lists;
+    if (backup) {
+        lists.reserve(paths.size());
+        for (const auto& p : paths) lists.push_back(core::list_targets(p, exclude));
+        if (auto error = core::backup_conflict(paths, lists)) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{"backup_conflict", std::move(*error)};
+            return;
+        }
+    }
+
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        auto listed = backup ? std::move(lists[i]) : core::list_targets(paths[i], exclude);
+        if (listed.failed_top) {
+            bump(report, listed.top_exit);
+            report.files.push_back(fail_file(paths[i], listed.top_code, listed.top_message, listed.top_exit));
+            continue;
+        }
+        for (const auto& msg : listed.skip_messages) {
+            std::cerr << "encx: " << msg << '\n';
+            bump(report, listed.walk_exit);
+        }
+        for (const auto& item : listed.files) {
+            auto read = core::read_all_bytes(item.open_utf8);
+            if (!read.ok) {
+                auto f = fail_read(item, read);
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            auto c = transform(item, read.bytes);
+            if (c.file.ok && c.have_encoded && c.file.changed && !report.dry_run) {
+                std::string err;
+                if ((backup && !core::write_backup(item.open_utf8, read.bytes, err, read.source_mode)) ||
+                    !core::atomic_write(item.open_utf8, c.encoded, err)) {
+                    c.file.ok = false;
+                    c.file.changed = false;
+                    c.file.error = output::ErrorInfo{"io_error", std::move(err)};
+                    c.file.exit_code = core::kExitNo;
+                }
+            }
+            bump(report, c.file.exit_code);
+            report.files.push_back(std::move(c.file));
+        }
+        append_walk_failures(report, listed);
+    }
+    set_top_error_if_needed(report);
+}
+
 }  // namespace
 
 output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& arguments,
@@ -426,26 +479,6 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
         return report;
     }
 
-    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8,
-                         const std::vector<std::byte>& original) {
-        if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
-            std::string err;
-            if (backup && !core::write_backup(open_utf8, original, err)) {
-                c.file.ok = false;
-                c.file.changed = false;
-                c.file.error = output::ErrorInfo{"io_error", err};
-                c.file.exit_code = core::kExitNo;
-            } else if (!core::atomic_write(open_utf8, c.encoded, err)) {
-                c.file.ok = false;
-                c.file.changed = false;
-                c.file.error = output::ErrorInfo{"io_error", err};
-                c.file.exit_code = core::kExitNo;
-            }
-        }
-        bump(report, c.file.exit_code);
-        report.files.push_back(std::move(c.file));
-    };
-
     if (dash == DashMode::Stdin) {
         auto read = core::read_stdin_bytes();
         auto c = convert_buffer("-", read.bytes, from_enc, *to_enc, false);
@@ -459,32 +492,9 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
         return report;
     }
 
-    for (const auto& p : paths) {
-        auto listed = core::list_targets(p, exclude);
-        if (listed.failed_top) {
-            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
-            bump(report, f.exit_code);
-            report.files.push_back(std::move(f));
-            continue;
-        }
-        for (const auto& msg : listed.skip_messages) {
-            std::cerr << "encx: " << msg << '\n';
-            bump(report, listed.walk_exit);
-        }
-        for (const auto& item : listed.files) {
-            auto read = core::read_all_bytes(item.open_utf8);
-            if (!read.ok) {
-                auto f = fail_read(item, read);
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            apply_one(convert_buffer(item.display, read.bytes, from_enc, *to_enc, item.from_directory), true,
-                      item.open_utf8, read.bytes);
-        }
-        append_walk_failures(report, listed);
-    }
-    set_top_error_if_needed(report);
+    rewrite_files(report, paths, backup, exclude, [&](const core::ListedFile& item, const auto& bytes) {
+        return convert_buffer(item.display, bytes, from_enc, *to_enc, item.from_directory);
+    });
     return report;
 }
 
@@ -525,26 +535,6 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
         return report;
     }
 
-    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8,
-                         const std::vector<std::byte>& original) {
-        if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
-            std::string err;
-            if (backup && !core::write_backup(open_utf8, original, err)) {
-                c.file.ok = false;
-                c.file.changed = false;
-                c.file.error = output::ErrorInfo{"io_error", err};
-                c.file.exit_code = core::kExitNo;
-            } else if (!core::atomic_write(open_utf8, c.encoded, err)) {
-                c.file.ok = false;
-                c.file.changed = false;
-                c.file.error = output::ErrorInfo{"io_error", err};
-                c.file.exit_code = core::kExitNo;
-            }
-        }
-        bump(report, c.file.exit_code);
-        report.files.push_back(std::move(c.file));
-    };
-
     if (dash == DashMode::Stdin) {
         auto read = core::read_stdin_bytes();
         auto c = newline_buffer("-", read.bytes, from_enc, *to_nl, false);
@@ -558,32 +548,9 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
         return report;
     }
 
-    for (const auto& p : paths) {
-        auto listed = core::list_targets(p, exclude);
-        if (listed.failed_top) {
-            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
-            bump(report, f.exit_code);
-            report.files.push_back(std::move(f));
-            continue;
-        }
-        for (const auto& msg : listed.skip_messages) {
-            std::cerr << "encx: " << msg << '\n';
-            bump(report, listed.walk_exit);
-        }
-        for (const auto& item : listed.files) {
-            auto read = core::read_all_bytes(item.open_utf8);
-            if (!read.ok) {
-                auto f = fail_read(item, read);
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            apply_one(newline_buffer(item.display, read.bytes, from_enc, *to_nl, item.from_directory), true,
-                      item.open_utf8, read.bytes);
-        }
-        append_walk_failures(report, listed);
-    }
-    set_top_error_if_needed(report);
+    rewrite_files(report, paths, backup, exclude, [&](const core::ListedFile& item, const auto& bytes) {
+        return newline_buffer(item.display, bytes, from_enc, *to_nl, item.from_directory);
+    });
     return report;
 }
 

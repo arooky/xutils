@@ -1,9 +1,10 @@
 # encx 可执行文件 + 可单测的 core/output 静态库。
-set(ENCX_VERSION_VALUE "0.13.0")
+set(ENCX_VERSION_VALUE "0.13.1")
 
 find_package(Iconv REQUIRED)
 
 add_library(encx_core STATIC
+  src/core/backup_plan.cpp
   src/core/encoding.cpp
   src/core/fsx.cpp
   src/core/glob.cpp

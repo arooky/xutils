@@ -100,6 +100,8 @@ inspect 的 \fB\-\-expect\-newline\fR 为 lf、crlf、cr、none。
 .TP
 \fB\-\-backup\fR
 仅 convert / newline 的真实路径写回前留同目录 .bak。
+已有备份会被覆盖。写入前检查全批输入和备份路径。重复或冲突时整批不写入，预览也返回 3。
+POSIX 备份权限受原件、已有普通备份和创建权限限制。
 .TP
 \fB\-\-exclude\fR \fIglob\fR
 可重复。递归时排除相对路径。空模式或非法 glob 退出码 3。
@@ -139,7 +141,7 @@ convert 为目标编码（不含 auto，另含 iso-8859-1、shift-jis、cp932 �
 用法错误。含 completion 缺参、非法或多余参数，man 多余参数，以及向工件命令传入 \-\-json 或数据命令专属选项。
 .TP
 .B 3
-输入无效。空路径、无法转码、非法 exclude。
+输入无效。空路径、无法转码、非法 exclude 或备份路径冲突。
 .TP
 .B 4
 资源不存在。

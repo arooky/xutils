@@ -34,3 +34,7 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME encx_files0 COMMAND "${Python3_EXECUTABLE}" -X utf8
   "${CMAKE_CURRENT_SOURCE_DIR}/files0.py" "$<TARGET_FILE:encx>")
 set_tests_properties(encx_files0 PROPERTIES TIMEOUT 90)
+
+add_test(NAME encx_backup_plan COMMAND "${Python3_EXECUTABLE}" -X utf8
+  "${CMAKE_CURRENT_SOURCE_DIR}/backup-plan.py" "$<TARGET_FILE:encx>")
+set_tests_properties(encx_backup_plan PROPERTIES TIMEOUT 90)

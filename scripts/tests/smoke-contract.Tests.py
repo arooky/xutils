@@ -31,7 +31,7 @@ VERSION_UPDATES = {
     "dnsx": ("0.12.0", "0.12.4", 14),
     "driftx": ("0.7.0", "0.11.1", 7),
     "emptyx": ("0.4.4", "0.5.2", 2),
-    "encx": ("0.12.0", "0.13.0", 3),
+    "encx": ("0.12.0", "0.13.1", 3),
     "envx": ("0.6.0", "0.7.0", 2),
     "gitrecent": ("0.7.0", "0.12.0", 5),
     "gitwhy": ("0.6.0", "0.8.0", 6),
@@ -281,7 +281,7 @@ def verify_structure(original, run):
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2
-            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.13\.0")
+            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.13\.1")
         if name == "envx":
             # 仅在框架依赖 apphost 下传入明确的私有运行时根，Windows 与 Linux 同一规则。
             before = "if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull,"

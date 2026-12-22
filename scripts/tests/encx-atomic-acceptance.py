@@ -26,7 +26,7 @@ def run(args, expected=0):
 
 try:
     version = run(['--version']).stdout.decode().strip()
-    assert version == 'encx 0.11.2'
+    assert version == 'encx 0.13.1'
     assert b'encx' in run(['--help']).stdout
     assert version.encode() in run(['man']).stdout
     with tempfile.TemporaryDirectory(prefix='encx-f01-') as t:
@@ -36,7 +36,7 @@ try:
         target.write_bytes(b'a\nb\n')
         side.write_bytes(b'UNRELATED-SIDECAR')
         response = json.loads(run(['newline', target, '--to', 'crlf', '--json']).stdout)
-        assert response['version'] == '0.11.2' and response['ok']
+        assert response['version'] == '0.13.1' and response['ok']
         assert target.read_bytes() == b'a\r\nb\r\n'
         assert side.read_bytes() == b'UNRELATED-SIDECAR', 'F01 仍破坏旁侧文件'
         protected = root/'protected'
@@ -58,6 +58,14 @@ try:
         target.write_bytes(original)
         backup = root/'sample.txt.bak'
         backup.write_bytes(b'OLD-BACKUP')
+        # 冲突必须在全批首次写入之前失败，包括预览。保留双流和原退出码。
+        for command, to in [('convert', 'utf-8-bom'), ('newline', 'crlf')]:
+            for flags in ([], ['--dry-run']):
+                conflict = json.loads(run([command, target, backup, '--to', to, '--backup', '--json', *flags], 3).stdout)
+                assert conflict['error']['code'] == 'backup_conflict' and conflict['result'] is None
+                assert not conflict['ok'] and conflict['command'] == command
+                assert target.read_bytes() == original and backup.read_bytes() == b'OLD-BACKUP'
+                assert not (root/'sample.txt.bak.bak').exists()
         jobs = [subprocess.Popen([str(exe), 'newline', str(target), '--to', 'crlf', '--backup', '--json'],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(12)]
         successes = 0
