@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:timex:output:0.7.0",
-  "title": "timex 0.7.0 执行时间统计",
+  "$id": "urn:xutils:timex:output:0.7.1",
+  "title": "timex 0.7.1 执行时间统计",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "timex"},
-    "version": {"const": "0.7.0"},
+    "version": {"const": "0.7.1"},
     "command": {"enum": ["timex"]},
     "ok": {"type": "boolean"},
     "result": {},

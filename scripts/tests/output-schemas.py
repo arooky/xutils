@@ -600,6 +600,10 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "timex":
         row = run("--json", "--", sys.executable, "-I", "-c", "pass")
         malformed(row, "runs", 0)
+        invalid = run("--json", "--timeout", "0.00001ms", "--", sys.executable, "-I", "-c",
+                      "from pathlib import Path; Path('started').touch()", code=3)
+        check(invalid["error"]["code"] == "invalid_duration" and not (cwd / "started").exists(),
+              "不可表示的时长不能启动被测程序")
         cmd = (sys.executable, "-I", "-c", "import sys;sys.stdout.buffer.write(b'x');sys.stderr.buffer.write(b'y')")
         run("--json", "--discard-child-output", "--", *cmd)
         run("--json", "--child-output-dir", ".", "--", *cmd)

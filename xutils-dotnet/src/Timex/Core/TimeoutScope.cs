@@ -10,6 +10,11 @@ internal sealed class TimeoutScope : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _completion;
+    private readonly long _started;
+
+    internal TimeSpan Timeout { get; }
+    private TimeSpan Remaining => Timeout - Stopwatch.GetElapsedTime(_started);
+    internal bool Expired => Remaining <= TimeSpan.Zero;
 
     internal TimeoutScope(CancellationTokenSource target, TimeSpan timeout, TimeSpan? maximumDelay = null)
     {
@@ -18,17 +23,18 @@ internal sealed class TimeoutScope : IDisposable
         {
             throw new ArgumentOutOfRangeException(nameof(maximumDelay));
         }
-        _completion = CancelWhenDueAsync(target, timeout, limit);
+        Timeout = timeout;
+        _started = Stopwatch.GetTimestamp();
+        _completion = CancelWhenDueAsync(target, limit);
     }
 
-    private async Task CancelWhenDueAsync(CancellationTokenSource target, TimeSpan timeout, TimeSpan limit)
+    private async Task CancelWhenDueAsync(CancellationTokenSource target, TimeSpan limit)
     {
-        var elapsed = Stopwatch.StartNew();
         try
         {
             while (true)
             {
-                TimeSpan remaining = timeout - elapsed.Elapsed;
+                TimeSpan remaining = Remaining;
                 if (remaining <= TimeSpan.Zero)
                 {
                     target.Cancel();

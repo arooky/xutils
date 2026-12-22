@@ -84,7 +84,9 @@ internal static class ManPage
         .SH DURATION
         正时长可用500ms、5s、1.5s、1m30s；各段单位为ms、s或m。
         .br
-        0、负值、无单位、非有限值、超过TimeSpan的单段/累计时长均拒绝。
+        累计时长至少为 0.0001ms。负值、无单位、非有限值、超过TimeSpan的单段/累计时长均拒绝。
+        .br
+        每轮启动前检查取消与单轮时限。已取消返回 1，已到期返回 124。
         .SH ARGUMENTS
         推荐将timex选项放在命令前，用物理 \-\- 隔离命令及其参数。
         .br

@@ -39,6 +39,6 @@ internal sealed class TimexException(string code, string message, int exitCode) 
     /// <summary>超时提示中的时长呈现：不足 1 秒用毫秒，否则用秒（与 --timeout 输入形态呼应）。</summary>
     private static string FormatDuration(TimeSpan duration)
         => duration.TotalSeconds < 1
-            ? $"{duration.TotalMilliseconds:0.###}ms"
+            ? $"{duration.TotalMilliseconds:0.####}ms"
             : $"{duration.TotalSeconds:0.###}s";
 }

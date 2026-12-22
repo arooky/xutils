@@ -133,7 +133,7 @@ internal static class CommandRuntime
             Console.Error.WriteLine(code switch
             {
                 "command_not_found" or "command_failed" => "请确认命令是可直接执行的程序；shell 内建需通过其 shell 运行。",
-                "invalid_duration" => "请使用正时长，例如 500ms、5s 或 1m30s。",
+                "invalid_duration" => "请使用至少 0.0001ms 的正时长，例如 500ms、5s 或 1m30s。",
                 "invalid_max_runs" => "--max-runs 请使用 1..100000 的整数，并同时提供 --min-time。",
                 "child_output_error" => "请确认目录可写、文件名未占用，且后台进程没有继续使用输出管道。",
                 "cancelled" => "已取消计时，未生成完整计时结果。",

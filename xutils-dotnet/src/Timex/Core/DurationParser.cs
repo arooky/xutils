@@ -68,15 +68,11 @@ internal static class DurationParser
             }
         }
 
-        // 语法合法但时长为 0（如 0s）对超时无意义，按非法输入拒绝。
-        if (milliseconds <= 0 || !double.IsFinite(milliseconds))
-        {
-            throw TimexException.InvalidDuration(input!);
-        }
-
         try
         {
-            return TimeSpan.FromMilliseconds(milliseconds);
+            // 先累加各段，再按实际可表示的刻度检查，避免正小数换算成零时长。
+            TimeSpan duration = TimeSpan.FromMilliseconds(milliseconds);
+            return duration > TimeSpan.Zero ? duration : throw TimexException.InvalidDuration(input!);
         }
         catch (OverflowException)
         {

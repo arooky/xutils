@@ -19,6 +19,24 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
 
     public SamplingProcessTests(SamplingHelperFixture helper) => _helper = helper;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DurationBelowOneTick_RejectsBeforeStartingWarmupOrOpeningFiles(bool auto)
+    {
+        using WorkDir work = WorkDir.Create();
+        string[] options = auto ? ["--min-time", "0.00001ms", "--max-runs", "3"] : ["--timeout", "0.00001ms"];
+        string output = Path.GetDirectoryName(work.Journal)!;
+        CliResult result = TimexProcess.Run(["--json", "--warmup", "1", "--child-output-dir", output,
+            .. options, "--", _helper.ExePath, "--journal", work.Journal]);
+        Assert.Equal(3, result.Exit);
+        Assert.Empty(result.StdErr);
+        Assert.Equal("invalid_duration", TimexProcess.Envelope(result.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.False(File.Exists(work.Journal));
+        Assert.False(File.Exists(Path.Combine(output, "stdout.bin")));
+        Assert.False(File.Exists(Path.Combine(output, "stderr.bin")));
+    }
+
     [Fact]
     public void Stdout_MinTimeStop_ForwardsArguments()
     {
@@ -31,7 +49,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.7.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());

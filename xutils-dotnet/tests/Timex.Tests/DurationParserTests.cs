@@ -13,6 +13,8 @@ public class DurationParserTests
     [Theory]
     [InlineData("500ms", 500)]
     [InlineData("1ms", 1)]
+    [InlineData("0.0001ms", 0.0001)]
+    [InlineData("0.00005ms0.00005ms", 0.0001)]
     [InlineData("5s", 5_000)]
     [InlineData("1.5s", 1_500)]
     [InlineData("0.5s", 500)]
@@ -41,6 +43,7 @@ public class DurationParserTests
     [InlineData("-1s")]        // 负号不接受（负时长无意义）
     [InlineData("0s")]         // 语法合法但时长为 0，对超时无意义
     [InlineData("0ms")]        // 同上（边界）
+    [InlineData("0.00001ms")]  // 正值，换算为 TimeSpan 后不足一刻度
     [InlineData("0")]          // 缺单位且为 0
     [InlineData("1.2.3s")]     // 数值段非法
     [InlineData("1h")]         // 单位超出 ms|s|m

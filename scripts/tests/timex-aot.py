@@ -88,14 +88,14 @@ def body(r):
     text = r.stdout.decode('utf-8')
     start = text.index('{"tool":"timex"')
     o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.7.0' and o['command'] == 'timex'
+    assert o['tool'] == 'timex' and o['version'] == '0.7.1' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
-    assert o['tool']=='timex' and o['version']=='0.7.0' and o['command']=='timex'
+    assert o['tool']=='timex' and o['version']=='0.7.1' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -160,7 +160,7 @@ for name in ['1s','man','completion','--man']:
     shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
 env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.7.0' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.7.1' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
 for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
  'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',
@@ -214,7 +214,7 @@ invalid=[(['--t11-invalid'],2,'usage_error'),(['--t11-invalid=value'],2,'usage_e
  (['--man'],2,'usage_error'),(['--man=false'],2,'usage_error'),
  (['--completion','bash'],2,'usage_error'),(['--completion','fish'],2,'usage_error')]
 for flag in ['--min-time','--timeout']:
-    for value in ['0s','0ms','-1s','abc','1h','9'*300+'s','600000000000s600000000000s']:
+    for value in ['0s','0ms','0.00001ms','-1s','abc','1h','9'*300+'s','600000000000s600000000000s']:
         opts=[flag,value]+(['--max-runs','2'] if flag=='--min-time' else [])
         invalid.append((opts,3,'invalid_duration'))
 for v in ['0','100001','-1','1.5','abc','+3']:
@@ -228,6 +228,10 @@ for i,opts in enumerate([['--min-time'],['--min-time','1s','--max-runs'],['--tim
 failed(product('missing-command',['--json'],expected=2),'usage_error')
 failed(product('empty-command',['--json'],[''],expected=2),'usage_error')
 failed(product('large-runs-first-timeout',['--json','--runs','2147483647','--timeout','1ms'],[h,'--block'],expected=124),'timeout')
+# 一刻度为合法时长。启动前已经耗尽时不能继续执行命令，错误优先于命令不存在。
+expired = product('expired-before-start', ['--json','--timeout','0.0001ms'], [str(run/'nonexistent')], expected=124)
+failed(expired, 'timeout')
+assert '0.0001ms' in json.loads(expired.stdout)['error']['message']
 failed(product('spawn-missing',['--json'],[str(run/'nonexistent')],expected=1),'command_not_found')
 nonexe=run/'不可执行.txt';nonexe.write_text('not executable',encoding='utf-8')
 failed(product('spawn-invalid',['--json'],[str(nonexe)],expected=1),'command_failed')

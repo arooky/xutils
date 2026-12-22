@@ -130,6 +130,14 @@ internal static class CommandTimer
             unixBefore = UnixRUsage.Capture();
         }
 
+        // 准备参数及采集资源期间也可能收到取消。启动前按实际经过的时间再核对一次，
+        // 即使计时任务尚未被调度，也不应在时限已到时尝试执行命令。
+        ThrowIfCancelled(ct);
+        if (deadline is { Expired: true })
+        {
+            throw TimexException.Timeout(fileName, deadline.Timeout);
+        }
+
         var stopwatch = Stopwatch.StartNew();
         try
         {
@@ -242,6 +250,12 @@ internal static class CommandTimer
             unroundedMs);
     }
 
+    private static void ThrowIfCancelled(CancellationToken caller)
+    {
+        caller.ThrowIfCancellationRequested();
+        _consoleCancel.Token.ThrowIfCancellationRequested();
+    }
+
     /// <summary>
     /// 可替换的单轮执行器（测试注入确定性耗时）。生产路径为 <see cref="ExecuteOnceMeasuredAsync"/>。
     /// 参数：轮次序号、是否采集资源、取消令牌。
@@ -263,16 +277,17 @@ internal static class CommandTimer
         SamplingBudget? sampling = null,
         RunInvoker? run = null, ChildOutput? childOutput = null)
     {
-        Task<MeasuredRun> Invoke(int runIndex, bool collect, CancellationToken token)
-            => run is null
-                ? ExecuteOnceMeasuredAsync(fileName, args, timeout, runIndex, token, collect, childOutput)
-                : run(runIndex, collect, token);
+        Task<MeasuredRun> Invoke(int runIndex, bool collect)
+        {
+            ThrowIfCancelled(ct);
+            return run is null
+                ? ExecuteOnceMeasuredAsync(fileName, args, timeout, runIndex, ct, collect, childOutput)
+                : run(runIndex, collect, ct);
+        }
 
         for (int i = 0; i < warmup; i++)
         {
-            // 取消落在两轮之间时不再启动下一轮（含预热之后的第一轮测量）
-            ct.ThrowIfCancellationRequested();
-            await Invoke(0, collect: false, ct);
+            await Invoke(0, collect: false);
         }
 
         // 按实际完成轮数增长；不能因很大的合法请求在首轮超时/取消前预分配整批数组。
@@ -284,8 +299,7 @@ internal static class CommandTimer
         {
             for (int i = 0; i < runs; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                MeasuredRun measured = await Invoke(i + 1, collectResources, ct);
+                MeasuredRun measured = await Invoke(i + 1, collectResources);
                 timings.Add(measured.Timing);
                 onRunCompleted?.Invoke(measured.Timing);
             }
@@ -295,8 +309,7 @@ internal static class CommandTimer
             string? stopReason = null;
             for (int i = 0; i < sampling.MaxRuns; i++)
             {
-                ct.ThrowIfCancellationRequested();
-                MeasuredRun measured = await Invoke(i + 1, collectResources, ct);
+                MeasuredRun measured = await Invoke(i + 1, collectResources);
                 timings.Add(measured.Timing);
                 onRunCompleted?.Invoke(measured.Timing);
                 // 预算只加未舍入毫秒，不用已经保留三位小数的 DurationMs
