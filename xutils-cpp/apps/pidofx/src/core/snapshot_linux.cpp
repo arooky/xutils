@@ -139,8 +139,8 @@ std::optional<std::uint32_t> parse_ppid_from_stat(std::string_view line) {
 }
 #endif
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory,
-                       const SnapshotReader* reader) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader) {
+    (void)with_parent;
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -150,12 +150,6 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         s.error_message = "无法读取 /proc";
         s.exit_code = kExitPermission;
         return s;
-    }
-    std::optional<std::int64_t> btime;
-    long clk_tck = 0;
-    if (with_started) {
-        btime = read_btime();
-        clk_tck = sysconf(_SC_CLK_TCK);
     }
     for (;;) {
         // 单项信息读取可能改变 errno，必须在每次 readdir 前单独清零。
@@ -182,39 +176,53 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         if (with_command_line) {
             r.command_line = read_cmdline(pid);
         }
-        if (with_parent || (with_started && btime)) {
-            const std::string stat = read_all("/proc/" + std::to_string(pid) + "/stat", false);
-            if (with_parent) {
-                const auto parent = parse_ppid_from_stat(stat);
-                r.ppid_available = parent.has_value();
-                r.ppid = parent.value_or(0);
-            }
-            if (with_started && btime) {
-                r.started_at = started_at_from_stat(stat, *btime, clk_tck);
-            }
-        }
-        if (with_paths) {
-            r.exe_path = read_exe(pid);
-        }
-        if (with_memory) {
-            r.rss_bytes = read_rss_bytes(pid);
-        }
         s.processes.push_back(std::move(r));
     }
     s.ok = true;
     return s;
 #else
     (void)with_command_line;
-    (void)with_parent;
-    (void)with_paths;
-    (void)with_started;
-    (void)with_memory;
     (void)reader;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
     s.error_message = "pidofx v0.7 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
+#endif
+}
+
+void read_details(std::vector<ProcessRecord>& matches, DetailFields fields) {
+#if defined(__linux__)
+    if (matches.empty() || (!fields.parent && !fields.paths && !fields.started && !fields.memory)) return;
+    std::optional<std::int64_t> btime;
+    long clk_tck = 0;
+    if (fields.started) {
+        btime = read_btime();
+        clk_tck = sysconf(_SC_CLK_TCK);
+    }
+    for (auto& r : matches) {
+        const auto pid = r.pid;
+        if (fields.parent || (fields.started && btime)) {
+            const std::string stat = read_all("/proc/" + std::to_string(pid) + "/stat", false);
+            if (fields.parent) {
+                const auto parent = parse_ppid_from_stat(stat);
+                r.ppid_available = parent.has_value();
+                r.ppid = parent.value_or(0);
+            }
+            if (fields.started && btime) {
+                r.started_at = started_at_from_stat(stat, *btime, clk_tck);
+            }
+        }
+        if (fields.paths) {
+            r.exe_path = read_exe(pid);
+        }
+        if (fields.memory) {
+            r.rss_bytes = read_rss_bytes(pid);
+        }
+    }
+#else
+    (void)matches;
+    (void)fields;
 #endif
 }
 

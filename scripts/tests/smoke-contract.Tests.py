@@ -43,7 +43,7 @@ VERSION_UPDATES = {
     "newerx": ("0.5.0", "0.5.3", 3),
     "ownx": (r"0\.10\.2", r"0\.12\.1", 1),
     "pathx": ("0.8.3", "0.8.6", 1),
-    "pidofx": (r"0\.6\.3", r"0\.7\.0", 1),
+    "pidofx": (r"0\.6\.3", r"0\.7\.1", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.7.1", 2),
     "retryx": ("0.4.0", "0.4.3", 2),
@@ -856,7 +856,7 @@ def verify_structure(original, run):
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
+            $o.ok -eq $true -and $o.version -ceq '0.7.1' -and $o.result.match_count -ge 1 -and
                 @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
                 @($o.result.processes | Where-Object {
                     ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or

@@ -20,8 +20,18 @@ struct Snapshot {
     int exit_code = 0;
 };
 
-Snapshot take_snapshot(bool with_command_line = false, bool with_parent = false, bool with_paths = false,
-                       bool with_started = false, bool with_memory = false, const SnapshotReader* reader = nullptr);
+// Windows 的父进程号随枚举项一起取得。Linux 在命中后才打开 stat。
+Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader = nullptr);
+
+struct DetailFields {
+    bool parent;
+    bool paths;
+    bool started;
+    bool memory;
+};
+
+// 仅处理已匹配、去重的行。可选信息不可读时保留原有空值，并保留命中行。
+void read_details(std::vector<ProcessRecord>& matches, DetailFields fields);
 
 // 枚举中断不能作为空结果或部分匹配返回。
 inline Snapshot interrupted_snapshot(std::string platform, bool denied) {

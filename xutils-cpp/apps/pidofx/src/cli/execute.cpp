@@ -36,7 +36,7 @@ output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotRe
         }
     }
 
-    const auto snap = core::take_snapshot(opts.command_line, opts.parent, opts.paths, opts.started, opts.memory, reader);
+    const auto snap = core::take_snapshot(opts.command_line, opts.parent, reader);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -61,6 +61,7 @@ output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotRe
         return report;
     }
 
+    core::read_details(report.processes, {opts.parent, opts.paths, opts.started, opts.memory});
     report.exit_code = core::kExitOk;
     return report;
 }

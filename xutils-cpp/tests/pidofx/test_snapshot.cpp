@@ -5,7 +5,9 @@
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cerrno>
+#include <limits>
 #include <sstream>
 #include <string>
 
@@ -14,6 +16,53 @@
 #endif
 
 #if defined(_WIN32) || defined(__linux__)
+TEST_CASE("枚举只读匹配所需信息，按去重后的命中列表补取可选字段") {
+    using namespace pidofx::core;
+#ifdef _WIN32
+    const auto self = GetCurrentProcessId();
+#else
+    const auto self = static_cast<std::uint32_t>(getpid());
+#endif
+    const auto snap = take_snapshot(false, true);
+    REQUIRE(snap.ok);
+    const auto it = std::find_if(snap.processes.begin(), snap.processes.end(),
+                                 [&](const auto& row) { return row.pid == self; });
+    REQUIRE(it != snap.processes.end());
+    CHECK(it->command_line.empty());
+    CHECK(it->exe_path.empty());
+    CHECK(it->started_at.empty());
+    CHECK_FALSE(it->rss_bytes.has_value());
+#ifdef _WIN32
+    CHECK(it->ppid_available);  // Toolhelp 已提供，无须另开进程。
+#else
+    CHECK_FALSE(it->ppid_available);
+#endif
+
+    auto hits = select_matches({*it, *it}, {it->name, it->name}, snap.platform == "windows");
+    REQUIRE(hits.size() == 1);
+    read_details(hits, {true, false, false, false});
+    CHECK(hits[0].ppid_available);
+    CHECK(hits[0].exe_path.empty());
+    CHECK(hits[0].started_at.empty());
+    CHECK_FALSE(hits[0].rss_bytes.has_value());
+
+    ProcessRecord gone;
+    gone.pid = (std::numeric_limits<std::uint32_t>::max)();
+    gone.name = "gone";
+    hits.push_back(gone);
+    read_details(hits, {true, true, true, true});
+    REQUIRE(hits.size() == 2);
+    CHECK_FALSE(hits[0].exe_path.empty());
+    CHECK_FALSE(hits[0].started_at.empty());
+    REQUIRE(hits[0].rss_bytes.has_value());
+    CHECK(*hits[0].rss_bytes > 0);
+    CHECK(hits[1].name == "gone");
+    CHECK_FALSE(hits[1].ppid_available);
+    CHECK(hits[1].exe_path.empty());
+    CHECK(hits[1].started_at.empty());
+    CHECK_FALSE(hits[1].rss_bytes.has_value());
+}
+
 TEST_CASE("进程枚举在真实记录后结束、权限拒绝或中断") {
     using namespace pidofx;
     for (const int expected : {0, 1, 5}) {

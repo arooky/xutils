@@ -6,7 +6,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.7\.0' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.7\.1' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -55,7 +55,7 @@ if ($needPidofx) {
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
+            $o.ok -eq $true -and $o.version -ceq '0.7.1' -and $o.result.match_count -ge 1 -and
                 @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
                 @($o.result.processes | Where-Object {
                     ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or

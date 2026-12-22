@@ -198,6 +198,7 @@
 
 [用法](docs/user/tools/pidofx.md) · [完整参考](docs/tools/pidofx.md)
 
+- **[0.7.1](docs/tools/pidofx.md#v071-按命中进程读取附加信息)** 按名称或命令行查找进程时，只为命中的进程补查请求的路径、启动时间和内存等信息。
 - **0.7.0** 新增 `--parent --diagnostics`。`ppid_status` 可区分父进程号确为 0 和读取失败时的占位 0。默认输出和整数 `ppid` 不变。枚举中断时丢弃残缺快照，权限不足返回 5，其他中断返回 1。未匹配也返回 1，可通过 JSON 中的 `io_error` 和 `no_match` 区分。
 - **0.6.5** 中文帮助先演示如何查询工具自身的 PID。
 - **0.6.4** 参数错误时提示查看 `pidofx --help`，保留原始原因、JSON 消息和退出码。Windows 正常退出时恢复控制台代码页。

@@ -233,8 +233,7 @@ std::optional<std::uint64_t> query_rss_bytes(std::uint32_t pid) {
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory,
-                       const SnapshotReader* reader) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -263,15 +262,6 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
             r.ppid_available = true;
         }
         r.name = wide_to_utf8(pe.szExeFile);
-        if (with_paths) {
-            r.exe_path = query_exe_path(r.pid);
-        }
-        if (with_started) {
-            r.started_at = query_started_at(r.pid);
-        }
-        if (with_memory) {
-            r.rss_bytes = query_rss_bytes(r.pid);
-        }
         s.processes.push_back(std::move(r));
     } while (reader ? reader->next(snap, &pe) : Process32NextW(snap, &pe));
 
@@ -293,6 +283,21 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
 
     s.ok = true;
     return s;
+}
+
+void read_details(std::vector<ProcessRecord>& matches, DetailFields fields) {
+    if (!fields.paths && !fields.started && !fields.memory) return;
+    for (auto& r : matches) {
+        if (fields.paths) {
+            r.exe_path = query_exe_path(r.pid);
+        }
+        if (fields.started) {
+            r.started_at = query_started_at(r.pid);
+        }
+        if (fields.memory) {
+            r.rss_bytes = query_rss_bytes(r.pid);
+        }
+    }
 }
 
 }  // namespace pidofx::core
