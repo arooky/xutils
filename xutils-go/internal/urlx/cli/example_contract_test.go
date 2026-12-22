@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.11.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -100,7 +100,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.11.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
@@ -165,7 +165,7 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("应两行 envelope，得到 %d：%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
+			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.11.0" || !env.OK {
 				t.Errorf("envelope[%d] 头部：%+v", i, env)
 			}
 			if env.Error != nil || env.Result == nil {

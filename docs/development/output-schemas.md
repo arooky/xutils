@@ -35,7 +35,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
 | [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 透传子进程退出码，结合错误和历史判断 |
 | [Timex](../schemas/timex-output.schema.json) | 计时报告 | 默认继承子进程输出，使用静默命令或显式分离输出 |
-| [Urlx](../schemas/urlx-output.schema.json) | 地址解析 | 查询项数组保留同名参数和顺序 |
+| [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 查询项数组保留同名参数和顺序。解码结果的 `output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | 稳定时间适用于非单次、非反转的文件观察 |
 | [Watchfile](../schemas/watchfile-output.schema.json) | 每个事件一行 | 用本地临时文件触发一次事件，逐行验证 |
 

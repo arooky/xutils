@@ -239,6 +239,7 @@
 
 [用法](docs/user/tools/urlx.md) · [完整参考](docs/tools/urlx.md)
 
+- **[0.11.0](docs/tools/urlx.md#v0110-区分解码字节与可显示文本)** `decode --json` 增加 `output_utf8`。值为 `false` 时，请用 `output_hex` 还原全部解码字节。文本输出保留原字节。
 - **0.10.0** 单独运行 `--completion bash`、`--completion zsh` 或 `--completion pwsh` 生成静态补全脚本，按当前操作提示选项和枚举值。补全不解析或回显 URL，不读取历史、访问网络或执行输入。解析、编码和管道用法不变。
 - **0.9.5** 帮助先演示离线解析完整地址，并用引号保护查询参数和片段。
 - **0.9.4** 国际化域名处理更新至 x/net/idna 0.62.0 和 x/text 0.43.0。Windows 与 Linux 的命令、默认行为、JSON 字段和退出码不变，仍不发起网络请求。

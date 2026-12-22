@@ -688,6 +688,21 @@ def contract(tool, executable, schemas, cwd):
         row = run("--json", "https://user@example.com:8443/a?a=1&a=2#result")
         check(len(row["result"]["query"]) == 2, "重复参数")
         malformed(row, "query", "a")
+        raw = run("--json", "decode", "%E6")
+        valid = run("--json", "decode", "%EF%BF%BD")
+        check(raw["result"]["output_utf8"] is False and raw["result"]["output_hex"] == "e6"
+              and valid["result"]["output_utf8"] is True and "output_hex" not in valid["result"],
+              "区分非 UTF-8 字节和合法的替换字符")
+        malformed(raw, "output_hex", "zz")
+        malformed(raw, "output_utf8", True)
+        malformed(valid, "output_utf8", False)
+        del raw["result"]["output_hex"]
+        reject(raw)
+        encoded = run("--json", "encode", "中文")
+        check(encoded["result"]["output"] == "%E4%B8%AD%E6%96%87", "中文编码")
+        encoded["result"]["output_utf8"] = True
+        reject(encoded)
+        run("--json", "decode", "%00", code=3)
     elif tool == "portcheck":
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))

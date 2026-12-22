@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.10.0"
+	Version       = "0.11.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"
@@ -52,8 +52,10 @@ type ParseReport struct {
 
 // CodecReport 是 encode/decode 的 envelope.result（设计文档 §4.3）。
 type CodecReport struct {
-	Input  string `json:"input"`
-	Output string `json:"output"`
+	Input      string `json:"input"`
+	Output     string `json:"output"`
+	OutputUTF8 *bool  `json:"output_utf8,omitempty"` // 仅 decode，false 也要输出。
+	OutputHex  string `json:"output_hex,omitempty"`
 }
 
 // JoinReport 是 join 的 envelope.result（设计文档 §4.4）。

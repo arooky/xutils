@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:urlx:output:0.10.0",
-  "title": "urlx 0.10.0 地址解析",
+  "$id": "urn:xutils:urlx:output:0.11.0",
+  "title": "urlx 0.11.0 地址解析与百分号编解码",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "urlx"},
-    "version": {"const": "0.10.0"},
-    "command": {"enum": ["urlx"]},
+    "version": {"const": "0.11.0"},
+    "command": {"enum": ["urlx", "encode", "decode"]},
     "ok": {"type": "boolean"},
     "result": {},
     "error": {}
@@ -17,22 +17,52 @@
   "then": {
     "type": "object",
     "required": ["ok", "result", "error"],
-    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+    "properties": {"ok": {"const": true}, "error": {"type": "null"}},
+    "oneOf": [
+      {"properties": {"command": {"const": "urlx"}, "result": {"$ref": "#/$defs/result"}}},
+      {"properties": {"command": {"const": "encode"}, "result": {"$ref": "#/$defs/encode"}}},
+      {"properties": {"command": {"const": "decode"}, "result": {"$ref": "#/$defs/decode"}}}
+    ]
   },
   "else": {
     "type": "object",
     "required": ["ok", "result", "error"],
     "properties": {
       "ok": {"const": false},
-      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
       "error": {"$ref": "#/$defs/error"}
-    }
+    },
+    "if": {"properties": {"command": {"const": "urlx"}}},
+    "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]}}},
+    "else": {"properties": {"result": {"type": "null"}}}
   },
   "$defs": {
     "error": {
       "type": "object",
       "required": ["code", "message"],
       "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "encode": {
+      "type": "object",
+      "required": ["input", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "input": {"type": "string", "minLength": 1},
+        "output": {"type": "string", "minLength": 1}
+      }
+    },
+    "decode": {
+      "type": "object",
+      "required": ["input", "output", "output_utf8"],
+      "additionalProperties": false,
+      "properties": {
+        "input": {"type": "string", "minLength": 1},
+        "output": {"type": "string", "minLength": 1},
+        "output_utf8": {"type": "boolean"},
+        "output_hex": {"type": "string", "pattern": "^(?:[0-9a-f]{2})+(?![\\s\\S])"}
+      },
+      "if": {"properties": {"output_utf8": {"const": false}}},
+      "then": {"required": ["output_hex"]},
+      "else": {"not": {"required": ["output_hex"]}}
     },
     "result": {
       "type": "object",

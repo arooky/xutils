@@ -24,6 +24,15 @@ urlx --json 'https://example.org/a%20b?q=1'
 
 用机器输出核对路径与查询数据的边界。
 
+## 保留解码后的原始字节
+
+```sh
+urlx --json decode '%E6'
+urlx --json decode '%EF%BF%BD'
+```
+
+两次的 `output` 都显示为 `�`。第一次只有一个字节，`output_utf8` 为 false，请从 `output_hex` 读取 `e6`。第二次的字符本来就是 `�`，`output_utf8` 为 true，直接读取 `output` 即可。十六进制内容还原后可能包含敏感值，请妥善保管。
+
 ## 在当前 Shell 中启用补全
 
 先确认使用的是可信的本地 `urlx`。用 `urlx --completion bash`、`urlx --completion zsh` 或 `urlx --completion pwsh` 查看相应脚本。生成脚本时单独使用该选项。以下命令只在当前会话加载补全。

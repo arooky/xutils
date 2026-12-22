@@ -307,6 +307,16 @@ func TestArtifactAcceptance(t *testing.T) {
 		if !bytes.Equal([]byte(s), []byte{0xe6, '\n'}) {
 			t.Fatalf("bytes=%x", s)
 		}
+		bad, _ := run(t, []string{"--json", "decode", "%E6"}, nil, 0)
+		fields(t, envelope(t, bad, "decode", true), map[string]any{
+			"input": "%E6", "output": "�", "output_utf8": false, "output_hex": "e6",
+		})
+		good, _ := run(t, []string{"--json", "decode", "%EF%BF%BD"}, nil, 0)
+		r := envelope(t, good, "decode", true)
+		fields(t, r, map[string]any{"input": "%EF%BF%BD", "output": "�", "output_utf8": true})
+		if _, exists := r["output_hex"]; exists {
+			t.Fatalf("合法替换字符不应附带十六进制值 %s", good)
+		}
 	})
 	joins := []struct{ base, ref, want string }{
 		{"a/b/", "../c", "/a/c"}, {"mailto:a@b", "https://example.com", "https://example.com"}, {"https://例子.com:/a", "?q=1", "https://xn--fsqu00a.com:/a?q=1"}, {"https://x/a/", "//例子.com:443/b", "https://xn--fsqu00a.com/b"}, {"http://[fe80::1%25中文]:80/a/", "../b", "http://[fe80::1%25%E4%B8%AD%E6%96%87]/b"},

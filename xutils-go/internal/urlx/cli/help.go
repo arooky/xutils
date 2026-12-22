@@ -27,7 +27,7 @@ parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆
 const helpExamples = `示例：
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.10.0","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.11.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"

@@ -1,9 +1,11 @@
 package core
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // Encode 对整段载荷做百分号编码（url.PathEscape）。空字符串为 invalid_input。
@@ -45,6 +47,11 @@ func Decode(raw string) Outcome {
 		return out
 	}
 	out.ExitCode = ExitOK
-	out.Codec = &CodecReport{Input: raw, Output: decoded}
+	// JSON 会把非法 UTF-8 字节替换成 U+FFFD。保留文本轨的原字节，另给机器轨无损表示。
+	valid := utf8.ValidString(decoded)
+	out.Codec = &CodecReport{Input: raw, Output: decoded, OutputUTF8: &valid}
+	if !valid {
+		out.Codec.OutputHex = hex.EncodeToString([]byte(decoded))
+	}
 	return out
 }
