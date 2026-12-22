@@ -30,7 +30,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Headx](../schemas/headx-output.schema.json) | 文件头 | 按文件记录识别结果和失败，空清单不退回默认输入 |
 | [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
 | [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
-| [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按command区分，批量处理另核对顺序 |
+| [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标探测 | 本机回环端口夹具验证范围与可达状态 |
 | [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
 | [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 透传子进程退出码，结合错误和历史判断 |

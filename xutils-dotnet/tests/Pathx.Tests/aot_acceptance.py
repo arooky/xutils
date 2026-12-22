@@ -28,7 +28,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('executable')
 parser.add_argument('--fixtures', required=True)
 parser.add_argument('--report', required=True)
-parser.add_argument('--version', default='0.8.6')
+parser.add_argument('--version', default='0.8.7')
 parser.add_argument('--help-review', action='store_true', help='仅帮助/58条帮助例子/完整手册，用于文案返修；默认仍跑完整门禁')
 args = parser.parse_args()
 exe = Path(args.executable).resolve()
@@ -328,6 +328,16 @@ for source,logical,output in [('current/..',False,root/'target'),('current/..',T
     case('物理解析-'+source+str(logical),['resolve',source,*(['-L'] if logical else [])],check=human(str(output)))
 for a,b,code in [('file-link','target/file.txt',0),('hard-link','target/file.txt',0),('target','target/sub',1)]:
     case('物理身份-'+a,['same',a,b,'--physical','--json'],code,check=lambda o,e,code=code:result(o)['same'] is (code==0) and result(o)['ignore_case'] is None and not e)
+for path in ['target/file.txt/..', 'target/file.txt/.', 'target/file.txt/', 'file-link/..', 'file-link/']:
+    case('非目录组件-'+path,['resolve',path,'--json'],4,check=failure('not_found'))
+case('同一性拒绝越过文件',['same','target/file.txt/..','target','--physical','--json'],4,check=failure('not_found'))
+case('逻辑折叠文件上级',['resolve','target/file.txt/..','-L'],check=human(str(root/'target')))
+(root/'item').write_text('同名对照', encoding='utf-8')
+(root/'target'/'item').symlink_to('file.txt')
+for opts, linked, expected in [([],True,root/'target'/'file.txt'), (['-L'],False,root/'item')]:
+    case('链接后上级的末段-'+str(linked),['resolve','current/../item',*opts,'--json'],
+         check=lambda o,e,linked=linked,expected=expected: not e and result(o)['is_symlink'] is linked
+         and result(o)['resolved'] == str(expected))
 for path,code,error in [('missing',4,'not_found'),('dangling',4,'not_found'),('loop-a',3,'symlink_loop')]:
     case('物理错误-'+path,['resolve',path,'--json'],code,check=failure(error))
 if not win:

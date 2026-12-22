@@ -330,6 +330,75 @@ public sealed class ResolvePhysicalTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(_tree.RealAt("d"), PathPhysical.Resolve(_tree.At("d/."), logical: false).Resolved);
     }
 
+    [Theory]
+    [InlineData("file/..")]
+    [InlineData("file/.")]
+    [InlineData("file/")]
+    [InlineData("file//../other")]
+    public void NonDirectory_CannotBeTraversed(string relative)
+    {
+        _tree.NewFile("file");
+        _tree.NewFile("other");
+        PathxException e = Assert.Throws<PathxException>(() => PathPhysical.Resolve(_tree.At(relative), logical: false));
+        Assert.Equal("not_found", e.Code);
+        Assert.Equal(ExitCodes.NotFound, e.ExitCode);
+        Assert.Contains("file", e.Message);
+    }
+
+    [Fact]
+    public void SymlinkToFile_CannotBeTraversed()
+    {
+        if (SkipWithoutSymlink())
+        {
+            return;
+        }
+        _tree.NewSymlink("alias", _tree.NewFile("file"), directory: false);
+        foreach (string suffix in new[] { "/", "/.", "/.." })
+        {
+            PathxException e = Assert.Throws<PathxException>(
+                () => PathPhysical.Resolve(_tree.At("alias") + suffix, logical: false));
+            Assert.Equal("not_found", e.Code);
+            Assert.Equal(ExitCodes.NotFound, e.ExitCode);
+        }
+        Assert.Equal(_tree.RealRoot, PathPhysical.Resolve(_tree.At("alias/.."), logical: true).Resolved);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AfterLinkedParent_FlagDescribesActualLeaf(bool physicalLink)
+    {
+        if (SkipWithoutSymlink())
+        {
+            return;
+        }
+        _tree.NewSymlink("alias", _tree.NewDir("real/dir"), directory: true);
+        _tree.NewSymlink(physicalLink ? "real/item" : "item", _tree.NewFile("file"), directory: false);
+        _tree.NewFile(physicalLink ? "item" : "real/item");
+        string path = _tree.At("alias/../item");
+        ResolveResult physical = PathPhysical.Resolve(path, logical: false);
+        ResolveResult logical = PathPhysical.Resolve(path, logical: true);
+        Assert.Equal(physicalLink, physical.IsSymlink);
+        Assert.Equal(!physicalLink, logical.IsSymlink);
+        Assert.Equal(_tree.RealAt(physicalLink ? "file" : "real/item"), physical.Resolved);
+        Assert.Equal(_tree.RealAt(physicalLink ? "item" : "file"), logical.Resolved);
+        Assert.True(PathPhysical.Resolve(_tree.At("alias/."), logical: false).IsSymlink);
+        Assert.False(PathPhysical.Resolve(_tree.At("alias/.."), logical: false).IsSymlink);
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share")]
+    [InlineData(@"\\?\UNC\server\share")]
+    public void ParentOf_CannotEscapeUncShare(string root)
+    {
+        // 与真实路径遍历共用根拆分和父级逻辑，保持离线，不访问 SMB。
+        var (prefix, rest) = PathLexical.SplitRoot(root + @"\dir\..");
+        Assert.Equal(root, prefix);
+        Assert.Equal(@"dir\..", rest);
+        Assert.Equal(root, PathPhysical.ParentOf(root + @"\dir", root, '\\'));
+        Assert.Equal(root, PathPhysical.ParentOf(root, root, '\\'));
+    }
+
     /// <summary>真实大小写还原：输入全小写，输出为磁盘上的实际大小写（§2.3）。</summary>
     [Fact]
     public void RealCase_RestoredFromDisk()
@@ -658,7 +727,7 @@ public sealed class PhysicalCliTests(ITestOutputHelper output) : IDisposable
     {
         CliResult r = Run(null, "resolve", ".", "--json");
         Assert.Equal(0, r.Exit);
-        Assert.StartsWith("""{"tool":"pathx","version":"0.8.6","command":"resolve","ok":true,"result":{""", r.StdOut);
+        Assert.StartsWith("""{"tool":"pathx","version":"0.8.7","command":"resolve","ok":true,"result":{""", r.StdOut);
         Assert.Contains("\",\"mode\":\"physical\",\"is_symlink\":false},\"error\":null}", r.StdOut);
     }
 
@@ -700,13 +769,40 @@ public sealed class PhysicalCliTests(ITestOutputHelper output) : IDisposable
         Assert.Contains("\",\"mode\":\"logical\",\"is_symlink\":false}", r.StdOut);
     }
 
+    [Fact]
+    public void FileParent_IsRejectedOnlyWhenWalkingTheFile()
+    {
+        string file = _tree.NewFile("资料/说明.txt");
+        string path = file + "/..";
+        string valid = _tree.At("资料");
+        Assert.Equal(0, Run(null, "same", path, valid).Exit);
+        Assert.Equal(_tree.RealAt("资料") + "\n", Run(null, "resolve", path, "-L").StdOut);
+        foreach (string[] args in new[]
+        {
+            new[] { "resolve", path, "--json" },
+            new[] { "same", path, valid, "--physical", "--json" },
+            new[] { "same", valid, path, "--physical", "--json" },
+        })
+        {
+            CliResult r = Run(null, args);
+            Assert.Equal(ExitCodes.NotFound, r.Exit);
+            Assert.Equal("", r.StdErr);
+            Assert.Contains("\"code\":\"not_found\"", r.StdOut);
+            Assert.Contains("not a directory", r.StdOut);
+        }
+        CliResult batch = Run($"{path}\r\n{valid}\n", "resolve", "-");
+        Assert.Equal(ExitCodes.NotFound, batch.Exit);
+        Assert.Equal(_tree.RealAt("资料") + "\n", batch.StdOut);
+        Assert.Contains("说明.txt", batch.StdErr);
+    }
+
     /// <summary>不存在 → 退出码 4，JSON 轨 error.code=not_found（§4.3）。</summary>
     [Fact]
     public void ResolveMissing_ExitFourNotFound()
     {
         CliResult r = Run(null, "resolve", _tree.At("gone.txt"), "--json");
         Assert.Equal(ExitCodes.NotFound, r.Exit);
-        Assert.Contains("""{"tool":"pathx","version":"0.8.6","command":"resolve","ok":false,"result":null,"error":{"code":"not_found",""", r.StdOut);
+        Assert.Contains("""{"tool":"pathx","version":"0.8.7","command":"resolve","ok":false,"result":null,"error":{"code":"not_found",""", r.StdOut);
     }
 
     [Fact]
@@ -852,9 +948,8 @@ public class PermissionDeniedMappingTests
 
 /// <summary>
 /// 退出码 5（permission_denied）的命令级集成测试（§2.3 / §4.3，评审修复）：
-/// 在临时文件上加 Deny FullControl ACE 使属性读取报拒绝访问，finally 中先移除 ACE
-/// 再由 TempTree 清理临时目录。仅 Windows（FileSecurity/ACL 是 Windows 专有 API）；
-/// 特权令牌下 deny 不生效时跳过，映射本身由 PermissionDeniedMappingTests 兑底。
+/// 文件属性可通过枚举父目录获得。仅对私有夹具拒绝这两项权限，验证后依次还原。
+/// Windows 以外平台的普通用户权限由独立的命令验收覆盖。
 /// </summary>
 public sealed class PermissionDeniedCliTests(ITestOutputHelper output) : IDisposable
 {
@@ -872,15 +967,21 @@ public sealed class PermissionDeniedCliTests(ITestOutputHelper output) : IDispos
             output.WriteLine("SKIP: FileSecurity/ACL 是 Windows 专有 API，POSIX 权限场景不在本用例覆盖范围");
             return;
         }
-        string locked = _tree.NewFile("locked.txt");
+        string locked = _tree.NewFile("private/locked.txt");
+        Assert.Equal(0, Run(null, "resolve", locked).Exit);
         var fileInfo = new FileInfo(locked);
-        FileSecurity security = fileInfo.GetAccessControl(AccessControlSections.Access);
+        DirectoryInfo directory = fileInfo.Directory!;
+        FileSecurity fileAcl = fileInfo.GetAccessControl(AccessControlSections.Access);
+        DirectorySecurity directoryAcl = directory.GetAccessControl(AccessControlSections.Access);
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
-        var deny = new FileSystemAccessRule(identity.User!, FileSystemRights.FullControl, AccessControlType.Deny);
-        security.AddAccessRule(deny);
-        fileInfo.SetAccessControl(security);
+        var denyAttributes = new FileSystemAccessRule(identity.User!, FileSystemRights.ReadAttributes, AccessControlType.Deny);
+        var denyListing = new FileSystemAccessRule(identity.User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
+        fileAcl.AddAccessRule(denyAttributes);
+        directoryAcl.AddAccessRule(denyListing);
+        fileInfo.SetAccessControl(fileAcl);
         try
         {
+            directory.SetAccessControl(directoryAcl);
             // 探测 deny 是否真正生效（备份/特权令牌可能绕过 ACL），未生效则跳过
             try
             {
@@ -912,9 +1013,17 @@ public sealed class PermissionDeniedCliTests(ITestOutputHelper output) : IDispos
         }
         finally
         {
-            // 恢复 ACL：移除 deny ACE，保证 TempTree.Dispose 能正常删除临时文件
-            security.RemoveAccessRule(deny);
-            fileInfo.SetAccessControl(security);
+            try
+            {
+                directoryAcl.RemoveAccessRuleSpecific(denyListing);
+                directory.SetAccessControl(directoryAcl);
+            }
+            finally
+            {
+                fileAcl.RemoveAccessRuleSpecific(denyAttributes);
+                fileInfo.SetAccessControl(fileAcl);
+            }
         }
+        Assert.Equal(0, Run(null, "resolve", locked).Exit);
     }
 }

@@ -32,10 +32,7 @@ public static partial class PathPhysical
         // 输入带 \\?\ 前缀时输出保留前缀；输入不带时输出不添加（§2.3）
         bool keepPrefix = input.StartsWith(@"\\?\", StringComparison.Ordinal);
 
-        // is_symlink 描述输入路径本身（末端组件，绝对化后、解析前）是否为链接
-        bool isSymlink = IsLink(PathLexical.Absolute(input, style, cwd, style, sep));
-
-        string walked = Walk(input, logical, style, cwd, sep);
+        string walked = Walk(input, logical, style, cwd, sep, out bool isSymlink);
         string resolved = RealPath(walked, keepPrefix);
         return new ResolveResult(input, resolved, logical ? "logical" : "physical", isSymlink);
     }
@@ -67,7 +64,7 @@ public static partial class PathPhysical
     /// -P（默认）：先逐组件解析符号链接，后折叠 ..（.. 作用于链接目标的父目录）；
     /// -L：先词法折叠 ..，后对结果整体解析符号链接（.. 作用于链接本身所在目录）。
     /// </summary>
-    private static string Walk(string input, bool logical, PathStyle style, string cwd, char sep)
+    private static string Walk(string input, bool logical, PathStyle style, string cwd, char sep, out bool isSymlink)
     {
         bool posix = style == PathStyle.Unix;
         var pending = new LinkedList<string>();
@@ -98,6 +95,14 @@ public static partial class PathPhysical
             }
         }
 
+        // 只跟踪输入的末段节点。链接目标会插入队首，不能覆盖原末段的链接标志。
+        var leaf = pending.Last;
+        while (leaf is { Value: "" or "." })
+        {
+            leaf = leaf.Previous;
+        }
+        isSymlink = false;
+
         string root = RootPrefixOf(current, posix, sep);
         int hops = 0;
         while (pending.First is { } head)
@@ -117,8 +122,17 @@ public static partial class PathPhysical
             string candidate = Combine(current, segment, sep);
             FileAttributes attributes = AttributesOrThrow(candidate);
             string? target = (attributes & FileAttributes.ReparsePoint) != 0 ? LinkTargetOf(candidate) : null;
+            if (head == leaf)
+            {
+                isSymlink = target is not null;
+            }
             if (target is null)
             {
+                // 即使剩余部分只有 /、/. 或 /..，也需要先进入目录。
+                if (pending.Count != 0 && (attributes & FileAttributes.Directory) == 0)
+                {
+                    throw PathxException.NotDirectory(candidate);
+                }
                 current = candidate;
                 continue;
             }
@@ -158,7 +172,7 @@ public static partial class PathPhysical
     }
 
     /// <summary>.. 弹出末段；根之上的 .. 吸收（与词法核心同规则）。</summary>
-    private static string ParentOf(string current, string root, char sep)
+    internal static string ParentOf(string current, string root, char sep)
     {
         if (current.Length <= root.Length)
         {
@@ -223,27 +237,6 @@ public static partial class PathPhysical
         catch (IOException)
         {
             throw PathxException.NotFound(path);
-        }
-    }
-
-    /// <summary>末端组件是否为符号链接/junction（不存在或无权访问时视为否，由后续解析报告错误）。</summary>
-    private static bool IsLink(string path)
-    {
-        try
-        {
-            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 && LinkTargetOf(path) is not null;
-        }
-        catch (IOException)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
         }
     }
 

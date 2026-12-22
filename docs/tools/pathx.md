@@ -1,6 +1,10 @@
 # pathx — 路径解释与转换工具
 
-> 版本：v0.8.6 · 技术栈：C#/.NET · 修订于 2026-12-13
+> 版本：v0.8.7 · 技术栈：C#/.NET · 修订于 2026-12-22
+
+## v0.8.7 物理路径的目录边界
+
+默认 `resolve` 和 `same --physical` 对每一层检查目录类型。普通文件 `file` 后接 `/`、`/.` 或 `/..` 都会得到 `not_found`（4），指向普通文件的链接也一样。可在 Linux 对照 `realpath -e file/`。不同实现对点段的折叠时机有差异，此处以实际访问路径时的 `ENOTDIR` 为准。Windows 下 `/` 和 `\` 都能分隔路径，UNC 的 `..` 最多回到共享根。`resolve -L` 先折叠输入中的点段及尾分隔符，再检查剩下的路径。纯词法命令不探测文件系统。
 
 ## 管道中的路径身份
 
@@ -350,7 +354,7 @@ pathx same /tmp/A /tmp/a --ci                        # 强制忽略大小写 →
 | `-L, --logical` | 逻辑顺序：**先词法折叠 `..`，后对结果整体解析符号链接**——`..` 作用于链接本身所在目录（语义对齐 GNU `realpath -L`） |
 
 - `-P` 与 `-L` 同时传入 → 退出码 **2**（互斥，不采纳 GNU "后者覆盖前者"——显式报错比静默覆盖更符合本工具集"用法错误即 2"的一贯风格，差异已在本条显式记录）
-- 两种顺序下最终结果均为完全解析的物理路径（无符号链接残留）；差异仅在 `..` 的归属：`/a/link/..`（link → `/x/y`）在 `-P` 下为 `/x`，在 `-L` 下为 `/a`（再对 `/a` 解析链接）
+- 两种顺序下最终结果均为完全解析的物理路径（无符号链接残留）；例如 `/a/link/..`（link → `/x/y`）在 `-P` 下为 `/x`，在 `-L` 下为 `/a`（再对 `/a` 解析链接）
 - 相对路径先基于 cwd 绝对化再解析；输出一律为当前平台本机风格的绝对路径（Windows 下 `\`、保留盘符真实大小写；POSIX 下 `/`），**不接受 `--as`**（物理路径属于当前平台，风格转换是 `convert` 的职责）
 - 输入带 `\\?\` 前缀时输出保留前缀；输入不带时输出不添加
 - 错误映射：路径（含任意中间组件）不存在 → `not_found`，退出码 **4**；中间目录无权访问 → `permission_denied`，退出码 **5**；符号链接循环（如 a→b→a）→ `symlink_loop`，退出码 **3**（输入形式合法但内容无法处理）；空路径 → `invalid_path`，退出码 **3**
@@ -368,7 +372,7 @@ result schema：
 | `input` | string | 原始输入 |
 | `resolved` | string | 解析后的物理绝对路径 |
 | `mode` | string | `"physical"` \| `"logical"` |
-| `is_symlink` | bool | **输入路径本身**（末端组件，绝对化后、解析前）是否为符号链接/junction；中间组件含链接不影响此字段 |
+| `is_symlink` | bool | 按所选顺序到达的末段自身是否为符号链接或 junction。尾分隔符和末尾的 `.` 不改变此标志。根和物理模式下的末段 `..` 返回 false |
 
 stdin 批处理：支持 `-`（单 `<path>` 参数）；某行不存在/无权限时错误写 stderr 继续处理，最终退出码取最大值（§2.5）。
 
@@ -1168,7 +1172,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 | 1 | 结果为否 | `same` 不同；`isabs` 相对；`relative` 跨根无相对路径（含 `--base` 下 from/to 跨根）；v0.6 `is-under` 判定为"不是 under"；v0.7 `commonpath` 无公共目录（`no_common_path`） |
 | 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入；v0.4 非批处理或不适用命令传 `--read0`、`man` 多余参数或不适用选项（§2.6 矩阵）；v0.5 `join` <2 段、`--as` 非法值、传入 `--read0`（§2.7）；v0.6 `dirname` `--as` 非法值、非批处理传 `--read0`；`is-under` 缺少 `--base`、`--as` 非法值、非批处理传 `--read0`（§2.8）；v0.7 `commonpath` <2 条、非 `-` 传 `--read0`、`--as` 非法值（§2.9）；v0.8 `change-extension` 缺少 `--to`、非批处理传 `--read0`、`--as` 非法值 |
 | 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base、v0.4 `--read0` 的空记录、v0.5 `join` 的空段、v0.6 `dirname`/`is-under` 的空路径、v0.7 `commonpath` 空路径或混用绝对/相对、v0.8 `change-extension` 空路径或非法扩展名 `invalid_extension`）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
-| 4 | 资源不存在 | `resolve` / `same --physical` 的路径（含中间组件、悬空链接目标）不存在 |
+| 4 | 资源不存在 | `resolve` / `same --physical` 的路径（含中间组件、悬空链接目标）不存在或把非目录当作目录使用 |
 | 5 | 权限不足 | `resolve` / `same --physical` 遇到无权访问的中间目录 |
 | 124 | 超时 | （预留，无长耗时操作） |
 
@@ -1181,7 +1185,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1194,7 +1198,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1238,7 +1242,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 | `invalid_uri` | 3 | `uri --decode` | 非法百分号编码、含 NUL、含 query/fragment |
 | `unquotable` | 3 | `quote` | 目标 shell 无法安全表达（如 cmd + 换行符；`--raw` + 换行/回车，bash/powershell 续行符语义） |
 | `symlink_loop` | 3 | `resolve`、`same --physical` | 符号链接循环 |
-| `not_found` | 4 | `resolve`、`same --physical` | 路径（含中间组件、悬空链接目标）不存在 |
+| `not_found` | 4 | `resolve`、`same --physical` | 路径（含中间组件、悬空链接目标）不存在或把非目录当作目录使用 |
 | `permission_denied` | 5 | `resolve`、`same --physical` | 无权访问中间目录 |
 
 触碰文件系统的两命令（`resolve`、`same --physical`）的 error.code 枚举固定为：`invalid_path` / `symlink_loop` / `not_found` / `permission_denied`，不引入其他值。

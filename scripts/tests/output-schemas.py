@@ -484,6 +484,11 @@ def contract(tool, executable, schemas, cwd):
         run("--json", "xr-does-not-exist-8137", code=1)
     elif tool == "pathx":
         malformed(run("normalize", "--json", "./src/../file"), "normalized", 2)
+        (cwd / "file").write_bytes(b"ok")
+        physical = run("resolve", "--json", "file")
+        check(physical["result"]["mode"] == "physical" and not physical["result"]["is_symlink"],
+              "物理解析普通文件")
+        malformed(physical, "is_symlink", 0)
         for command, args in [("split", ["foo.txt"]), ("relative", [str(cwd), str(cwd / "foo")]),
                               ("join", ["d", "file"]), ("same", ["file", "file"]),
                               ("basename", ["a/b"]), ("dirname", ["a/b"]), ("absolute", ["file"])]:

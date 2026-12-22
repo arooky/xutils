@@ -50,6 +50,10 @@ public sealed class PathxException(string code, string message, int exitCode) : 
     public static PathxException NotFound(string path)
         => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);
 
+    /// <summary>非目录组件无法作为后续路径的父目录，与目录不存在共用错误码。</summary>
+    public static PathxException NotDirectory(string path)
+        => new("not_found", $"not a directory: '{path}'", ExitCodes.NotFound);
+
     /// <summary>无权访问 → 退出码 5（设计文档 §2.3 resolve / same --physical）。</summary>
     public static PathxException PermissionDenied(string path)
         => new("permission_denied", $"permission denied: '{path}'", ExitCodes.PermissionDenied);
