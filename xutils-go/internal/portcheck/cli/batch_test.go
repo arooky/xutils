@@ -134,10 +134,10 @@ func TestBatchGoldenQuiet(t *testing.T) {
 func TestBatchGoldenJSONL(t *testing.T) {
 	_, d := goldenDeps()
 	out, errb, exit := runWith(strings.NewReader(goldenInput), d, "--json", "-q", "-")
-	open := `{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
+	open := `{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
 	want := open +
-		`{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 closed (connection refused)"}}` + "\n" +
-		`{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 closed (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 closed (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 closed (connection refused)"}}` + "\n" +
 		open
 	if out != want {
 		t.Fatalf("JSONL 字节不符：\n得到 %s\n期望 %s", out, want)
@@ -593,4 +593,98 @@ func TestBatchUDPStub(t *testing.T) {
 
 func runCLIStdin(stdin string, args ...string) (string, string, int) {
 	return runWith(strings.NewReader(stdin), deps{}, args...)
+}
+
+func TestMalformedTargetsNeverDial(t *testing.T) {
+	rec := &dialRecorder{}
+	check := func(input string, args ...string) {
+		t.Helper()
+		stdout, stderr, exit := runWith(strings.NewReader(input), deps{dial: rec.dial}, append([]string{"--json"}, args...)...)
+		var env output.Envelope
+		if exit != core.ExitInvalidInput || rec.count() != 0 || json.Unmarshal([]byte(stdout), &env) != nil || env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeInvalidInput || stderr == "" {
+			t.Fatalf("args=%q input=%q exit=%d calls=%d out=%s err=%s", args, input, exit, rec.count(), stdout, stderr)
+		}
+		if input != "" && !strings.Contains(env.Error.Message, "第 3 行") {
+			t.Fatalf("缺少首个坏行的物理行号：%+v", env.Error)
+		}
+	}
+	for _, host := range []string{
+		"[localhost]", "[127.0.0.1]", "[no::ip]", "[fe80::1%]", "[::1%eth0%foo]", "[::1%a:b]", "[::1%bad/zone]", "[::1", "::1]",
+		"127.0.0.256", "127.0.0.01", "10.1.1.0/24", "a..test", "-bad.test", "bad-.test", "foo:bar",
+		"tcp://localhost", "udp://127.0.0.1", "a@b", "a\\b", "a b",
+		"a\tb", "a\nb", "a\x00b", "a\ufeffb", "a\xffb", "a*.test", "host?", "#web", "bad%eth0",
+	} {
+		check("", "--", host+":80")
+		check("", "--", host, "80")
+		check("127.0.0.1:1\r\n\n"+host+":80\nbad\n", "-")
+	}
+	for _, target := range []string{"127.0.0.1 :80", "127.0.0.1: 80", "::1:80", "[::1]80", "udp:localhost:80"} {
+		check("", target)
+	}
+	for _, port := range []string{"", "+80", "１２", "0", "65536", "1-2", "tcp", "80/udp", "0x50"} {
+		check("", "host", port)
+		check("", "host:"+port)
+		check("127.0.0.1:1\r\n\nhost:"+port+"\nbad\n", "-")
+	}
+	check("", "[::1]", "80")
+	check("", "--udp", "udp://127.0.0.1:80")
+}
+
+func TestBatchLimitNeverDials(t *testing.T) {
+	rec := &dialRecorder{}
+	out, errb, exit := runWith(strings.NewReader(strings.Repeat("127.0.0.1:1\n", 65537)), deps{dial: rec.dial}, "--json", "-")
+	var env output.Envelope
+	if exit != core.ExitUnreachable || rec.count() != 0 || json.Unmarshal([]byte(out), &env) != nil || env.Error == nil || env.Error.Code != core.CodeIOError || env.Result != nil || !strings.Contains(errb, "65536") {
+		t.Fatalf("exit=%d calls=%d out=%s err=%s", exit, rec.count(), out, errb)
+	}
+}
+
+func TestBatchInterruptWhileReading(t *testing.T) {
+	t.Run("io.Pipe", func(t *testing.T) {
+		r, w := io.Pipe()
+		assertReadInterrupt(t, r, w, os.Interrupt, core.ExitInterrupted)
+	})
+	t.Run("os.Pipe", func(t *testing.T) {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertReadInterrupt(t, r, w, os.Interrupt, core.ExitInterrupted)
+	})
+}
+
+func assertReadInterrupt(t *testing.T, r io.ReadCloser, w io.WriteCloser, sig os.Signal, want int) {
+	t.Helper()
+	defer r.Close()
+	defer w.Close()
+	signals := make(chan os.Signal, 1)
+	rec := &dialRecorder{}
+	var out, errb bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"--json", "-"}, &out, &errb, r, false, deps{dial: rec.dial, signals: signals})
+	}()
+	// 保留写端不发送 EOF。预检已开始但还没有完整清单。
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(w, "127.0.0.1:1\n"+strings.Repeat(" \n", 131072))
+		wrote <- err
+	}()
+	select {
+	case e := <-wrote:
+		if e != nil {
+			t.Fatal(e)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("清单读取没有开始")
+	}
+	signals <- sig
+	select {
+	case exit := <-done:
+		if exit != want || rec.count() != 0 || out.Len() != 0 || errb.Len() != 0 {
+			t.Fatalf("读取中断：exit=%d calls=%d out=%q err=%q", exit, rec.count(), out.String(), errb.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("慢管道取消超时")
+	}
 }

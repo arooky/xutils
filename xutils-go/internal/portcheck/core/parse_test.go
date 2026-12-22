@@ -86,3 +86,24 @@ func TestParseArgs(t *testing.T) {
 		t.Fatalf("三参数应 usage_error：%v", err)
 	}
 }
+
+func TestTargetSyntax(t *testing.T) {
+	for _, c := range []struct {
+		one, host, port, canonical string
+	}{
+		{"127.0.0.1:00001", "127.0.0.1", "00001", "127.0.0.1:1"},
+		{"[::1]:65535", "::1", "65535", "[::1]:65535"},
+		{"[fe80::1%eth0]:80", "fe80::1%eth0", "80", "[fe80::1%eth0]:80"},
+		{"[fe80::1%12]:80", "fe80::1%12", "80", "[fe80::1%12]:80"},
+		{"[::ffff:127.0.0.1]:1", "::ffff:127.0.0.1", "1", "[::ffff:127.0.0.1]:1"},
+		{" server-1.example.:80 ", " server-1.example. ", " 80 ", "server-1.example.:80"},
+		{"_service.本地:80", "_service.本地", "80", "_service.本地:80"},
+	} {
+		for _, args := range [][]string{{c.one}, {c.host, c.port}} {
+			target, e := ParseArgs(args)
+			if e != nil || target.Address() != c.canonical {
+				t.Fatalf("%q：target=%+v err=%v", args, target, e)
+			}
+		}
+	}
+}

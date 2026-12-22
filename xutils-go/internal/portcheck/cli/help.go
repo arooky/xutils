@@ -12,9 +12,11 @@ const helpHeader = `portcheck — 检查一次 TCP 或 UDP 端口是否可达
 
 默认建立一次 TCP 连接后立即关闭。加 --udp 会发出一个空数据报。
 等到端口可连请用 waitx tcp。
+IPv6 与端口合写时要加方括号，分开写时用裸地址。端口只接受 1 到 65535 的十进制数字。
 
 位置参数恰好为 - 时，从 stdin 逐行读取目标（每行一个 host:port 或 [ipv6]:port），
 先校验全部行再逐个串行探测；全部通为 0，任一不通为 1。不做范围、网段或通配。
+单行最多 1 MiB，原始输入最多 16 MiB、65536 个非空行。超限返回 1，不发起探测。
 
 用法：
   portcheck [选项] <host:port>
@@ -34,7 +36,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1
@@ -70,6 +72,6 @@ const helpExamples = `示例：
     Unix 单目标断管沿用 SIGPIPE；批量断管为 1；stderr 失败不重试
   2 用法错误（未知 flag、缺参数、--timeout ≤ 0、--ipv4 与 --ipv6 同现、- 与其它位置参数同用）
   3 输入无效（duration / host:port / 端口无法解析；批量 stdin 全空或含坏行，零探测）
-  130 / 143 收到 SIGINT / SIGTERM（批量时不再探测后面的目标）
+  130 / 143 收到 SIGINT / SIGTERM（Windows 仅 Ctrl+C，读取清单时也可中断）
 
 `

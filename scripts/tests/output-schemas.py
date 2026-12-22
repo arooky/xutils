@@ -845,6 +845,14 @@ def contract(tool, executable, schemas, cwd):
             listener.listen()
             address = "127.0.0.1:" + str(listener.getsockname()[1])
             malformed(run("--json", address), "port", 65536)
+            batch = run("--json", "-", text=f"{address}\r\n{address}\n", lines=2)
+            check(batch["result"]["target"] == address and batch["result"]["reachable"], "同一目标保留重复记录")
+            malformed(batch, "reachable", 1)
+            for args, data in [(("bad host:80",), ""), (("bad host", "80"), ""),
+                               (("-",), f"{address}\nbad host:80\n")]:
+                invalid = run("--json", *args, text=data, code=3)
+                check(invalid["error"]["code"] == "invalid_input" and invalid["result"] is None,
+                      "坏行只能给出预检失败，不能包含已探测结果")
     elif tool == "proctree":
         args = ("--pid", str(os.getpid()), "--json")
         malformed(run(*args), "process_count", -1)

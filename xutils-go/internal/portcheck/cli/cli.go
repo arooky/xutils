@@ -145,15 +145,6 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 // runBatch 读完并校验全部目标后才逐个串行探测（设计文档 §2.5）。
 // 调用方已在批处理期间接管 SIGPIPE。
 func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, timeout time.Duration, stderrIsTTY bool, d deps) int {
-	targets, errObj := core.ReadTargets(stdin)
-	if errObj != nil {
-		code := core.ExitInvalidInput
-		if errObj.Code == core.CodeIOError {
-			code = core.ExitUnreachable
-		}
-		return emitBatchFatal(stdout, stderr, opts, errObj, code)
-	}
-
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
@@ -166,6 +157,18 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, timeout t
 			output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
 		}
 	}()
+
+	targets, errObj := readBatchTargets(ctx, stdin)
+	if ctx.Err() != nil {
+		return core.ExitCodeForSignal(taken())
+	}
+	if errObj != nil {
+		code := core.ExitInvalidInput
+		if errObj.Code == core.CodeIOError {
+			code = core.ExitUnreachable
+		}
+		return emitBatchFatal(stdout, stderr, opts, errObj, code)
+	}
 
 	network := dialNetwork(opts.IPv4, opts.IPv6, opts.UDP)
 	width := output.TargetWidth(targets)
@@ -202,6 +205,27 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, timeout t
 		return core.ExitCodeForSignal(taken())
 	}
 	return agg
+}
+
+// readBatchTargets 始终在调用方同步读取，取消时唤醒管道并等待关闭完成。
+// 正常读完后撤销回调，后续探测取消不再影响输入流。
+func readBatchTargets(ctx context.Context, stdin io.Reader) ([]core.Target, *core.Error) {
+	if f, ok := stdin.(*os.File); ok {
+		stdin = batchFileReader(ctx, f)
+	}
+	if closer, ok := stdin.(io.Closer); ok {
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(done)
+			_ = closer.Close()
+		})
+		defer func() {
+			if !stop() {
+				<-done
+			}
+		}()
+	}
+	return core.ReadTargets(stdin)
 }
 
 func emitBatchLine(stdout io.Writer, opts Options, outcome core.Outcome, width int) error {

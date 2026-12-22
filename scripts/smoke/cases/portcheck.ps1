@@ -6,7 +6,7 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
@@ -29,7 +29,7 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.4.2' -and
+                $o.version -eq '0.4.3' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 
@@ -69,7 +69,7 @@ if ($needPortcheck) {
             -Validate { param($r)
                 $lines = @($r.StdOut -split "`n" | Where-Object { $_ })
                 $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
-                $lines.Count -eq 2 -and $o[0].version -eq '0.4.2' -and $o[0].ok -eq $true -and
+                $lines.Count -eq 2 -and $o[0].version -eq '0.4.3' -and $o[0].ok -eq $true -and
                     $o[1].ok -eq $false -and $o[1].error.code -eq 'unreachable' -and
                     $o[1].result.target -eq $pcClosedAddr
             }

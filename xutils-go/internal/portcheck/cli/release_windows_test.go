@@ -26,14 +26,17 @@ func TestReleaseWindowsCtrlC(t *testing.T) {
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, os.Interrupt)
 		defer signal.Stop(ch)
-		releaseSignalScenario(t, buildPortcheck(t), 130, func(int) error {
+		send := func(int) error {
 			proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("GenerateConsoleCtrlEvent")
 			r, _, err := proc.Call(0, 0)
 			if r == 0 {
 				return fmt.Errorf("GenerateConsoleCtrlEvent: %w", err)
 			}
 			return nil
-		})
+		}
+		bin := buildPortcheck(t)
+		releaseSignalScenario(t, bin, 130, send)
+		assertExecSignalReading(t, bin, 130, send)
 		return
 	}
 	// 普通测试也传入自己构建的产物，helper不再创建孙级构建进程。

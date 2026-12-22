@@ -145,3 +145,44 @@ func TestReadTargetsLineLimit(t *testing.T) {
 		t.Fatalf("CRLF 之前的额外 CR 应计入行长：%+v", errObj)
 	}
 }
+
+func TestBatchTotalBytes(t *testing.T) {
+	// 16 行合计正好 16 MiB，首行 BOM 与每个 CRLF 计入总长度。
+	line := "localhost:80"
+	blank := strings.Repeat(" ", (1<<20)-2) + "\r\n"
+	first := utf8BOM + line + blank[len(utf8BOM)+len(line):]
+	input := first + strings.Repeat(blank, 15)
+	if len(input) != 16<<20 {
+		t.Fatalf("夹具长度 %d", len(input))
+	}
+	got, e := ReadTargets(strings.NewReader(input))
+	if e != nil || len(got) != 1 || got[0].Address() != line {
+		t.Fatalf("总字节恰好达到上限：n=%d err=%v", len(got), e)
+	}
+	for _, prefix := range []string{"", "bad\n"} {
+		reader := strings.NewReader(prefix + input[len(prefix):] + "\nextra")
+		got, e := ReadTargets(reader)
+		if got != nil || e == nil || e.Code != CodeIOError || !strings.Contains(e.Message, "16 MiB") || reader.Len() != 5 {
+			t.Fatalf("总字节超限应优先且只多读一字节：n=%d err=%v remaining=%d", len(got), e, reader.Len())
+		}
+	}
+}
+
+func TestBatchEntryCount(t *testing.T) {
+	input := strings.Repeat("a.test:1\n \r\nb.test:2\n", 32768)
+	targets, e := ReadTargets(strings.NewReader(input))
+	if e != nil || len(targets) != 65536 {
+		t.Fatalf("恰好 65536 项：n=%d err=%v", len(targets), e)
+	}
+	for i, target := range targets {
+		if target.Port != 1+i%2 {
+			t.Fatalf("重复项顺序改变：%d %+v", i, target)
+		}
+	}
+	for _, input := range []string{input + "c.test:3", "bad\n" + input} {
+		got, e := ReadTargets(strings.NewReader(input))
+		if got != nil || e == nil || e.Code != CodeIOError || !strings.Contains(e.Message, "65536") {
+			t.Fatalf("条目超限应优先：n=%d err=%v", len(got), e)
+		}
+	}
+}

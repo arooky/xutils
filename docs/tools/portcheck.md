@@ -1,6 +1,6 @@
 # portcheck — 一次性 TCP/UDP 可连接性检查
 
-> 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
+> 状态：v0.4.3 输入预检和管道中断 · 技术栈：Go · 版本目标：0.4.3
 
 [日常用法与示例](../user/tools/portcheck.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -14,6 +14,10 @@
 > portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
 
 </details>
+
+## v0.4.3 输入预检和管道中断
+
+三种入口共用目标校验。畸形主机、IPv6 写法或端口在拨号前返回 `invalid_input`。批量预检限制单行、累计原始字节和非空行数，读取慢管道时也响应中断。原有串行探测、重复项、超时和失败聚合规则保持不变。
 
 ## v0.4.2 日常使用
 
@@ -66,11 +70,18 @@ portcheck [选项] -
 | 位置参数 | 约束 |
 |----------|------|
 | 单参数 | `host:port` 或 `[ipv6]:port`；端口 1–65535 的十进制整数；主机非空 |
-| 双参数 | `<host> <port>`：主机非空（IPv6 裸地址无需方括号），端口同上 |
+| 双参数 | `<host> <port>`：主机非空（IPv6 用裸地址，不加方括号），端口同上 |
 | 单参数 `-`（v0.4） | 按字节恰好是 `-`：从 stdin 逐行读取目标并串行探测（§2.5） |
 | 缺省 / 多余 | 用法错误（退出码 **2**）。位置参数多于一个且其中任一按字节恰好是 `-`（如 `- 80`、`127.0.0.1 -`）同样是 **2**，不读 stdin |
 
 两种写法语义相同，规范化目标为 `net.JoinHostPort(host, port)`（IPv6 带方括号）。`--udp` 不是第三种位置写法，也不接受 `udp:host:port` 方案前缀。
+
+[net.SplitHostPort](https://pkg.go.dev/net#SplitHostPort) 分隔主机和端口，能拆开 `[127.0.0.1]:80` 也不代表该形式是合法 IPv6。单参数或清单只允许 IPv6 使用方括号，如 `[fe80::1%eth0]:80`；分开写对应 `fe80::1%eth0 80`。每个参数可在两端有空白，合写目标内部的空白非法。
+
+- IPv6 和纯数字点分 IPv4 按 [netip.ParseAddr](https://pkg.go.dev/net/netip#ParseAddr) 校验。IPv6 可带一个非空的作用域名或编号。IPv4 超过 255、缺段或带多余前导零均拒绝。
+- 主机名接受以点分隔的非空标签及可选的末尾根点。标签允许字母、数字、组合标记、下划线和非首尾的连字符。通配、注释、路径、网段、协议前缀和内嵌空白均非法。这里不校验 DNS 名称长度、名称是否存在或接口是否存在。
+- 端口只接受 ASCII 十进制数字 1–65535，允许前导零。不接受正负号、协议后缀或范围。参数开头的 `-` 首先按选项解析，位置参数有歧义时可使用 `--`。
+- 合法地址和强制地址族不匹配仍按探测失败返回 1。`--ipv4` 和 `--ipv6` 同时出现属于用法错误，返回 2。
 
 ### 2.0 版本分期
 
@@ -104,7 +115,7 @@ v0.4.1 兼容说明：输出流健康时，命令面、校验顺序、探测结�
 | `--ipv6` | 仅 IPv6 拨号（§2.2.1） |
 | `--udp` | 一次性 UDP 探测（§2.2.2）。无短 flag（不实现 `-u`）。不提供 `--tcp`：TCP 是缺省 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `portcheck 0.4.2` |
+| `-V, --version` | 版本，输出 `portcheck 0.4.3` |
 
 **不提供 `--dry-run`**：portcheck 默认不修改系统状态，探测是只读 connect / 一次 UDP 数据报；`--dry-run` 无意义、不实现。
 
@@ -264,10 +275,12 @@ printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
 - 只剥离输入开头的 UTF-8 BOM（U+FEFF）；其它位置的 BOM 原样留在行内（会成为坏行）。
 - 按物理行计数（从 1 开始，含空行），逐行 `TrimSpace`，空行跳过。
 - 保序，保留重复（同一目标出现两次就探两次）。
-- 单行超过 1 MiB 视为读取失败。
-- 读取 I/O 失败（含单行超长）→ 退出码 **1**，`error.code=io_error`，`result=null`，一个都不探测。首个坏行先记录并继续读取；之后若读取失败，优先报告 `io_error`。
+- 每行最多 1 MiB，去除开头 BOM 和行尾 LF / CRLF 后按原始字节计量，空白仍计入行长。
+- 整份输入最多 16 MiB，包含 BOM、空行及换行符。最多 65536 个非空行，重复项各占一行。边界值允许；用 `io.LimitedReader` 最多多读 1 字节以区分 EOF 和截断。
+- 超出任一上限立刻停止预检，返回 `io_error`，不回传前缀。
+- 读取 I/O 失败（含上述超限）→ 退出码 **1**，`error.code=io_error`，`result=null`，一个都不探测。首个坏行先记录并继续读取；之后若读取失败，优先报告 `io_error`。
 
-行语法：每行严格按单参数语法 `host:port` / `[ipv6]:port` 解析，复用单目标的 `ParseHostPort`（端口 1–65535，主机非空，IPv6 必须带方括号）。批处理行另有以下拒绝规则：
+行语法：每行严格按单参数语法 `host:port` / `[ipv6]:port` 解析，复用单目标的 `ParseHostPort`（端口 1–65535，主机非空，IPv6 必须带方括号）。以下情况都会被拒绝。
 
 - 非法 UTF-8、含 NUL；
 - trim 后精确为 `-`（不递归再读 stdin）；
@@ -280,7 +293,9 @@ printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
 
 探测：每个目标复用单目标的 `core.Check` 与同一个 `CheckReport` 模型。`--timeout`、`--udp`、`--ipv4` / `--ipv6` 对每个目标都生效，`--timeout` 按目标独立计时。不通（拒绝、超时、DNS 失败等）后继续探测后面的目标。聚合：全部 open → **0**；任一不通 → **1**。不并发，不去重，不重试。
 
-取消：SIGINT / SIGTERM 时关闭当前连接，正在探测的目标不写结果，后面的目标不再探测；已写出的行保留；退出 **130 / 143**（Windows 只有 Ctrl+C，恒为 130）。一次探测返回后若上下文已取消，同样不写该目标、不探测后项。
+在读取 stdin 之前开始监听中断。预检期间收到 SIGINT 或 SIGTERM 时，直接返回 **130 / 143**，Windows 仅支持 Ctrl+C，返回 **130**。不拨号、不输出部分结果或 JSON，普通文本模式在 stderr 写 `portcheck: interrupted`。Unix 对继承的阻塞描述符使用 `poll`，每次最多等 50 ms 再检查取消状态。Windows 通过关闭管道唤醒未完成的读取。读取同步执行，正常读完就撤销取消回调。
+
+探测期间收到 SIGINT / SIGTERM 时关闭当前连接，正在探测的目标不写结果，后面的目标不再探测；已写出的行保留；退出 **130 / 143**（Windows 只有 Ctrl+C，恒为 130）。一次探测返回后若上下文已取消，同样不写该目标、不探测后项。
 
 stdout 写失败（含启动前就已断开的管道；v0.4.1 起也含「短写且无错误」，见 §2.6）：不再探测后面的目标，stderr 写 `portcheck: 输出错误（io_error）：...`，退出 **1**；已写出的行保留，不重试写。Unix 上只在批处理运行期间把 SIGPIPE 交给 `signal.Notify`，写失败成为 EPIPE，进程不被信号 141 结束；返回前 `signal.Stop` 恢复默认处置。读取失败、坏行、`-` 与其它位置参数同用、批处理下的 `--timeout` 错误，写出时同样受此保护。这些错误要写入 stdout（`--json`）而 stdout 已断开时，退出 **1**（io_error）；人类轨错误只写 stderr，不因此改写退出码。
 
@@ -343,7 +358,7 @@ v0.4.0 只有批处理检查 stdout 写入结果。单目标的人类轨 / `-q` 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | TCP 可连接，或 UDP 收到应答；批处理时全部目标都通。结果（或 `--help` / `-V` 文本、`-v` 诊断）必须已写出，否则为 1（§2.6） |
-| 1 | 一般性失败 / 结果为否 | 本次探测不通（TCP 拒绝/超时；UDP ICMP 不可达/明确拒绝；UDP 超时 `last_message=timeout`；DNS 失败、无路由、强制族下无合适地址等）；批处理时任一目标不通；批处理读取 stdin 失败或 stdout 写失败（`io_error`）；原本为 0 的任何路径遇到 stdout / stderr 写失败（§2.6） |
+| 1 | 一般性失败 / 结果为否 | 本次探测不通（TCP 拒绝/超时；UDP ICMP 不可达/明确拒绝；UDP 超时 `last_message=timeout`；DNS 失败、无路由、强制族下无合适地址等）；批处理时任一目标不通；批处理读取 stdin 失败（包括超限）或 stdout 写失败（`io_error`）；原本为 0 的任何路径遇到 stdout / stderr 写失败（§2.6） |
 | 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0、`--ipv4` 与 `--ipv6` 同现、`-` 与其它位置参数同用 |
 | 3 | 输入无效 | duration 无法解析、host:port 语法/端口非法、空主机；批处理 stdin 全空或含坏行（错误带首个坏行号） |
 | 4 | 资源不存在 | **不占用**：DNS 失败视为不通（1） |
@@ -370,7 +385,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "portcheck",
   "ok": false,
   "result": {
@@ -394,7 +409,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "portcheck",
   "ok": true,
   "result": {
@@ -417,8 +432,8 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 批处理 `--json`（JSONL，每个目标一行紧凑 envelope，字段同上）：
 
 ```
-{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
-{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 closed (connection refused)"}}
+{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
+{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 closed (connection refused)"}}
 ```
 
 ### 4.2 result schema
@@ -461,7 +476,7 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 ## 5. 平台与编码规则
 
 - 所有文本按 UTF-8 处理（conventions §4）。
-- 主机名 / IPv4 / IPv6 字面量按操作系统解析器；Windows 与 Unix 均走 Go `net.Dialer`。
+- 名称和地址先按 §2 进行语法检查，主机名解析与连接仍走 Go `net.Dialer`。
 - 换行：本工具不读文件内容；批处理 stdin 接受 LF 与 CRLF（只剥离开头 UTF-8 BOM）；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。stdin 按 UTF-8 字节读取，不按控制台代码页转码；非法 UTF-8 行是坏行。
 - 跨平台显式用例：IPv4 `127.0.0.1:port`、IPv6 `[::1]:port`（若本机可监听）、`host port` 两参数形式、`--ipv4` 本机回环、`--udp` 本机应答桩。某平台 Listen 失败则跳过该条并注明，不得用公网替代。
 - 时钟与网络均为 I/O：单测可注入拨号函数；命令级测试用本机监听端口、关闭端口与 UDP 应答桩。交叉编译成功 ≠ 该平台运行验证通过。
@@ -500,6 +515,8 @@ v0.3 交付 `--udp`、v0.4 交付 stdin 批处理；二者不再列为非目标�
 | `context` | 单次探测取消 | 标准库 | — | `WithTimeout` | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 waitx；批处理 JSONL 用同一 Encoder 不设缩进 | N/A |
 | `bufio` / `unicode/utf8` | v0.4 stdin 逐行读取、1 MiB 行上限、UTF-8 校验 | 标准库 | 复用 dnsx 的 `ReadNames` | 行为对齐 dnsx §2.5，但在 portcheck 内单独实现，不抽共享包（不改 dnsx） | N/A |
+| `net/netip` / `io.LimitedReader` | IP 校验与输入总字节上限 | 标准库 | — | 不自行实现地址解析 | N/A |
+| `golang.org/x/sys/unix` | 取消阻塞 stdin 读取 | 仓库已有 v0.50.0 | 后台读取协程 | `poll` 避免中断后留下阻塞协程 | BSD-3-Clause |
 | `os/signal` / `syscall` | 取消；Unix 批处理期间接管 SIGPIPE | 标准库 | — | 与 dnsx 批处理同一做法 | N/A |
 | `internal/cliio`（本仓库） | v0.4.1：`ResultWriter` 首错闩锁与短写判定 | 仓库内既有包 | 在 portcheck 内再写一份 | Go 线已有且有单测的小组件（Driftx / Dnsx 在用）；只取闩锁，诊断文本与退出码矩阵仍由 portcheck 自己决定（§2.6），不照搬其它工具「非零一律保留」的适配器 | N/A |
 
@@ -539,8 +556,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 | `win-x64` | `portcheck.exe` |
 | `linux-x64` / `osx-arm64` | `portcheck` |
 
-- 源码版本 `0.4.2`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
-- `-V/--version` 输出 `portcheck 0.4.2`。
+- 源码版本 `0.4.3`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
+- `-V/--version` 输出 `portcheck 0.4.3`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

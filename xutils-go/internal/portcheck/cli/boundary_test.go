@@ -67,7 +67,7 @@ func TestJSONRefusedFieldsAndNoProfileLeak(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.OK || env.Tool != "portcheck" || env.Version != "0.4.2" || env.Command != "portcheck" {
+	if env.OK || env.Tool != "portcheck" || env.Version != "0.4.3" || env.Command != "portcheck" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Error == nil || env.Error.Code != "unreachable" {

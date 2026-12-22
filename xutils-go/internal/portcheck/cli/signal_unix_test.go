@@ -98,3 +98,14 @@ func assertProbeSignal(t *testing.T, bin string, sig syscall.Signal, want int, e
 		t.Fatalf("--json 中断时 stderr 应为 0 字节，得到 %q", stderr.Bytes())
 	}
 }
+
+func TestExecUnixSignalReadingStdin(t *testing.T) {
+	bin := buildPortcheck(t)
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			assertExecSignalReading(t, bin, 128+int(sig), func(pid int) error {
+				return syscall.Kill(pid, sig)
+			})
+		})
+	}
+}

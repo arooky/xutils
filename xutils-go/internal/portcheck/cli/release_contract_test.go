@@ -219,7 +219,7 @@ func TestReleaseNetworkMatrix(t *testing.T) {
 func TestReleaseHelpExamples(t *testing.T) {
 	bin := buildPortcheck(t)
 	out, _ := releaseRun(t, bin, []string{"--version"}, nil, 0)
-	if out != "portcheck 0.4.2\n" {
+	if out != "portcheck 0.4.3\n" {
 		t.Fatal(out)
 	}
 	out, _ = releaseRun(t, bin, []string{"--help"}, nil, 0)
