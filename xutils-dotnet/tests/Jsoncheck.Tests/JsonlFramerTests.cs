@@ -91,6 +91,36 @@ public class JsonlFramerTests
         Assert.Equal("{\"a\":1}", Encoding.UTF8.GetString(frames[0].Content));
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(7)]
+    [InlineData(8192)]
+    public void SplitRecords_KeepOwnedBytesAndStripOnlyTheTerminatingCr(int size)
+    {
+        byte[] large = Enumerable.Repeat((byte)'x', 1_048_576 + 1).ToArray();
+        byte[] first = Enumerable.Repeat((byte)'a', size - 1).ToArray();
+        byte[] data = [.. first, 13, 10, 10, 13, 13, 10, .. large, 13, 10, .. "中文"u8, 0, 0xff, 13];
+        using var stream = new MemoryStream(data);
+        var frames = JsonlFramer.Read(stream, size).ToArray();
+        Array.Clear(data);
+        Assert.Equal(5, frames.Length);
+        Assert.Equal(first, frames[0].Content);
+        Assert.Empty(frames[1].Content);
+        Assert.Equal(new byte[] { 13 }, frames[2].Content);
+        Assert.True(large.AsSpan().SequenceEqual(frames[3].Content));
+        Assert.Equal(new byte[] { 0xe4, 0xb8, 0xad, 0xe6, 0x96, 0x87, 0, 0xff, 13 }, frames[4].Content);
+        Assert.Equal(5, frames[4].RecordLine);
+    }
+
+    [Fact]
+    public void EarlyStop_DoesNotReadAheadOrCloseBorrowedStream()
+    {
+        using var stream = new PrefixThenFailStream("one\ntwo"u8.ToArray(), 7);
+        var first = JsonlFramer.Read(stream).First();
+        Assert.True(stream.CanRead);
+        Assert.Equal("one"u8.ToArray(), first.Content);
+    }
+
     private static JsonlFrame[] Read(string text, int bufferSize = 8)
         => JsonlFramer.Read(new MemoryStream(Encoding.UTF8.GetBytes(text)), bufferSize).ToArray();
 

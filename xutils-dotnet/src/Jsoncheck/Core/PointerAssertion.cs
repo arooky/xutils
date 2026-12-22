@@ -5,6 +5,9 @@ namespace Jsoncheck;
 /// <summary>读取输入前解析一次，同一组条件用于每个文档或 JSONL 记录。</summary>
 internal sealed record PointerAssertion(string Pointer, string? ExpectedType, string[] Tokens)
 {
+    internal bool NonEmpty { get; init; }
+    internal IReadOnlySet<string>? Allowed { get; init; }
+
     internal static PointerAssertion Parse(string value)
     {
         string pointer = value;
@@ -37,6 +40,8 @@ internal sealed record PointerAssertion(string Pointer, string? ExpectedType, st
             PointerEvaluation.Missing => "not_found",
             PointerEvaluation.Ambiguous => "ambiguous_pointer",
             _ when ExpectedType is not null && ExpectedType != actual => "type_mismatch",
+            _ when NonEmpty && node.ValueEquals("") => "empty_string",
+            _ when Allowed is not null && !Allowed.Contains(node.GetString()!) => "enum_mismatch",
             _ => null,
         };
         return new AssertionResult(Pointer, ExpectedType, actual, error is null, error);

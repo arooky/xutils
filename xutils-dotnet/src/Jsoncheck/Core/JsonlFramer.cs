@@ -40,19 +40,21 @@ internal static class JsonlFramer
                 break;
             }
 
-            for (int i = 0; i < n; i++)
+            int start = 0;
+            while (start < n)
             {
-                byte b = chunk[i];
-                if (b != (byte)'\n')
+                int length = chunk.AsSpan(start, n - start).IndexOf((byte)'\n');
+                if (length < 0)
                 {
-                    Span<byte> slot = pending.GetSpan(1);
-                    slot[0] = b;
-                    pending.Advance(1);
-                    continue;
+                    // 只有块末尚未遇到 LF 的片段需要暂存。
+                    pending.Write(chunk.AsSpan(start, n - start));
+                    break;
                 }
 
-                yield return new JsonlFrame(line, CopyWithoutTerminatorCr(pending.WrittenSpan));
-                pending.Clear();
+                byte[] content = CopyRecord(pending.WrittenSpan, chunk.AsSpan(start, length));
+                pending.ResetWrittenCount();
+                start += length + 1;
+                yield return new JsonlFrame(line, content);
                 line = checked(line + 1);
             }
         }
@@ -63,14 +65,22 @@ internal static class JsonlFramer
         }
     }
 
-    /// <summary>LF 已经分开；若内容以 CR 结尾，那是 CRLF 的终止 CR，不计入记录。</summary>
-    private static byte[] CopyWithoutTerminatorCr(ReadOnlySpan<byte> content)
+    // 已找到 LF。若它在块首，配对的 CR 可能留在上一块。
+    private static byte[] CopyRecord(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> tail)
     {
-        if (content.Length > 0 && content[^1] == (byte)'\r')
+        if (!tail.IsEmpty)
         {
-            content = content[..^1];
+            if (tail[^1] == (byte)'\r') tail = tail[..^1];
+        }
+        else if (!prefix.IsEmpty && prefix[^1] == (byte)'\r')
+        {
+            prefix = prefix[..^1];
         }
 
-        return content.ToArray();
+        if (prefix.IsEmpty) return tail.ToArray();
+        byte[] content = GC.AllocateUninitializedArray<byte>(checked(prefix.Length + tail.Length));
+        prefix.CopyTo(content);
+        tail.CopyTo(content.AsSpan(prefix.Length));
+        return content;
     }
 }

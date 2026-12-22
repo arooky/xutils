@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace Jsoncheck;
 
@@ -17,6 +18,10 @@ internal sealed class PointerQuality(PointerAssertion assertion)
     public long Missing { get; private set; }
     public long Ambiguous { get; private set; }
     public long TypeMismatches { get; private set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EmptyStrings { get; private set; } = assertion.NonEmpty ? 0 : null;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EnumMismatches { get; private set; } = assertion.Allowed is not null ? 0 : null;
     public Dictionary<string, long> Types { get; } = new(StringComparer.Ordinal)
     {
         ["object"] = 0, ["array"] = 0, ["string"] = 0, ["number"] = 0, ["boolean"] = 0, ["null"] = 0,
@@ -31,14 +36,18 @@ internal sealed class PointerQuality(PointerAssertion assertion)
             case "not_found": Missing++; break;
             case "ambiguous_pointer": Ambiguous++; break;
             case "type_mismatch": TypeMismatches++; break;
+            case "empty_string": EmptyStrings++; break;
+            case "enum_mismatch": EnumMismatches++; break;
         }
     }
 }
 
 /// <summary>只保留固定计数、声明的指针和限定数量的样本。不持有记录、路径或异常文本。</summary>
-internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, int limit)
+internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, int limit, long? minRecords = null)
 {
     public long Records { get; private set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? MinRecordsMet => minRecords is long minimum ? Records >= minimum : null;
     public long Valid { get; private set; }
     public long Invalid => Records - Valid;
     public long InvalidJson { get; private set; }
@@ -50,16 +59,19 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
     public PointerQuality[] Pointers { get; } = assertions.Select(a => new PointerQuality(a)).ToArray();
     public List<QualitySample> Samples { get; } = [];
     public long Omitted { get; private set; }
-    internal int ExitCode { get; private set; }
-    internal string? ErrorCode { get; private set; }
+    // 批量条件只参与最终判定，无对应输入行，不挤占行样本或覆盖更高优先级错误。
+    private int _exitCode;
+    private string? _errorCode;
+    internal int ExitCode => _exitCode == 0 && MinRecordsMet == false ? ExitCodes.ResultNo : _exitCode;
+    internal string? ErrorCode => ExitCode == ExitCodes.ResultNo ? "quality_failed" : _errorCode;
 
     private void Issue(int index, long? line, string? pointer, string code, int exit)
     {
         if (Samples.Count < limit) Samples.Add(new(index, line, pointer, code));
         else Omitted++;
-        if (exit <= ExitCode) return;
-        ExitCode = exit;
-        ErrorCode = exit == ExitCodes.ResultNo ? "quality_failed" : code;
+        if (exit <= _exitCode) return;
+        _exitCode = exit;
+        _errorCode = code;
     }
 
     internal void InputError(int index, JsoncheckException error)
@@ -104,10 +116,14 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
             => "\"" + JsonEncodedText.Encode(pointer, JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"";
         var text = new StringBuilder();
         text.Append($"记录 {Records}，通过 {Valid}，失败 {Invalid}，输入错误 {InputErrors}\n");
+        if (MinRecordsMet is bool met) text.Append(met ? "最低记录数已达标\n" : "最低记录数未达标\n");
         text.Append($"语法错误 {InvalidJson}，编码错误 {InvalidEncoding}，重复键 {DuplicateKeys}，根类型不符 {RootTypeMismatches}，断言失败 {AssertionFailures}\n");
         foreach (PointerQuality p in Pointers)
         {
-            text.Append($"指针 {Quote(p.Pointer)}，预期 {p.ExpectedType ?? "存在"}，通过 {p.Passed}，缺失 {p.Missing}，歧义 {p.Ambiguous}，类型不符 {p.TypeMismatches}\n");
+            text.Append($"指针 {Quote(p.Pointer)}，预期 {p.ExpectedType ?? "存在"}，通过 {p.Passed}，缺失 {p.Missing}，歧义 {p.Ambiguous}，类型不符 {p.TypeMismatches}");
+            if (p.EmptyStrings is long empty) text.Append($"，空字符串 {empty}");
+            if (p.EnumMismatches is long mismatch) text.Append($"，枚举不符 {mismatch}");
+            text.Append('\n');
             text.Append("  实际类型 ").AppendJoin("，", p.Types.Select(entry => $"{entry.Key} {entry.Value}")).Append('\n');
         }
         foreach (QualitySample sample in Samples)

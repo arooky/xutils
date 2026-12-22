@@ -57,6 +57,7 @@ internal static partial class CommandRuntime
             throw JsoncheckException.Usage("无效的质量报告参数。");
 
         AssertionPlan plan;
+        long? minRecords = null;
         if (parsed.GetResult(options.Rules) is { Implicit: false } rules)
         {
             if (rules.IdentifierTokenCount != 1 || rules.Tokens.Count != 1
@@ -67,6 +68,7 @@ internal static partial class CommandRuntime
             var checks = ReadRules(rules.Tokens[0].Value);
             ctx = ctx with { ExpectType = checks.ExpectType, DuplicateKeys = checks.DuplicateKeys };
             plan = checks.Plan;
+            minRecords = checks.MinRecords;
         }
         else
         {
@@ -75,7 +77,7 @@ internal static partial class CommandRuntime
                 throw JsoncheckException.Usage("质量报告的每个指针只能声明一次。");
         }
         ctx = ctx with { Assertions = plan, InputFormat = "jsonl" };
-        var report = new QualityReport(plan.Assertions, limit);
+        var report = new QualityReport(plan.Assertions, limit, minRecords);
         if (files.Length == 0) files = ["-"];
         for (int i = 0; i < files.Length; i++)
         {

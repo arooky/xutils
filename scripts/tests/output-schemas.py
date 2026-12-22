@@ -280,7 +280,35 @@ def contract(tool, executable, schemas, cwd):
         path.write_text(json.dumps(rules), encoding="utf-8")
         file_args = ("--json", "--input-format", "jsonl", "--quality", "--rules", path.name, "-")
         check(run(*file_args, text='{"ok":true}\n') == good, "内联和文件规则不一致")
-        for invalid in ({**rules, "extra": "hidden"}, {**rules, "assertions": []}):
+        check("min_records_met" not in good["result"]
+              and {"empty_strings", "enum_mismatches"}.isdisjoint(good["result"]["pointers"][0]),
+              "旧规则不应增加未启用的统计字段")
+        values = {"schema": rules["schema"], "assertions": ["string:/msg", "string:/service"],
+                  "min_records": 1, "non_empty": ["/msg"], "enums": {"/service": ["allowed-value"]}}
+        rule_model.validate(values)
+        path.write_text(json.dumps(values), encoding="utf-8")
+        empty = run(*file_args, text="", code=1)
+        check(empty["error"]["code"] == "quality_failed" and empty["result"]["min_records_met"] is False
+              and empty["result"]["records"] == empty["result"]["invalid"] == 0
+              and not empty["result"]["samples"], "整批不足不能计作失败行")
+        malformed(empty, "min_records_met", True)
+        passed = run(*file_args, text='{"msg":" ","service":"allowed-value"}\n')
+        check(passed["result"]["min_records_met"] is True, "非空字符串允许空格")
+        malformed(passed, "min_records_met", False)
+        rejected = run(*file_args, text='{"msg":"","service":"hidden-value"}\n', code=1)
+        report = rejected["result"]
+        check(report["invalid"] == report["assertion_failures"] == 1
+              and report["pointers"][0]["empty_strings"] == report["pointers"][1]["enum_mismatches"] == 1
+              and sorted(s["code"] for s in report["samples"]) == ["empty_string", "enum_mismatch"]
+              and all(v not in json.dumps(rejected) for v in ("allowed-value", "hidden-value")),
+              "同一行两个问题只计一次失败，且不暴露输入或枚举值")
+        for index, key in enumerate(("empty_strings", "enum_mismatches")):
+            broken = deepcopy(rejected)
+            broken["result"]["pointers"][index][key] = -1
+            reject(broken)
+        for invalid in ({**rules, "extra": "hidden"}, {**rules, "assertions": []},
+                        {**values, "min_records": -1}, {**values, "non_empty": ["/msg", "/msg"]},
+                        {**values, "enums": {"/service": []}}):
             reject(invalid, rule_model)
             path.write_text(json.dumps(invalid), encoding="utf-8")
             failure = run(*file_args, text='{"ok":true}\n', code=3)

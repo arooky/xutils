@@ -2,8 +2,8 @@ using System.Text.Json;
 
 namespace Jsoncheck;
 
-/// <summary>只把声明转换为已有检查项。所有内容错误均隐藏原文，避免泄露键名和异常上下文。</summary>
-internal sealed record QualityRules(AssertionPlan Plan, string? ExpectType, bool DuplicateKeys)
+/// <summary>读取输入前把规则编译到断言计划。所有内容错误均隐藏原文，避免泄露键名和异常上下文。</summary>
+internal sealed record QualityRules(AssertionPlan Plan, string? ExpectType, bool DuplicateKeys, long? MinRecords)
 {
     internal const int MaxBytes = 64 * 1024;
 
@@ -22,14 +22,15 @@ internal sealed record QualityRules(AssertionPlan Plan, string? ExpectType, bool
             using var doc = JsonDocument.Parse(data, new JsonDocumentOptions
             {
                 AllowDuplicateProperties = false,
-                MaxDepth = 2,
+                MaxDepth = 3,
             });
             JsonElement root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object) throw Invalid();
             string? expectType = null;
             bool duplicateKeys = false;
             bool versioned = false;
-            JsonElement assertions = default;
+            long? minRecords = null;
+            JsonElement assertions = default, nonEmpty = default, enums = default;
             foreach (var field in root.EnumerateObject())
             {
                 var value = field.Value;
@@ -40,6 +41,16 @@ internal sealed record QualityRules(AssertionPlan Plan, string? ExpectType, bool
                         break;
                     case "assertions" when value.ValueKind == JsonValueKind.Array:
                         assertions = value;
+                        break;
+                    case "min_records" when value.ValueKind == JsonValueKind.Number
+                        && value.TryGetInt64(out long minimum) && minimum >= 0:
+                        minRecords = minimum;
+                        break;
+                    case "non_empty" when value.ValueKind == JsonValueKind.Array:
+                        nonEmpty = value;
+                        break;
+                    case "enums" when value.ValueKind == JsonValueKind.Object:
+                        enums = value;
                         break;
                     case "expect_type" when value.ValueKind == JsonValueKind.String:
                         expectType = value.GetString()!;
@@ -56,16 +67,49 @@ internal sealed record QualityRules(AssertionPlan Plan, string? ExpectType, bool
                 throw Invalid();
 
             var items = new PointerAssertion[assertions.GetArrayLength()];
-            var pointers = new HashSet<string>(StringComparer.Ordinal);
+            var pointers = new Dictionary<string, int>(StringComparer.Ordinal);
             int index = 0;
             foreach (var item in assertions.EnumerateArray())
             {
                 if (item.ValueKind != JsonValueKind.String) throw Invalid();
                 var assertion = PointerAssertion.Parse(item.GetString()!);
-                if (assertion.Tokens.Length > 64 || !pointers.Add(assertion.Pointer)) throw Invalid();
+                if (assertion.Tokens.Length > 64 || !pointers.TryAdd(assertion.Pointer, index)) throw Invalid();
                 items[index++] = assertion;
             }
-            return new(new AssertionPlan(items), expectType, duplicateKeys);
+
+            // 只引用已验证、已分段的字符串指针，不另建路径树或重复求值。
+            int StringIndex(string pointer)
+            {
+                if (!pointers.TryGetValue(pointer, out int i) || items[i].ExpectedType != "string")
+                    throw Invalid();
+                return i;
+            }
+
+            if (nonEmpty.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in nonEmpty.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.String) throw Invalid();
+                    int i = StringIndex(item.GetString()!);
+                    if (items[i].NonEmpty) throw Invalid();
+                    items[i] = items[i] with { NonEmpty = true };
+                }
+            }
+            if (enums.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var field in enums.EnumerateObject())
+                {
+                    int i = StringIndex(field.Name);
+                    if (field.Value.ValueKind != JsonValueKind.Array || field.Value.GetArrayLength() == 0)
+                        throw Invalid();
+                    var allowed = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var item in field.Value.EnumerateArray())
+                        if (item.ValueKind != JsonValueKind.String || !allowed.Add(item.GetString()!))
+                            throw Invalid();
+                    items[i] = items[i] with { Allowed = allowed };
+                }
+            }
+            return new(new AssertionPlan(items), expectType, duplicateKeys, minRecords);
         }
         catch (JsonException) { throw Invalid(); }
         catch (JsoncheckException error) when (error.Code is "usage" or "invalid_pointer") { throw Invalid(); }

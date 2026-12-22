@@ -12,8 +12,8 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；jsoncheck 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    成功（结构相同；合法 JSON；多文件或 JSONL 则全部成功；空 JSONL 也是成功）
-          1    结构不同或校验不通过（非法 JSON / 重复键 / 根类型不符 / 节点断言未通过 / Pointer 不存在或成员不唯一 / stdout 写失败）
+          0    成功（结构相同；合法 JSON；多文件或 JSONL 则全部成功；空 JSONL 默认成功）
+          1    结构不同或校验不通过（非法 JSON / 重复键 / 根类型不符 / 记录数不足 / 节点断言未通过 / Pointer 不存在或成员不唯一 / stdout 写失败）
           2    用法错误（含 --expect-type 缺值、非法值或重复指定；--sort-keys 缺 --pretty；--input-format 缺值、非法值或重复指定；jsonl 不能与 --pretty / --sort-keys 同用）
           3    输入无效（比较时语法错误、重名、两侧未找到子树 / 非法 UTF-8 / 空路径 / 非法路径 / 非普通文件 / 非法 Pointer / 质量规则无效或越界）
           4    资源不存在
@@ -22,5 +22,5 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n省略文件或单独 - 读取标准输入；- 不与文件混用，-- 后可写减号开头的文件名。\n--pretty 仅用于单份JSON，与 --get 互斥；JSONL不支持美化或排序。\n--assert 可重复，检查节点存在或类型。值为 null 也算存在。不能与 --get、--pretty 或 --sort-keys 同用。\n--quality 配合 --input-format jsonl，按 --assert 或 --rules 汇总，省略断言则统计根类型。与 --baseline、--get 互斥。只显示输入序号、行号、声明的指针和错误码。\n--rules 只读一个普通文件，不能用 - 或混用 --assert、--expect-type、--duplicate-keys。格式与限额见 --man。\n--baseline 只读一份 JSON 基准，逐份比较文件。逐行比较请加 --input-format jsonl。仅显示路径和类型，键名可能敏感。\ndiff 只比较两个 JSON 文件的结构，数组按下标比较。相同返回 0，不同返回 1，输入无效返回 3。\n校验返回 0 表示全部通过，1 表示校验未通过；多文件/JSONL出错后继续处理。";
+    internal static string Extra => $"{Examples}\n\n省略文件或单独 - 读取标准输入；- 不与文件混用，-- 后可写减号开头的文件名。\n--pretty 仅用于单份JSON，与 --get 互斥；JSONL不支持美化或排序。\n--assert 可重复，检查节点存在或类型。值为 null 也算存在。不能与 --get、--pretty 或 --sort-keys 同用。\n--quality 配合 --input-format jsonl，按 --assert 或 --rules 汇总，省略断言则统计根类型。与 --baseline、--get 互斥。只显示输入序号、行号、声明的指针和错误码。\n--rules 只读一个普通文件，不能用 - 或混用 --assert、--expect-type、--duplicate-keys。可设 min_records 限制整批最低行数，non_empty 检查非空字符串，enums 限制可选字符串。格式与限额见 --man。\n--baseline 只读一份 JSON 基准，逐份比较文件。逐行比较请加 --input-format jsonl。仅显示路径和类型，键名可能敏感。\ndiff 只比较两个 JSON 文件的结构，数组按下标比较。相同返回 0，不同返回 1，输入无效返回 3。\n校验返回 0 表示全部通过，1 表示校验未通过；多文件/JSONL出错后继续处理。";
 }

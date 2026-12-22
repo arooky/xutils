@@ -37,7 +37,7 @@ VERSION_UPDATES = {
     "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
-    "jsoncheck": ("0.8.0", "0.13.0", 5),
+    "jsoncheck": ("0.8.0", "0.14.0", 5),
     "kvx": ("0.8.0", "0.11.0", 5),
     "linex": ("0.6.0", "0.7.0", 4),
     "newerx": ("0.5.0", "0.5.3", 3),
@@ -514,6 +514,18 @@ def verify_structure(original, run):
                 $r.StdErr -eq '' -and $o.command -ceq 'quality' -and $o.error.code -ceq 'quality_failed' -and
                     $o.result.valid -eq 1 -and $o.result.pointers[1].type_mismatches -eq 1 -and
                     $o.result.samples[0].record_line -eq 2 -and $r.StdOut -notmatch 'private|503'
+            }
+
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["string:/service","number:/status","string:/msg"],"min_records":1,"non_empty":["/msg"],"enums":{"/service":["api","web"]}}')
+        Invoke-Case -Name '整批行数达标，同一行空串和枚举不符只算一次失败' -Exe $Jsoncheck -Expect 1 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', '-') `
+            -StdIn @('{"service":"api","status":200,"msg":"完成"}', '{"service":"private","status":503,"msg":""}') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.error.code -ceq 'quality_failed' -and $o.result.min_records_met -eq $true -and
+                    $o.result.invalid -eq 1 -and $o.result.assertion_failures -eq 1 -and $o.result.valid -eq 1 -and
+                    $o.result.pointers[0].enum_mismatches -eq 1 -and $o.result.pointers[2].empty_strings -eq 1 -and
+                    $o.result.samples.Count -eq 2 -and $r.StdOut -notmatch 'private|api|web|503|完成'
             }
 
         [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["/private","number:/private"]}')

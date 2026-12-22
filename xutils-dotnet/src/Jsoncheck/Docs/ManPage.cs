@@ -3,7 +3,7 @@ namespace Jsoncheck;
 /// <summary>完整手册与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-20\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-22\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         jsoncheck \- 检查JSON配置和逐行记录
@@ -47,6 +47,14 @@ internal static class ManPage
         严格 UTF-8 JSON 对象，最多 64 KiB（含可选开头 BOM）。schema 必为 jsoncheck.rules.v1，
         assertions 为 1 至 256 个断言字符串，每项写法同 \-\-assert，指针不重复且最多 64 段。
         可选 expect_type 指定根类型，默认不限。布尔值 duplicate_keys 默认 false，设为 true 检查重名。
+        min_records 为整批最低物理记录数（0 至 9223372036854775807 的整数），空行和坏行也计入。
+        不足时 min_records_met 为 false，返回 1，不增计失败行。混合错误取最大退出码。
+        .br
+        non_empty 为不重复的指针数组，要求字符串长度大于零，保留空格。
+        enums 为指针到非空字符串数组的映射，成员按序数精确匹配，不能重复。
+        两者只引用 assertions 已声明的 string: 指针，引用时省略类型，根写 ""。
+        先判缺失、歧义或类型不符，再判空串和枚举。同一指针只计首个原因。
+        仅启用时增加 empty_strings 或 enum_mismatches 计数，不显示值。
         拒绝未知或重复字段。规则无效返回 3，不读取待查数据。
         .TP
         .B \-\-sample\-limit N
@@ -97,13 +105,13 @@ internal static class ManPage
         必须配合pretty。对象按解码键名Ordinal稳定排序；数组不重排。
         .TP
         .B \-\-json
-        输出JSON报告；多文件或JSONL每份/条一行完整报告，不包成数组。
+        输出JSON报告；质量汇总只输出一份报告，普通多文件或JSONL每份/条一行完整报告，不包成数组。
         .TP
         .B \-q, \-\-quiet
-        每份/条只显示valid或invalid；资源读取失败显示error。
+        质量汇总只显示整批的valid或invalid。普通检查每份/条显示valid或invalid；资源读取失败显示error。
         .TP
         .B \-v, \-\-verbose
-        失败时在错误通道显示出错行摘录。
+        普通检查失败时在错误通道显示出错行摘录，质量汇总不显示摘录。
         .TP
         .B \-\-no\-color
         不使用颜色；也尊重NO_COLOR和非终端输出。

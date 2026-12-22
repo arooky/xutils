@@ -78,9 +78,38 @@ call('示例-汇总质量', ['--input-format', 'jsonl', '--quality', '--assert',
 quality_rules = ['--input-format', 'jsonl', '--quality', '--rules', 'rules.json']
 call('示例-复用规则', [*quality_rules, 'events.jsonl'], validate=lambda out, err:
     out.startswith('记录 2，通过 2，失败 0') and '指针 "/ok"，预期 boolean，通过 2' in out and not err)
+value_rules = {"schema": "jsoncheck.rules.v1", "assertions": ["string:/service", "number:/status", "string:/msg"],
+               "min_records": 1, "non_empty": ["/msg"], "enums": {"/service": ["api", "web"]}}
+(root / '中文 规则.json').write_bytes(json.dumps(value_rules).encode())
+value_args = [*quality_rules[:-1], '中文 规则.json', '--json', '-v']
+good = '{"service":"api","status":200,"msg":"完成"}'.encode()
+bad = b'{"service":"private","status":503,"msg":""}'
+(root / '第一 份').write_bytes(good + b'\r\n')
+(root / '第二 份').write_bytes(good + b'\n' + bad)
+(root / '空文件').write_bytes(b'')
+call('最低行数拒绝空文件', [*value_args, '空文件'], 1, validate=lambda out, err: not err
+     and json.loads(out)['error']['code'] == 'quality_failed'
+     and json.loads(out)['result']['min_records_met'] is False and json.loads(out)['result']['invalid'] == 0)
+call('旧规则仍接受空文件', [*quality_rules, '--json', '空文件'], validate=lambda out, err: not err
+     and 'min_records_met' not in out and 'empty_strings' not in out and 'enum_mismatches' not in out)
+call('规则检查管道', [*value_args, '-'], data=good, validate=lambda out, err: not err
+     and json.loads(out)['result']['min_records_met'] is True and '完成' not in out and 'api' not in out)
+report = json.loads(call('跨文件同一行多个问题', [*value_args, '第一 份', '第二 份'], 1,
+    validate=lambda out, err: not err and all(s not in out for s in ('private', 'api', 'web', '503', '完成'))))['result']
+assert (report['records'], report['valid'], report['assertion_failures']) == (3, 2, 1)
+assert report['pointers'][0]['enum_mismatches'] == report['pointers'][2]['empty_strings'] == 1
+assert [(s['source_index'], s['record_line'], s['code']) for s in report['samples']] == [
+    (2, 2, 'enum_mismatch'), (2, 2, 'empty_string')]
 # 保持 stdin 打开，不发送任何字节。读取业务流后才拒绝规则会导致超时。
 (root / 'private.json').write_text('{"schema":"jsoncheck.rules.v1","assertions":["/private~2"]}', encoding='utf-8')
 invalid_paths = [('private.json', 'invalid_rules')]
+for i, extra in enumerate([{"min_records": -1}, {"non_empty": ["/status"]},
+                           {"enums": {"/msg": ["private", "private"]}}]):
+    name = f'private-{i}.json'
+    (root / name).write_bytes(json.dumps(value_rules | extra).encode())
+    invalid_paths.append((name, 'invalid_rules'))
+(root / 'private-big.json').write_bytes(json.dumps(value_rules).encode().ljust(65537))
+invalid_paths.append(('private-big.json', 'invalid_rules'))
 if os.name == 'posix':
     os.mkfifo(root / 'private.fifo')
     invalid_paths.append(('private.fifo', 'not_a_file'))
@@ -124,7 +153,7 @@ call('无法比较', ['diff', 'bad.json', 'before.json', '--structure', '--json'
      validate=lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.13.0' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.14.0' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>jsoncheck</AssemblyName>
     <RootNamespace>Jsoncheck</RootNamespace>
-    <Version>0.13.0</Version>
+    <Version>0.14.0</Version>
     <XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>
     <!-- LibraryImport 源生成需要 unsafe（与 pathx 相同）；只用于非阻塞文件类型探测。 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

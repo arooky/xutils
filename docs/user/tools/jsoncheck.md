@@ -54,14 +54,17 @@ jsoncheck --input-format jsonl --quality --assert boolean:/ok --sample-limit 5 e
 
 ## 对多批日志复用同一组检查
 
-把下面的内容保存为 UTF-8 文件 `rules.json`。每条记录须为对象，键不能重复，`service` 须为字符串，`status` 须为数字。
+把下面的内容保存为 UTF-8 文件 `rules.json`。整批至少要有一行。每行须为对象，键名不能重复。每行的 `service` 只能为 `api` 或 `web`，`status` 须为数字，`msg` 须为非空字符串。
 
 ```json
 {
   "schema": "jsoncheck.rules.v1",
   "expect_type": "object",
   "duplicate_keys": true,
-  "assertions": ["string:/service", "number:/status"]
+  "assertions": ["string:/service", "number:/status", "string:/msg"],
+  "min_records": 1,
+  "non_empty": ["/msg"],
+  "enums": {"/service": ["api", "web"]}
 }
 ```
 
@@ -80,6 +83,16 @@ jsoncheck --input-format jsonl --quality --rules rules.json --sample-limit 0 --j
 ```
 
 两次都应通过 4 条，返回 0。换一批文件只需替换最后的路径，也可以一次给多个路径，或单独用 `-` 读管道。将任意一行的 `503` 改成 `"503"` 再检查，退出码变成 1，`/status` 的类型不符增加一次。
+
+再试两种失败。把某行的 `service` 改成 `"API"`，同时把 `msg` 改成 `""`。这一行只算一次失败，两个字段分别增加一次 `enum_mismatches` 和 `empty_strings`。换成空文件，`records` 和 `invalid` 都是 0，但 `min_records_met` 为 false，仍返回 1。脚本请检查退出码或 `ok`。
+
+从 0.13 升级时，原有规则无需修改，空输入默认仍通过。三个新字段可分别选用，旧程序遇到它们会返回 3。只有启用时才增加对应的报告字段。
+
+- `min_records` 是非负整数，最多 9223372036854775807，按所有文件的物理行合计。空行和坏行都计入总数，也会各自报错。
+- `non_empty` 列出不能是空串的指针，空格不会被去掉。`enums` 为每个指针列出至少一个不同的字符串，区分大小写。指针和同一列表中的值均不能重复。
+- 两种检查都要先在 `assertions` 写 `string:/字段`，根字符串写 `string:`，再用 `/字段` 或根指针 `""` 引用。缺键、同名键和 null 分别计为缺失、歧义和类型不符。同一字段先判空串，再判枚举，只计首个失败原因。报告不列出实际值或可选值。
+
+即使规则没有单独声明 `level`，上面的重复键检查也会拦下同一对象中的两个 `level`。`level`、`time` 等可选字段的格式由 Logx 检查。
 
 只在 Jsoncheck 成功后把**同一份原始日志**交给 [Logx](logx.md)。在 Bash 和 PowerShell 7 中，`&&` 会在检查非零时停止。示例按服务分组得到 api 3 条、web 1 条。
 
