@@ -51,6 +51,18 @@ with tempfile.TemporaryDirectory(prefix='files0-') as folder:
     assert partial['error']['code'] == 'partial_failure'
     assert [r['ok'] for r in partial['result']['files']] == [False, True]
 
+    # 同一份清单里的诊断相互独立，缺失路径不影响其余格式。
+    (root/'空.zip').write_bytes(b'PK\x05\x06'+bytes(18))
+    (root/'short.zip').write_bytes(b'PK\x03\x04')
+    batch = '空.zip\0missing\0man\0short.zip\0'.encode()
+    mixed = run('--entries', '--diagnose', flag, '-', code=4, data=batch)
+    assert mixed['error']['code'] == 'partial_failure'
+    empty, missing, plain, short = mixed['result']['files']
+    assert empty['zip']['diagnostic'] == {'status': 'empty', 'reason': 'empty_directory'}
+    assert empty['zip']['entries'] == [] and not missing['ok'] and plain['zip'] is None
+    assert short['zip']['diagnostic'] == {'status': 'incomplete', 'reason': 'end_not_found'}
+    invalid('--entries', '--diagnose', flag, '-', data=batch[:-1])
+
     # 清单来源名恰好为工件命令，不能转入 man 分派。
     (root/'man').write_bytes(b'-\0')
     assert run(flag, 'man')['result']['files'][0]['path'] == '-'

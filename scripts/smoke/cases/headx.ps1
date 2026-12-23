@@ -35,7 +35,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.15\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.16\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -64,6 +64,23 @@ if ($needHeadx) {
             $names = @($o.result.files[0].zip.entries)
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'zip' -and $names -contains 'hello.txt'
         }
+
+    $emptyZip = Join-Path $headxTmp 'empty.zip'
+    [byte[]]$endRecord = [byte[]]::new(22)
+    ([byte[]](0x50, 0x4B, 0x05, 0x06)).CopyTo($endRecord, 0)
+    [IO.File]::WriteAllBytes($emptyZip, $endRecord)
+    Invoke-Case -Name '区分可读目录与空 ZIP' -Exe $Headx -Expect 0 `
+        -CliArgs @('--entries', '--diagnose', '--json', $headxZip, $emptyZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $files = ($r.StdOut | ConvertFrom-Json).result.files
+            $files.Count -eq 2 -and $files[0].zip.diagnostic.status -eq 'complete' -and
+                $files[1].zip.diagnostic.status -eq 'empty' -and $files[1].zip.entries.Count -eq 0
+        }
+    Invoke-Case -Name '诊断需要条目检查' -Exe $Headx -Expect 2 `
+        -CliArgs @('--diagnose', '--json', $headxZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -eq 'usage_error' }
 
     # 最小 PNG：签名 + IHDR + IDAT(4) + IEND，CRC 填 0（--chunks 不校验）
     $headxPng = Join-Path $headxTmp 'headx-v03-smoke.png'
@@ -471,7 +488,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.15.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.16.0' -and
                 $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
                 $null -ne $o.result.files[0].modified
         }

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:headx:output:0.15.0",
-  "title": "headx 0.15.0 文件头与格式识别",
+  "$id": "urn:xutils:headx:output:0.16.0",
+  "title": "headx 0.16.0 文件头与格式识别",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "headx"},
-    "version": {"const": "0.15.0"},
+    "version": {"const": "0.16.0"},
     "command": {"enum": ["headx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -39,8 +39,72 @@
       "required": ["files"],
       "properties": {"files": {"type": "array", "items": {"$ref": "#/$defs/file"}}}
     },
+    "zipDiagnostic": {
+      "type": "object",
+      "required": ["status", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "status": {"type": "string"},
+        "reason": {"type": "string"},
+        "limit": {"type": "integer"}
+      },
+      "if": {"properties": {"status": {"const": "limited"}}},
+      "then": {
+        "required": ["limit"],
+        "oneOf": [
+          {"properties": {"reason": {"const": "prefix_limit"}, "limit": {"const": 65536}}},
+          {"properties": {"reason": {"const": "directory_limit"}, "limit": {"const": 16777216}}},
+          {"properties": {"reason": {"const": "entry_limit"}, "limit": {"const": 100000}}}
+        ]
+      },
+      "else": {
+        "not": {"required": ["limit"]},
+        "oneOf": [
+          {"properties": {"status": {"const": "complete"}, "reason": {"const": "directory_read"}}},
+          {"properties": {"status": {"const": "empty"}, "reason": {"const": "empty_directory"}}},
+          {"properties": {"status": {"const": "invalid"}, "reason": {"enum": ["directory_bounds", "entry_record", "entry_count", "zip64_record"]}}},
+          {"properties": {"status": {"const": "incomplete"}, "reason": {"enum": ["end_not_found", "short_read"]}}},
+          {"properties": {"status": {"const": "unsupported"}, "reason": {"enum": ["multi_disk", "directory_extension"]}}}
+        ]
+      }
+    },
+    "zip": {
+      "type": "object",
+      "required": ["local"],
+      "additionalProperties": false,
+      "properties": {
+        "local": {"type": "boolean"},
+        "entries": {"type": "array", "items": {"type": "string"}, "maxItems": 100000},
+        "diagnostic": {"$ref": "#/$defs/zipDiagnostic"}
+      },
+      "if": {"required": ["diagnostic"]},
+      "then": {
+        "required": ["entries"],
+        "allOf": [
+          {
+            "if": {"properties": {"diagnostic": {"properties": {"status": {"const": "empty"}}}}},
+            "then": {"properties": {"local": {"const": false}, "entries": {"maxItems": 0}}}
+          },
+          {
+            "if": {"properties": {"diagnostic": {"properties": {"status": {"const": "complete"}}}}},
+            "then": {"properties": {"entries": {"minItems": 1}}}
+          },
+          {
+            "if": {"properties": {"diagnostic": {"properties": {"reason": {"const": "prefix_limit"}}}}},
+            "then": {"properties": {"entries": {"maxItems": 0}}}
+          },
+          {
+            "if": {"properties": {"diagnostic": {"properties": {"reason": {"const": "entry_limit"}}}}},
+            "then": {"properties": {"entries": {"minItems": 100000}}}
+          }
+        ]
+      }
+    },
     "file": {
       "type": "object",
+      "if": {"properties": {"kind": {"const": "zip"}}},
+      "then": {"properties": {"zip": {"type": "object"}}},
+      "else": {"properties": {"zip": {"type": "null"}}},
       "required": ["path", "ok", "size", "error", "kind", "bytes_read", "magic", "modified", "text", "bmp", "elf", "gif", "jpeg", "json", "macho", "pdf", "pe", "png", "tiff", "wasm", "webp", "zip"],
       "properties": {
         "path": {"type": "string", "minLength": 1},
@@ -66,7 +130,7 @@
         "tiff": {"anyOf": [{"type": "object"}, {"type": "null"}]},
         "wasm": {"anyOf": [{"type": "object"}, {"type": "null"}]},
         "webp": {"anyOf": [{"type": "object"}, {"type": "null"}]},
-        "zip": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+        "zip": {"anyOf": [{"$ref": "#/$defs/zip"}, {"type": "null"}]}
       }
     }
   }

@@ -43,6 +43,7 @@ try {
         $cases = @(
             @{ Line = 'headx --hex '; Want = '16'; Reject = @('completion','man') },
             @{ Line = 'headx --hex 3'; Want = '32' },
+            @{ Line = 'headx --entries --diag'; Want = '--diagnose' },
             @{ Line = 'headx --files0-f'; Want = '--files0-from' },
             @{ Line = 'headx --files0-from norm'; File = 'normal.txt'; Reject = @('completion','man','16') },
             @{ Line = 'headx --hex=3'; Want = '--hex=32' },

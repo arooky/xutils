@@ -1,6 +1,6 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.15.0 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.15.0 · 日期：2026-12-13
+> 状态：v0.16.0 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.16.0 · 日期：2026-12-23
 
 [日常用法与示例](../user/tools/headx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -13,6 +13,12 @@
 - 位置参数 `-` 所指的[标准输入](#25-stdin)最多使用 64 KiB 前缀。可定位的文件允许按格式进一步读取。查看 ZIP 条目、PNG 块或可执行文件结构前，先核对 §2.7–2.20 的格式条件与读取上限。
 - [退出码](#3-退出码表)和 [JSON 字段](#4-json-输出)区分未知类型、选项不适用和读取失败。多路径调用还应逐项检查。
 - [非目标](#6-非目标)排除完整解码、解压与写回。§10 中 `--guess` 属于候选，完整十六进制转储仍在范围之外。
+
+### v0.16.0 ZIP 中央目录诊断
+
+`headx --entries --diagnose demo.zip` 在文件名之前说明能否列全当前可读范围内的 ZIP 中央目录。识别文件头成功仍返回 0。批量检查时逐文件查看结论，`-q` 仍只显示类型。单独给 `--diagnose` 返回 2 和 `usage_error`，不读取路径清单。非 ZIP 忽略这对选项。
+
+在准备好的普通 ZIP 上，`zipinfo demo.zip` 会列出条目、属性和归档统计。对同一批自建样本，Info-ZIP 提示空包并返回 1，中央目录签名损坏时返回 3，缺少结束记录时返回 9。Headx 保留只读识别任务的退出码，另给出可解释的目录状态。判定依据见 [PKWARE APPNOTE §4.3.12–4.3.16](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT)。不检查本地头与目录逐项一致、正文、解压结果或 CRC。
 
 ### v0.15.0 只读 NUL 路径清单
 
@@ -142,6 +148,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 `bytes_read` 与识别备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于人类轨 `Kind` 标签点缀，无色时仍打印 `Kind:` 行，信息不丢失 |
 | `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
+| `--diagnose` | 与 `--entries` 同用，解释 ZIP 中央目录的读取结果和上限（§2.7）。 |
 | `--chunks` | 对判定为 `png` 的文件，列出 IHDR 之后的 chunk 类型与长度（§2.8）。非 png 忽略该 flag，行为与默认嗅探相同。与 `--entries` 互不排斥，按 kind 各自生效 |
 | `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` / `--sections` / `--custom-names` / `--load-commands` / `--macho-links` 互不排斥；`--pe` 的「非 PE → 3」优先于后六者的忽略语义 |
 | `--sections` | 对判定为 `wasm` 的文件，列出 section 索引（§2.15）。非 wasm 忽略该 flag，行为与默认嗅探相同。与 `--entries` / `--chunks` 互不排斥，按 kind 各自生效 |
@@ -150,7 +157,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `--macho-links` | 对判定为 `macho` 的文件，列出 thin 动态链接元数据（§2.19）；fat 输出空数组。非 macho 忽略。可单独使用 |
 | `--pe-links` | 对判定为 `pe` 的文件，列出 delay-load DLL 与导出摘要和名称（§2.20）。非 pe 忽略。可单用或与 `--pe` 同用 |
 | `--hex N` | 预览偏移 0 起、已经读入的原始前缀，N 为十进制整数 1–4096（§2.18）。缺值、重复、非法或越界在 I/O 前退出码 **2**。不改变 `bytes_read` |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.15.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.16.0` |
 | `completion bash\|zsh\|pwsh` | 向 stdout 输出静态补全脚本。恰好一个 shell 名。不接受 `--json` 与数据选项 |
 | `man` | 向 stdout 输出 roff 手册页。不接受额外参数、`--json` 与数据选项 |
 
@@ -241,7 +248,7 @@ Preview:    # title
 - `-v`：stderr 追加 `bytes_read=<n> path=<path>`；`-vv` 再追加 `kind=<kind>`。
 - 失败条目：不写 stdout 键值块（`-q` 也不打 kind）；错误写 stderr。JSON 轨仍在 `files[]` 保留该条目。
 - zip 默认（无 `--entries`）：在 Magic 之后打印 `Local:      true|false`。
-- zip 且 `--entries`：再打印 `Entries:    <n>`，随后每个中央目录文件名独占一行、前缀两个空格（空归档则只有计数行）。
+- zip 且 `--entries`：再打印 `Entries:    <n>`，随后每个中央目录文件名独占一行、前缀两个空格（空归档则只有计数行）。指定 `--diagnose` 时，计数前另有一行 `ZIP` 说明本次目录观察的状态和依据。
 - png 且 `--chunks`：在宽高行之后打印 `Chunks:     <n>`，随后每个 chunk 独占一行、前缀两个空格，格式 `TYPE length`（IHDR-only 则只有计数行 `Chunks:     0`）。
 - pe 且 `--pe`：在 Machine/Format/Subsystem 之后打印 `Sections:   <n>`，随后每节独占一行、前缀两个空格，格式 `name virtual_size raw_size`；再打印 `Imports:    <n>`，随后每个 DLL 名独占一行、前缀两个空格（无节/无导入则只有对应计数行）。
 - macho thin：在 Magic 之后打印 `Bits`（`32` / `64`）、`Endian`（`le` / `be`）、`Cpu`、`Filetype`（头不足则省略 Cpu/Filetype）。
@@ -277,7 +284,7 @@ Preview:    # title
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-`--help` 至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制 zip / png / pe / macho / wasm / webp / bmp / tiff 用测试 / smoke 临时文件或构建出的 `headx.exe` 覆盖，不改 `samples/generate.ps1`。
+本节补充命令回归实例。根帮助的日常示例用自备 `demo.zip` 等文件单独验收。以下路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制 zip / png / pe / macho / wasm / webp / bmp / tiff 用测试 / smoke 临时文件或构建出的 `headx.exe` 覆盖，不改 `samples/generate.ps1`。
 
 示例 1 — 文本文件：
 
@@ -378,14 +385,29 @@ headx --hex 16 samples/fixtures/tree/docs/README.md
 
 - 可 seek 文件：从文件末尾向前定位 EOCD（`PK\x05\x06`，含至多 65535 字节注释）。若 EOCD 中的条目数/偏移为 ZIP64 哨兵（`0xFFFF` / `0xFFFFFFFF`），再读 ZIP64 EOCD locator（`PK\x06\x07`）与 ZIP64 EOCD（`PK\x06\x06`）取 64 位偏移与计数。然后 seek 到中央目录，按 `PK\x01\x02` 逐条取文件名。
 - 多卷/分盘（EOCD 盘号非 0）→ `entries=[]`，kind 仍为 `zip`，退出码 0。
-- 中央目录缺失或损坏 → `entries=[]`，kind 仍为 `zip`，退出码 0（嗅探已成功；不把坏归档升格为失败）。
+- 中央目录缺失或损坏 → `entries` 为空或只含已读出的完整项，kind 仍为 `zip`，退出码 0（嗅探已成功；不把坏归档升格为失败）。
 - 目录条目按中央目录原样保留（通常以 `/` 结尾）。
-- 文件名：通用标志 bit 11 置位则按 UTF-8；否则若字节为合法 UTF-8 则原样，否则按 Latin-1 映射到 UTF-8。不转义、不改分隔符。
+- 文件名：通用标志 bit 11 置位则按严格 UTF-8 读取，编码有误时停止并报告记录损坏。未置位时若字节为合法 UTF-8 则原样保留，否则按 Latin-1 映射到 UTF-8。不转义、不改分隔符。
 - 上限：中央目录至多读 **16 MiB**、至多列出 **100000** 条（超出则截断已读部分，不失败）。
 - 非 zip：忽略 `--entries`（示例 3）。
 - 不加 `--entries`：JSON `zip` 对象**不**出现 `entries` 键（与 v0.1.1 形状兼容）。
 - 加 `--entries` 且为 zip：`zip.entries` 恒为字符串数组（可空）。
 - 不列出压缩方法、CRC、未压缩大小、注释、extra field。
+
+#### 可选的目录诊断
+
+仅 `--entries --diagnose` 的 ZIP 文件报告增加 `zip.diagnostic`，内含 `status`、`reason`。仅 `limited` 增加整数 `limit`。普通文本给出相同结论、中文原因和适用的上限。空数组本身不能证明归档为空。
+
+| status | reason | 可确认的范围 |
+|---|---|---|
+| `complete` | `directory_read` | 目录记录读完，数量与声明相符。 |
+| `empty` | `empty_directory` | 单卷结束记录、目录起点、长度和计数一致地表明目录为空。 |
+| `invalid` | `directory_bounds`、`entry_record`、`entry_count`、`zip64_record` | 已读结构存在矛盾，分别对应目录边界、记录、数量或 ZIP64 元数据。 |
+| `incomplete` | `end_not_found`、`short_read` | 在可用字节里找不到完整结束记录，或按偏移读取未完成。不能据此确定原文件损坏。 |
+| `unsupported` | `multi_disk`、`directory_extension` | 跨卷或遇到不解析的目录扩展。 |
+| `limited` | `prefix_limit`、`directory_limit`、`entry_limit` | 标准输入读满 65536 字节仍未定位结束记录、达到目录 16777216 字节上限或达到 100000 项上限。 |
+
+标准输入只判断前缀内能否读完目录，不再取下一字节探测 EOF。可定位文件按尾部记录查找目录，偏移、长度和全卷声明必须一致。只处理普通单卷目录和基础 ZIP64 元数据。仅达到条目数或目录字节数上限且尚有剩余记录时才报告对应的上限。遇到不完整记录时保留此前已列出的名称。
 
 ### 2.8 `--chunks`（v0.3，本版保留）
 
@@ -750,7 +772,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "command": "headx",
   "ok": true,
   "result": {
@@ -792,6 +814,12 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```
 
 不加 `--entries` 时 `zip` 仅为 `{ "local": true }` 或 `{ "local": false }`，无 `entries` 键。
+
+同时给出 `--entries --diagnose` 时，每个 ZIP 报告还包含 `diagnostic`。例如一个只读到文件头的短输入会得到以下对象。
+
+```json
+{ "local": true, "entries": [], "diagnostic": { "status": "incomplete", "reason": "end_not_found" } }
+```
 
 `--chunks` 且 kind=png 时，`png` 为：
 
@@ -930,7 +958,7 @@ kind=tiff 时，`tiff` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "command": "headx",
   "ok": false,
   "result": {
@@ -1006,7 +1034,7 @@ kind=tiff 时，`tiff` 为：
 
 **`tiff`**：`byte_order`（`little` / `big`）· `bigtiff`（bool）。映射见 §2.14。
 
-**`zip`**：`local`（bool）。`--entries` 时另有 `entries`（string 数组，中央目录文件名，顺序与目录一致）。
+**`zip`**：`local`（bool）。`--entries` 时另有 `entries`（string 数组，中央目录文件名，顺序与目录一致）。还给出 `--diagnose` 时增加 `diagnostic`，状态、原因和上限见第 2.7 节。
 
 **`pdf`**：`pdf_version`（string）。
 
@@ -1163,6 +1191,7 @@ xutils-cpp/
 - 节 `VirtualAddress` 贴近 `uint32` 上界且 `span` 相加会回绕：落在真实区间内的 Name RVA（含 `UINT32_MAX`）仍映射出 DLL 名；回绕后的低地址 RVA 不映射。
 - Windows `/` 与 `\` 打开同一文件，`kind` 相同。
 - 临时 zip：不加 `--entries` 时 JSON `zip` 无 `entries` 键；加 `--entries` 时列出文件名；人类轨出现 `Entries:`。
+- ZIP 诊断覆盖空包、普通目录、损坏、信息不足、分卷和上限。核对 stdin 只读 64 KiB、ZIP64 定位器、偏移溢出、精确上限、伪空记录和路径清单部分失败。
 - 默认嗅探 zip 仍报 `kind=zip` 与 `local`，退出码 0。
 - 临时 png：不加 `--chunks` 时 JSON `png` 无 `chunks` 键；加 `--chunks` 时列出 IHDR 之后的项；人类轨出现 `Chunks:`。
 - stdin 小 png `--chunks` 能列出。

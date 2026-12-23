@@ -17,6 +17,7 @@ inline constexpr std::size_t kPrefixLimit = 64 * 1024;
 
 struct InspectFlags {
     bool list_zip_entries = false;
+    bool diagnose_zip = false;
     bool list_png_chunks = false;
     bool list_pe_deep = false;
     bool list_wasm_sections = false;

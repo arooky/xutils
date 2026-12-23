@@ -1,5 +1,7 @@
 #include "envelope.hpp"
 
+#include "core/sniff.hpp"
+#include "core/zip_cd.hpp"
 #include "version.hpp"
 
 #include <nlohmann/json.hpp>
@@ -17,6 +19,33 @@
 
 namespace headx::output {
 namespace {
+
+struct ZipExplanation {
+    const char* status;
+    const char* reason;
+    const char* message;
+    std::uint64_t limit = 0;
+};
+
+ZipExplanation explain(core::ZipFinding finding) {
+    using enum core::ZipFinding;
+    switch (finding) {
+        case directory_read: return {"complete", "directory_read", "目录已列完，未校验文件内容"};
+        case empty_directory: return {"empty", "empty_directory", "目录为空"};
+        case end_not_found: return {"incomplete", "end_not_found", "未找到完整结束记录，无法确认目录"};
+        case short_read: return {"incomplete", "short_read", "未能读完指定范围，无法确认目录"};
+        case directory_bounds: return {"invalid", "directory_bounds", "目录偏移或长度不一致"};
+        case entry_record: return {"invalid", "entry_record", "目录记录损坏"};
+        case entry_count: return {"invalid", "entry_count", "目录条目数量不一致"};
+        case zip64_record: return {"invalid", "zip64_record", "ZIP64 记录缺失或相互矛盾"};
+        case multi_disk: return {"unsupported", "multi_disk", "不支持多卷目录"};
+        case directory_extension: return {"unsupported", "directory_extension", "不支持此目录扩展"};
+        case prefix_limit: return {"limited", "prefix_limit", "标准输入前缀未见结束记录，字节上限", core::kPrefixLimit};
+        case directory_limit: return {"limited", "directory_limit", "目录未列完，字节上限", core::kMaxZipCdBytes};
+        case entry_limit: return {"limited", "entry_limit", "目录未列完，条目上限", core::kMaxZipEntries};
+    }
+    std::abort();
+}
 
 nlohmann::json error_json(const ErrorInfo& e) {
     return nlohmann::json{{"code", e.code}, {"message", e.message}};
@@ -241,6 +270,13 @@ nlohmann::json file_json(const FileReport& f) {
         nlohmann::json z = {{"local", f.zip->local}};
         if (f.zip->entries) {
             z["entries"] = *f.zip->entries;
+        }
+        if (f.zip->diagnostic) {
+            const auto d = explain(*f.zip->diagnostic);
+            z["diagnostic"] = {{"status", d.status}, {"reason", d.reason}};
+            if (d.limit) {
+                z["diagnostic"]["limit"] = d.limit;
+            }
         }
         j["zip"] = std::move(z);
     } else {
@@ -495,6 +531,14 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
     }
     if (f.zip) {
         kv(out, "Local", f.zip->local ? "true" : "false");
+        if (f.zip->diagnostic) {
+            const auto d = explain(*f.zip->diagnostic);
+            std::string description = std::string(d.status) + "  " + d.message;
+            if (d.limit) {
+                description += " " + std::to_string(d.limit);
+            }
+            kv(out, "ZIP", description);
+        }
         if (f.zip->entries) {
             kv(out, "Entries", std::to_string(f.zip->entries->size()));
             for (const auto& name : *f.zip->entries) {

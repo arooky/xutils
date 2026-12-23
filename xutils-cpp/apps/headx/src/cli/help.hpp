@@ -6,6 +6,7 @@ inline constexpr std::string_view kHelpDescription = R"(根据文件头识别类
 示例（在当前目录准备一个含文件的 demo.zip）
   headx demo.zip
   headx --entries demo.zip
+  headx --entries --diagnose demo.zip
   headx --json demo.zip
 
 Kind 是识别出的类型。列出条目不代表压缩包完整。)";

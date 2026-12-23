@@ -27,6 +27,15 @@ headx --entries demo.zip
 
 先确认 `Kind` 是 `zip`，再查看识别出的条目，决定需要哪个文件。
 
+列表为空时，可以查看具体原因。
+
+```sh
+headx --entries --diagnose demo.zip
+headx --entries --diagnose --json demo.zip
+```
+
+查看 `result.files[0].zip.diagnostic.status`。`empty` 表示确认目录为空，`complete` 表示已列完目录项。`invalid` 表示读到的目录结构有矛盾，`incomplete` 表示输入不足，`unsupported` 表示遇到不支持的结构。`limited` 会在 `reason` 和 `limit` 中说明触及哪项上限。若标准输入只读到 64 KiB 前缀，可以改传文件路径。识别 ZIP 成功仍返回 0，脚本应另查目录状态。
+
 ## 使用提示
 
 结构摘要有读取范围限制。仅识别出文件头，不能保证整个压缩包都能解压。

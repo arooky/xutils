@@ -11,7 +11,24 @@ namespace headx::core {
 inline constexpr std::uint64_t kMaxZipCdBytes = 16ull * 1024ull * 1024ull;
 inline constexpr std::size_t kMaxZipEntries = 100000;
 
+enum class ZipFinding {
+    directory_read,
+    empty_directory,
+    end_not_found,
+    short_read,
+    directory_bounds,
+    entry_record,
+    entry_count,
+    zip64_record,
+    multi_disk,
+    directory_extension,
+    prefix_limit,
+    directory_limit,
+    entry_limit,
+};
+
 struct ZipEntryList {
+    ZipFinding finding = ZipFinding::end_not_found;
     std::vector<std::string> names;
     std::uint64_t extra_bytes_read = 0;
 };

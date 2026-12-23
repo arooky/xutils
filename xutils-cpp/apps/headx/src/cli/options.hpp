@@ -12,6 +12,7 @@ struct GlobalOptions {
     bool quiet = false;
     bool no_color = false;
     bool entries = false;
+    bool diagnose = false;
     bool chunks = false;
     bool pe = false;
     bool sections = false;

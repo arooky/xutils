@@ -83,6 +83,11 @@ output::FileReport inspect_stdin(core::InspectFlags flags) {
 
 output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& arguments) {
     output::InspectReport report;
+    if (opts.diagnose && !opts.entries) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "--diagnose 必须与 --entries 同时使用"};
+        return report;
+    }
     if (opts.custom_names && !opts.sections) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "--custom-names 必须与 --sections 同时使用"};
@@ -104,6 +109,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
 
     core::InspectFlags flags;
     flags.list_zip_entries = opts.entries;
+    flags.diagnose_zip = opts.diagnose;
     flags.list_png_chunks = opts.chunks;
     flags.list_pe_deep = opts.pe;
     flags.list_wasm_sections = opts.sections;

@@ -36,7 +36,7 @@ VERSION_UPDATES = {
     "gitrecent": ("0.7.0", "0.12.0", 5),
     "gitwhy": ("0.6.0", "0.8.1", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.1", 2),
-    "headx": (r"0\.14\.2", r"0\.15\.0", 1),
+    "headx": (r"0\.14\.2", r"0\.16\.0", 1),
     "jsoncheck": ("0.8.0", "0.14.0", 5),
     "kvx": ("0.8.0", "0.11.1", 5),
     "linex": ("0.6.0", "0.7.1", 4),
@@ -462,9 +462,30 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "    # 最小 PNG"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    $emptyZip = Join-Path $headxTmp 'empty.zip'
+    [byte[]]$endRecord = [byte[]]::new(22)
+    ([byte[]](0x50, 0x4B, 0x05, 0x06)).CopyTo($endRecord, 0)
+    [IO.File]::WriteAllBytes($emptyZip, $endRecord)
+    Invoke-Case -Name '区分可读目录与空 ZIP' -Exe $Headx -Expect 0 `
+        -CliArgs @('--entries', '--diagnose', '--json', $headxZip, $emptyZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $files = ($r.StdOut | ConvertFrom-Json).result.files
+            $files.Count -eq 2 -and $files[0].zip.diagnostic.status -eq 'complete' -and
+                $files[1].zip.diagnostic.status -eq 'empty' -and $files[1].zip.entries.Count -eq 0
+        }
+    Invoke-Case -Name '诊断需要条目检查' -Exe $Headx -Expect 2 `
+        -CliArgs @('--diagnose', '--json', $headxZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -eq 'usage_error' }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1
-            expected_chunk = expected_chunk.replace("0.14.2", "0.15.0")
+            expected_chunk = expected_chunk.replace("0.14.2", "0.16.0")
         if name == "jsoncheck":
             anchor = "\n    Invoke-Case -Name '非法 JSON（结果为否）'"
             assert expected_chunk.count(anchor) == 1

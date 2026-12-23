@@ -1,9 +1,13 @@
 #include "zip_cd.hpp"
 
+#include "strict_utf8.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <string_view>
+#include <utility>
 
 namespace headx::core {
 namespace {
@@ -26,39 +30,13 @@ bool looks_sig(std::span<const unsigned char> b, std::size_t off, unsigned char 
     return off + 3 < b.size() && b[off] == 'P' && b[off + 1] == 'K' && b[off + 2] == a && b[off + 3] == c;
 }
 
-bool utf8_well_formed(std::span<const unsigned char> b) {
-    std::size_t i = 0;
-    while (i < b.size()) {
-        const unsigned char c = b[i];
-        int need = 0;
-        if ((c & 0x80) == 0) {
-            need = 0;
-        } else if ((c & 0xe0) == 0xc0) {
-            need = 1;
-        } else if ((c & 0xf0) == 0xe0) {
-            need = 2;
-        } else if ((c & 0xf8) == 0xf0) {
-            need = 3;
-        } else {
-            return false;
-        }
-        if (i + 1 + static_cast<std::size_t>(need) > b.size()) {
-            return false;
-        }
-        for (int n = 1; n <= need; ++n) {
-            if ((b[i + static_cast<std::size_t>(n)] & 0xc0) != 0x80) {
-                return false;
-            }
-        }
-        i += 1 + static_cast<std::size_t>(need);
+std::optional<std::string> decode_name(std::span<const unsigned char> bytes, std::uint16_t flags) {
+    const std::string_view name(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (strict_utf8(name)) {
+        return std::string(name);
     }
-    return true;
-}
-
-std::string decode_name(std::span<const unsigned char> bytes, std::uint16_t flags) {
-    const bool utf8_flag = (flags & 0x0800u) != 0;
-    if (utf8_flag || utf8_well_formed(bytes)) {
-        return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (flags & 0x0800u) {
+        return std::nullopt;
     }
     std::string out;
     out.reserve(bytes.size() * 2);
@@ -74,193 +52,228 @@ std::string decode_name(std::span<const unsigned char> bytes, std::uint16_t flag
 }
 
 struct EocdInfo {
-    std::uint64_t entries = 0;
-    std::uint64_t cd_size = 0;
-    std::uint64_t cd_offset = 0;
-    bool multi_disk = false;
-    bool zip64 = false;
+    std::uint64_t entries;
+    std::uint64_t cd_size;
+    std::uint64_t cd_offset;
 };
 
 std::optional<std::size_t> find_eocd_in_tail(std::span<const unsigned char> tail, std::uint64_t file_size) {
-    if (file_size < 22 || tail.size() < 22) {
+    if (tail.size() < 22) {
         return std::nullopt;
     }
+    std::optional<std::size_t> fallback;
     for (std::size_t i = tail.size() - 22;; --i) {
-        if (looks_sig(tail, i, 0x05, 0x06)) {
-            const std::uint16_t comment = le16(tail, i + 20);
-            const std::uint64_t pos = file_size - tail.size() + i;
-            if (pos + 22ull + static_cast<std::uint64_t>(comment) == file_size) {
+        if (looks_sig(tail, i, 0x05, 0x06) && le16(tail, i + 20) == tail.size() - i - 22) {
+            // 注释可能恰好以另一段 EOCD 字节收尾。优先用与目录边界一致的候选，
+            // 没有匹配时仍交给后续逻辑说明损坏、ZIP64 或分卷原因。
+            const auto pos = file_size - tail.size() + i;
+            const auto size = le32(tail, i + 12);
+            const auto offset = le32(tail, i + 16);
+            if ((offset <= pos && size == pos - offset && (size != 0 || pos == 0)) ||
+                (i >= 20 && looks_sig(tail, i - 20, 0x06, 0x07))) {
                 return i;
+            }
+            if (!fallback) {
+                fallback = i;
             }
         }
         if (i == 0) {
-            break;
+            return fallback;
         }
     }
-    return std::nullopt;
 }
 
-EocdInfo parse_eocd_fields(std::span<const unsigned char> eocd) {
-    EocdInfo info;
-    const std::uint16_t disk = le16(eocd, 4);
-    const std::uint16_t entries = le16(eocd, 10);
-    const std::uint32_t cd_size = le32(eocd, 12);
-    const std::uint32_t cd_off = le32(eocd, 16);
-    info.entries = entries;
-    info.cd_size = cd_size;
-    info.cd_offset = cd_off;
-    info.multi_disk = disk != 0 && disk != 0xffff;
-    info.zip64 = entries == 0xffff || cd_size == 0xffffffffu || cd_off == 0xffffffffu || disk == 0xffff;
-    return info;
-}
-
-std::vector<std::string> parse_cd_blob(std::span<const unsigned char> cd) {
-    std::vector<std::string> names;
+ZipFinding parse_cd_blob(std::span<const unsigned char> cd, const EocdInfo& info, std::vector<std::string>& names) {
+    const bool clipped = cd.size() < info.cd_size;
     std::size_t off = 0;
-    while (off + 46 <= cd.size() && names.size() < kMaxZipEntries) {
+    while (off < cd.size()) {
+        if (names.size() == kMaxZipEntries) {
+            return ZipFinding::entry_limit;
+        }
+        if (looks_sig(cd, off, 0x05, 0x05) || looks_sig(cd, off, 0x06, 0x08)) {
+            return ZipFinding::directory_extension;
+        }
+        if (cd.size() - off < 46) {
+            return info.cd_size - off < 46 ? ZipFinding::entry_record : ZipFinding::directory_limit;
+        }
         if (!looks_sig(cd, off, 0x01, 0x02)) {
-            break;
+            return ZipFinding::entry_record;
         }
         const std::uint16_t flags = le16(cd, off + 8);
         const std::uint16_t nlen = le16(cd, off + 28);
         const std::uint16_t elen = le16(cd, off + 30);
         const std::uint16_t clen = le16(cd, off + 32);
-        const std::uint64_t rec = 46ull + nlen + elen + clen;
-        if (off + rec > cd.size()) {
-            break;
+        const std::uint16_t disk = le16(cd, off + 34);
+        if (disk != 0) {
+            return disk == 0xffff ? ZipFinding::directory_extension : ZipFinding::multi_disk;
         }
-        names.push_back(decode_name(cd.subspan(off + 46, nlen), flags));
-        off += static_cast<std::size_t>(rec);
+        const std::size_t rec = 46u + nlen + elen + clen;
+        if (nlen == 0 || rec > info.cd_size - off) {
+            return ZipFinding::entry_record;
+        }
+        if (rec > cd.size() - off) {
+            return ZipFinding::directory_limit;
+        }
+        auto name = decode_name(cd.subspan(off + 46, nlen), flags);
+        if (!name) {
+            return ZipFinding::entry_record;
+        }
+        names.push_back(std::move(*name));
+        off += rec;
     }
-    return names;
+    if (clipped) {
+        return ZipFinding::directory_limit;
+    }
+    return names.size() == info.entries ? ZipFinding::directory_read : ZipFinding::entry_count;
 }
 
-bool read_at(std::istream& in, std::uint64_t off, unsigned char* dst, std::size_t n) {
-    if (n == 0) {
-        return true;
-    }
+std::size_t read_at(std::istream& in, std::uint64_t off, unsigned char* dst, std::size_t n) {
     if (off > static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max())) {
-        return false;
+        return 0;
     }
     in.clear();
     in.seekg(static_cast<std::streamoff>(off), std::ios::beg);
     if (!in) {
-        return false;
+        return 0;
     }
     in.read(reinterpret_cast<char*>(dst), static_cast<std::streamsize>(n));
-    return static_cast<std::size_t>(in.gcount()) == n;
+    return static_cast<std::size_t>(in.gcount());
 }
 
-bool apply_zip64(std::span<const unsigned char> locator, std::span<const unsigned char> z64, EocdInfo& info) {
-    if (locator.size() < 20 || !looks_sig(locator, 0, 0x06, 0x07)) {
-        return false;
+// 先证实定位器与 ZIP64 结束记录所在区间，再按减法检查长度。未饱和的旧字段应与扩展值一致。
+template <typename ReadFn>
+std::optional<ZipFinding> resolve_end(std::span<const unsigned char> eocd, std::uint64_t& end,
+                                      EocdInfo& info, ReadFn& read_fn) {
+    const auto disk = le16(eocd, 4);
+    const auto start_disk = le16(eocd, 6);
+    const auto count = le16(eocd, 8);
+    if ((disk != 0 && disk != 0xffff) || (start_disk != 0 && start_disk != 0xffff)) {
+        return ZipFinding::multi_disk;
     }
-    if (z64.size() < 56 || !looks_sig(z64, 0, 0x06, 0x06)) {
-        return false;
+    const bool needs_zip64 = disk == 0xffff || start_disk == 0xffff ||
+                             info.cd_size == 0xffffffffu || info.cd_offset == 0xffffffffu;
+    // 正好 65535 项的普通 ZIP 可以没有 ZIP64 定位器。小归档也可主动使用 ZIP64。
+    const bool directory_fits = info.cd_offset <= end && info.cd_size == end - info.cd_offset;
+    if (!needs_zip64 && directory_fits) {
+        if (count != info.entries) {
+            return ZipFinding::entry_count;
+        }
+        return std::nullopt;
     }
-    const std::uint32_t disk = le32(z64, 16);
-    info.multi_disk = disk != 0;
-    info.entries = le64(z64, 32);
-    info.cd_size = le64(z64, 40);
-    info.cd_offset = le64(z64, 48);
-    return true;
+    if (end < 20) {
+        return needs_zip64 ? ZipFinding::zip64_record : ZipFinding::directory_bounds;
+    }
+    unsigned char loc[20];
+    if (!read_fn(end - 20, loc, sizeof(loc))) {
+        return ZipFinding::short_read;
+    }
+    if (!looks_sig(loc, 0, 0x06, 0x07)) {
+        return needs_zip64 || info.entries == 0xffff || count == 0xffff
+            ? ZipFinding::zip64_record : ZipFinding::directory_bounds;
+    }
+    if (le32(loc, 4) != 0 || le32(loc, 16) > 1) {
+        return ZipFinding::multi_disk;
+    }
+    const auto zoff = le64(loc, 8);
+    unsigned char z64[56];
+    if (le32(loc, 16) == 0 || zoff > end - 20 || end - 20 - zoff < sizeof(z64)) {
+        return ZipFinding::zip64_record;
+    }
+    if (!read_fn(zoff, z64, sizeof(z64))) {
+        return ZipFinding::short_read;
+    }
+    if (!looks_sig(z64, 0, 0x06, 0x06) || le64(z64, 4) != end - 20 - zoff - 12) {
+        return ZipFinding::zip64_record;
+    }
+    if (le32(z64, 16) != 0 || le32(z64, 20) != 0) {
+        return ZipFinding::multi_disk;
+    }
+    const EocdInfo extended{le64(z64, 32), le64(z64, 40), le64(z64, 48)};
+    if (le64(z64, 24) != extended.entries ||
+        (count != 0xffff && count != extended.entries) ||
+        (info.entries != 0xffff && info.entries != extended.entries) ||
+        (info.cd_size != 0xffffffffu && info.cd_size != extended.cd_size) ||
+        (info.cd_offset != 0xffffffffu && info.cd_offset != extended.cd_offset)) {
+        return ZipFinding::zip64_record;
+    }
+    if (le64(z64, 4) != 44) {
+        return ZipFinding::directory_extension;
+    }
+    info = extended;
+    end = zoff;
+    return std::nullopt;
 }
 
 template <typename ReadFn>
-ZipEntryList from_eocd(const EocdInfo& info, ReadFn&& read_fn, std::uint64_t extra_so_far, std::uint64_t file_size) {
-    ZipEntryList out;
-    out.extra_bytes_read = extra_so_far;
-    if (info.multi_disk || info.entries == 0 || info.cd_size == 0) {
-        return out;
+ZipFinding inspect_directory(std::span<const unsigned char> tail, std::uint64_t file_size,
+                             ReadFn& read_fn, std::vector<std::string>& names) {
+    const auto idx = find_eocd_in_tail(tail, file_size);
+    if (!idx) {
+        return ZipFinding::end_not_found;
     }
-    if (info.cd_offset >= file_size) {
-        return out;
+    const auto eocd = tail.subspan(*idx, 22);
+    auto end = file_size - tail.size() + *idx;
+    EocdInfo info{le16(eocd, 10), le32(eocd, 12), le32(eocd, 16)};
+    if (const auto failure = resolve_end(eocd, end, info, read_fn)) {
+        return *failure;
     }
-    const std::uint64_t want = std::min(info.cd_size, kMaxZipCdBytes);
-    if (info.cd_offset + want > file_size) {
-        return out;
+    // 非零前缀后附一个全零 EOCD 不足以证明归档为空。
+    if (info.cd_offset > end || info.cd_size != end - info.cd_offset) {
+        return ZipFinding::directory_bounds;
     }
-    if (want > std::numeric_limits<std::size_t>::max()) {
-        return out;
+    if (info.entries == 0 || info.cd_size == 0) {
+        if (info.entries != 0 || info.cd_size != 0) {
+            return ZipFinding::entry_count;
+        }
+        return info.cd_offset == 0 ? ZipFinding::empty_directory : ZipFinding::directory_bounds;
     }
+    if (info.entries > info.cd_size / 46) {
+        return ZipFinding::entry_count;
+    }
+    const auto want = std::min(info.cd_size, kMaxZipCdBytes);
     std::vector<unsigned char> cd(static_cast<std::size_t>(want));
     if (!read_fn(info.cd_offset, cd.data(), cd.size())) {
-        return out;
+        return ZipFinding::short_read;
     }
-    out.extra_bytes_read += cd.size();
-    out.names = parse_cd_blob(cd);
-    return out;
+    return parse_cd_blob(cd, info, names);
 }
+
+constexpr std::size_t kTailSize = 65535 + 22;
 
 }  // namespace
 
 ZipEntryList list_zip_central_directory(std::span<const unsigned char> whole) {
-    ZipEntryList empty;
-    const auto idx = find_eocd_in_tail(whole, whole.size());
-    if (!idx) {
-        return empty;
-    }
-    auto info = parse_eocd_fields(whole.subspan(*idx, 22));
-    if (info.zip64 && *idx >= 20) {
-        unsigned char z64[56];
-        const auto loc = whole.subspan(*idx - 20, 20);
-        if (loc.size() == 20 && looks_sig(loc, 0, 0x06, 0x07)) {
-            const std::uint64_t zoff = le64(loc, 8);
-            if (zoff + 56 <= whole.size()) {
-                std::memcpy(z64, whole.data() + static_cast<std::size_t>(zoff), 56);
-                apply_zip64(loc, std::span<const unsigned char>(z64, 56), info);
-            }
-        }
-    }
+    ZipEntryList out;
     auto read_fn = [&](std::uint64_t off, unsigned char* dst, std::size_t n) {
-        if (off + n > whole.size()) {
+        if (off > whole.size() || n > whole.size() - off) {
             return false;
         }
         std::memcpy(dst, whole.data() + static_cast<std::size_t>(off), n);
         return true;
     };
-    auto listed = from_eocd(info, read_fn, 0, whole.size());
-    listed.extra_bytes_read = 0;
-    return listed;
+    const auto tail = whole.last(std::min(whole.size(), kTailSize));
+    out.finding = inspect_directory(tail, whole.size(), read_fn, out.names);
+    return out;
 }
 
 ZipEntryList list_zip_central_directory(std::istream& in, std::uint64_t file_size) {
-    ZipEntryList empty;
+    ZipEntryList out;
     if (file_size < 22) {
-        return empty;
+        return out;
     }
-    const std::uint64_t tail_n = std::min(file_size, static_cast<std::uint64_t>(65535 + 22));
-    std::vector<unsigned char> tail(static_cast<std::size_t>(tail_n));
-    if (!read_at(in, file_size - tail_n, tail.data(), tail.size())) {
-        return empty;
+    auto read_fn = [&](std::uint64_t off, unsigned char* dst, std::size_t n) {
+        const auto got = read_at(in, off, dst, n);
+        out.extra_bytes_read += got;
+        return got == n;
+    };
+    const auto tail_n = static_cast<std::size_t>(std::min<std::uint64_t>(file_size, kTailSize));
+    std::vector<unsigned char> tail(tail_n);
+    if (!read_fn(file_size - tail_n, tail.data(), tail_n)) {
+        out.finding = ZipFinding::short_read;
+        return out;
     }
-    const auto idx = find_eocd_in_tail(tail, file_size);
-    if (!idx) {
-        empty.extra_bytes_read = tail.size();
-        return empty;
-    }
-    auto info = parse_eocd_fields(std::span<const unsigned char>(tail.data() + *idx, 22));
-    std::uint64_t extra = tail.size();
-    if (info.zip64) {
-        const std::uint64_t eocd_pos = file_size - tail.size() + *idx;
-        if (eocd_pos >= 20) {
-            unsigned char loc[20];
-            unsigned char z64[56];
-            if (read_at(in, eocd_pos - 20, loc, 20)) {
-                extra += 20;
-                if (looks_sig(std::span<const unsigned char>(loc, 20), 0, 0x06, 0x07)) {
-                    const std::uint64_t zoff = le64(std::span<const unsigned char>(loc, 20), 8);
-                    if (read_at(in, zoff, z64, 56)) {
-                        extra += 56;
-                        apply_zip64(std::span<const unsigned char>(loc, 20),
-                                    std::span<const unsigned char>(z64, 56), info);
-                    }
-                }
-            }
-        }
-    }
-    auto read_fn = [&](std::uint64_t off, unsigned char* dst, std::size_t n) { return read_at(in, off, dst, n); };
-    return from_eocd(info, read_fn, extra, file_size);
+    out.finding = inspect_directory(tail, file_size, read_fn, out.names);
+    return out;
 }
 
 }  // namespace headx::core

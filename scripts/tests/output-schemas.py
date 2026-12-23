@@ -9,6 +9,7 @@ import subprocess
 import sys
 import socket
 import tempfile
+import zipfile
 
 from jsonschema import Draft202012Validator
 
@@ -668,6 +669,36 @@ def contract(tool, executable, schemas, cwd):
         (cwd / "data").write_bytes("中文\n".encode())
         row = run("--json", "data")
         malformed(row, "files", -1)
+        if tool == "headx":
+            # 保留本地文件头，只改中央目录或末尾的磁盘编号。
+            with zipfile.ZipFile(cwd / "one.zip", "w") as archive:
+                archive.writestr("item", b"x")
+            with zipfile.ZipFile(cwd / "empty.zip", "w"):
+                pass
+            data = (cwd / "one.zip").read_bytes()
+            (cwd / "bad.zip").write_bytes(data.replace(b"PK\x01\x02", b"XX\x01\x02", 1))
+            (cwd / "short.zip").write_bytes(data[:4])
+            (cwd / "split.zip").write_bytes(data[:-18] + b"\x01\x00" + data[-16:])
+            plain = run("--entries", "--json", "one.zip")
+            info = plain["result"]["files"][0]["zip"]
+            check(info["entries"] == ["item"] and "diagnostic" not in info, "默认目录输出")
+            opts = ("--entries", "--diagnose", "--json")
+            report = run(*opts, "one.zip", "empty.zip", "bad.zip", "short.zip", "split.zip")
+            files = report["result"]["files"]
+            check([f["zip"]["diagnostic"]["status"] for f in files] ==
+                  ["complete", "empty", "invalid", "incomplete", "unsupported"], "目录诊断与输入顺序")
+            for patch in ({"status": "other"}, {"limit": 0}):
+                broken = deepcopy(report)
+                broken["result"]["files"][0]["zip"]["diagnostic"].update(patch)
+                reject(broken)
+            del files[0]["zip"]["diagnostic"]["reason"]
+            reject(report)
+            limited = run(*opts, "-", text="PK\x03\x04" + "x" * 65536)
+            diagnostic = limited["result"]["files"][0]["zip"]["diagnostic"]
+            check(diagnostic["status"] == "limited" and diagnostic["limit"] == 65536, "标准输入前缀限制")
+            del diagnostic["limit"]
+            reject(limited)
+            run("--diagnose", "--json", "one.zip", code=2)
         if tool == "linex":
             text = "\ufeff" + "a" * 65531 + "中\r\n🙂\n"
             stats = run("--json", "--text-metrics", "-", text=text)["result"]

@@ -824,7 +824,7 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
 }
 
 void attach_zip_entries(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
-                        std::optional<std::uint64_t> file_size, bool can_seek) {
+                        std::optional<std::uint64_t> file_size, bool can_seek, bool diagnose) {
     if (!report.kind || *report.kind != "zip" || !report.zip) {
         return;
     }
@@ -844,6 +844,12 @@ void attach_zip_entries(output::FileReport& report, std::istream& in, std::span<
         listed = list_zip_central_directory(in, sz);
     } else {
         listed = list_zip_central_directory(prefix);
+    }
+    if (diagnose) {
+        // 标准输入读满前缀时不额外读取或等待 EOF。
+        const bool window_full = !can_seek && prefix.size() == kPrefixLimit;
+        report.zip->diagnostic = window_full && listed.finding == ZipFinding::end_not_found
+            ? ZipFinding::prefix_limit : listed.finding;
     }
     report.zip->entries = std::move(listed.names);
     if (listed.extra_bytes_read > 0 && report.bytes_read) {
@@ -1013,7 +1019,7 @@ void attach_hex_prefix(output::FileReport& report, std::span<const unsigned char
 void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                            std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
     if (flags.list_zip_entries) {
-        attach_zip_entries(report, in, prefix, file_size, can_seek);
+        attach_zip_entries(report, in, prefix, file_size, can_seek, flags.diagnose_zip);
     }
     if (flags.list_png_chunks) {
         attach_png_chunks(report, in, prefix, file_size, can_seek);

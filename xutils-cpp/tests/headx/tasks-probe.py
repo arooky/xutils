@@ -31,7 +31,7 @@ try:
   (root/'paths.bin').write_bytes(b'demo.zip\0')
   for source,dest in [('two-entries.zip','demo.zip'),('minimal.png','image.png'),('sections.wasm','module.wasm')]:
    (root/dest).write_bytes((fixtures/source).read_bytes())
-  for args,expected in [(['--files0-from','paths.bin','--json'],'zip'),(['demo.zip'],'zip'),(['--entries','demo.zip'],'hello.txt'),(['--json','demo.zip'],'zip'),(['--chunks','image.png'],'IDAT'),(['--sections','--custom-names','module.wasm'],'a')]:
+  for args,expected in [(['--files0-from','paths.bin','--json'],'zip'),(['demo.zip'],'zip'),(['--entries','demo.zip'],'hello.txt'),(['--entries','--diagnose','demo.zip'],'complete'),(['--json','demo.zip'],'zip'),(['--chunks','image.png'],'IDAT'),(['--sections','--custom-names','module.wasm'],'a')]:
    r=call('离仓帮助示例',args,cwd=root);assert expected in r['stdout'] and not r['stderr']
  for args in [[],['completion'],['man']]:
   r=call('帮助用途与实例',[*args,'--help']);assert '示例' in r['stdout'] and r['stdout'].count('headx ')>=2

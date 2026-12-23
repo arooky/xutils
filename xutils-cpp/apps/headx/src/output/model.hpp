@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+namespace headx::core { enum class ZipFinding; }
+
 namespace headx::output {
 
 struct ErrorInfo {
@@ -130,6 +132,7 @@ struct TiffDetail {
 struct ZipDetail {
     bool local = false;
     std::optional<std::vector<std::string>> entries;
+    std::optional<core::ZipFinding> diagnostic;
 };
 
 struct PdfDetail {

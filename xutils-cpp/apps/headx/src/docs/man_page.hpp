@@ -47,7 +47,12 @@ JSON 保留 timestamp 与版本的原始 uint32；人类轨把版本格式化成
 禁用颜色。顺序为该 flag、NO_COLOR、非 TTY。
 .TP
 .B \-\-entries
-列出 zip 中央目录文件名。
+列出 ZIP 中央目录文件名。
+.TP
+.B \-\-diagnose
+与 \-\-entries 同用，说明目录已列完、确认为空、结构矛盾、输入不足、不支持或达到上限。
+标准输入只看前 64 KiB，中央目录最多 16 MiB、100000 项。成功识别后仍返回 0。
+JSON 见 zip.diagnostic.status、reason 和仅在达到上限时出现的 limit。不会解压或验证内容。
 .TP
 .B \-\-chunks
 列出 png 在 IHDR 之后的 chunk 类型与长度。

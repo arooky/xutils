@@ -68,7 +68,8 @@ bool is_quiet_verbose_color(const std::string& arg) {
 }
 
 bool is_data_flag(const std::string& arg) {
-    return arg == "--json" || arg == "--entries" || arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
+    return arg == "--json" || arg == "--entries" || arg == "--diagnose" ||
+           arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
            arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--pe-links" ||
            arg == "--files0-from" || arg.starts_with("--files0-from=") || arg == "--hex";
 }
@@ -239,6 +240,7 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "显示详细诊断，可叠加 -vv");
     app.add_flag("--entries", opts.entries, "列出 ZIP 内的文件名，不解压");
+    app.add_flag("--diagnose", opts.diagnose, "配合 --entries 说明 ZIP 目录是否列全和受限原因");
     app.add_flag("--chunks", opts.chunks, "列出 PNG 头部之后的数据块类型和长度");
     app.add_flag("--pe", opts.pe, "列出 PE 文件的节和导入 DLL");
     app.add_flag("--sections", opts.sections, "列出 WASM 节的编号、位置和长度");
