@@ -1,17 +1,24 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 // Scan 对顶层目录做只读遍历，按选用时间戳选出最近普通文件。文件系统时间是 I/O。
 func Scan(ctx context.Context, req ScanRequest) Outcome {
+	return scan(ctx, req, func(path string) (directory, error) { return os.Open(path) })
+}
+
+func scan(ctx context.Context, req ScanRequest, openDir func(string) (directory, error)) Outcome {
 	if err := ctx.Err(); err != nil {
 		return interruptOutcome()
 	}
@@ -50,7 +57,8 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 	rank := newRecentRank(now, req.WithinDur, top, req.TimeField)
 	rank.bounds = req.Bounds
-	if err := visit(ctx, req, report, rank, req.Root, fs.FileInfoToDirEntry(info)); err != nil {
+	w := walker{req: req, report: report, rank: rank}
+	if err := w.walk(ctx, openDir); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()
 		}
@@ -113,73 +121,156 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-// WalkDir 内部会清理根路径。这里直接递归已排序的 ReadDir 结果，保留 Unix 链接后的 .. 和非 UTF-8 文件名。
-func visit(ctx context.Context, req ScanRequest, report *RecentReport, rank *recentRank, path string, d fs.DirEntry) error {
-	root := req.Root
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	info, infoErr := d.Info()
-	if infoErr != nil {
-		if path == root {
-			return infoErr
-		}
-		appendDeepError(report, path, infoErr)
-		return nil
-	}
+const dirBatchSize = 256
 
-	if isSkippedLink(info, path) {
-		report.SkippedLinks++
-		report.SkippedPaths = append(report.SkippedPaths, path)
-		return nil
-	}
+type directory interface {
+	ReadDir(int) ([]fs.DirEntry, error)
+	Close() error
+}
 
-	// 排除先于深度截断（设计文档 §2.2）；根自身不参与 glob。
-	if path != root && len(req.Exclude) > 0 {
-		rel, rerr := filepath.Rel(root, path)
-		if rerr != nil {
-			rel = path
-		}
-		if MatchExclude(rel, d.Name(), req.Exclude) {
-			return nil
-		}
-	}
+type walker struct {
+	req     ScanRequest
+	report  *RecentReport
+	rank    *recentRank
+	pending []string
+}
 
-	if d.IsDir() {
-		report.VisitedDirs++
-		if req.MaxDepth != nil && filesInDirDepth(root, path) > *req.MaxDepth {
-			return nil
+// 分批处理文件，只暂存待访问的子目录路径。打开下一目录前关闭当前句柄，
+// 深链不叠加目录句柄或滞留父级批次。全局排名不依赖目录返回的顺序。
+func (w *walker) walk(ctx context.Context, open func(string) (directory, error)) error {
+	w.pending = append(w.pending, w.req.Root)
+	for len(w.pending) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		entries, err := os.ReadDir(path)
+		last := len(w.pending) - 1
+		path := w.pending[last]
+		w.pending[last] = ""
+		w.pending = w.pending[:last]
+
+		if path != w.req.Root {
+			// 目录可能在排队期间消失或被替换为链接，临近访问时再检查。
+			info, err := os.Lstat(path)
+			if err != nil {
+				appendDeepError(w.report, path, err)
+				continue
+			}
+			if !w.include(path, info) {
+				continue
+			}
+			if !info.IsDir() {
+				appendDeepError(w.report, path, errors.New(FormatNotADirectory(path)))
+				continue
+			}
+		}
+		w.report.VisitedDirs++
+		if w.req.MaxDepth != nil && filesInDirDepth(w.req.Root, path) > *w.req.MaxDepth {
+			continue
+		}
+		d, err := open(path)
+		if err == nil {
+			err = w.read(ctx, path, d)
+			if closeErr := d.Close(); err == nil {
+				err = closeErr
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil {
-			if path == root {
+			if path == w.req.Root {
 				return err
 			}
-			appendDeepError(report, path, err)
-			return nil
+			appendDeepError(w.report, path, err)
+		}
+	}
+
+	// 保持原来逐级按名称访问时的诊断顺序，只排序实际需要报告的路径。
+	slices.SortFunc(w.report.SkippedPaths, compareWalkPath)
+	slices.SortFunc(w.report.Errors, func(a, b ScanError) int {
+		return compareWalkPath(a.Path, b.Path)
+	})
+	return ctx.Err()
+}
+
+func (w *walker) read(ctx context.Context, dir string, d directory) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := d.ReadDir(dirBatchSize)
+		// ReadDir 可能同时返回有效条目和错误。先处理条目，再交给调用方区分根和子目录失败。
+		// 目录项名是单个路径段。每批按首项求一次展示前缀，避免对所有文件重复清理父路径。
+		var prefix string
+		if len(entries) != 0 {
+			prefix, _ = filepath.Split(childPath(dir, entries[0].Name()))
 		}
 		for _, entry := range entries {
-			if err := visit(ctx, req, report, rank, childPath(path, entry.Name()), entry); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			path := prefix + entry.Name()
+			if entry.IsDir() {
+				w.pending = append(w.pending, path)
+				continue
+			}
+			info, infoErr := entry.Info()
+			if infoErr != nil {
+				appendDeepError(w.report, path, infoErr)
+				continue
+			}
+			if !w.include(path, info) || !info.Mode().IsRegular() {
+				continue
+			}
+			if w.req.MaxDepth != nil && fileDepth(w.req.Root, path) > *w.req.MaxDepth {
+				continue
+			}
+			w.report.VisitedFiles++
+			mt, at, ct := fileTimes(info)
+			w.rank.add(FileEntry{Path: path, Mtime: mt, Atime: at, Ctime: ct})
 		}
-		return nil
-	}
-
-	if info.Mode().IsRegular() {
-		if req.MaxDepth != nil && fileDepth(root, path) > *req.MaxDepth {
+		if err == io.EOF {
 			return nil
 		}
-		report.VisitedFiles++
-		mt, at, ct := fileTimes(info)
-		rank.add(FileEntry{
-			Path:  path,
-			Mtime: mt,
-			Atime: at,
-			Ctime: ct,
-		})
+		if err != nil {
+			return err
+		}
 	}
-	return nil
+}
+
+// 链接检查先于排除，排除先于深度截断。根自身不参与 glob。
+func (w *walker) include(path string, info fs.FileInfo) bool {
+	if isSkippedLink(info, path) {
+		w.report.SkippedLinks++
+		w.report.SkippedPaths = append(w.report.SkippedPaths, path)
+		return false
+	}
+	if len(w.req.Exclude) == 0 {
+		return true
+	}
+	rel, err := filepath.Rel(w.req.Root, path)
+	if err != nil {
+		rel = path
+	}
+	return !MatchExclude(rel, info.Name(), w.req.Exclude)
+}
+
+// 同级按名称字节排序，分隔符代表该段结束，故 a/z 排在 a- 之前。
+// 仅用于诊断，文件排名继续按完整路径字节排序。
+func compareWalkPath(a, b string) int {
+	for i := 0; i < min(len(a), len(b)); i++ {
+		if a[i] == b[i] {
+			continue
+		}
+		if a[i] == filepath.Separator {
+			return -1
+		}
+		if b[i] == filepath.Separator {
+			return 1
+		}
+		return cmp.Compare(a[i], b[i])
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func appendDeepError(report *RecentReport, path string, err error) {
