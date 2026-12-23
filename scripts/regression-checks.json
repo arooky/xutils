@@ -1062,6 +1062,40 @@
       "result": null
     },
     {
+      "id": "directory-scale",
+      "group": "本机接口回归",
+      "purpose": "同一目录交替测量 Sizex、Emptyx、Linex，核实排序、统计结果与进程峰值",
+      "trigger": "目录扫描或大目录资源测量改动时显式运行",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "同平台两套原生程序和可写的本机临时目录，Linux 需要 GNU /usr/bin/time",
+      "tools": [],
+      "inputs": {
+        "products": "directory",
+        "baseline": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/directory-scale.py",
+        "--bin",
+        "{products}",
+        "--baseline",
+        "{baseline}",
+        "--out",
+        "{evidence}/measure"
+      ],
+      "timeout_seconds": 600,
+      "result": {
+        "path": "measure/summary.json",
+        "key": "passed",
+        "equals": true,
+        "manifest": true
+      }
+    },
+    {
       "id": "version-diff",
       "group": "合成回归",
       "purpose": "版本差异的源码、安装快照与分发记录比较",

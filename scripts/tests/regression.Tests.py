@@ -241,6 +241,9 @@ class RunnerContract(unittest.TestCase):
             self.assertEqual(checks[name]["inputs"], {"products": "directory"})
             self.assertNotIn(name, profiles["ci-contract"])
         self.assertEqual(checks["resource-baselines"]["inputs"]["baseline"], "directory")
+        self.assertEqual(checks["directory-scale"]["inputs"], {"products": "directory", "baseline": "directory"})
+        for profile in ("ci-contract", "local-interfaces"):
+            self.assertNotIn("directory-scale", profiles[profile])
 
     def test_dotnet_catalog_and_light_profile_need_no_sdk(self):
         self.dotnet_fixture()
