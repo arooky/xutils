@@ -1,0 +1,65 @@
+old = '0.4.4'
+version = "0.5.2"
+occurrences = 2
+
+[[edit]]
+at = 23
+text = '''
+                $s.Contains('emptyx -0 --kind file .') -and
+                $s.Contains('-0, --zero') -and $s.Contains('NUL') -and
+'''
+
+[[edit]]
+at = 45
+text = '''
+    Invoke-Case -Name '--zero 零命中写零字节' -Exe $Emptyx -Expect 0 -UseArgumentList `
+        -CliArgs @('--zero', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+    Invoke-Case -Name '--zero 与 --json 互斥' -Exe $Emptyx -Expect 2 `
+        -CliArgs @('--zero', '--json', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error' -and
+                $r.StdErr.Contains('--json') -and $r.StdErr.Contains('--zero')
+        }
+
+'''
+
+[[edit]]
+at = 56
+text = '''
+        Invoke-Case -Name '-0 完整路径，逐项 NUL 终止' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', '--kind', 'file', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $paths = @(
+                    (Join-Path $emptyxTmp 'build/empty.txt')
+                    (Join-Path $emptyxTmp 'sub/inner.txt')
+                    (Join-Path $emptyxTmp 'z.txt')
+                )
+                $want = ($paths -join "`0") + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
+'''
+
+[[edit]]
+at = 145
+text = '''
+        $linkRoot = $emptyxFollowLink + [IO.Path]::DirectorySeparatorChar
+        Invoke-Case -Name '尾分隔符不能绕过默认跳过链接' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+        Invoke-Case -Name '-L --zero -q 进入带尾分隔符的链接根' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-L', '--zero', '-q', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $want = (Join-Path $emptyxFollowLink 'z.txt') + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
+
+'''

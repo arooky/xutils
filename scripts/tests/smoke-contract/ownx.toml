@@ -1,0 +1,80 @@
+old = '0\.10\.2'
+version = "0.12.1"
+occurrences = 1
+
+[[edit]]
+at = 6
+text = '''
+    foreach ($ownxShell in 'bash','zsh','pwsh') {
+        Invoke-Case -Name "生成 $ownxShell 静态补全" -Exe $Ownx -Expect 0 `
+            -CliArgs @('--completion', $ownxShell) `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $markers = @{bash='complete -F _ownx ownx'; zsh='compdef _ownx ownx'; pwsh='Register-ArgumentCompleter -Native -CommandName ownx'}
+                $r.StdErr.Length -eq 0 -and $r.StdOut.Contains($markers[$ownxShell]) -and
+                    $r.StdOut.Contains('--diagnostics') -and $r.StdOut.Contains('--completion')
+            }
+    }
+
+    Invoke-Case -Name '生成脚本拒绝混合 JSON' -Exe $Ownx -Expect 2 `
+        -CliArgs @('--json','--completion','bash') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--completion') }
+
+'''
+
+[[edit]]
+at = 9
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'ownx {{version}}' -and $r.StdErr.Length -eq 0 }
+'''
+
+[[edit]]
+at = 16
+text = '''
+
+        Invoke-Case -Name '诊断仅报告可见范围内的未见结果' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', 'port', "$idlePort", '--diagnostics') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $d = $o.diagnostics
+                $r.StdErr.Length -eq 0 -and $o.ok -eq $false -and $null -eq $o.result -and
+                    $o.error.code -ceq 'no_listener' -and $d.scope -ceq 'tcp_listeners' -and
+                    $d.limited -is [bool] -and (
+                        (!$d.limited -and $d.observation -ceq 'not_observed' -and $d.reason -ceq 'visible_scope') -or
+                        ($d.limited -and $d.observation -ceq 'unknown' -and $d.reason -cin 'permission_denied','partial_read')
+                    )
+            }
+'''
+
+[[edit]]
+at = 53
+text = '''
+            Invoke-Case -Name '帮助示例诊断确认自建监听者' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--diagnostics', '--json', 'port', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $d = $o.diagnostics
+                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '{{version}}' -and
+                        $o.result.port -eq $ownxPort -and $o.result.listeners.pid -contains $PID -and
+                        $d.observation -ceq 'observed' -and $d.scope -ceq 'tcp_listeners' -and
+                        $d.limited -is [bool] -and (
+                            (!$d.limited -and $d.reason -ceq 'visible_scope') -or
+                            ($d.limited -and $d.reason -cin 'permission_denied','partial_read','owner_unknown')
+                        )
+                }
+            Invoke-Case -Name '说明自建监听的归属与证据来源' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--explain', '--json', 'port', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $e = $o.diagnostics.evidence
+                    $r.StdErr.Length -eq 0 -and $o.ok -and $e.matches -eq $o.result.listener_count -and
+                        $e.confirmed_pids -contains $PID -and $e.unresolved -eq 0 -and
+                        $e.source -ceq $(if ($IsWindows) { 'ip_helper' } else { 'proc_net_fd' }) -and
+                        $e.explanation.Length -gt 0 -and $e.limitation.Length -gt 0
+                }
+'''

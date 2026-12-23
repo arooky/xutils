@@ -1,0 +1,50 @@
+old = '0.5.2'
+version = "0.7.2"
+occurrences = 2
+
+[[edit]]
+at = 16
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree') }
+'''
+
+[[edit]]
+at = 30
+remove = 1
+text = '''
+                $o.result.top -eq 3 -and @($o.result.files).Count -eq 3 -and
+'''
+
+[[edit]]
+at = 35
+text = '''
+
+    Invoke-Case -Name '--zero 保留前三项完整路径及末尾 NUL' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--zero', '--top', '3', $Tree) -UseArgumentList `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $json = & $Recentx --json --top 3 $Tree | ConvertFrom-Json
+            $paths = @($json.result.files.path)
+            $LASTEXITCODE -eq 0 -and $json.ok -and $paths.Count -eq 3 -and
+                $r.StdErr -ceq '' -and $r.StdOut.Equals(($paths -join "`0") + "`0", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '-0 与分组冲突退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('-0', '--group', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+
+    Invoke-Case -Name '按日期范围筛选且保留排他边界' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--since', '2026-12-01', '--until', '2026-12-12', '--type', 'file', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -and $r.StdOut -match '"since":\s*"2026-12-01T00:00:00' -and $r.StdOut -match '"until":\s*"2026-12-13T00:00:00'
+        }
+
+    Invoke-Case -Name '拒绝反向时间段' -Exe $Recentx -Expect 3 `
+        -CliArgs @('--since', '12:00', '--until', '09:00', '--json', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -ceq 'invalid_time_range' }
+'''

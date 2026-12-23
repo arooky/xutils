@@ -1,0 +1,28 @@
+old = '0.8.1'
+version = "0.9.3"
+occurrences = 3
+
+[[edit]]
+at = 122
+text = '''
+        }
+
+    Invoke-Case -Name '清单排序保留重复项并汇总为一份 JSON' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--json', '--sort', '-') -StdIn @($SizexPlainFile, $Tree, $SizexPlainFile) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $paths = $o.result.paths
+            $o.ok -eq $true -and $paths.Count -eq 3 -and
+                $paths[0].path -eq $Tree -and $paths[0].bytes -gt $paths[1].bytes -and
+                $paths[1].path -eq $SizexPlainFile -and $paths[2].path -eq $SizexPlainFile -and
+                $paths[1].bytes -eq $paths[2].bytes
+        }
+
+    Invoke-Case -Name '清单末项不存在时整批失败' -Exe $Sizex -Expect 4 `
+        -CliArgs @('--json', '-') -StdIn @($Tree, (Join-Path $Fixtures 'no-such-dir')) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'not_found'
+'''

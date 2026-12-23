@@ -1,0 +1,117 @@
+old = '0.11.3'
+version = "0.17.0"
+occurrences = 14
+
+[[edit]]
+at = 11
+text = '''
+    Invoke-Case -Name '跟随总时限显式为空' -Exe $Logx -Expect 3 `
+        -CliArgs @('-f','--timeout=','--idle-timeout','500ms','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input' -and $o.error.message.Contains('--timeout')
+        }
+    Invoke-Case -Name '非跟随误用空闲时限' -Exe $Logx -Expect 2 `
+        -CliArgs @('--idle-timeout=','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+    Invoke-Case -Name 'JSONL 服务与状态组合排名' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--top','1','--json','-') `
+        -StdIn @('{"service":"api","status":503,"msg":"重试"}','{"service":"api","status":503,"msg":"重试"}',
+                 '{"service":"api","status":200,"msg":"完成"}','{"service":"web","status":503,"msg":"重试"}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $p = $o.result.stats.by_pair
+            $g = $p.groups[0]
+            $o.ok -and $o.result.matched -eq 4 -and $p.fields[0] -ceq 'service' -and $p.fields[1] -ceq 'status' -and
+                $p.top -eq 1 -and $p.distinct -eq 3 -and $p.omitted -eq 2 -and $p.groups.Count -eq 1 -and $g.count -eq 2 -and
+                $g.values[0].type -ceq 'string' -and $g.values[0].value -ceq 'api' -and
+                $g.values[1].type -ceq 'number' -and $g.values[1].value -is [string] -and $g.values[1].value -ceq '503'
+        }
+    Invoke-Case -Name 'JSONL 双字段不与时间桶混用' -Exe $Logx -Expect 2 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--group-with','status','--bucket','5m','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+    Invoke-Case -Name 'JSONL 按服务统计 503 占比' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--ratio-field','status=503','--json','-') `
+        -StdIn @('{"service":"api","status":503,"msg":"重试"}','{"service":"api","status":503,"msg":"重试"}',
+                 '{"service":"api","status":200,"msg":"完成"}','{"service":"web","status":503,"msg":"重试"}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $a, $w = $f.groups
+            $o.ok -and $o.result.matched -eq 4 -and $f.ratio_key -ceq 'status' -and $f.groups.Count -eq 2 -and
+                $a.value -ceq 'api' -and $a.count -eq 3 -and $a.ratio_count -eq 2 -and $a.ratio_pct -eq 66.67 -and
+                $w.value -ceq 'web' -and $w.count -eq 1 -and $w.ratio_count -eq 1 -and $w.ratio_pct -eq 100
+        }
+    Invoke-Case -Name 'JSONL 占比不与双字段混用' -Exe $Logx -Expect 2 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--ratio-field','status=503','--group-with','status','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+'''
+
+[[edit]]
+at = 17
+text = '''
+
+    Invoke-Case -Name 'JSONL 原始级别分组' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','level','--top','5','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $o.ok -and $o.result.matched -eq 1 -and $o.result.stats.by_level.warn -eq 1 -and
+                $f.field -ceq 'level' -and $f.top -eq 5 -and $f.distinct -eq 1 -and $f.omitted -eq 0 -and
+                $f.groups[0].type -ceq 'string' -and $f.groups[0].value -ceq 'WARN' -and $f.groups[0].count -eq 1
+        }
+
+    Invoke-Case -Name 'JSONL 缺失字段与重复来源' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--json',(Join-Path $structured 'app.jsonl'),(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $o.ok -and $o.result.matched -eq 2 -and $f.distinct -eq 1 -and $null -eq $f.top -and
+                $f.groups[0].type -ceq 'missing' -and $null -eq $f.groups[0].value -and $f.groups[0].count -eq 2
+        }
+
+    Invoke-Case -Name 'JSONL 比较两窗并识别新增组' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--compare-window','2026-11-19/2026-11-20','--compare-window','2026-11-20/2026-11-21','--group-by','level','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $c = $o.result.stats.comparison
+            $o.ok -and $o.result.matched -eq 1 -and $c.baseline.seconds -eq 86400 -and $c.current.seconds -eq 86400 -and
+                $c.totals.baseline_count -eq 0 -and $c.totals.current_count -eq 1 -and $c.totals.count_delta -eq 1 -and
+                $null -eq $c.totals.rate_change_pct -and $null -eq $c.totals.count_change_pct -and
+                $c.by_field.added -eq 1 -and $c.by_field.removed -eq 0 -and
+                $c.by_field.groups[0].value -ceq 'WARN' -and $c.by_field.groups[0].status -ceq 'added'
+        }
+
+    Invoke-Case -Name '比较窗口重叠' -Exe $Logx -Expect 3 `
+        -CliArgs @('--stats','--compare-window','2026-11-19/2026-11-21','--compare-window','2026-11-20/2026-11-22','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input'
+        }
+
+    Invoke-Case -Name 'JSONL 时间桶与桶内排名' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--bucket','5m','--group-by','level','--top','1','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $t = $o.result.stats.by_time
+            $o.ok -and $t.seconds -eq 300 -and $t.untimed -eq 0 -and @($t.buckets).Count -eq 1 -and
+                $r.StdOut.Contains('"2026-11-20T00:00:00Z"') -and $t.buckets[0].count -eq 1 -and
+                $t.buckets[0].by_field.groups[0].value -ceq 'WARN'
+        }
+
+    Invoke-Case -Name 'JSONL 分组上限非法' -Exe $Logx -Expect 3 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--top','0','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input'
+        }
+'''

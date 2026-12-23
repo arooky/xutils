@@ -1,0 +1,61 @@
+old = '0\.14\.2'
+version = "0.16.0"
+occurrences = 1
+
+[[edit]]
+at = 10
+text = '''
+
+    $listFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain + [char]0))
+        Invoke-Case -Name '只读 NUL 路径清单' -Exe $Headx -Expect 0 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $headxMain
+            }
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain))
+        Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Headx -Expect 3 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -eq 'invalid_path' -and $null -eq $o.result
+            }
+    } finally {
+        [System.IO.File]::Delete($listFile)
+    }
+'''
+
+[[edit]]
+at = 43
+text = '''
+
+    $emptyZip = Join-Path $headxTmp 'empty.zip'
+    [byte[]]$endRecord = [byte[]]::new(22)
+    ([byte[]](0x50, 0x4B, 0x05, 0x06)).CopyTo($endRecord, 0)
+    [IO.File]::WriteAllBytes($emptyZip, $endRecord)
+    Invoke-Case -Name '区分可读目录与空 ZIP' -Exe $Headx -Expect 0 `
+        -CliArgs @('--entries', '--diagnose', '--json', $headxZip, $emptyZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $files = ($r.StdOut | ConvertFrom-Json).result.files
+            $files.Count -eq 2 -and $files[0].zip.diagnostic.status -eq 'complete' -and
+                $files[1].zip.diagnostic.status -eq 'empty' -and $files[1].zip.entries.Count -eq 0
+        }
+    Invoke-Case -Name '诊断需要条目检查' -Exe $Headx -Expect 2 `
+        -CliArgs @('--diagnose', '--json', $headxZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -eq 'usage_error' }
+'''
+
+[[edit]]
+at = 450
+remove = 1
+text = '''
+            $o.ok -eq $true -and $o.version -eq '{{version}}' -and
+'''

@@ -1,0 +1,40 @@
+old = '0.6.0'
+version = "0.8.0"
+occurrences = 2
+
+[[edit]]
+at = 32
+remove = 1
+text = '''
+    # 私有运行时的框架依赖 apphost 需要启动根；只传入明确的引导路径，不继承宿主环境块。
+'''
+
+[[edit]]
+at = 34
+remove = 1
+text = '''
+    if ((Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull, '.dll'))) -and $env:DOTNET_ROOT) {
+'''
+
+[[edit]]
+at = 178
+text = '''
+    Invoke-EnvxIsolated -Name '名称清单汇总重复项与缺失项' -Exe $Envx -Expect 1 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`r`nENVX_SMOKE_MISSING`nENVX_SMOKE_PRESENT")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $s = $o.result.summary
+            $s.total -eq 3 -and $s.missing -eq 1 -and $s.empty -eq 0 -and $s.passed -eq 2 -and
+                $o.error.code -eq 'check_failed' -and ($r.StdOut + $r.StdErr) -notmatch 'synthetic-present'
+        }
+    Invoke-EnvxIsolated -Name '非法名称行不泄露值' -Exe $Envx -Expect 3 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`nBAD=do-not-print")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_name' -and
+                ($r.StdOut + $r.StdErr) -notmatch 'do-not-print|synthetic-present'
+        }
+
+'''

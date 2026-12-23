@@ -1,0 +1,23 @@
+old = '0.9.3'
+version = "0.11.0"
+occurrences = 4
+
+[[edit]]
+at = 16
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' -and $r.StdOut -match 'urlx join "https://example.com/api/" "../users"' -and $r.StdOut -match 'urlx set "https://example.com/search\?q=old" "q=xutils"' -and $r.StdOut -match 'urlx --json "https://例子.com/"' -and $r.StdOut -match 'urlx --normalize -q "https://example.com:443/a"' -and $r.StdOut -match 'urlx "https://xn--fsqu00a.com/"' -and $r.StdOut -match '\| urlx -' -and $r.StdOut -match '\| urlx --json -' -and $r.StdOut -match 'urlx "https://example.com/search\?q=old" --set q=xutils' -and $r.StdOut.Contains('urlx --completion bash') }
+
+    Invoke-Case -Name '--completion bash 仅输出静态脚本' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--completion', 'bash') -UseArgumentList `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $r.StdErr.Length -eq 0 -and $r.StdOut.StartsWith('# urlx Bash') -and
+                $r.StdOut.EndsWith("complete -F _urlx urlx`n", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '--completion 禁止混用且不回显参数' -Exe $Urlx -Expect 2 `
+        -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
+'''

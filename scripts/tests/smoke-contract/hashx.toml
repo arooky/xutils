@@ -1,0 +1,34 @@
+old = '0\.13\.0'
+version = "0.14.1"
+occurrences = 2
+
+[[edit]]
+at = 34
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'hashx before\.txt' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
+'''
+
+[[edit]]
+at = 361
+text = '''
+        Invoke-Case -Name 'manifest --directories 记录目录结构' -Exe $Hashx -Expect 0 `
+            -CliArgs @('manifest', '--directories', '--json', $hashxStrictTmp) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.schema -ceq 'hashx/manifest/v2' -and
+                    $o.result.directory_count -eq 1 -and $o.result.directories[0] -ceq 'tree'
+            }
+
+        Invoke-Case -Name 'diff --manifests 只比较历史清单' -Exe $Hashx -Expect 0 `
+            -CliArgs @('diff', '--manifests', '--renames', '--json', $manFile, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.mode -ceq 'manifests' -and
+                    $o.result.unchanged_count -eq 1 -and $o.result.added_count -eq 0 -and
+                    @($o.result.rename_candidates).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+
+'''

@@ -1,0 +1,33 @@
+old = '0.6.0'
+version = "0.8.1"
+occurrences = 6
+
+[[edit]]
+at = 145
+text = '''
+        Invoke-Case -Name '--show-files 按首行归属取文件' -Exe $Gitwhy -Expect 0 `
+            -CliArgs @('--line', '1', $note, '--show-files', '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.sha -ceq $first -and
+                    @($o.result.files).Count -eq 1 -and $o.result.files[0] -ceq 'note.txt' -and
+                    $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--show-files 拒绝多提交历史' -Exe $Gitwhy -Expect 2 `
+            -CliArgs @('--show-files', '--history', '2', '--json', $note) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage'
+            }
+
+        Invoke-Case -Name '--compare 相同、单侧与缺失行' -Exe $Gitwhy -Expect 0 `
+            -CliArgs @('--compare', 'HEAD~1', '--lines', '1:3', '--json', $note) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.alignment -ceq 'line_number' -and $o.result.from_revision -ceq $first -and
+                    ($o.result.changes.status -join ',') -ceq 'unchanged,after_only,missing' -and
+                    $null -eq $o.result.changes[1].before -and $r.StdErr.Length -eq 0
+            }
+
+'''

@@ -1,0 +1,105 @@
+old = '0.8.0'
+version = "0.14.0"
+occurrences = 5
+
+[[edit]]
+at = 39
+text = '''
+        }
+
+    Invoke-Case -Name '--assert 节点存在且为 null' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--json', '--assert', '/ok', '--assert', 'null:/ok', '-') `
+        -StdIn @('{"ok":null}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $items = $o.result.assertions
+            $o.ok -eq $true -and $items.Count -eq 2 -and $items[0].passed -eq $true -and
+                $null -eq $items[0].expected_type -and $items[0].actual_type -ceq 'null' -and
+                $items[1].expected_type -ceq 'null' -and $items[1].passed -eq $true
+        }
+
+    Invoke-Case -Name '--assert 缺失、类型不符后仍检查根' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--json', '--assert', '/missing', '--assert', 'number:/ok', '--assert', 'object:', '-') `
+        -StdIn @('{"ok":null}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $items = $o.result.assertions
+            $o.ok -eq $false -and $o.error.code -ceq 'assertion_failed' -and $items.Count -eq 3 -and
+                $items[0].error_code -ceq 'not_found' -and $null -eq $items[0].actual_type -and
+                $items[1].error_code -ceq 'type_mismatch' -and $items[1].actual_type -ceq 'null' -and
+                $items[2].pointer -ceq '' -and $items[2].passed -eq $true
+        }
+
+    Invoke-Case -Name '质量汇总限制样本并隐藏输入值' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--input-format', 'jsonl', '--quality', '--assert', 'boolean:/ok', '--sample-limit', '1', '--json', '-') `
+        -StdIn @('{"ok":true}', '{"ok":"quality-private"}', '{}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -ceq 'quality' -and $o.error.code -ceq 'quality_failed' -and
+                $o.result.invalid -eq 2 -and $o.result.pointers[0].missing -eq 1 -and
+                $o.result.samples.Count -eq 1 -and $o.result.samples[0].record_line -eq 2 -and
+                $o.result.omitted -eq 1 -and $r.StdOut -notmatch 'quality-private' -and $r.StdErr -eq ''
+        }
+
+    $qualityRules = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["string:/service","number:/status"]}')
+        Invoke-Case -Name '复用质量规则区分字符串与数字' -Exe $Jsoncheck -Expect 1 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', '-') `
+            -StdIn @('{"msg":"private","service":"api","status":503}', '{"service":"web","status":"503"}') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.command -ceq 'quality' -and $o.error.code -ceq 'quality_failed' -and
+                    $o.result.valid -eq 1 -and $o.result.pointers[1].type_mismatches -eq 1 -and
+                    $o.result.samples[0].record_line -eq 2 -and $r.StdOut -notmatch 'private|503'
+            }
+
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["string:/service","number:/status","string:/msg"],"min_records":1,"non_empty":["/msg"],"enums":{"/service":["api","web"]}}')
+        Invoke-Case -Name '整批行数达标，同一行空串和枚举不符只算一次失败' -Exe $Jsoncheck -Expect 1 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', '-') `
+            -StdIn @('{"service":"api","status":200,"msg":"完成"}', '{"service":"private","status":503,"msg":""}') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.error.code -ceq 'quality_failed' -and $o.result.min_records_met -eq $true -and
+                    $o.result.invalid -eq 1 -and $o.result.assertion_failures -eq 1 -and $o.result.valid -eq 1 -and
+                    $o.result.pointers[0].enum_mismatches -eq 1 -and $o.result.pointers[2].empty_strings -eq 1 -and
+                    $o.result.samples.Count -eq 2 -and $r.StdOut -notmatch 'private|api|web|503|完成'
+            }
+
+        [IO.File]::WriteAllText($qualityRules, '{"schema":"jsoncheck.rules.v1","assertions":["/private","number:/private"]}')
+        Invoke-Case -Name '拒绝重复规则，隐藏指针并先于业务文件返回' -Exe $Jsoncheck -Expect 3 `
+            -CliArgs @('--input-format', 'jsonl', '--quality', '--rules', $qualityRules, '--json', 'missing-private.jsonl') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr -eq '' -and $o.command -ceq 'quality' -and $o.error.code -ceq 'invalid_rules' -and
+                    $null -eq $o.result -and $r.StdOut -notmatch 'private'
+            }
+    } finally {
+        Remove-Item -LiteralPath $qualityRules -Force
+    }
+
+    Invoke-Case -Name '按基准逐行比较，坏行后继续' -Exe $Jsoncheck -Expect 3 `
+        -CliArgs @('--baseline', $jsonObject, '--pointer', '/ok', '--input-format', 'jsonl', '--json', '-') `
+        -RequiresPath $jsonObject `
+        -StdIn @('{"ok":true}', '{', '{"ok":false}') `
+        -Validate { param($r)
+            $rows = @($r.StdOut.TrimEnd() -split "\r?\n" | ForEach-Object { $_ | ConvertFrom-Json })
+            $rows.Count -eq 3 -and $rows[0].command -ceq 'baseline' -and $rows[0].result.equal -and
+                $rows[1].error.code -ceq 'invalid_json' -and $rows[2].record_line -eq 3 -and $rows[2].ok
+        }
+
+    Invoke-Case -Name 'diff --structure 子树相同' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--pointer', '/ok', '-q') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'equal' }
+
+    Invoke-Case -Name 'diff --structure 缺失数组' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--json') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -ceq 'diff' -and $o.ok -eq $false -and $o.error.code -ceq 'structure_mismatch' -and
+                $o.result.equal -eq $false -and $o.result.changes.Count -eq 1 -and
+                $o.result.changes[0].pointer -ceq '/tags' -and $o.result.changes[0].kind -ceq 'missing' -and
+                $o.result.changes[0].before_type -ceq 'array' -and $null -eq $o.result.changes[0].after_type
+'''

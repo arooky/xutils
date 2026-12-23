@@ -1,0 +1,21 @@
+old = '0.6.0'
+version = "0.7.1"
+occurrences = 4
+
+[[edit]]
+at = 13
+text = '''
+
+    $linexList = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($linexList, [Text.Encoding]::UTF8.GetBytes("$linexMain`0$linexMain`0"))
+        Invoke-Case -Name 'NUL 路径清单去重' -Exe $Linex -Expect 0 `
+            -CliArgs @('--files0-from', $linexList, '--json') `
+            -RequiresPath $linexMain `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.files -eq 1 -and $o.result.lines -eq 1
+            }
+    }
+    finally { Remove-Item -LiteralPath $linexList -Force }
+'''

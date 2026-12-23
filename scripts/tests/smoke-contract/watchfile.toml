@@ -1,0 +1,17 @@
+old = '0\.8\.1'
+version = "0.8.5"
+occurrences = 1
+
+[[edit]]
+at = 398
+remove = 1
+text = '''
+            # 打开已有文件并一次写入更长内容，避免 Create 先截断触发空文件事件。
+            $diffBytes = [System.Text.UTF8Encoding]::new($false).GetBytes("line1`nCHANGED_LINE`nline3`n")
+            $diffStream = [System.IO.File]::Open($keep, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                $diffStream.Write($diffBytes, 0, $diffBytes.Length)
+                $diffStream.Flush()
+            }
+            finally { $diffStream.Dispose() }
+'''

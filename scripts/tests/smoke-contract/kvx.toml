@@ -1,0 +1,75 @@
+old = '0.8.0'
+version = "0.11.1"
+occurrences = 5
+
+[[edit]]
+at = 54
+text = '''
+
+    Invoke-Case -Name '只比键忽略不同值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('diff', '--keys-only', '--json', $devEnv, '-') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','LOG_LEVEL=x','MOCK_SERVER=y') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.keys_only -eq $true -and
+                $o.result.identical -eq $true -and $o.result.duplicates.Count -eq 0 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1'
+        }
+
+    Invoke-Case -Name '只比键报告缺失和重复，不泄露原值' -Exe $Kvx -Expect 1 `
+        -CliArgs @('-v', '--json', 'diff', '--keys-only', '-', $devEnv) `
+        -StdIn @('DB_HOST=kvx-private-a','DB_HOST=kvx-private-b','NEW=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $false -and $o.error.code -ceq 'not_identical' -and
+                $d.keys_only -eq $true -and $d.identical -eq $false -and
+                ($d.only_left -join ',') -ceq 'NEW' -and ($d.only_right -join ',') -ceq 'DEBUG,LOG_LEVEL,MOCK_SERVER' -and
+                $d.duplicates.Count -eq 1 -and $d.duplicates[0].key -ceq 'DB_HOST' -and
+                $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
+        }
+
+    $kvxRules = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($kvxRules, '{"required":["PORT"],"types":{"PORT":"integer"}}', [Text.UTF8Encoding]::new($false))
+        Invoke-Case -Name '规则文件检查类型不显示原值' -Exe $Kvx -Expect 1 `
+            -CliArgs @('check', '--rules', $kvxRules, '-', '--json') `
+            -StdIn @('PORT=kvx-private-number') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr.Length -eq 0 -and $o.command -ceq 'check' -and $o.error.code -ceq 'check_failed' -and
+                    $o.result.type_mismatches[0].key -ceq 'PORT' -and $o.result.type_mismatches[0].expected_type -ceq 'integer' -and
+                    $r.StdOut -notmatch 'kvx-private'
+            }
+    } finally {
+        Remove-Item -LiteralPath $kvxRules -Force
+    }
+
+    Invoke-Case -Name '模板检查通过且不显示值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('check', '--template', $devEnv, $devEnv, '--non-empty', '-q') `
+        -Validate { param($r) $r.StdErr.Length -eq 0 -and $r.StdOut.TrimEnd() -ceq 'valid' }
+
+    Invoke-Case -Name '模板检查缺失重复空值多余及类型' -Exe $Kvx -Expect 1 `
+        -CliArgs @('check', '--template', $devEnv, '-', '--json', '-v', '--type', 'DEBUG:boolean', '--non-empty', '--reject-extra') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','DB_HOST=','OTHER=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.command -ceq 'check' -and $o.ok -eq $false -and
+                $o.error.code -ceq 'check_failed' -and $d.valid -eq $false -and
+                ($d.missing -join ',') -ceq 'LOG_LEVEL,MOCK_SERVER' -and
+                ($d.empty -join ',') -ceq 'DB_HOST' -and ($d.extra -join ',') -ceq 'OTHER' -and
+                $d.duplicates[0].key -ceq 'DB_HOST' -and $d.duplicates[0].actual_count -eq 2 -and
+                $d.type_mismatches[0].key -ceq 'DEBUG' -and $d.type_mismatches[0].expected_type -ceq 'boolean' -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"value"'
+        }
+
+    Invoke-Case -Name '只比键拒绝显示完整值' -Exe $Kvx -Expect 2 `
+        -CliArgs @('diff', '--keys-only', '--reveal', '--json', $devEnv, $prodEnv) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage' -and
+                $r.StdOut -notmatch 'localhost|prod-secret|db[.]prod'
+        }
+'''

@@ -1,0 +1,91 @@
+old = '0.7.0'
+version = "0.12.0"
+occurrences = 5
+
+[[edit]]
+at = 225
+text = '''
+        Invoke-Case -Name '--files-only --existing -0 按扩展名导出' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--files-only', '--existing', '-0', '--extensions', 'cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 只列两端不同的源文件' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--files-only', '--net', '--range', 'base..master', '--extensions', 'cs', '--existing', '-0', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 按新增筛选变更明细' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--net', '--range', 'base..master', '--renames', '--status', 'A', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.renames -eq $true -and $o.result.status -ceq 'A' -and
+                    $o.result.change_count -eq 2 -and $o.result.changes[0].status -ceq 'A' -and
+                    $o.result.changes[0].path -ceq 'docs/guide.md' -and $o.result.changes[1].path -ceq 'src/App.cs' -and
+                    $null -eq $o.result.changes[1].old_path -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 状态清单只写路径' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--net', '--range', 'master..base', '--status', 'D', '--files-only', '-0', '--extensions', 'cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 拒绝未知状态' -Exe $Gitrecent -Expect 3 `
+            -CliArgs @('--net', '--range', 'base..master', '--status', 'X', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.error.code -ceq 'invalid_status' -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--files-only 空范围写零字节' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--files-only', '--zero', '--range', 'base..base', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+        Invoke-Case -Name '--zero 缺少清单选项' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--zero', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--files-only') }
+
+'''
+
+[[edit]]
+at = 230
+text = '''
+
+        Write-GitRecentFile -Relative 'src/App.cs' -Content "class Staged {}`n"
+        Invoke-GitRecentGit @('add', '--', 'src/App.cs')
+        Write-GitRecentFile -Relative 'src/App.cs' -Content "class Working {}`n"
+        Write-GitRecentFile -Relative '未跟踪 文件.txt' -Content "text`n"
+        Invoke-Case -Name '--staged 已暂存修改' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--staged', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.TrimEnd() -ceq "已暂存 1 项`nM`t`"src/App.cs`"" -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '--staged-content 只读取暂存内容' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'src/App.cs') `
+            -Validate { param($r) $r.StdOut -ceq "class Staged {}`n" -and $r.StdErr.Length -eq 0 }
+        Invoke-Case -Name '--staged-content 缺失项' -Exe $Gitrecent -Expect 4 -UseArgumentList `
+            -CliArgs @('--repo', $gitrecentRepo, '--staged-content', 'missing') `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('索引') }
+        Invoke-Case -Name '--unstaged 同一路径继续修改' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--unstaged', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.source -ceq 'unstaged' -and $o.result.change_count -eq 1 -and
+                    $o.result.changes[0].status -ceq 'M' -and $o.result.changes[0].path -ceq 'src/App.cs' -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '--untracked 仅列未跟踪普通文件' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--untracked', '--files-only', '--existing', '-0', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("未跟踪 文件.txt`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case -Name '提交前来源互斥' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--staged', '--unstaged', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--staged') }
+'''

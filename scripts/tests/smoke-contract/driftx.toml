@@ -1,0 +1,84 @@
+old = '0.7.0'
+version = "0.11.1"
+occurrences = 7
+
+[[edit]]
+at = 110
+remove = 1
+text = '''
+            -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx snapshot --help' -and $r.StdOut -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }
+'''
+
+[[edit]]
+at = 237
+text = '''
+        $requirements = Join-Path $driftxTmp 'requirements.json'
+        [IO.File]::WriteAllText($requirements, '{"schema":"driftx.requirements.v1","tools":[{"name":"git","version":"driftx-stub git 1.0.0"}],"env":[{"name":"DRIFTX_SMOKE_SYNTH","state":"nonempty"}]}')
+        Invoke-Case @captureCase -Name '只读要求默认不执行工具' -Expect 1 `
+            -CliArgs @('verify', '--json', $requirements) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -ceq 'requirements_not_met' -and $o.result.failed -eq 1 -and
+                    $o.result.checks[0].status -ceq 'version_not_probed' -and $o.result.checks[1].status -ceq 'ok'
+            }
+        Invoke-Case @captureCase -Name '只对明确授权的内置工具验证版本' -Expect 0 `
+            -CliArgs @('verify', '--json', '--probe-version', $requirements) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.satisfied -and $o.result.failed -eq 0 -and
+                    @($o.result.checks).Count -eq 2 -and ($r.StdOut + $r.StdErr) -notmatch 'driftx-stub|"value"'
+            }
+        $stateSnap = Join-Path $driftxTmp 'states.json'
+        Invoke-Case @captureCase -Name '状态快照只保留合成变量名称和三态' -Expect 0 `
+            -CliArgs @('snapshot', '--scope', 'env', '--env-state-only', '--vars-file', $varsFile, '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $raw = [IO.File]::ReadAllText($stateSnap)
+                $disk = $raw | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -ceq '{{version}}' -and $o.result.env_total -eq 19 -and
+                    $o.result.snapshot.schema -ceq 'driftx.snapshot.v2' -and $disk.schema -ceq 'driftx.snapshot.v2' -and
+                    @($disk.env).Count -eq 0 -and @($disk.env_states).Count -eq 19 -and
+                    $disk.env_states[16].name -ceq 'DRIFTX_SMOKE_SYNTH' -and $disk.env_states[16].state -ceq 'nonempty' -and
+                    $disk.env_states[17].state -ceq 'empty' -and $disk.env_states[18].state -ceq 'unset' -and
+                    ($raw + $r.StdOut + $r.StdErr) -notmatch '"value"|driftx-smoke"'
+            }
+        Invoke-Case @captureCase -Name '复用状态快照名单，不加载原清单或探测版本' -Expect 0 `
+            -CliArgs @('check', '--use-snapshot-scope', '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.use_snapshot_scope -eq $true -and
+                    ($o.result.scope -join ',') -ceq 'env' -and $o.result.probe_version -eq $false -and
+                    $o.result.diff.env_comparison -ceq 'state_only' -and $o.result.diff.identical -eq $true -and
+                    @($o.result.diff.env).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case @captureCase -Name '复用范围拒绝旧快照' -Expect 3 `
+            -CliArgs @('check', '--use-snapshot-scope', '--json', $varsSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -ceq 'invalid_snapshot'
+            }
+        Invoke-Case @captureCase -Name '旧新混比自动降为状态比较' -Expect 0 `
+            -CliArgs @('diff', '--scope', 'env', '--json', $varsSnap, $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.identical -eq $true -and $o.result.env_comparison -ceq 'state_only' -and
+                    @($o.result.env).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case @captureCase -Name '状态模式须选择 env' -Expect 2 `
+            -CliArgs @('snapshot', '--scope', 'tools', '--env-state-only', '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+            }
+'''
+
+[[edit]]
+at = 275
+text = '''
+        Invoke-Case @differCase -Name '状态基线不比较非空值变化' -Expect 0 `
+            -CliArgs @('check', '--scope', 'env', '--vars-file', $varsFile, '-v', $stateSnap) `
+            -Validate { param($r)
+                $r.StdOut.Contains('未比较原值') -and $r.StdOut.Contains('identical  true') -and
+                    ($r.StdOut + $r.StdErr) -notmatch 'home-other'
+            }
+'''

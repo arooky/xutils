@@ -1,0 +1,46 @@
+old = '0.12.0'
+version = "0.13.1"
+occurrences = 3
+
+[[edit]]
+at = 8
+text = '''
+    $listFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($encxMain + [char]0))
+        Invoke-Case -Name '只读 NUL 路径清单' -Exe $Encx -Expect 0 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $encxMain
+            }
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($encxMain))
+        Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Encx -Expect 3 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -eq 'invalid_path' -and $null -eq $o.result
+            }
+    } finally {
+        [System.IO.File]::Delete($listFile)
+    }
+
+'''
+
+[[edit]]
+at = 11
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'encx {{regex}}' }
+'''
+
+[[edit]]
+at = 214
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx {{regex}}' }
+'''

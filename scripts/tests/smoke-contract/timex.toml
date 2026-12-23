@@ -1,0 +1,22 @@
+old = '0.6.0'
+version = "0.7.1"
+occurrences = 2
+
+[[edit]]
+at = 17
+text = '''
+
+    Invoke-Case -Name '丢弃子进程输出后只显示 JSON' -Exe $Timex -Expect 0 `
+        -CliArgs (@('--json', '--discard-child-output') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.timings[0].exit_code -eq 0
+        }
+
+    Invoke-Case -Name '拒绝同时丢弃和保存子进程输出' -Exe $Timex -Expect 2 `
+        -CliArgs (@('--json', '--discard-child-output', '--child-output-dir', '.') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+'''
