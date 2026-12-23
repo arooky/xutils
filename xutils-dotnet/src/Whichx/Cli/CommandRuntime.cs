@@ -266,7 +266,7 @@ internal static class CommandRuntime
         VerboseNote(ctx, env, resolveMode: false);
         // 显示与重复判定用原样条目（纯词法），存在性探测用展开后条目（设计文档 §2.2）
         PathReportResult report = PathDiagnostics.Analyze(
-            env.PathEntries, env.ResolvedPathEntries, env.IsWindows, env.Probe);
+            env.PathEntries, env.ResolvedPathEntries, env.IsWindows, env.Probe, env.Cwd);
         bool filtered = filterMissing || filterDuplicates;
         PathReportResult display = filtered
             ? report with
@@ -352,7 +352,8 @@ internal static class CommandRuntime
             for (int i = 0; i < env.ResolvedPathEntries.Count; i++)
             {
                 string directory = env.ResolvedPathEntries[i];
-                string note = env.Probe.DirectoryExists(directory) ? "" : "（不存在，跳过）";
+                string note = PathDiagnostics.DirectoryExists(directory, env.Cwd, env.IsWindows, env.Probe)
+                    ? "" : "（不存在，跳过）";
                 Console.Error.WriteLine($"whichx: 探测 [{i + 1:00}] {directory}{note}");
             }
         }

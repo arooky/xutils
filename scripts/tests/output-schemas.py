@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -550,6 +551,25 @@ def contract(tool, executable, schemas, cwd):
         row["result"]["candidates"][0]["path_index"] = 0
         reject(row)
         run("--json", "xr-does-not-exist-8137", code=1)
+        if os.name == "posix":
+            # 两个目录都有同名程序。路径、候选元数据和摘要必须取自同一个文件。
+            name = "xr-path-identity"
+            (cwd / "real/child").mkdir(parents=True)
+            (cwd / "link").symlink_to("real/child", target_is_directory=True)
+            payload = b"through-link\n"
+            target = cwd / "real" / name
+            for file, data in [(cwd / name, b"other\n"), (target, payload)]:
+                file.write_bytes(data)
+                file.chmod(0o700)
+            env = {"PATH": "link/..", "LANG": "C"}
+            result = run("resolve", "--stat", "--hash", "--json", name)["result"]
+            first = result["candidates"][0]
+            check(result["selected"] == first["path"] and Path(first["path"]).is_absolute()
+                  and Path(first["path"]).samefile(target), "链接后上级目录的实际命中")
+            check(first["size_bytes"] == len(payload)
+                  and first["content_hash"] == hashlib.sha256(payload).hexdigest()[:16], "候选详情来源")
+            env = {"PATH": f"{name}/..", "LANG": "C"}
+            run("--json", name, code=1)
     elif tool == "pathx":
         malformed(run("normalize", "--json", "./src/../file"), "normalized", 2)
         (cwd / "file").write_bytes(b"ok")

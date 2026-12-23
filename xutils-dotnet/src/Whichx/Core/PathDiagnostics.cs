@@ -23,7 +23,8 @@ internal static class PathDiagnostics
         IReadOnlyList<string> entries,
         IReadOnlyList<string> probeTargets,
         bool isWindows,
-        IExecutableProbe probe)
+        IExecutableProbe probe,
+        string cwd = "")
     {
         var report = new List<PathEntry>(entries.Count);
         var firstSeen = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -32,7 +33,7 @@ internal static class PathDiagnostics
         for (int i = 0; i < entries.Count; i++)
         {
             string directory = entries[i];
-            bool exists = probe.DirectoryExists(probeTargets[i]);
+            bool exists = DirectoryExists(probeTargets[i], cwd, isWindows, probe);
             if (!exists)
             {
                 missing++;
@@ -74,6 +75,13 @@ internal static class PathDiagnostics
         }
         // 大小写折叠等价于 OrdinalIgnoreCase 比较（InvariantGlobalization 下无文化差异）
         return isWindows ? trimmed.ToUpperInvariant() : trimmed;
+    }
+
+    // Unix 搜索与诊断使用相同的工作目录和探针。Windows 的目录检查仍由系统处理盘符相对项。
+    internal static bool DirectoryExists(string entry, string cwd, bool isWindows, IExecutableProbe probe)
+    {
+        string directory = isWindows ? entry : CommandResolver.AbsolutizeDirectory(cwd, entry, false);
+        return probe.ResolveDirectory(directory) is not null;
     }
 
     /// <summary>

@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.3 参数错误提示 · 技术栈：C#/.NET · 版本目标：0.7.3 · 修订：2026-12-12
+> 状态：v0.7.4 搜索目录解析 · 技术栈：C#/.NET · 版本目标：0.7.4 · 修订：2026-12-23
 
 [日常用法与示例](../user/tools/whichx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -12,6 +12,14 @@
 查一个名称用 `whichx git`，解释选择顺序用 `whichx resolve --why git`，排查搜索目录用 `whichx path`。从[命令面](#2-命令面)按任务查找选项，批量名称按[标准输入规则](#24-stdin-批处理v01-起支持)处理。
 
 未命中和目录诊断发现问题均可返回 1，见[退出码表](#3-退出码表)。候选资格依[当前平台规则](#5-平台与编码规则)判定。§2.0 和 §10 追溯引入版本及交付记录。
+
+## v0.7.4 搜索目录解析
+
+Linux 下，若当前目录的 `link` 指向 `real/child`，相对搜索项 `link/..` 对应 `real`。在当前目录和 `real` 都有可执行的 `tool` 时，Bash 的 `PATH=link/.. command -v tool` 给出 `link/../tool`。Whichx 同样命中 `real/tool`，输出可重新打开的绝对路径。`--why` 仍显示原 PATH 序号。若前一项为 `missing/..` 或 `file/..`，中间目录缺失、不是目录或不能进入时，继续尝试后面的目录。所有目录都未命中时退出 1。
+
+- Unix 检查包含独立 `..` 段的相对和绝对目录。先核对原目录可达，再由 `realpath` 解析截至最后一个 `..` 的前缀。失败或前缀不能严格解码为 UTF-8 时跳过该项。保留后续目录名和候选文件本身的链接，支持 `--trace`。不带 `..` 的条目不增加物理解析。
+- `selected`、`candidates`、`--relative`、`--stat`、`--hash`、`--trace` 和 `--probe-version` 使用同一命中路径。目录诊断 `path` 保留原词法与重复判定，存在性检查也要经过原有目录。探测只反映检查时的文件系统，查询期间文件仍可能变化。
+- `--env` 快照只提供搜索列表和可选的 `pathext`。相对目录依据运行 Whichx 时的工作目录，实际命中仍取决于本机文件与访问权限。Windows 占位符按当前进程环境展开。`--why` 的 `lookup.scope` 区分列表来自当前进程还是快照。
 
 ## v0.7.3 日常帮助
 
@@ -101,8 +109,8 @@ PATH precedence:
 规则：
 - Selected 恒等于 Candidates 首项；候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序（§5），与 CreateProcess / shell 的实际选择一致
 - PATH precedence 段由 candidates 的 `directory` / `path_index` 去重派生（人类轨与机器轨同一数据模型，conventions §3.1）；序号为 1-based
-- 输出为"目录 + 文件名"词法拼接的绝对路径；不解析符号链接、不还原真实大小写（那是 v0.2 `--trace` 与 pathx `resolve` 的领域）
-- 相对 PATH 目录项（`.`、`quoted bin`、盘符相对、根相对）在探测前用**已捕获的** `ToolEnvironment.Cwd` 做词法绝对化：只折叠 `.` / `..`，Core 不读当前环境、不访问文件系统来解析符号链接、不执行候选。已经是绝对路径的目录项保持原词法（含 `/` 与 `\`），不做风格转换。空 cwd 时无法绝对化，保留相对拼接。此前 `PATH=.` 命中 `.\probe.EXE` 是缺陷，不是兼容基线。Unix 上 `\` 是文件名字符，分段和尾分隔符只认 `/`；Windows 同时认 `\` 与 `/`，盘符相对与 UNC 不变
+- 输出为命中目录与文件名拼接的绝对路径。只在 Unix 遇到 `..` 时按[搜索目录解析](#v074-搜索目录解析)处理前缀。文件名本身保持原样，链接追踪见 `--trace`。
+- 相对目录依据捕获的 `ToolEnvironment.Cwd` 定位。没有工作目录时保留相对拼接。Unix 只认 `/` 为分隔符，反斜杠是文件名字符。Windows 保留原有盘符、UNC、`/` 和 `\` 规则。
 - `path` 子命令仍显示 PATH 条目原文（包括 `.`）、保持原序、重复诊断与相对目录项提示；不把诊断行改写成绝对路径。`--relative` 仍是 `Path.GetRelativePath(cwd, 绝对候选路径)`，跨根为 null，人类轨省略该行
 - 重复 PATH 目录导致的重复命中原样保留（反映真实搜索次序），治理归 `path --duplicates`
 - 未命中 → `error.code="not_found"`，退出码 **1**（结果为否，与传统 which 语义一致；JSON 形态见 §4.1）
@@ -541,7 +549,7 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 
 #### 2.8.7 v0.6 机器轨兼容性
 
-- 未传 `--why`：JSON 不出现 `shadow` / `selection` / `lookup`。绝对 PATH 项与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）。相对 PATH 项的命中路径改为词法绝对路径，旧相对输出不在兼容范围内
+- 未传 `--why`：JSON 不出现 `shadow` / `selection` / `lookup`。命中路径按 §2.2 处理。
 - `--all` 不改变 JSON；`--why` 才改变
 - 既有 error.code 集合不变；`--why` 传入非 resolve → 解析层 exit 2
 - 候选顺序、`-0`、quiet 延迟 enrichment 均不变
@@ -580,7 +588,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -600,7 +608,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -615,7 +623,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "command": "resolve",
   "ok": false,
   "result": null,

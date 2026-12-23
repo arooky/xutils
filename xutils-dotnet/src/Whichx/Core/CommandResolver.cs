@@ -9,8 +9,8 @@ namespace Whichx;
 /// </summary>
 internal interface IExecutableProbe
 {
-    /// <summary>目录是否存在（不存在 / 无权限 / 非法路径一律 false，静默跳过，设计文档 §2.2）。</summary>
-    bool DirectoryExists(string directory);
+    /// <summary>返回可用于后续文件访问的目录。不可用时返回 null，跳过并保留 PATH 序号。</summary>
+    string? ResolveDirectory(string directory);
 
     /// <summary>完整路径是否为可执行候选（Windows：常规文件存在；Unix：调用用户可执行的常规文件）。</summary>
     bool IsExecutableFile(string fullPath);
@@ -125,8 +125,7 @@ internal static class CommandResolver
     /// 对命令名执行与操作系统一致的 PATH 搜索（设计文档 §2.2 / §5）：
     /// 候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序；
     /// 无效/不存在目录静默跳过（但保留 PATH 序号）；重复目录导致的重复命中原样保留。
-    /// 输出为“目录 + 文件名”词法拼接的绝对路径。相对目录项用调用方传入的 cwd 词法绝对化，
-    /// 不读当前环境、不解析符号链接、不还原真实大小写。已是绝对路径的目录项保持原词法。
+    /// 由当前目录和注入的探针确定可用目录，再拼接文件名。所有附加信息共用这条命中路径。
     /// </summary>
     internal static ResolveResult Resolve(
         string name,
@@ -140,8 +139,8 @@ internal static class CommandResolver
         List<ResolveCandidate> candidates = [];
         for (int i = 0; i < pathEntries.Count; i++)
         {
-            string directory = AbsolutizeDirectory(cwd, pathEntries[i], isWindows);
-            if (!probe.DirectoryExists(directory))
+            string? directory = probe.ResolveDirectory(AbsolutizeDirectory(cwd, pathEntries[i], isWindows));
+            if (directory is null)
             {
                 continue;
             }
@@ -195,9 +194,8 @@ internal static class CommandResolver
     }
 
     /// <summary>
-    /// 相对目录项词法绝对化（设计文档 §2.2）。只折叠 <c>.</c> / <c>..</c>，
-    /// 不访问文件系统，因此不解析符号链接、不还原真实大小写。
-    /// 已是绝对路径的条目原样返回（含分隔符风格）。
+    /// 相对目录锚定在捕获的 cwd。Unix 的 .. 必须交给系统按实际目录顺序处理，
+    /// 例如 link 指向 real/child 时，link/.. 指向 real，不能直接折叠为当前目录。
     /// </summary>
     internal static string AbsolutizeDirectory(string cwd, string directory, bool isWindows)
     {
@@ -205,8 +203,18 @@ internal static class CommandResolver
         {
             return directory;
         }
+        if (!isWindows && directory.Contains("..", StringComparison.Ordinal))
+        {
+            string absolute = JoinLexical(cwd, directory, false);
+            if (LastUnixParent(absolute) >= 0) return absolute;
+        }
         return LexicalAbsolute(cwd, directory, isWindows);
     }
+
+    internal static int LastUnixParent(string absolute) =>
+        absolute.EndsWith("/..", StringComparison.Ordinal)
+            ? absolute.Length - 3
+            : absolute.LastIndexOf("/../", StringComparison.Ordinal);
 
     /// <summary>把相对路径接到 cwd 上。cwd 与 relative 都由调用方传入，本方法不读环境。</summary>
     internal static string LexicalAbsolute(string cwd, string relative, bool isWindows)
@@ -344,10 +352,46 @@ internal sealed partial class SystemExecutableProbe : IExecutableProbe
     [LibraryImport("libc", EntryPoint = "access", StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Access(string path, int mode);
 
-    public bool DirectoryExists(string directory)
+    [LibraryImport("libc", EntryPoint = "realpath", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial IntPtr RealPath(string path, IntPtr resolved);
+
+    [LibraryImport("libc", EntryPoint = "free")]
+    private static partial void FreePath(IntPtr path);
+
+    public string? ResolveDirectory(string directory)
     {
-        // Directory.Exists 对非法路径/无权限一律返回 false，天然满足“静默跳过”
-        return Directory.Exists(directory);
+        int start = OperatingSystem.IsWindows() ? -1 : CommandResolver.LastUnixParent(directory);
+        if (start >= 0)
+        {
+            // .NET 文件 API 会先折叠 ..。先验证原路径的可达性，再只解析截至最后一个 .. 的
+            // 前缀。其余目录保留原名，末段文件链接也仍可供 --trace 检查。
+            if (directory.Contains('\0') || Access(directory, 0) != 0) return null;
+            string? resolved = ResolveParentPrefix(directory, start + 3);
+            if (resolved is null) return null;
+            directory = resolved;
+        }
+        return Directory.Exists(directory) ? directory : null;
+    }
+
+    private static readonly UTF8Encoding StrictPath = new(false, true);
+
+    private static unsafe string? ResolveParentPrefix(string path, int end)
+    {
+        IntPtr pointer = RealPath(path[..end], IntPtr.Zero);
+        if (pointer == IntPtr.Zero) return null;
+        try
+        {
+            string parent = StrictPath.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)pointer));
+            // 后缀没有 ..，可安全折叠多余的分隔符和点，保留链接目录及文件名。
+            return end == path.Length ? parent : CommandResolver.LexicalAbsolute(
+                parent, path[end..].TrimStart('/'), isWindows: false);
+        }
+        catch (DecoderFallbackException)
+        {
+            // 不用替换字符拼出可能指向另一个文件的路径。
+            return null;
+        }
+        finally { FreePath(pointer); }
     }
 
     public bool IsExecutableFile(string fullPath)

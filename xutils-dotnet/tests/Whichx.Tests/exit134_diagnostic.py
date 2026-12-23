@@ -15,7 +15,7 @@ def run(job):
  try:
   child=subprocess.run(cmd,env=env,cwd=root,capture_output=True,timeout=10);row.update(exit_code=child.returncode,conventional_exit=128-child.returncode if child.returncode<0 else child.returncode,stdout_base64=base64.b64encode(child.stdout).decode(),stderr_base64=base64.b64encode(child.stderr).decode(),stdout=child.stdout.decode('utf-8'),stderr=child.stderr.decode('utf-8'))
   assert child.returncode==expected,(child.returncode,expected);assert not child.stderr;obj=json.loads(child.stdout)
-  assert obj['command']==command and obj['tool']=='whichx' and obj['version']=='0.7.3'
+  assert obj['command']==command and obj['tool']=='whichx' and obj['version']=='0.7.4'
   if error:assert obj['error']['code']==error and obj['ok'] is False
   else:
    assert obj['ok'] is True

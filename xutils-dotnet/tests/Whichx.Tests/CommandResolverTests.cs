@@ -26,7 +26,7 @@ internal sealed class FakeProbe(bool windowsSemantics) : IExecutableProbe
         return this;
     }
 
-    public bool DirectoryExists(string directory) => _dirs.Contains(directory);
+    public string? ResolveDirectory(string directory) => _dirs.Contains(directory) ? directory : null;
 
     public bool IsExecutableFile(string fullPath) => _executables.Contains(fullPath);
 }

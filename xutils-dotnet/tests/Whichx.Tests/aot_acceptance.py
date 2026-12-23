@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.3')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.4')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。
@@ -159,6 +159,22 @@ if win:
         case('CP936管道字节（非屏幕）-'+repr(args),args,3 if 'a/😀' in args else 0,body=body,check=check,cp936=True)
 else:
     assert os.getuid()!=0, 'Unix 权限专项必须使用普通用户'
+    # 无权进入的目录不能借 .. 折叠成 cwd，再误选同名文件。
+    candidate(root,'probe')
+    locked=root/'closed'
+    locked.mkdir()
+    snapshot('parents.json','closed/..:bin one')
+    locked.chmod(0)
+    try:
+        assert not os.access(locked/'..',os.F_OK)
+        case('目录无搜索权限时保留回退序号',['resolve','probe','--env','parents.json','--why','--json'],
+             check=lambda o,e:not e and result(o)['selected']==str(selected)
+             and result(o)['selection']['path_index']==2 and len(result(o)['candidates'])==1)
+        case('目录无搜索权限时诊断原条目',['path','--env','parents.json','--json'],1,
+             check=lambda o,e:not e and result(o)['missing_count']==1
+             and result(o)['entries'][0]['directory']=='closed/..' and not result(o)['entries'][0]['exists'])
+    finally:
+        locked.chmod(0o700)
     denied=candidate(b1,'blocked')
     denied.chmod(0o611)
     assert not os.access(denied,os.X_OK)
