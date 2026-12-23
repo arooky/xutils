@@ -47,7 +47,7 @@ internal static partial class CommandRuntime
             // 按侧完整解码。右侧是文件且左侧为 stdin 时，先确认文件成功，再等待管道。
             var storage = new ComparisonStorage();
             var splitter = new LineSplitter(ctx.IgnoreSpace, ctx.CollapseSpace, storage, token);
-            IReadOnlyList<string> leftLines, rightLines;
+            IReadOnlyList<LineText> leftLines, rightLines;
             if (left == "-")
             {
                 rightLines = ReadFile(right, splitter, token);
@@ -62,7 +62,7 @@ internal static partial class CommandRuntime
             StringComparison comparison = ctx.IgnoreCase
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
-            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison, token, storage: storage);
+            LineDiff diff = LineDiffer.CompareRows(leftLines, rightLines, comparison, token, storage: storage);
             var report = new DiffReport(
                 left, right, diff.Identical, diff.Added, diff.Deleted, diff.Changed, diff.FirstLine, diff.Hunks);
             WriteResult(ctx, report, token);
@@ -98,7 +98,7 @@ internal static partial class CommandRuntime
     [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle")]
     private static partial nint InputStandardHandle(int handle);
 
-    private static IReadOnlyList<string> ReadStdin(LineSplitter splitter, CancellationToken token)
+    private static IReadOnlyList<LineText> ReadStdin(LineSplitter splitter, CancellationToken token)
     {
         try
         {
@@ -118,7 +118,7 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static IReadOnlyList<string> ReadFile(string path, LineSplitter splitter, CancellationToken token)
+    private static IReadOnlyList<LineText> ReadFile(string path, LineSplitter splitter, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         FileAttributes attr;
@@ -233,12 +233,21 @@ internal static partial class CommandRuntime
     private static void WriteResult(RunContext ctx, DiffReport report, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        string output = ctx.Json
-            ? JsonOut.Envelope(report)
-            : ctx.Quiet ? report.ToQuietLine() + "\n" : report.ToHumanBlock(ctx.Color, ctx.Verbose >= 1, token);
+        if (ctx.Json)
+        {
+            JsonOut.WriteEnvelope(Console.Out, report, token);
+            return;
+        }
+        if (ctx.Quiet)
+        {
+            string summary = report.ToQuietLine() + "\n";
+            token.ThrowIfCancellationRequested();
+            Console.Write(summary);
+            return;
+        }
+        var output = report.ToHumanBlock(ctx.Color, ctx.Verbose >= 1, token);
         token.ThrowIfCancellationRequested();
-        if (ctx.Json) Console.WriteLine(output);
-        else Console.Write(output);
+        Console.Out.Write(output);
     }
 
     private static int Fail(RunContext ctx, DifflineException e)

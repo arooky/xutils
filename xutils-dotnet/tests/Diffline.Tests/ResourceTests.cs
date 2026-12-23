@@ -161,6 +161,56 @@ public class ResourceTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void OrderedIndex_AccountsForSlotsAndScratchBeforeAllocating()
+    {
+        string[] left = Enumerable.Range(0, 100).Select(i => "L" + i).ToArray();
+        string[] right = Enumerable.Range(0, 100).Select(i => "R" + i).ToArray();
+        const int indexBytes = 201 * sizeof(int) + 16 * 5 * sizeof(int) + 256;
+        var exact = LineDiffer.Compare(left, right, workspaceBudget: indexBytes);
+        Assert.Equal(new DiffHunk(HunkKind.Change, 1, 100, 1, 100), Assert.Single(exact.Hunks));
+        var error = Assert.Throws<DifflineException>(() => LineDiffer.Compare(left, right, workspaceBudget: indexBytes - 1));
+        Assert.Equal("resource_limit", error.Code);
+        Assert.Contains("2404 bytes", error.Message);
+        Assert.Contains($"budget is {indexBytes - 1} bytes", error.Message);
+    }
+
+    [Fact]
+    public void OrderedMatches_CountLargeResultsBeforeAllocatingAndPreserveEveryGap()
+    {
+        const int count = 20_000;
+        string[] left = Enumerable.Range(0, count).Select(i => "L" + i).ToArray();
+        string[] right = left.Select((line, i) => i % 2 == 0 ? "R" + i : line).ToArray();
+        // 索引能放下，完整 Myers 首轮不能放下，禁止对这组唯一且按序的公共行给近似结果。
+        const int workspace = 200_000;
+        const int resultBytes = count / 2 * 512;
+        var diff = LineDiffer.Compare(left, right, workspaceBudget: workspace, storage: new ComparisonStorage(resultBytes));
+        Assert.Equal(count / 2, diff.Hunks.Length);
+        for (int i = 0; i < diff.Hunks.Length; i++)
+            Assert.Equal(new DiffHunk(HunkKind.Change, 2 * i + 1, 1, 2 * i + 1, 1), diff.Hunks[i]);
+        var error = Assert.Throws<DifflineException>(() => LineDiffer.Compare(left, right,
+            workspaceBudget: workspace, storage: new ComparisonStorage(resultBytes - 1)));
+        Assert.Equal("resource_limit", error.Code);
+        Assert.Contains($"{resultBytes} bytes", error.Message);
+        using var signal = new CancellationTokenSource();
+        var stop = new CountedRows(right, count + 100, signal);
+        Assert.Throws<OperationCanceledException>(() => LineDiffer.Compare(left, stop,
+            cancellationToken: signal.Token, workspaceBudget: workspace));
+        Assert.InRange(stop.Reads, count + 100, count + 100 + 1024);
+    }
+
+    [Fact]
+    public void LateDuplicateOrCrossing_DiscardsTentativeOrderedGaps()
+    {
+        string[] left = Enumerable.Range(0, 180).Select(i => "L" + i).ToArray();
+        string[] right = left.Select((line, i) => i % 2 == 0 ? "R" + i : line).ToArray();
+        AssertLegacy(left, [.. right, "l177"], StringComparison.OrdinalIgnoreCase);
+        AssertLegacy([.. right, "L177"], left);
+        (right[173], right[179]) = (right[179], right[173]);
+        AssertLegacy(left, right);
+        AssertLegacy(right, left);
+    }
+
+    [Fact]
     public void ReplayBounds_KeepLegacyHunksForSkewedAndCrossingInputs()
     {
         foreach (int n in new[] { 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257 })

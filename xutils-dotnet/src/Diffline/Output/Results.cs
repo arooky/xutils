@@ -19,7 +19,7 @@ internal sealed record DiffReport(
     internal string ToQuietLine() => $"{Added} {Deleted} {Changed} {FirstLine ?? 0}";
 
     /// <summary>默认人类轨摘要块（设计文档 §2.2）。</summary>
-    internal string ToHumanBlock(bool color, bool verbose, CancellationToken token = default)
+    internal StringBuilder ToHumanBlock(bool color, bool verbose, CancellationToken token = default)
     {
         var sb = new StringBuilder();
         if (verbose)
@@ -47,7 +47,7 @@ internal sealed record DiffReport(
             sb.Append($"{Label("first", color)} {first}\n");
         }
 
-        return sb.ToString();
+        return sb;
     }
 
     private static string KindName(HunkKind kind) => kind switch

@@ -38,17 +38,28 @@ internal sealed record LineDiff(
 /// </summary>
 internal static class LineDiffer
 {
-    private enum Op
+    // 允许纯核心直接比较已有字符串序列，不为测试或调用者复制整张行表。
+    private sealed class StringRows(IReadOnlyList<string> source) : IReadOnlyList<LineText>
     {
-        Equal,
-        Delete,
-        Insert,
+        public int Count => source.Count;
+        public LineText this[int index] => new(source[index]);
+        public IEnumerator<LineText> GetEnumerator() => source.Select(s => new LineText(s)).GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     /// <summary>比较两份行序列，返回增/删/改块摘要。</summary>
     internal static LineDiff Compare(
         IReadOnlyList<string> left,
         IReadOnlyList<string> right,
+        StringComparison comparison = StringComparison.Ordinal,
+        CancellationToken cancellationToken = default,
+        long workspaceBudget = DefaultWorkspaceBudget,
+        ComparisonStorage? storage = null)
+        => CompareRows(new StringRows(left), new StringRows(right), comparison, cancellationToken, workspaceBudget, storage);
+
+    internal static LineDiff CompareRows(
+        IReadOnlyList<LineText> left,
+        IReadOnlyList<LineText> right,
         StringComparison comparison = StringComparison.Ordinal,
         CancellationToken cancellationToken = default,
         long workspaceBudget = DefaultWorkspaceBudget,
@@ -74,15 +85,8 @@ internal static class LineDiffer
             return new LineDiff(false, 0, 1, 0, 1, [new DiffHunk(HunkKind.Delete, 1, left.Count, 1, 0)]);
         }
 
-        // 稀疏且无歧义的公共行可以直接确定全部间隙。
-        LineDiff? sparse = TrySparse(left, right, comparison, cancellationToken, workspaceBudget);
-        if (sparse is not null)
-        {
-            // 稀疏分支至多产生 65 个块。
-            cancellationToken.ThrowIfCancellationRequested();
-            storage?.CheckResult(sparse.Hunks.Length);
-            return sparse;
-        }
+        LineDiff? ordered = TryOrdered(left, right, comparison, cancellationToken, workspaceBudget, storage);
+        if (ordered is not null) return ordered;
 
         var (script, count) = Myers(left, right, comparison, cancellationToken, workspaceBudget);
         cancellationToken.ThrowIfCancellationRequested();
@@ -92,51 +96,84 @@ internal static class LineDiffer
 
     internal const long DefaultWorkspaceBudget = 64L * 1024 * 1024;
 
-    private static LineDiff? TrySparse(IReadOnlyList<string> left, IReadOnlyList<string> right,
-        StringComparison comparison, CancellationToken token, long budget)
+    private static LineDiff? TryOrdered(IReadOnlyList<LineText> left, IReadOnlyList<LineText> right,
+        StringComparison comparison, CancellationToken token, long budget, ComparisonStorage? storage)
     {
         if (comparison is not (StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase)) return null;
         bool swapped = left.Count > right.Count;
-        IReadOnlyList<string> smaller = swapped ? right : left;
-        IReadOnlyList<string> larger = swapped ? left : right;
+        var smaller = swapped ? right : left;
+        var larger = swapped ? left : right;
 
-        // 只存引用和行号。为字典容量取整、桶和最多 64 对公共行留出预算。
-        const int limit = 64;
-        if (64L * smaller.Count + 256 + limit * 2 * sizeof(int) > budget) return null;
-        var index = new Dictionary<string, int>(smaller.Count,
-            comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        // 开放寻址表最多装一半。64 MiB 下行号只需 23 位，另用 8 位哈希筛掉明显不同的行。
+        // 最高位标记重复，0 为空槽。通过短哈希后仍须比较整行。
+        // 失败时整个索引退出作用域，Myers 单独按原预算核算。
+        const int stackCapacity = 16;
+        const int rowMask = (1 << 23) - 1;
+        long slots = 2L * smaller.Count + 1;
+        if (smaller.Count > rowMask || slots * sizeof(int) + 256 + stackCapacity * 5 * sizeof(int) > budget)
+            return null;
+        var index = new int[(int)slots];
         for (int i = 0; i < smaller.Count; i++)
         {
             if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-            if (!index.TryAdd(smaller[i], i)) index[smaller[i]] = -1;
+            int slot = Find(smaller[i], out int tag);
+            index[slot] = index[slot] == 0 ? tag | (i + 1) : index[slot] | int.MinValue;
         }
 
-        // 只有所有可匹配行都能同时选中且各自位置唯一时，最长公共子序列才已确定。
-        // 否则交还 Myers，绝不把启发式锚点当作精确结果。
-        Span<(int Left, int Right)> matches = stackalloc (int, int)[limit];
-        int count = 0, previous = -1;
-        for (int i = 0; i < larger.Count; i++)
-        {
-            if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-            if (!index.TryGetValue(larger[i], out int pos)) continue;
-            if (pos <= previous || count == limit) return null;
-            matches[count++] = swapped ? (i, pos) : (pos, i);
-            previous = pos;
-        }
-        if (count == 0)
-            return new LineDiff(false, 0, 0, 1, 1, [new DiffHunk(HunkKind.Change, 1, left.Count, 1, right.Count)]);
+        // 只有可匹配行全部唯一且顺序一致，才确定唯一的最长公共子序列。
+        // 首遍统计真实间隙数。小结果直接复制，大结果复扫填充，避免维护可增长的匹配表。
+        Span<DiffHunk> first = stackalloc DiffHunk[stackCapacity];
+        int count = Scan(first);
+        token.ThrowIfCancellationRequested();
+        if (count < 0) return null;
+        storage?.CheckResult(count);
+        var hunks = new DiffHunk[count];
+        if (count <= first.Length) first[..count].CopyTo(hunks);
+        else Scan(hunks);
+        return Summarize(hunks, token);
 
-        var hunks = new List<DiffHunk>();
-        int x = 0, y = 0;
-        for (int i = 0; i <= count; i++)
+        int Find(LineText line, out int tag)
         {
-            (int nextX, int nextY) = i == count ? (left.Count, right.Count) : matches[i];
-            int del = nextX - x, add = nextY - y;
-            if (del != 0 || add != 0) hunks.Add(Gap(x + 1, del, y + 1, add));
-            x = nextX + 1;
-            y = nextY + 1;
+            uint hash = (uint)line.GetHashCode(comparison, token);
+            int slot = (int)(((ulong)hash * (uint)index.Length) >> 32);
+            tag = (int)(hash & 255) << 23;
+            while (index[slot] != 0)
+            {
+                int entry = index[slot];
+                if ((entry & (int.MaxValue ^ rowMask)) == tag
+                    && smaller[(entry & rowMask) - 1].Equals(line, comparison, token)) break;
+                if (++slot == index.Length) slot = 0;
+                if ((slot & 63) == 0) token.ThrowIfCancellationRequested();
+            }
+            return slot;
         }
-        return Summarize([.. hunks], token);
+
+        int Scan(Span<DiffHunk> output)
+        {
+            int x = 0, y = 0, previous = 0, gaps = 0;
+            for (int i = 0; i <= larger.Count; i++)
+            {
+                if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+                int nextX = left.Count, nextY = right.Count;
+                if (i < larger.Count)
+                {
+                    int entry = index[Find(larger[i], out _)];
+                    if (entry == 0) continue;
+                    int pos = entry & rowMask;
+                    if (entry < 0 || pos <= previous) return -1;
+                    previous = pos;
+                    (nextX, nextY) = swapped ? (i, pos - 1) : (pos - 1, i);
+                }
+                if (nextX != x || nextY != y)
+                {
+                    if (gaps < output.Length) output[gaps] = Gap(x + 1, nextX - x, y + 1, nextY - y);
+                    gaps++;
+                }
+                x = nextX + 1;
+                y = nextY + 1;
+            }
+            return gaps;
+        }
     }
 
     private static DiffHunk Gap(int leftStart, int leftCount, int rightStart, int rightCount)
@@ -145,7 +182,7 @@ internal static class LineDiffer
         return new DiffHunk(kind, leftStart, leftCount, rightStart, rightCount);
     }
 
-    private static (List<Op> Script, int Count) Myers(IReadOnlyList<string> a, IReadOnlyList<string> b,
+    private static (int[] Script, int Count) Myers(IReadOnlyList<LineText> a, IReadOnlyList<LineText> b,
         StringComparison comparison, CancellationToken token, long budget)
     {
         int n = a.Count, m = b.Count;
@@ -157,7 +194,7 @@ internal static class LineDiffer
         int distance = 0;
         for (; distance <= max; distance++)
         {
-            if (Advance(frontier, distance, a, b, comparison, token, -distance, distance)) break;
+            if (Advance(frontier, max, distance, a, b, comparison, token, -distance, distance)) break;
         }
 
         if (distance == 0) return ([], 0);
@@ -168,17 +205,17 @@ internal static class LineDiffer
         CheckBudget(width * sizeof(int) * levels + total * sizeof(int), budget);
         int[][] buffers = new int[levels][];
         buffers[0] = frontier;
-        Array.Clear(frontier);
-        frontier[max + 1] = 0;
-        for (int level = 1; level < levels; level++) buffers[level] = new int[frontier.Length];
-        var ops = new List<Op>(max);
+        // 预算仍按全宽与最多 N 个操作保守核算。距离已知，重放只访问 [-D,D]。
+        int replayWidth = 2 * distance + 1;
+        Array.Clear(frontier, 0, replayWidth);
+        for (int level = 1; level < levels; level++) buffers[level] = new int[replayWidth];
+        var edits = new int[distance];
         // 相邻编辑分块与遍历方向无关，回溯时计数，结果数组只分配一次。
         int hunkCount = 0;
         bool editing = false;
         int x = n, y = m;
         Replay(0, distance, 0);
-        ops.Reverse();
-        return (ops, hunkCount);
+        return (edits, hunkCount);
 
         void Replay(int first, int last, int depth)
         {
@@ -193,48 +230,44 @@ internal static class LineDiffer
                 int target = x - y;
                 if (first == 0)
                 {
-                    checkpoint[max + 1] = 0;
+                    checkpoint[distance + 1] = 0;
                 }
                 else
                 {
                     int radius = last - first + 1;
                     int low = Math.Max(1 - first, target - radius);
                     int high = Math.Min(first - 1, target + radius);
-                    Array.Copy(start, max + low, checkpoint, max + low, high - low + 1);
+                    Array.Copy(start, distance + low, checkpoint, distance + low, high - low + 1);
                 }
                 for (int d = first; d < mid; d++)
                 {
                     int radius = last - d;
-                    Advance(checkpoint, d, a, b, comparison, token, target - radius, target + radius);
+                    Advance(checkpoint, distance, d, a, b, comparison, token, target - radius, target + radius);
                 }
                 Replay(mid, last, depth + 1);
                 Replay(first, mid - 1, depth);
                 return;
             }
 
-            int k = x - y;
-            int prevK = k == -first || (k != first && start[k - 1 + max] < start[k + 1 + max])
-                ? k + 1 : k - 1;
-            int prevX = start[prevK + max], prevY = prevX - prevK;
-            while (x > prevX && y > prevY)
-            {
-                if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
-                editing = false;
-                ops.Add(Op.Equal); x--; y--;
-            }
             if (first == 0) return;
+            int k = x - y;
+            int prevK = k == -first || (k != first && start[k - 1 + distance] < start[k + 1 + distance])
+                ? k + 1 : k - 1;
+            int prevX = start[prevK + distance], prevY = prevX - prevK;
+            if (x > prevX && y > prevY) editing = false;
             if (!editing) hunkCount++;
             editing = true;
-            ops.Add(x == prevX ? Op.Insert : Op.Delete);
+            // 每层恰好一次编辑。记录编辑前左坐标，插入取反，省去 Equal 项与整表翻转。
+            edits[first - 1] = prevK > k ? ~prevX : prevX;
             x = prevX; y = prevY;
         }
     }
 
-    private static bool Advance(int[] v, int d, IReadOnlyList<string> a, IReadOnlyList<string> b,
+    private static bool Advance(int[] v, int max, int d, IReadOnlyList<LineText> a, IReadOnlyList<LineText> b,
         StringComparison comparison, CancellationToken token, int low, int high)
     {
         token.ThrowIfCancellationRequested();
-        int n = a.Count, m = b.Count, max = n + m;
+        int n = a.Count, m = b.Count;
         // 插入 (d-k)/2 次、删除 (d+k)/2 次，不能超出各自长度。
         // 三组端点与 d 奇偶一致。原比较和删除优先规则不变。
         low = Math.Max(low, Math.Max(-d, d - 2 * m));
@@ -245,7 +278,7 @@ internal static class LineDiffer
             int x = k == -d || (k != d && v[k - 1 + max] < v[k + 1 + max])
                 ? v[k + 1 + max] : v[k - 1 + max] + 1;
             int y = x - k;
-            while (x < n && y < m && string.Equals(a[x], b[y], comparison))
+            while (x < n && y < m && a[x].Equals(b[y], comparison, token))
             {
                 if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
                 x++; y++;
@@ -262,47 +295,25 @@ internal static class LineDiffer
             throw DifflineException.ResourceLimit(required, budget);
     }
 
-    private static LineDiff Coalesce(List<Op> ops, int count, CancellationToken token)
+    private static LineDiff Coalesce(int[] edits, int count, CancellationToken token)
     {
         var hunks = new DiffHunk[count];
-        int index = 0;
-        int leftLine = 1;
-        int rightLine = 1;
-        int i = 0;
-        while (i < ops.Count)
+        int index = 0, x = 0, y = 0, startX = 0, startY = 0;
+        for (int i = 0; i < edits.Length; i++)
         {
             if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-            if (ops[i] == Op.Equal)
+            int edit = edits[i];
+            int equal = (edit < 0 ? ~edit : edit) - x;
+            if (equal > 0)
             {
-                leftLine++;
-                rightLine++;
-                i++;
-                continue;
+                if (i != 0) hunks[index++] = Gap(startX + 1, x - startX, startY + 1, y - startY);
+                startX = x += equal;
+                startY = y += equal;
             }
-
-            int leftStart = leftLine;
-            int rightStart = rightLine;
-            int leftCount = 0;
-            int rightCount = 0;
-            while (i < ops.Count && ops[i] != Op.Equal)
-            {
-                if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-                if (ops[i] == Op.Delete)
-                {
-                    leftCount++;
-                    leftLine++;
-                }
-                else
-                {
-                    rightCount++;
-                    rightLine++;
-                }
-
-                i++;
-            }
-
-            hunks[index++] = Gap(leftStart, leftCount, rightStart, rightCount);
+            if (edit < 0) y++;
+            else x++;
         }
+        if (edits.Length > 0) hunks[index] = Gap(startX + 1, x - startX, startY + 1, y - startY);
         return Summarize(hunks, token);
     }
 

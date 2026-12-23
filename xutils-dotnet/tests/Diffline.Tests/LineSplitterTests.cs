@@ -7,7 +7,7 @@ internal static class TestLines
     internal static string[] Split(string text, bool trim = false, bool collapse = false)
     {
         using var reader = new StringReader(text);
-        return [.. new LineSplitter(trim, collapse, new ComparisonStorage(), default).Read(reader)];
+        return [.. new LineSplitter(trim, collapse, new ComparisonStorage(), default).Read(reader).Select(row => row.ToString())];
     }
 
     internal static string[] TrimEnds(string[] lines)
@@ -19,7 +19,7 @@ internal static class TestLines
     internal static string[] DecodeUtf8(byte[] bytes, string source)
     {
         using var input = new MemoryStream(bytes);
-        return [.. new LineSplitter(false, false, new ComparisonStorage(), default).Read(input, source)];
+        return [.. new LineSplitter(false, false, new ComparisonStorage(), default).Read(input, source).Select(row => row.ToString())];
     }
 }
 

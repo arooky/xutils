@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -48,12 +50,16 @@ internal static class JsonOut
     };
 
     /// <summary>比较完成：ok 跟随 identical；有差异时 result 与 error 同时非空。</summary>
-    internal static string Envelope(DiffReport result)
+    internal static void WriteEnvelope(TextWriter output, DiffReport result, CancellationToken token)
     {
         ErrorDto? error = result.Identical
             ? null
             : new ErrorDto("different", "files differ");
-        return Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: result.Identical, result, error));
+        var envelope = new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: result.Identical, result, error);
+        var buffer = new StagedJson(token);
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Encoder = Options.Encoder }))
+            JsonSerializer.Serialize(writer, envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+        buffer.WriteTo(output);
     }
 
     /// <summary>I/O / 用法失败：ok=false、result=null。</summary>
@@ -63,4 +69,46 @@ internal static class JsonOut
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+
+    // 源生成序列化器直接写入分段 UTF-8 暂存区。先完成整个对象再提交，避免半截成功结果后跟取消错误。
+    private sealed class StagedJson(CancellationToken token) : IBufferWriter<byte>
+    {
+        private readonly List<ReadOnlyMemory<byte>> blocks = [];
+        private byte[] current = [];
+
+        public void Advance(int count)
+        {
+            token.ThrowIfCancellationRequested();
+            if (count > 0) blocks.Add(current.AsMemory(0, count));
+            current = [];
+        }
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            token.ThrowIfCancellationRequested();
+            if (current.Length < Math.Max(1, sizeHint)) current = new byte[Math.Max(4096, sizeHint)];
+            return current;
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        internal void WriteTo(TextWriter output)
+        {
+            var decoder = Encoding.UTF8.GetDecoder();
+            Span<char> chars = stackalloc char[2048];
+            token.ThrowIfCancellationRequested();
+            // 写出一旦开始就完成该对象；标准流故障仍交由统一入口处理。
+            foreach (var block in blocks)
+            {
+                ReadOnlySpan<byte> remaining = block.Span;
+                while (!remaining.IsEmpty)
+                {
+                    decoder.Convert(remaining, chars, false, out int used, out int written, out _);
+                    output.Write(chars[..written]);
+                    remaining = remaining[used..];
+                }
+            }
+            output.WriteLine();
+        }
+    }
 }

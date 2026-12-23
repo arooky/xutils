@@ -8,7 +8,7 @@ internal sealed class LineSplitter(bool trim, bool collapse, ComparisonStorage s
     internal const int BlockChars = 16 * 1024;
     private static readonly UTF8Encoding Utf8Strict = new(false, true);
 
-    internal IReadOnlyList<string> Read(Stream input, string source)
+    internal IReadOnlyList<LineText> Read(Stream input, string source)
     {
         // 不自动识别 UTF-16/32。首个 UTF-8 BOM 在严格解码之后剥离，拆成多次读取也同样处理。
         using var reader = new StreamReader(input, Utf8Strict, detectEncodingFromByteOrderMarks: false,
@@ -23,13 +23,14 @@ internal sealed class LineSplitter(bool trim, bool collapse, ComparisonStorage s
         }
     }
 
-    internal IReadOnlyList<string> Read(TextReader reader)
+    internal IReadOnlyList<LineText> Read(TextReader reader)
     {
-        var lines = new List<string>();
+        var lines = new List<LineText>();
         var buffer = new char[BlockChars];
-        StringBuilder? pending = null;
+        PendingLine? pending = null;
+        string?[]? recent = null;
         int keep = 0;
-        bool first = true, afterCr = false, inRun = false;
+        bool first = true, afterCr = false, inRun = false, continued = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -56,45 +57,49 @@ internal sealed class LineSplitter(bool trim, bool collapse, ComparisonStorage s
                 else if (block[0] == '\n') block = block[1..];
             }
         }
-        // pending 也能表示被规范化为空的无换行末行。
-        if (pending is not null) Append([], complete: true);
+        // 即使规范化后为空，无换行末行仍算一行。
+        if (continued) Append([], complete: true);
         return lines;
 
         void Append(Span<char> part, bool complete)
         {
-            if (trim && (pending is null || pending.Length == 0)) part = part.TrimStart();
+            if (trim && (!continued || pending!.Length == 0)) part = part.TrimStart();
             if (collapse) part = part[..Collapse(part, ref inRun)];
-            if (complete && pending is null)
+            if (complete && !continued)
             {
                 if (trim) part = part.TrimEnd();
-                // 连续相同的短行可直接共用字符串。只按完全相同复用，忽略大小写仍由比较阶段处理。
-                string? previous = lines.Count > 0 && part.SequenceEqual(lines[^1]) ? lines[^1] : null;
-                storage.RetainLine(lines, previous is null ? part.Length : 0, 0);
-                lines.Add(previous ?? part.ToString());
+                // 复用已保留行的引用。槽位碰撞只会少复用，必须逐字相同才能共用。
+                string? match = lines.Count == 0 ? null : lines[^1].Short;
+                int slot = -1;
+                if (!part.SequenceEqual(match))
+                {
+                    match = null;
+                    if (lines.Count >= 64 && !part.IsEmpty)
+                    {
+                        recent ??= new string?[256];
+                        // 槽位决定实际保留的字符串数，不能让随机哈希种子改变预算边界。
+                        slot = (part.Length * 31 + part[0] * 17 + part[part.Length / 2] * 7 + part[^1]) & 255;
+                        if (part.SequenceEqual(recent[slot])) match = recent[slot];
+                    }
+                }
+                storage.RetainLine(lines, match is null ? part.Length : 0);
+                string value = match ?? part.ToString();
+                lines.Add(new LineText(value));
+                if (slot >= 0) recent![slot] = value;
             }
             else
             {
                 int length = pending?.Length ?? 0;
-                long temporary = storage.CheckPending(length + part.Length);
+                storage.CheckPending(length + part.Length);
                 // 末尾空白可能跨块。只记录最后保留的位置，遇到下一段非空白时再更新。
                 int used = trim ? part.TrimEnd().Length : part.Length;
                 if (used != 0) keep = length + used;
-                pending ??= new StringBuilder(part.Length);
+                pending ??= new PendingLine();
                 pending.Append(part);
+                continued = !complete;
                 if (!complete) return;
-                storage.RetainLine(lines, keep, temporary);
-                lines.Add(string.Create(keep, (pending, token), static (target, state) =>
-                {
-                    foreach (ReadOnlyMemory<char> chunk in state.pending.GetChunks())
-                    {
-                        state.token.ThrowIfCancellationRequested();
-                        int take = Math.Min(target.Length, chunk.Length);
-                        chunk.Span[..take].CopyTo(target);
-                        target = target[take..];
-                        if (target.IsEmpty) break;
-                    }
-                }));
-                pending = null;
+                storage.RetainLine(lines, keep);
+                lines.Add(pending.Finish(keep, token));
                 keep = 0;
             }
             inRun = false;
