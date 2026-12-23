@@ -208,11 +208,12 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, st
 		walkOpts.SeenMu = &sync.Mutex{}
 	}
 	// D4：-q 抑制 -v/-vv 写往 stderr 的非错误诊断（-q 优先级高于 -v 的诊断输出）；结果轨（stdout）照常。
+	// 进度与并行读取的 trace 共用诊断流，同一把锁保护两种写入。
+	var diagnosticMu sync.Mutex
 	if opts.Verbose >= 2 && !opts.Quiet {
-		var traceMu sync.Mutex
 		walkOpts.Trace = func(format string, a ...any) {
-			traceMu.Lock()
-			defer traceMu.Unlock()
+			diagnosticMu.Lock()
+			defer diagnosticMu.Unlock()
 			fmt.Fprintf(stderr, "sizex: "+format+"\n", a...)
 		}
 	}
@@ -227,10 +228,9 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	if progressOn {
 		// 以启动时刻为基准，使首次渲染也遵循 100ms 节流：快遍历（<100ms）不渲染、也不写清除行（W4）。
 		lastProgressRender := time.Now()
-		var progressMu sync.Mutex
 		walkOpts.Progress = func(files, dirs, bytes int64) {
-			progressMu.Lock()
-			defer progressMu.Unlock()
+			diagnosticMu.Lock()
+			defer diagnosticMu.Unlock()
 			if time.Since(lastProgressRender) < 100*time.Millisecond {
 				return
 			}
@@ -268,7 +268,7 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, st
 	reports := make([]*core.SizeReport, 0, len(paths))
 	var totalDeduped int64
 	failure := each(func(path string) *core.Error {
-		rep, e := core.StatPath(path, walkOpts)
+		rep, e := core.StatPathContext(ctx, path, walkOpts)
 		if e != nil {
 			return e
 		}
@@ -367,7 +367,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.Allocated, "allocated", false, "人类轨按磁盘占用（allocated size）输出；JSON 始终含 allocated_bytes")
 	fs.BoolVar(&opts.Allocated, "disk-usage", false, "等同 --allocated")
 	fs.BoolVar(&opts.DedupeHL, "dedupe-hardlinks", false, "同一硬链接只计一次体积（缺省各自累计，与 v0.3 兼容）")
-	fs.IntVar(&opts.Jobs, "jobs", 1, "并行遍历的工作 goroutine 数（≥1，缺省 1 与串行兼容）")
+	fs.IntVar(&opts.Jobs, "jobs", 1, "目录读取并发上限（正整数，默认 1，最多同时读 64 个目录）")
 	fs.BoolVar(&opts.Read0, "read0", false, "stdin 以 NUL 为记录终止符（仅与单独 - 同用）")
 	var rawTopFiles string
 	fs.StringVar(&rawTopFiles, "top-files", "", "每个输入路径列出最多 N 个普通文件（整数 1..10000）")

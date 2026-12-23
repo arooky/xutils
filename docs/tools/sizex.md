@@ -1,8 +1,16 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.9.3 按需并行遍历 · 技术栈：Go · 版本目标：0.9.3
+> 状态：v0.9.4 分批读取目录 · 技术栈：Go · 版本目标：0.9.4
 
 [日常用法与示例](../user/tools/sizex.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.9.4 分批读取目录
+
+用 `sizex demo` 查看目录总量。默认统计逻辑字节，同一普通文件的两个硬链接各计一次。对照 GNU du 8.32，`du demo` 默认按分配块计量并去重，`du -alb demo` 可逐项查看逻辑长度并重复计算硬链接。两者不应直接比较目录总数，Sizex 不累加目录自身字节，缺失的顶层路径返回 4，du 返回 1。保留 Sizex 既有命令、错误码、输出与排序规则。
+
+Go 的 [os.ReadDir](https://pkg.go.dev/os#ReadDir) 先收齐整层再按名称排序。[File.ReadDir](https://pkg.go.dev/os#File.ReadDir) 按目录原序分批返回，不保证相邻批次之间有序。每次最多读 256 项，在 64 位平台上单批接口切片的有效元素合计最多 4 KiB，不含名称、系统缓冲和元数据。普通文件直接累加，只将需递归的目录、逐项错误与需要裁定归属的多硬链接按原始名称排序。目录读完并关闭后才使用其汇总。顶层读取出错整批失败，深层读取出错保留目录计数、丢弃该目录未确认的结果并报告一次错误。扫描期间没有文件系统快照，新增、删除、替换的条目可能计入、遗漏或报告访问错误。清单中断在读取和合并期间检查，正在执行的系统调用仍可能延迟响应。
+
+验收使用空目录、深链、并发名额用尽、5 万同级文件、多目录小文件、跨目录硬链接、排除与设备边界、合并顺序、权限不足、分批读取中途失败和中断。比较 `--jobs 1`、`--jobs 4` 的逐级小计、两种字节、错误、文件榜单与进度终值。相同夹具对照至少三次累计分配或峰值工作集，单列两种指标及耗时。可在 `xutils-go` 运行 `go test ./internal/core -run '^$' -bench '^BenchmarkStatPathWide$' -benchtime=1x -benchmem -count=3`，每轮统计 5 万个 1 字节文件，夹具创建不计入遍历时间。
 
 ## v0.9.3 按需占用并行名额
 
@@ -22,7 +30,7 @@ Unix 按文件系统顺序解析目录中的链接和其后的 `..`。例如 `li
 
 1. 参数先校验，再按原协议读完清单。记录总量超过 1 MiB（含每条 4 字节长度）后在本次私有临时目录暂存，原始路径字节按长度回放，单条上限不变。扫描错误优先于空记录，空记录优先于文件系统检查。所有顶层路径按输入顺序预检完毕才进入统计，任何顶层致命错误整批失败，不写成功前缀。预检无法阻止外部并发修改。
 2. 统计始终按输入顺序，单个顶层报告完成即按选定轨道编码。跨路径保持硬链接首次归属、累计进度、摘要、警告与深层部分失败语义。结果与警告先存储，单独记录逻辑体积与字节范围。无排序时顺序回放，`--sort` 按每 4096 项稳定排序索引，再按相同规则分轮归并，等大项保持输入序。小清单及小结果使用内存，超过预算使用临时磁盘。成功或部分失败仍只返回一份汇总，保留路径顺序、原字段和缩进，不使用 JSONL。
-3. 清单与索引按块处理，结果暂存数据超过 4 MiB 转存到磁盘，额外开销包括有界读写缓冲、单条路径、单次顶层遍历及其报告、编码、可选全局硬链接表。暂存磁盘与清单和结果长度成正比，排序索引在归并时至多两份。私有暂存目录从自身遍历中排除，在成功、错误和可处理的中断后清理。中断在清单读入、各顶层路径之间、归并或回放时处理，单次正在进行的遍历或系统调用可能延迟响应。强制结束或断电可能残留文件。临时区不可用、存储故障或取消返回 1（`io_error`），发出结果前的致命错误保持 `result=null`。输出期间发生读写失败，已写字节不能撤回，调用方须丢弃不完整结果。无新增依赖。
+3. 清单与索引按块处理，结果暂存数据超过 4 MiB 转存到磁盘，额外开销包括有界读写缓冲、单条路径、单次顶层遍历及其报告、编码、可选全局硬链接表。暂存磁盘与清单和结果长度成正比，排序索引在归并时至多两份。私有暂存目录从自身遍历中排除，在成功、错误和可处理的中断后清理。中断在清单读入、目录读取、各顶层路径之间、归并或回放时处理，正在进行的系统调用或排序可能延迟响应。强制结束或断电可能残留文件。临时区不可用、存储故障或取消返回 1（`io_error`），发出结果前的致命错误保持 `result=null`。输出期间发生读写失败，已写字节不能撤回，调用方须丢弃不完整结果。无新增依赖。
 4. 验收覆盖两种协议、临界字节、清单末尾错误、跨块顺序与稳定排序、摘要与硬链接、深层失败、临时区故障和清理、短写与取消、Unix 非 UTF-8 文件名、百万路径基准。基准用 `go test ./internal/cli -run '^$' -bench '^BenchmarkMillionPaths$' -benchtime=1x -benchmem` 在单次调用中重复统计同一真实文件 `ff` 100 万次，清单、结果和排序索引都超过内存暂存阈值。
 
 ## v0.9.0 管道、目录链接与静态补全
@@ -114,7 +122,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.9.3`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.9.4`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -239,7 +247,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.9.3","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.9.4","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -393,7 +401,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -425,7 +433,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -438,7 +446,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -586,7 +594,7 @@ sizex 的核心复杂度即平台差异（文件系统语义），规则在此�
   - `nlink>1` 才登记；取不到标识时该文件按不去重计入，`-vv` 可 trace；不新增退出码。
   - **只去重体积，不去重 `files`/`dirs`**：两个硬链接仍是 `files=2`，`hardlinks_deduped=1`。
   - **v0.6**：`--jobs > 1` 时已见表跨 goroutine 必须加互斥锁；登记与查询在同一临界区完成，禁止两个 worker 同时把同一 inode 当作「首次见到」而重复累计。一次调用内跨顶层路径仍共享同一把锁与同一张表。
-  - **v0.6 归属顺序**：并行只覆盖 `ReadDir` 与子树统计。体积首次归属不在 worker 完成时登记，而在整棵子树按与 `--jobs 1` 相同的 ReadDir DFS 序合并之后登记。因此各级 `bytes` / `allocated_bytes` / `hardlinks_deduped` 与串行一致，不只是根合计相同。`--sort` 仍按归属后的 `bytes` 排序。
+  - **归属顺序**按每层文件名升序深度优先。并行只覆盖单目录读取与直接项统计，合并时按与 `--jobs 1` 相同的 DFS 序登记多硬链接。因此各级 `bytes` / `allocated_bytes` / `hardlinks_deduped` 与串行一致，不只是根合计相同。`--sort` 仍按归属后的 `bytes` 排序。
   - 目录硬链接不在本版范围（Unix 通常禁止；Windows 无目录硬链接）。
   - `--max-depth` 子目录小计：先见的子树拿到体积，后见的同 inode 名字在该子节点不再累加；父汇总与去重后的子树一致。
 - **与 `-L` DAG 重复下钻**：符号链接跟随在 DAG 布局下对同一目标子树仍可能重复下钻（§5.3 已知限制）；`--dedupe-hardlinks` **不**替代 `--max-visited`，也不对目录目标做 inode 去重。`-L` 跟随后落到普通文件时，按目标文件标识参与去重。
@@ -649,24 +657,24 @@ sizex 的核心复杂度即平台差异（文件系统语义），规则在此�
   - `cli` 层根据启用条件注入渲染逻辑（时间节流 + `\r` 覆盖写 + 结束时清除）。
   - `core` 层不知道进度的渲染方式，通过可注入回调解耦渲染与遍历 I/O。
 - **退出码/schema 影响**：无。进度是纯展示层，不影响结果数据。
-- **与 `-v`/`-vv` 交互**：进度指示器与 verbose trace 可共存（两者都写 stderr，但进度用 `\r` 覆盖，trace 用 `\n` 换行）。`--jobs 1` 时仍同 goroutine 串行写。`--jobs > 1` 时 worker 可能并发回调 Progress / Trace，cli 层必须串行化写 stderr（锁或投递到主流程），避免与 `-vv` 数据竞争。
+- **与 `-v`/`-vv` 交互**：进度指示器与 verbose trace 可共存（两者都写 stderr，但进度用 `\r` 覆盖，trace 用 `\n` 换行）。`--jobs 1` 时仍同 goroutine 串行写。`--jobs > 1` 时预读线程可能发出 Trace，cli 层用同一把锁保护进度和跟踪输出。
 
 ### 5.11 `--jobs` 并行遍历语义（v0.6 裁决）
 
-- **语义**：同一套目录累加算法的并发执行，不是换算法。worker 只并行 `ReadDir` 与子树累加；排除、设备边界、深度截断、跟随判环、硬链接去重规则与串行路径相同。
+- 每个工作线程只读一个目录并统计直接项，读取完成后关闭目录。主流程同步读取首个子目录，按名称合并其余兄弟目录。已完成但尚未取回的结果继续占名额。上级占满名额时主流程仍可同步下钻。子任务不递归等待其他任务，取消后主流程收齐已启动的读取再返回。
 - **缺省**：`1`（串行）。省略 `--jobs` 与 `--jobs 1` 等价，与 v0.5 兼容。
-- **合法值**：整数 `n≥1`。在本平台可表示的整数范围内不另设上限。按实际并行任务数占用名额。
+- 接受本平台可表示的任意正整数。实际并行读取数最多为 `min(n, 64)`，按需启动。Go 1.27 的 [Windows 目录读取实现](https://go.dev/src/os/dir_windows.go) 每个活动目录使用 64 KiB 系统读取缓冲。以 4 MiB 作为这部分缓冲的预算，两平台使用相同的 64 个读取名额。该预算只涵盖同时读取目录的这部分缓冲，不含运行时缓存、目录名称、错误、榜单和报告。
 - **非法值**：解析成功但 `n < 1`（`--jobs 0`、`--jobs -1`）→ `invalid_input`，退出码 **3**，未遍历。缺值 / 非整数 → pflag 用法错误，退出码 **2**。
 - **结果一致性（写死）**：
   - 人类轨：顶层汇总行、`--sort` 时的降序、`--max-depth` 子目录小计的排序键（`bytes`）与 `--jobs 1` 一致。
   - `--json`：同一棵树上 `--jobs 1` 与 `--jobs 4` 的 `paths[]` 在字节级或规范化后相等（`allocated_bytes` 仍作平台相关字段规范化后再比）。
   - `--dedupe-hardlinks`：`bytes` / `allocated_bytes` / `hardlinks_deduped` / `files` 以及 `--max-depth` 下每一级子目录小计都与 `--jobs 1` 一致。已见表加锁；首次归属按 ReadDir DFS 序，不按完成序（§5.4）。
 - **子目录顺序**：`--sort` 关闭时 children 仍按 `ReadDir` 返回序合并（不是完成序），避免并发打乱人类轨 / JSON。
-- **`--follow` 祖先链**：每个 worker 使用祖先标识集合的拷贝，禁止兄弟 goroutine 共享可变的 DFS 栈。
-- **`--max-visited`**：共享计数加锁；超限语义不变（跳过 + 警告 + `errors[]`）。并发下「哪一个」目录先超限可能与串行 DFS 不同，但上限与退出码口径不变。
+- `--follow` 的祖先链由主流程维护，调度前先判环，合并子树后再弹出目录标识。
+- 同时启用 `--follow` 和正数 `--max-visited` 时，按串行 DFS 顺序决定准入，避免提前访问可能超限的兄弟目录。达到上限后仍按 §5.9 报告。
 - **stdin `-`**：先收齐全部路径，再按现有多路径流程统计（可在每棵子树内 `--jobs`）；不边读 stdin 边遍历。
 - **`--exclude` / `-x` / `--allocated`**：判断顺序与串行相同，不因 `--jobs` 改变。
-- **进度**：`WalkOptions.Progress` 在 `--jobs > 1` 时可能被并发调用；渲染仍只在 cli 层，100ms 节流须对共享时间戳加锁。
+- 进度由主流程递增。顶层读取时可逐项报告，子目录的直接统计在读取成功后合并，硬链接在裁定归属后更新。
 - **退出码 / JSON schema**：无新码、无新字段。`--jobs` 不出现在 envelope 里。
 - **不做**：不把顶层多路径默认改成并行 fail-fast 乱序；顶层路径仍按输入顺序校验与统计。
 
@@ -680,11 +688,11 @@ sizex 的核心复杂度即平台差异（文件系统语义），规则在此�
 
 默认每个目录项分别候选，保持硬链接重复计数。`--dedupe-hardlinks` 时，只有按现有 ReadDir DFS 序首次获得体积归属的文件进入候选，已见表在一次调用中跨顶层输入共享；被去重的后续名字不能以零字节入榜。合法零字节首次文件仍是候选。两种大小直接取本次统计已取得的数据，沿用既有 allocated 回退与诊断；不重新 stat 或扫描生成第二套体积。榜单是子集，其和不能替代目录总量。
 
-**确定性排序**：指定指标降序；同值按分隔符归一成 `/` 后的路径进行大小写敏感比较，仍相同再用原始路径最终比较，不依赖 locale 或 goroutine 完成顺序。原 `--sort` 只按 bytes 排顶层和目录小计；原 `--allocated` / `--disk-usage` 只控制原人类汇总的显示值，不隐式修改榜单排序指标。扫描集合相同时，`--jobs 1` 与 `--jobs 4` 的榜单及所有旧统计（含各级小计）必须相同。既有 `--max-visited` 并发护栏仍可能因调度跳过不同子树；对扫描集合不同的情况不承诺榜单一致。
+**确定性排序**：指定指标降序；同值按分隔符归一成 `/` 后的路径进行大小写敏感比较，仍相同再用原始路径最终比较，不依赖 locale 或 goroutine 完成顺序。原 `--sort` 只按 bytes 排顶层和目录小计；原 `--allocated` / `--disk-usage` 只控制原人类汇总的显示值，不隐式修改榜单排序指标。扫描集合相同时，`--jobs 1` 与 `--jobs 4` 的榜单及所有旧统计（含各级小计）必须相同。扫描期间文件系统发生变化时，不承诺榜单一致。
 
 **双轨输出**：JSON 采用 §4.2.1 可选字段；人类轨每个顶层先输出旧汇总及目录小计，再输出明确标注“排序指标：bytes”或“排序指标：allocated” 的文件榜单，表项同时展示 `bytes`、`allocated_bytes` 与路径。`--bytes` 决定两种大小打印精确整数还是既有人类可读单位。quiet 只保留顶层汇总，抑制目录明细与榜单；JSON 保留完整模型。新榜单路径含非图形字符时经 Go `strconv.QuoteToGraphic` 整体安全引用，换行、TAB、ESC 等控制字符被转义；普通路径原样显示，中文保持可读；JSON 保留原模型字符串。stdout 只放结果，进度、警告及 verbose 诊断写 stderr，颜色仍按原优先级。
 
-**失败与资源**：顶层 fail-fast、深层跳过、errors 上浮与退出码不变。深层失败允许保留已统计部分及相应榜单，但必须 `partial_failure` / 退出 1，不称完整结果。每个顶层共享一个受互斥锁保护的有界堆，最多 N 个候选；插入最多 `O(log N)`，最终排序 `O(N log N)`。新增排名缓存为每个正在扫描的根 `O(N)`，输出模型按根保留最多 N 项；不会保存全部文件后再排序，也不会每个目录长期保存一份榜单。并行硬链接沿用 `visitStep` / `settleHardlinks` 的延迟归属，在确定首次归属后才入堆，禁止先挑每子树 Top-N 再去重而丢失递补候选。既有遍历条目、目录报告、去重表与并行延迟步骤另有内存成本，其中延迟步骤可能为 `O(文件数+目录数)`；不能将整个进程描述为 `O(N)`。没有排名专用第二次全树扫描。文件系统遍历是 I/O，只有比较与有界选择等计算可视作纯函数逻辑测试。
+**失败与资源**：顶层 fail-fast、深层跳过、errors 上浮与退出码不变。深层失败允许保留已统计部分及相应榜单，但必须 `partial_failure` / 退出 1，不称完整结果。每个顶层使用一个最多 N 项的总榜。每个正在读取或等候合并的子目录额外暂存至多 N 个直接候选，只有确定计入体积的普通文件才能进入局部榜，多硬链接逐项等待 DFS 裁决后直接参与总榜。总榜和局部榜都使用有界堆，插入最多 `O(log N)`，最终排序 `O(N log N)`。局部榜在递归前释放，读取失败则整份丢弃。最多有 `min(jobs, 64)` 份局部榜。普通文件无需保留整层或整棵子树的逐项结果，目录、错误、多硬链接仍需按层排序，深层路径尚未合并的记录、全局已见表与展开的目录报告仍可能占用较多内存。没有排名专用第二次全树扫描。文件系统遍历是 I/O，只有比较与有界选择等计算可视作纯函数逻辑测试。
 
 **本版非目标**：TUI、删除清理、内容扫描、重复内容识别、文件类型分类、历史快照、监控、阈值语言、百分比、扩展名汇总及其他统计视图；不改 `--sort` 含义、不替换遍历算法、不把榜单递归写进 children。本完整任务包满足契约与门禁即可维护，未来候选不是本版欠交。
 
@@ -734,7 +742,7 @@ sizex 的 Go 分层对齐 conventions §14 的 C# 四层职责，映射如下：
 | `Program.cs` | 纯入口：命令树装配、解析错误输出、全局校验调度 | `cmd/sizex/main.go` | 薄入口：调用 `internal/cli` 装配 pflag、解析、执行、`os.Exit(退出码)`；不含业务逻辑 |
 | `Cli/` | 全局选项、运行上下文、运行骨架、组合校验、颜色检测、帮助 | `internal/cli/` | pflag flag 定义与解析、`GlobalOptions` 结构、组合校验（如 `--max-depth` 负值、**v0.5 `-` 与位置路径混用**、**v0.6 `--jobs` 且 `n < 1` → 退出码 3**）、颜色/`NO_COLOR`/TTY 检测、`--help` 示例常量；**v0.5**：从注入的 `io.Reader` 逐行读 stdin（测试可注入，main 传 `os.Stdin`）；**v0.7**：`--read0` 时同一读取器按 NUL 切分，且该 flag 仅在单独 `-` 时合法；**v0.6**：把 `Jobs` 传入 `WalkOptions`，进度回调加锁以承接并发 Progress |
 | `Cli/Commands/` | 每子命令一文件（子命令式工具） | —（不适用） | sizex 是平坦式、无子命令，命令装配即 `main` + `internal/cli`，**无 Commands 层** |
-| `Core/` | 纯函数核心 + 异常 + 退出码常量，禁依赖 System.CommandLine | `internal/core/` | 文件系统遍历 I/O 与纯计算求和/深度展开/排序、`SizeReport` 数据模型来源、`ExitCodes` 常量；**禁止依赖 flag 与输出包**，用 `error` 返回值而非 panic，保证核心可脱离 CLI 独立单测。**v0.2 新增**：`WalkOptions` 扩展 `Progress func(files, dirs, bytes int64)` 回调、`ExcludePatterns []string`、`OneFileSystem bool`、`MaxVisited int` 字段，保持与 CLI/输出解耦（回调可为 nil）。**v0.3 新增**：`SizeReport.AllocatedBytes`；平台文件 `allocated_unix.go` / `allocated_windows.go` 取占用。**v0.4 新增**：`WalkOptions.DedupeHardlinks` + 跨路径共享 `SeenInodes`；`SizeReport.HardlinksDeduped`；`fileID` 由 Unix `Stat_t` / Windows `ByHandleFileInformation` 分派。**v0.6 新增**：`WalkOptions.Jobs`（缺省 1）；`Jobs>1` 时有界 token 并发子目录、`ReadDir` 序合并 children；`SeenMu` 保护已见表，硬链接首次归属在合并后按 ReadDir DFS 序登记；`--follow` 祖先链按 worker 拷贝；`walkState` 计数加锁。读文件系统是 I/O，不得当纯函数 |
+| `Core/` | 纯函数核心 + 异常 + 退出码常量，禁依赖 System.CommandLine | `internal/core/` | 文件系统遍历 I/O 与纯计算求和/深度展开/排序、`SizeReport` 数据模型来源、`ExitCodes` 常量；**禁止依赖 flag 与输出包**，用 `error` 返回值而非 panic，保证核心可脱离 CLI 独立单测。**v0.2 新增**：`WalkOptions` 扩展 `Progress func(files, dirs, bytes int64)` 回调、`ExcludePatterns []string`、`OneFileSystem bool`、`MaxVisited int` 字段，保持与 CLI/输出解耦（回调可为 nil）。**v0.3 新增**：`SizeReport.AllocatedBytes`；平台文件 `allocated_unix.go` / `allocated_windows.go` 取占用。**v0.4 新增**：`WalkOptions.DedupeHardlinks` + 跨路径共享 `SeenInodes`；`SizeReport.HardlinksDeduped`；`fileID` 由 Unix `Stat_t` / Windows `ByHandleFileInformation` 分派。**v0.6 新增**：`WalkOptions.Jobs`（缺省 1）；`Jobs>1` 时有界 token 并发子目录、`ReadDir` 序合并 children；`SeenMu` 保护已见表，硬链接首次归属按文件名 DFS 序登记，祖先链和进度计数由主流程维护。读文件系统是 I/O，不得当纯函数 |
 | `Output/` | 双轨同源 Result + JSON 源生成序列化 | `internal/output/` | human 与 json 双轨渲染，共用 `core` 的同一 `SizeReport` struct；json 用 `encoding/json` + `SetEscapeHTML(false)` |
 | `Docs/` | HelpText / CompletionScripts / ManPage 静态模板 | `internal/cli/`（就近合并） | sizex v0.1 无 man/completion（§6 非目标），`--help` 示例常量就近维护在 `internal/cli`，**不单设 Docs 层**（对齐 conventions §14.2 就近原则） |
 
@@ -754,10 +762,10 @@ sizex 的 Go 分层对齐 conventions §14 的 C# 四层职责，映射如下：
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 参数解析（短/长 flag、`-vv` 计数） | v1.0.x（最新稳定） | 标准库 `flag`；Cobra | sizex 命令面需成对短/长 flag（`-d/--max-depth`、`-s/--sort`、`-b/--bytes`、`-L/--follow`、`-x/--one-file-system`、`-q/--quiet`、`-v/--verbose`）与 `-vv` 叠加计数，以及 `--exclude`（StringArray）、`--max-visited`（IntVar）、**v0.6 `--jobs`（IntVar，缺省 1）**：标准库 `flag` 对短长别名与计数支持很别扭（需重复定义、无 shorthand），pflag 提供 POSIX 风格 shorthand 且轻量；**Cobra 对单一动作的平坦工具过重**，违反 conventions §5“Go 小工具用 flag/pflag 即可，不必 Cobra”的小而精原则 | N/A |
-| `io/fs` | 类型与哨兵错误（`fs.DirEntry`/`fs.FileInfo`/`fs.ModeSymlink`/`fs.ErrNotExist`/`fs.ErrPermission`） | 标准库 | — | **遍历实际用 `os.ReadDir` 手工递归**（非 `fs.WalkDir`），以便按祖先链判环（§5.3）与深层错误上浮（§3）；`io/fs` 仅提供上述类型与哨兵错误 | N/A |
+| `io/fs` | 类型与哨兵错误（`fs.DirEntry`/`fs.FileInfo`/`fs.ModeSymlink`/`fs.ErrNotExist`/`fs.ErrPermission`） | 标准库 | — | 遍历用 `File.ReadDir` 分批读取（非 `fs.WalkDir`），以便按祖先链判环（§5.3）与深层错误上浮（§3）；`io/fs` 仅提供上述类型与哨兵错误 | N/A |
 | `path` / `path/filepath` | 路径拼接/分隔符归一；**v0.2**：`path.Match`（`--exclude` glob，`'/'` 语义）+ `filepath.Rel`（相对路径） | 标准库 | — | Go 标准库；exclude 用 `path.Match` 保证跨平台分隔符一致 | N/A |
 | `encoding/json` | JSON 机器轨序列化 | 标准库 | — | Go 标准库，配 `SetEscapeHTML(false)` 满足非 ASCII 不转义（§5.5） | N/A |
-| `os` | 目录读取（`ReadDir` 手工递归遍历）、文件信息（`Stat`/`Lstat`/`Open`）、退出码、TTY 检测 | 标准库 | — | Go 标准库，跨平台文件与进程接口 | N/A |
+| `os` | 目录读取（`File.ReadDir` 分批读取）、文件信息（`Stat`/`Lstat`/`Open`）、退出码、TTY 检测 | 标准库 | — | Go 标准库，跨平台文件与进程接口 | N/A |
 | `syscall` | **v0.2**：`-x` 跨设备边界检测需取 device ID（Unix: `Stat_t.Dev`；Windows: `Win32FileAttributeData.VolumeSerialNumber`）。**v0.3**：allocated size（Unix: `Stat_t.Blocks * 512`；Windows: `GetCompressedFileSize` + `GetFileInformationByHandleEx` AllocationSize 回退）。**v0.4**：硬链接标识（Unix: `Stat_t.Dev+Ino`；Windows: `GetFileInformationByHandle` 的卷序列号 + FileIndex） | 标准库 | `golang.org/x/sys` | Go 标准库即可，**本阶段不改 go.mod** | N/A |
 | `time` | **v0.2 新增**：进度指示器 100ms 节流用 `time.Since`；`-v` 摘要耗时 | 标准库 | — | Go 标准库 | N/A |
 | `sync` | **v0.6 新增**：`--jobs > 1` 时保护 `SeenInodes`、`walkState` 计数与 worker token；标准库，不改 `go.mod` | 标准库 | — | 硬链接去重跨 goroutine 必须有锁（§5.4、§5.11） | N/A |
@@ -901,15 +909,14 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 
 ### 9.2 版本与标签
 
-- 源码版本 `0.9.3`。
-- `-V/--version` 输出 `sizex 0.9.3`。
+- 源码版本 `0.9.4`。
+- `-V/--version` 输出 `sizex 0.9.4`。
 
 ### 9.3 CI 与联动修改面
 
 - **发布配置与证据边界**：发布/CI 配置不在本轮修改范围。原 v0.8 参考的 `release-go.yml` 当前已不存在，不作为有效入口；本轮本地验收入口为 [`scripts/smoke.ps1`](../../scripts/smoke.ps1)。只实跑 Windows/Linux 本地门禁，不 push、不查询/触发/重跑/等待云端 CI；本地附注标签不等于远端 Release，配置声明也不等于本轮已实测平台。
 - **联动修改面（仓库级共享文件，注意合并顺序）**：
-  - `scripts/smoke/cases/sizex.ps1` 核对 `sizex 0.9.3` 与 JSON 中的版本。
-  - `README.md` 仅更新 sizex 版本行到 v0.9.2。
+  - `scripts/smoke/cases/sizex.ps1` 核对 `sizex 0.9.4` 与 JSON 中的版本。
   - 本版不改 CI/workflow，不沿用历史失效入口或声明云端标签路由已验。
   - 本版不修改共享依赖与其他工具，专属 smoke 及对应结构测试保持严格版本断言。
 

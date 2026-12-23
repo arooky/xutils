@@ -29,16 +29,31 @@ func fileRanksBefore(a, b FileEntry, rankBy string) bool {
 	if av != bv {
 		return av > bv
 	}
-	ap, bp := normSep(a.Path), normSep(b.Path)
-	if ap != bp {
-		return ap < bp
+	// 同值时按归一化后的路径字节序比较。只看不同的字节，避免每次堆比较
+	// 都复制两条 Windows 路径。归一化仍相同才比较原始路径。
+	for i := range min(len(a.Path), len(b.Path)) {
+		x, y := a.Path[i], b.Path[i]
+		if x == y {
+			continue
+		}
+		if x == '\\' {
+			x = '/'
+		}
+		if y == '\\' {
+			y = '/'
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	if len(a.Path) != len(b.Path) {
+		return len(a.Path) < len(b.Path)
 	}
 	return a.Path < b.Path
 }
 
-// topFilesCollector 是每个顶层共享的有界最差优先堆；目录不各自留榜。
-// 新增缓存 O(N)，每次插入 O(log N)，最终排序 O(N log N)。
-// 既有并行硬链接延迟归属的 visitStep/已见表内存不计入此缓存上限。
+// topFilesCollector 是有界最差优先堆，每次插入 O(log N)，最终排序 O(N log N)。
+// 目录读取成功前独立保留普通文件候选，硬链接在 DFS 裁定归属后才进入总榜。
 type topFilesCollector struct {
 	mu      sync.Mutex
 	entries []FileEntry
@@ -77,7 +92,9 @@ func (c *topFilesCollector) add(entry FileEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.entries) < c.limit {
-		heap.Push(c, entry)
+		// 新项位于末尾叶节点，直接修复堆序，避免通过 any 传递时为每个局部候选分配空间。
+		c.entries = append(c.entries, entry)
+		heap.Fix(c, len(c.entries)-1)
 		return
 	}
 	if fileRanksBefore(entry, c.entries[0], c.rankBy) {

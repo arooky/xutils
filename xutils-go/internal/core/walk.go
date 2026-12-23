@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,30 +51,23 @@ type WalkOptions struct {
 	// Trace 可为 nil；-vv 时由 cli 注入，记录符号链接处理决策到 stderr（文档 §2.1）。
 	// 用回调而非直接依赖 output 包，保持 core 的纯函数边界（文档 §7.1）。
 	Trace func(format string, args ...any)
-	// Progress 可为 nil；启用时由 cli 注入，每处理完一个条目后回调累计值（文档 §5.10）。
+	// Progress 可为 nil；启用时由 cli 注入，遍历期间回调已处理的累计值（文档 §5.10）。
 	// 签名：func(files, dirs, bytes int64)——传入的是从遍历开始到当前的累计值。
 	Progress func(files, dirs, bytes int64)
 }
 
-// walkState 是遍历递归中共享的可变状态（非 WalkOptions 的纯输入参数）。
-// 由 StatPath 初始化，通过指针传递给 accumulate 递归。
+// 只有发起遍历的 goroutine 合并结果和维护祖先链。并行读取只访问配置和只读字段。
 type walkState struct {
-	mu           sync.Mutex // 保护计数、max-visited、进度累计；Jobs>1 时 worker 并发写
-	topPath      string     // 顶层路径（用于计算 exclude 的相对路径）
-	rootDevice   string     // 根设备标识（OneFileSystem 启用时非空）
-	visitedCount int        // --max-visited 累计进入的目录数（含顶层；仅 follow 模式下递增，C1）
-	// maxVisitedSkipped 是 --max-visited 超限被跳过的目录总数（S10）：首次超限记 WalkError，
-	// 后续超限只累加此计数，遍历结束后由 StatPath 追加一条聚合错误，避免宽目录下海量重复。
-	maxVisitedSkipped int
-	// maxVisitedReported 标记是否已追加首次超限 WalkError（S10：确保逐条错误只报一次）。
-	maxVisitedReported bool
-	files              int64 // 进度：累计已处理文件数
-	dirs               int64 // 进度：累计已处理目录数
-	bytes              int64 // 进度：累计已处理字节数
-	jobs               int   // 归一后的并行度（至少 1）
-	// workers 记录已占用的额外名额。当前 goroutine 占第一个名额。
-	workers chan struct{}
-	ranking *topFilesCollector // 本顶层唯一榜单，串行/并行共用
+	ctx                             context.Context
+	opts                            WalkOptions
+	open                            func(string) (directoryReader, error)
+	topPath, rootDevice             string
+	visited                         map[dirKey]struct{}
+	visitedCount, maxVisitedSkipped int
+	files, dirs, bytes              int64
+	jobs                            int
+	workers                         chan struct{}
+	ranking                         *topFilesCollector
 }
 
 // CheckTopPath 在遍历开始前校验单个顶层路径的存在性与可访问性（fail-fast，文档 §3）。
@@ -93,7 +87,7 @@ func CheckTopPath(path string, follow bool) *Error {
 	}
 	// 目录：尝试打开以确认可读（顶层目录不可读属"顶层路径无权限"→ 退出码 5，文档 §3）。
 	if info.IsDir() {
-		f, oerr := os.Open(path)
+		f, oerr := openDirectory(path)
 		if oerr != nil {
 			return classifyTopError(path, oerr)
 		}
@@ -105,6 +99,18 @@ func CheckTopPath(path string, follow bool) *Error {
 // StatPath 统计单个顶层路径，返回其 SizeReport（含递归 children 与深层 errors）。
 // 顶层不存在/无权限属致命错误，返回 (nil, *Error)；深层子项失败只收集进 Errors 并继续。
 func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
+	return StatPathContext(context.Background(), path, opts)
+}
+
+// StatPathContext 允许清单在单棵目录树内响应中断，返回前收齐已发起的读取。
+func StatPathContext(ctx context.Context, path string, opts WalkOptions) (*SizeReport, *Error) {
+	return statPath(ctx, path, opts, openDirectory)
+}
+
+func statPath(ctx context.Context, path string, opts WalkOptions, open func(string) (directoryReader, error)) (*SizeReport, *Error) {
+	if err := ctx.Err(); err != nil {
+		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("遍历已取消：%v", err)}
+	}
 	ranking := newTopFilesCollector(opts.TopFiles, opts.TopBy)
 	if opts.DedupeHardlinks && opts.SeenInodes == nil {
 		opts.SeenInodes = map[string]struct{}{}
@@ -127,58 +133,44 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	}
 
 	if info.IsDir() {
-		rep := newReport(path, TypeDir, 0, 0, 0, 1) // 目录自身计入 dirs=1
-		entries, rerr := os.ReadDir(path)
-		if rerr != nil {
-			// 顶层目录不可读 → 顶层失败（退出码 5），而非深层跳过（文档 §3）。
-			return nil, classifyTopError(path, rerr)
+		st := &walkState{
+			ctx: ctx, opts: opts, open: open, topPath: path, ranking: ranking,
+			jobs: max(1, min(opts.Jobs, maxDirectoryReaders)), dirs: 1,
 		}
-		// visited 是「当前 DFS 祖先链」集合（随递归 push/pop），而非整棵子树共享的全局累积集合：
-		// 仅当跟随到的目录目标是「根到当前节点路径上的祖先」时才判为环（会无限递归，文档 §5.3）。
-		// 兄弟链接/DAG 汇聚到同一目标不是环，应照常下钻并重复计数（v0.1 明确不去重，文档 §5.4）。
-		// 这里把顶层目录自身作为祖先链的栈底压入，其在整个 accumulate 期间保持为祖先。
-		visited := map[dirKey]struct{}{}
 		if opts.Follow {
+			st.visited = make(map[dirKey]struct{})
 			if id, ok := dirID(path); ok {
-				visited[id] = struct{}{}
+				st.visited[id] = struct{}{}
 			}
-		}
-
-		// 初始化遍历共享状态。
-		st := &walkState{topPath: path, ranking: ranking}
-		st.jobs = opts.Jobs
-		if st.jobs < 1 {
-			st.jobs = 1
+			st.visitedCount = 1
+			// 准入要先于读取。有限预算只能按 DFS 顺序分给下一个目录。
+			if opts.MaxVisited > 0 {
+				st.jobs = 1
+			}
 		}
 		if st.jobs > 1 {
-			// 空结构体不占元素空间。只在有工作时发送，避免按 --jobs 的数值预填名额。
 			st.workers = make(chan struct{}, st.jobs-1)
 		}
-		st.dirs = 1 // 顶层目录自身
-		if opts.Follow {
-			// C1：根目录计为第 1 个 visited（消除 off-by-one）。--max-visited 度量的是
-			// "累计进入的唯一目录数（含顶层）"，而非回溯时递减的祖先链集合大小（文档 §5.9）。
-			st.visitedCount = 1
-		}
 		if opts.OneFileSystem {
-			dev, derr := deviceID(path)
-			if derr == nil {
+			if dev, err := deviceID(path); err == nil {
 				st.rootDevice = dev
 			}
-			// 取不到设备标识时 rootDevice 为空，后续检查会跳过（宽容降级）。
 		}
 
-		steps := accumulate(rep, path, entries, 0, opts, visited, st)
-		// 并行且开启硬链接去重时，体积归属按 ReadDir DFS 序在遍历结束后登记（文档 §5.4）。
-		if len(steps) > 0 {
-			settleHardlinks(rep, steps, &opts, st)
+		root, err := st.readDirectory(path)
+		if err == nil {
+			st.accumulate(root, 0)
 		}
-		// S10：遍历结束后，若首次超限之外还有被跳过的目录，追加一条聚合错误（只报一次），
-		// 避免宽目录下成千上万条重复的 max_visited_exceeded。
+		if cancel := ctx.Err(); cancel != nil {
+			return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("遍历已取消：%v", cancel)}
+		}
+		if err != nil {
+			return nil, classifyTopError(path, err)
+		}
+		rep := root.report
 		if st.maxVisitedSkipped > 1 {
 			rep.Errors = append(rep.Errors, WalkError{
-				Path:    path,
-				Code:    CodeMaxVisitedExceeded,
+				Path: path, Code: CodeMaxVisitedExceeded,
 				Message: fmt.Sprintf("另有 %d 个目录因 --max-visited %d 超限被跳过", st.maxVisitedSkipped-1, opts.MaxVisited),
 			})
 		}
@@ -209,203 +201,6 @@ func entryPath(dir, name string) string {
 		return strings.TrimSuffix(dir, "/") + "/" + name
 	}
 	return filepath.Join(dir, name)
-}
-
-// accumulate 递归累加 dirPath 下 entries 的字节/文件/目录数到 rep，并按 MaxDepth 展开 children。
-// curDepth 是 dirPath 相对顶层的深度（顶层为 0）。深层出错只收集进 rep.Errors 并继续（文档 §3）。
-func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) []visitStep {
-	if st != nil && st.jobs > 1 {
-		return accumulateParallel(rep, dirPath, entries, curDepth, opts, visited, st)
-	}
-	accumulateSerial(rep, dirPath, entries, curDepth, opts, visited, st)
-	return nil
-}
-
-// accumulateSerial 是 v0.5 串行 DFS（--jobs 1 / 缺省），保持 ReadDir 序与既有测试字节级兼容。
-func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
-	for _, e := range entries {
-		childPath := entryPath(dirPath, e.Name())
-
-		// --exclude：计算相对顶层路径，对 pattern 做 glob 匹配（文档 §5.7）。
-		// 同时匹配相对路径和裸文件名，任一命中则跳过（不下钻不计数）。
-		if len(opts.ExcludePatterns) > 0 {
-			relPath, rerr := filepath.Rel(st.topPath, childPath)
-			if rerr != nil {
-				relPath = childPath // S7：Rel 失败（如跨卷）时退回完整路径，仍参与 glob 匹配
-			}
-			if matchExclude(relPath, e.Name(), opts.ExcludePatterns) {
-				opts.trace("排除 %s（匹配排除模式）", childPath)
-				continue
-			}
-		}
-
-		info, ierr := e.Info() // Lstat 语义，不跟随链接
-		if ierr != nil {
-			// #10：-vv 下记录被跳过的条目及原始错误（原始 Win32 op/英文系统消息进 trace，
-			// errors[].message 只保留归一中文短语，见 deepError / #17）。
-			opts.trace("跳过条目（读取元数据失败：%v）：%s", ierr, childPath)
-			rep.Errors = append(rep.Errors, deepError(childPath, ierr))
-			continue
-		}
-
-		link := isLink(info, childPath)
-		if link && !opts.Follow {
-			// 默认不跟随：只计链接自身字节/占用，不进入目标、不计入 files/dirs（文档 §5.3）。
-			n := info.Size()
-			rep.Bytes += n
-			rep.AllocatedBytes += linkAllocatedSize(childPath, info)
-			st.bytes += n
-			opts.trace("跳过符号链接（不跟随）：%s", childPath)
-			opts.progress(st)
-			continue
-		}
-
-		// 跟随链接时解析目标信息（os.Stat 跟随）。
-		targetInfo := info
-		if link && opts.Follow {
-			ti, terr := os.Stat(childPath)
-			if terr != nil {
-				// #10：-vv 下记录跟随链接时 os.Stat 失败的跳过路径与原始错误。
-				opts.trace("跳过链接（跟随解析目标失败：%v）：%s", terr, childPath)
-				rep.Errors = append(rep.Errors, deepError(childPath, terr))
-				continue
-			}
-			targetInfo = ti
-		}
-
-		switch {
-		case targetInfo.IsDir():
-			if opts.PrivateDir != nil && opts.PrivateDir(targetInfo) {
-				continue
-			}
-			// -x/--one-file-system：进入子目录前检查设备边界（文档 §5.8）。
-			// 只对目录检查（文件的设备与父目录相同），不匹配则跳过。
-			if opts.OneFileSystem && st.rootDevice != "" {
-				childDev, derr := deviceID(childPath)
-				if derr == nil && childDev != st.rootDevice {
-					opts.trace("跳过跨设备目录: %s, devID=%s", childPath, childDev)
-					continue
-				}
-			}
-
-			// --follow 环检测：进入子目录前把其解析标识 push 进祖先链 visited，
-			// 回溯离开时 pop（见下方两处 delete）。判环只与「当前栈中的祖先标识」比较，
-			// 而非与全局累积集合比较——这是修复兄弟链接被误报 symlink_loop 的关键（文档 §5.3）。
-			var pushedKey dirKey
-			pushed := false
-			if opts.Follow {
-				id, ok := dirID(childPath)
-				if ok {
-					if _, seen := visited[id]; seen {
-						// 目标已是当前路径的祖先 → 真环（继续下钻会无限递归），跳过并计入 errors。
-						opts.trace("检测到符号链接环（目标为祖先目录），跳过：%s", childPath)
-						rep.Errors = append(rep.Errors, WalkError{
-							Path:    childPath,
-							Code:    CodeSymlinkLoop,
-							Message: "跟随符号链接时检测到环（目标为当前路径祖先）",
-						})
-						continue
-					}
-				}
-
-				// --max-visited 护栏（文档 §5.9）：仅 follow 模式下，每次进入子目录递增计数。
-				// S9：计数移出 `if ok` 分支——即便 dirID 取不到也计数，度量的是"累计进入的目录数"。
-				if opts.MaxVisited > 0 {
-					st.visitedCount++
-					if st.visitedCount > opts.MaxVisited {
-						opts.trace("--max-visited %d 已达上限，跳过 %s（累计访问 %d 个目录）", opts.MaxVisited, childPath, st.visitedCount)
-						st.maxVisitedSkipped++
-						// S10：只在首次超限追加 WalkError（cli 据此写一次 stderr 警告），后续超限仅累加计数，
-						// 遍历结束后由 StatPath 追加一条聚合错误，避免宽目录下成千上万条重复。
-						if !st.maxVisitedReported {
-							st.maxVisitedReported = true
-							rep.Errors = append(rep.Errors, WalkError{
-								Path:    childPath,
-								Code:    CodeMaxVisitedExceeded,
-								Message: fmt.Sprintf("--max-visited %d 已达上限，累计访问 %d 个目录", opts.MaxVisited, st.visitedCount),
-							})
-						}
-						continue
-					}
-				}
-
-				if ok {
-					visited[id] = struct{}{} // 进入子目录：push 到祖先链
-					pushedKey = id
-					pushed = true
-				}
-			}
-			childEntries, cerr := os.ReadDir(childPath)
-			if cerr != nil {
-				if pushed {
-					delete(visited, pushedKey) // 回溯：不可读也要 pop，避免污染兄弟分支
-				}
-				// 深层目录不可读 → 跳过 + 收集 errors，继续统计其余（退出码最终为 1，文档 §3）。
-				rep.Errors = append(rep.Errors, deepError(childPath, cerr))
-				rep.Dirs += 1 // 该目录存在但不可读，仍计入目录数
-				st.dirs++
-				opts.trace("跳过不可读目录：%s", childPath)
-				opts.progress(st)
-				continue
-			}
-			childRep := newReport(childPath, TypeDir, 0, 0, 0, 1)
-			st.dirs++ // 进入可读子目录
-			accumulate(childRep, childPath, childEntries, curDepth+1, opts, visited, st)
-			if pushed {
-				// 回溯：离开该子目录，pop 出祖先链，使其标识不再影响后续兄弟分支的判环。
-				delete(visited, pushedKey)
-			}
-			rep.Bytes += childRep.Bytes
-			rep.AllocatedBytes += childRep.AllocatedBytes
-			rep.Files += childRep.Files
-			rep.Dirs += childRep.Dirs
-			rep.HardlinksDeduped += childRep.HardlinksDeduped
-			// 深层错误统一上浮到顶层路径报告（扁平列表），随后清空子节点自身的 errors，
-			// 避免 JSON 中同一跳过项在父与子重复出现（文档 §4.2：paths[].errors 收集跳过项）。
-			// 这样即便 --max-depth=0（子节点不进 children）深层错误也不会丢失。
-			rep.Errors = append(rep.Errors, childRep.Errors...)
-			childRep.Errors = []WalkError{}
-			if curDepth < opts.MaxDepth {
-				rep.Children = append(rep.Children, childRep)
-			}
-			opts.progress(st)
-
-		case targetInfo.Mode().IsRegular():
-			// 普通文件：累加逻辑字节与磁盘占用；缺省硬链接不去重（文档 §5.4）。
-			if skippedHardlink(childPath, targetInfo, &opts) {
-				rep.HardlinksDeduped++
-				rep.Files++
-				st.files++
-				opts.trace("跳过硬链接重复（已计过同一 inode）：%s", childPath)
-				opts.progress(st)
-				break
-			}
-			n := targetInfo.Size()
-			allocated := allocatedSize(childPath, targetInfo)
-			rep.Bytes += n
-			rep.AllocatedBytes += allocated
-			st.ranking.add(FileEntry{Path: childPath, Bytes: n, AllocatedBytes: allocated})
-			rep.Files++
-			st.files++
-			st.bytes += n
-			opts.progress(st)
-
-		default:
-			// 其它不规则文件（socket/fifo/设备等）：只计自身字节/占用，不计 files/dirs。
-			n := targetInfo.Size()
-			rep.Bytes += n
-			rep.AllocatedBytes += allocatedSize(childPath, targetInfo)
-			st.bytes += n
-			opts.progress(st)
-		}
-	}
-
-	// --sort：同一父目录下的子目录小计按 bytes 降序（稳定排序，文档 §2.2）。
-	if opts.Sort {
-		sort.SliceStable(rep.Children, func(i, j int) bool {
-			return rep.Children[i].Bytes > rep.Children[j].Bytes
-		})
-	}
 }
 
 // normSep 把路径分隔符统一为 '/'，确保 --exclude 的 glob 匹配跨平台一致（C2）。
@@ -563,20 +358,14 @@ func (o WalkOptions) trace(format string, args ...any) {
 	}
 }
 
-// progress 是 opts.Progress 的 nil 安全包装，传入 walkState 的累计值。
-// Jobs>1 时并发写计数，先在锁内快照再回调，避免 data race。
-func (o WalkOptions) progress(st *walkState) {
-	if o.Progress == nil || st == nil {
-		return
+// progress 只从合并方调用。工作线程不得将尚未成功读完的目录计入进度。
+func (st *walkState) progress(files, dirs, bytes int64) {
+	if st.opts.Progress != nil {
+		st.files += files
+		st.dirs += dirs
+		st.bytes += bytes
+		st.opts.Progress(st.files, st.dirs, st.bytes)
 	}
-	if st.jobs > 1 {
-		st.mu.Lock()
-		f, d, b := st.files, st.dirs, st.bytes
-		st.mu.Unlock()
-		o.Progress(f, d, b)
-		return
-	}
-	o.Progress(st.files, st.dirs, st.bytes)
 }
 
 // classifyErr 是统一的错误分类器（固化决策 D1）：顶层致命与深层子项共用同一口径，

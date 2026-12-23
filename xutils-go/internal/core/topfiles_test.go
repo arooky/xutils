@@ -274,3 +274,16 @@ func TestTopFiles_StableTiesAndJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestTopFiles_CompareNormalizedPathBytes(t *testing.T) {
+	names := []string{"", "a", "a/", "a\\", "a/b", "a\\b", "a\\/c", "a//c", "a-b", "a0", "a/中文", "a\\中文", "a/\xff"}
+	for _, a := range names {
+		for _, b := range names {
+			x, y := normSep(a), normSep(b)
+			want := x < y || x == y && a < b
+			if got := fileRanksBefore(FileEntry{Path: a}, FileEntry{Path: b}, "bytes"); got != want {
+				t.Fatalf("%q 排在 %q 前：实际 %t，期望 %t", a, b, got, want)
+			}
+		}
+	}
+}
