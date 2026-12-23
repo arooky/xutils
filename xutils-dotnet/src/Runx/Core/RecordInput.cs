@@ -8,7 +8,53 @@ internal static partial class RecordInput
     [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int OpenUnix(string path, int flags);
 
-    internal static FileStream Open(string path, bool strict)
+    [LibraryImport("libc", EntryPoint = "openat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int OpenAt(int parent, string path, int flags);
+
+    // Linux 读取目录项时相对已打开的目录操作。O_PATH 不额外要求目录可列举或文件内容可读。
+    internal static SafeFileHandle Metadata(int parent, string path, bool directory = false, bool noFollow = false)
+    {
+        const int PathOnly = 0x200000, CloseOnExec = 0x80000, DirectoryOnly = 0x10000, NoFollow = 0x20000;
+        int flags = PathOnly | CloseOnExec | (directory ? DirectoryOnly : 0) | (noFollow ? NoFollow : 0);
+        int fd;
+        do
+        {
+            fd = OpenAt(parent, path, flags);
+        } while (fd < 0 && Marshal.GetLastPInvokeError() == 4);
+        if (fd >= 0) return new SafeFileHandle(fd, ownsHandle: true);
+        throw Marshal.GetLastPInvokeError() switch
+        {
+            2 => new FileNotFoundException(),
+            1 or 13 => new UnauthorizedAccessException(),
+            20 or 40 => RunxException.InvalidRecord("记录路径包含无效目录"),
+            _ => new IOException("无法打开记录路径"),
+        };
+    }
+
+    internal static SafeFileHandle OpenWindows(string path, bool metadataOnly)
+    {
+        // 旧版 show 未请求尾段时，只申请 FILE_READ_ATTRIBUTES 并跟随链接到目标。
+        // 严格读取请求 GENERIC_READ，以 OPEN_REPARSE_POINT 从同一句柄检查末段。
+        var opened = metadataOnly
+            ? CreateFile(path, 0x80, 7, 0, 3, 0x02000000, 0)
+            : CreateFile(path, 0x80000000, 1, 0, 3, 0x02200000, 0);
+        if (!opened.IsInvalid)
+        {
+            if ((GetFileType(opened) & 0x7fff) == 1) return opened;
+            opened.Dispose();
+            throw RunxException.InvalidRecord("记录子项必须为普通文件");
+        }
+        int error = Marshal.GetLastPInvokeError();
+        opened.Dispose();
+        throw error switch
+        {
+            2 or 3 => new FileNotFoundException(),
+            5 => new UnauthorizedAccessException(),
+            _ => new IOException("无法打开记录子项"),
+        };
+    }
+
+    internal static FileStream Open(string path, bool strict, int? parent = null)
     {
         if (!strict && OperatingSystem.IsWindows())
         {
@@ -16,26 +62,11 @@ internal static partial class RecordInput
         }
         if (OperatingSystem.IsWindows())
         {
-            // GENERIC_READ=0x80000000、FILE_SHARE_READ=1、OPEN_EXISTING=3。
-            // OPEN_REPARSE_POINT=0x00200000 读取末段本身；
-            // BACKUP_SEMANTICS=0x02000000 允许打开目录后从同句柄拒绝。
-            SafeFileHandle opened = CreateFile(path, 0x80000000, 1, 0, 3, 0x02200000, 0);
-            if (opened.IsInvalid)
-            {
-                int error = Marshal.GetLastPInvokeError();
-                opened.Dispose();
-                throw error switch
-                {
-                    2 or 3 => new FileNotFoundException(),
-                    5 => new UnauthorizedAccessException(),
-                    _ => new IOException("无法打开记录子项"),
-                };
-            }
+            SafeFileHandle opened = OpenWindows(path, metadataOnly: false);
             try
             {
                 var attrs = File.GetAttributes(opened);
-                if ((GetFileType(opened) & 0x7fff) != 1 ||
-                    (attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0)
+                if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.Directory | FileAttributes.Device)) != 0)
                 {
                     throw RunxException.InvalidRecord("记录子项必须为普通文件且不能是链接");
                 }
@@ -55,7 +86,7 @@ internal static partial class RecordInput
         int fd;
         do
         {
-            fd = OpenUnix(path, flags);
+            fd = parent.HasValue ? OpenAt(parent.Value, path, flags) : OpenUnix(path, flags);
         } while (fd < 0 && Marshal.GetLastPInvokeError() == 4); // EINTR：被信号中断后重试。
         if (fd < 0)
         {
@@ -90,17 +121,23 @@ internal static partial class RecordInput
         }
     }
 
-    internal static unsafe bool IsRegular(SafeFileHandle handle)
+    internal static bool IsRegular(SafeFileHandle handle) => IsRegular(handle, out _);
+
+    internal static unsafe bool IsRegular(SafeFileHandle handle, out long length)
     {
+        length = 0;
         byte* buffer = stackalloc byte[512];
         new Span<byte>(buffer, 512).Clear();
         if (OperatingSystem.IsLinux())
         {
             try
             {
-                // AT_EMPTY_PATH=0x1000，STATX_TYPE=1；statx固定ABI中mask在0、mode在28。
-                if (Statx(handle.DangerousGetHandle().ToInt32(), "", 0x1000, 1, (nint)buffer) == 0 && (*(uint*)buffer & 1) != 0)
+                // Linux O_PATH 句柄不能 seek。statx 固定 ABI 的 mode 在 28，size 在 40。
+                const uint typeAndSize = 0x1 | 0x200;
+                if (Statx(handle.DangerousGetHandle().ToInt32(), "", 0x1000, typeAndSize, (nint)buffer) == 0
+                    && (*(uint*)buffer & typeAndSize) == typeAndSize)
                 {
+                    length = *(long*)(buffer + 40);
                     return (*(ushort*)(buffer + 28) & 0xf000) == 0x8000; // S_IFMT / S_IFREG
                 }
             }
@@ -113,6 +150,8 @@ internal static partial class RecordInput
         // stat布局按系统ABI：Darwin mode在4且16位，Linux ARM在16，其余已支持架构在24。
         int offset = OperatingSystem.IsMacOS() ? 4 : RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64 ? 16 : 24;
         uint mode = OperatingSystem.IsMacOS() ? *(ushort*)(buffer + offset) : *(uint*)(buffer + offset);
+        if (OperatingSystem.IsLinux())
+            length = *(long*)(buffer + 48); // Linux x64 的 struct stat.st_size
         return (mode & 0xf000) == 0x8000;
     }
 

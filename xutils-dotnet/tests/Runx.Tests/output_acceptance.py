@@ -83,7 +83,7 @@ def check_permission(record, *, legacy):
 
 def suite(root):
     start = time.perf_counter()
-    assert run("--version").stdout.strip() == b"runx 0.11.1"
+    assert run("--version").stdout.strip() == b"runx 0.11.2"
     elapsed = (time.perf_counter() - start) * 1000
     print(f"首次 --version（含进程启动） {elapsed:.1f} ms，二进制 {BIN.stat().st_size} 字节", flush=True)
     for args in [("--help",), ("output", "--help")]:
@@ -103,6 +103,19 @@ def suite(root):
         "-I", "-c", child, source, code=1)
     assert json.loads(run("show", record, "--tail-bytes", "8", "--json").stdout)["result"]["exit_code"] == 7
     initial = snapshot(record)
+    if sys.platform == "linux":
+        nested = Path("real") / record
+        Path("real/sub").mkdir(parents=True)
+        Path("jump").symlink_to("real/sub", target_is_directory=True)
+        run("--out", nested, "--", sys.executable, "-I", "-c", "import os; os.write(1,b'physical')")
+        through_link = Path("jump/..") / record
+        actual = envelope("output", through_link)
+        assert actual["text"] == "physical" and Path(actual["record_dir"]).samefile(nested)
+        assert run("output", through_link, "--raw").stdout == b"physical"
+        assert json.loads(run("show", through_link, "--json").stdout)["result"]["exit_code"] == 0
+        run("compare", nested, through_link)
+        run("compare", record, through_link, code=1)
+        assert initial == snapshot(record)
     assert envelope("output", record, "--stream", "stdout", "--offset", "0", "--limit", "4")["bytes"] == 4
     assert run("output", record, "--stream", "stderr", "-q").stdout.decode() == "err\\u0000\ufffd"
     for name, payload in [("stdout", PAYLOAD), ("stderr", b"err\0\xff")]:

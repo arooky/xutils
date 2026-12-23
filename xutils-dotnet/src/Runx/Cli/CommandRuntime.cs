@@ -132,8 +132,8 @@ internal static class CommandRuntime
         }
     }
 
-    /// <summary>校验 --out：空串非法；已存在的普通文件非法。不创建目录（dry-run 用）。</summary>
-    internal static void ValidateOutPath(string outDir)
+    /// <summary>预演只做既有路径检查。实际写入由 OutputDirectory 逐段检查，不探测折叠后的另一条路径。</summary>
+    internal static void ValidateOutPath(string outDir, bool dryRun = true)
     {
         if (string.IsNullOrWhiteSpace(outDir))
         {
@@ -150,7 +150,7 @@ internal static class CommandRuntime
             throw RunxException.InvalidOut(outDir);
         }
 
-        if (File.Exists(full) && !Directory.Exists(full))
+        if (dryRun && File.Exists(full) && !Directory.Exists(full))
         {
             throw RunxException.InvalidOut(outDir);
         }
@@ -159,7 +159,7 @@ internal static class CommandRuntime
     /// <summary>创建 --out 目录（已存在则复用）。</summary>
     internal static OutputDirectory PrepareOutDirectory(string outDir)
     {
-        ValidateOutPath(outDir);
+        ValidateOutPath(outDir, dryRun: false);
         try
         {
             return OutputDirectory.Open(outDir, create: true);

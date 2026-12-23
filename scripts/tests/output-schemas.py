@@ -163,6 +163,13 @@ def contract(tool, executable, schemas, cwd):
 
     if tool == "runx":
         cmd = [sys.executable, "-I", "-c", "print('ok')"]
+        if os.name == "posix":
+            real = linked_parent(cwd)
+            mark = cwd / "started"
+            run("--json", "--out", "jump/../unexpected", "--", sys.executable, "-I", "-c",
+                "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", str(mark), code=3)
+            check(not mark.exists() and not any((p / "unexpected").exists() for p in (real, cwd)),
+                  "禁止的目录链接不能被 .. 消去并启动子命令")
         dry = run("--json", "--dry-run", "--tail-bytes", "2", "--", *cmd)
         check("stdout_tail" not in dry["result"] and dry["result"]["exit_code"] is None, "预演")
         saved = run("--json", "--out", "record", "--tail-bytes", "2", "--", *cmd)

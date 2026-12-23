@@ -82,6 +82,22 @@ if not a.expect_vulnerable:
         rows[-1]['passed'] &= json.loads(result.stdout)['error']['code'] == 'invalid_out'
         rows[-1]['passed'] &= list(victim.iterdir()) == [victim / 'protected'] and (victim / 'protected').read_bytes() == protected
 
+    d = root / 'parent-step'
+    (d / 'real/sub').mkdir(parents=True)
+    (d / 'jump').symlink_to('real/sub', target_is_directory=True)
+    (d / 'file').write_bytes(protected)
+    for target in [d / 'out', d / 'real/out']:
+        target.mkdir()
+        (target / 'stdout').write_bytes(protected)
+    for part in ['jump', 'file', 'missing']:
+        marker = d / 'started'
+        command = [sys.executable, '-I', '-c', 'import pathlib,sys; pathlib.Path(sys.argv[1]).touch()', str(marker)]
+        result = invoke('上级段之前检查-' + part, d / part / '..' / 'out', command, acceptable=(3,))
+        rows[-1]['passed'] &= json.loads(result.stdout)['error']['code'] == 'invalid_out' and not marker.exists()
+        rows[-1]['passed'] &= not (d / 'missing').exists() and (d / 'jump').is_symlink()
+        for target in [d / 'out', d / 'real/out']:
+            rows[-1]['passed'] &= list(target.iterdir()) == [target / 'stdout'] and (target / 'stdout').read_bytes() == protected
+
     for stream in ['stdout', 'stderr', 'run.json']:
         out = root / ('directory-item-' + stream.replace('.', '-'))
         (out / stream).mkdir(parents=True)

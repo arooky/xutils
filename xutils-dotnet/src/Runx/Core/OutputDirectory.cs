@@ -17,14 +17,34 @@ internal sealed partial class OutputDirectory : IDisposable
         var result = new OutputDirectory(path);
         try
         {
-            string root = Path.GetPathRoot(result.FullName)!;
+            // FullName 仅用于最终名字和诊断。原始的 link/..、file/.. 也必须逐段打开。
+            // 保留盘符相对路径的基准目录，UNC 与设备路径沿用系统对根的解析。
+            string givenRoot = Path.GetPathRoot(path)!;
+            string absolute = Path.IsPathFullyQualified(path) ? path
+                : Path.Join(Path.GetFullPath(givenRoot + "."), path[givenRoot.Length..]);
+            string root = Path.GetPathRoot(absolute)!;
             result.OpenDirectory(root, create: false);
             string current = root;
-            foreach (string part in result.FullName[root.Length..].Split(
-                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+            string[] parts = absolute[root.Length..].Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            int lastParent = Array.LastIndexOf(parts, "..");
+            for (int i = 0; i < parts.Length; i++)
             {
-                current = Path.Combine(current, part);
-                result.OpenDirectory(OperatingSystem.IsWindows() ? current : part, create);
+                string part = parts[i];
+                if (part == ".") continue;
+                if (part == "..")
+                {
+                    if (result.directories.Count > 1)
+                    {
+                        result.directories[^1].Dispose();
+                        result.directories.RemoveAt(result.directories.Count - 1);
+                        if (OperatingSystem.IsWindows()) current = Path.GetDirectoryName(current)!;
+                    }
+                    continue;
+                }
+                if (OperatingSystem.IsWindows()) current = Path.Combine(current, part);
+                // 只创建最后一个 .. 之后的目录，非法前缀不能留下临时层级。
+                result.OpenDirectory(OperatingSystem.IsWindows() ? current : part, create && i > lastParent);
             }
             return result;
         }
@@ -131,7 +151,8 @@ internal sealed partial class OutputDirectory : IDisposable
     {
         1 or 13 when !OperatingSystem.IsWindows() => new UnauthorizedAccessException(FullName),
         5 when OperatingSystem.IsWindows() => new UnauthorizedAccessException(FullName),
-        20 or 40 or 62 when !OperatingSystem.IsWindows() => RunxException.InvalidOut(FullName),
+        2 or 3 when OperatingSystem.IsWindows() => RunxException.InvalidOut(FullName),
+        2 or 20 or 40 or 62 when !OperatingSystem.IsWindows() => RunxException.InvalidOut(FullName),
         _ => new IOException($"输出目录读写失败（系统错误 {error}）"),
     };
 
