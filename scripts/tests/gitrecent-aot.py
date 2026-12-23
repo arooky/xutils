@@ -173,7 +173,9 @@ for name,args,code,exitcode in [
 missing=fixture/'不存在-🚀'
 query('missing-json','--json',str(missing),expected=4,error='not_found')
 out,err=call('missing-human',['--no-color',str(missing)],expected=4);assert out=='' and str(missing) in err
-query('not-repo','--json',str(home),expected=4,error='not_a_repo')
+# 允许将验收报告放在工作树内。非仓库夹具不能向上发现宿主仓库。
+query('not-repo','--json',str(home),expected=4,error='not_a_repo',
+      extra={'GIT_CEILING_DIRECTORIES':str(fixture)})
 query('not-directory','--json',str(empty),expected=3,error='not_a_directory')
 call('usage-missing-value',['--limit'],expected=2)
 query('git-missing','--json',extra={'PATH':str(home)},expected=4,error='git_not_found')
