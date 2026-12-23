@@ -13,13 +13,19 @@ internal sealed partial class MetadataNode : IDisposable
     internal bool IsLink => (Attributes & FileAttributes.ReparsePoint) != 0;
     internal DateTime MtimeUtc { get; }
 
-    private MetadataNode(SafeFileHandle? handle, string path)
+    private MetadataNode(SafeFileHandle? handle, string path, string? directoryOperand, bool resolveRoot)
     {
         this.handle = handle;
         FullPath = path;
         try
         {
             Attributes = handle is null ? File.GetAttributes(path) : File.GetAttributes(handle);
+            if (directoryOperand is not null && !IsDirectory && !IsLink) throw NewerxException.NotFound(directoryOperand);
+            if (resolveRoot && IsDirectory && !IsLink)
+            {
+                // 枚举也使用这个句柄。避免对含链接与 .. 的根再次按字面折叠，导致证据指向同名目录。
+                FullPath = new DirectoryInfo(DescriptorPath).LinkTarget ?? throw NewerxException.NotFound(path);
+            }
             MtimeUtc = DateTime.SpecifyKind(handle is null ? File.GetLastWriteTimeUtc(path) : File.GetLastWriteTimeUtc(handle), DateTimeKind.Utc);
         }
         catch { handle?.Dispose(); throw; }
@@ -29,13 +35,26 @@ internal sealed partial class MetadataNode : IDisposable
     {
         try
         {
-            // 保留BCL路径校验；P/Invoke的零终止字符串不能让内嵌NUL截断为另一个现有路径。
-            string full = Path.GetFullPath(path);
-            while (Path.EndsInDirectorySeparator(full))
+            string full = path;
+            bool requireDirectory = false;
+            if (parent is null)
             {
-                string trimmed = Path.TrimEndingDirectorySeparator(full);
-                if (trimmed == full) break;
-                full = trimmed;
+                // Linux 交由 openat 逐段解析。提前 GetFullPath 会吞掉链接或无效目录后的 ..。
+                ArgumentException.ThrowIfNullOrEmpty(path);
+                if (path.Contains('\0')) throw new ArgumentException("路径含 NUL", nameof(path));
+                if (!OperatingSystem.IsLinux()) full = Path.GetFullPath(path);
+
+                // 去掉末尾的分隔符和 Linux 的 /.，使 O_NOFOLLOW 作用于用户指定的末段。
+                // 仍需检查目录约束，不能误把 regular/ 当成 regular。
+                int end = full.Length, root = Path.GetPathRoot(full.AsSpan()).Length;
+                while (end > root)
+                {
+                    if (Path.EndsInDirectorySeparator(full.AsSpan(0, end))) end--;
+                    else if (OperatingSystem.IsLinux() && end >= 2 && full[end - 2] == '/' && full[end - 1] == '.') end--;
+                    else break;
+                }
+                requireDirectory = end != full.Length;
+                full = full[..end];
             }
             SafeFileHandle? opened = null;
             if (OperatingSystem.IsWindows())
@@ -61,7 +80,8 @@ internal sealed partial class MetadataNode : IDisposable
                 if (fd < 0) throw NativeError(path, Marshal.GetLastPInvokeError());
                 opened = new SafeFileHandle(fd, ownsHandle: true);
             }
-            return new MetadataNode(opened, path);
+            return new MetadataNode(opened, full, requireDirectory ? path : null,
+                OperatingSystem.IsLinux() && parent is null && enumerate);
         }
         catch (NewerxException) { throw; }
         catch (Exception error) when (error is ArgumentException or NotSupportedException)
@@ -72,12 +92,14 @@ internal sealed partial class MetadataNode : IDisposable
         { throw NewerxException.PermissionDenied(path); }
     }
 
+    private string DescriptorPath => $"/proc/self/fd/{handle!.DangerousGetHandle()}";
+
     internal List<string> Names()
     {
         try
         {
             if (OperatingSystem.IsWindows()) return WindowsNames();
-            string path = OperatingSystem.IsLinux() ? $"/proc/self/fd/{handle!.DangerousGetHandle()}" : FullPath;
+            string path = OperatingSystem.IsLinux() ? DescriptorPath : FullPath;
             return Directory.EnumerateFileSystemEntries(path).Select(Path.GetFileName).Select(name => name!).ToList();
         }
         catch (NewerxException) { throw; }

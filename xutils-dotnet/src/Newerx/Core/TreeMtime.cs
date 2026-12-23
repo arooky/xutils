@@ -24,19 +24,33 @@ internal static class TreeMtime
     /// <summary>
     /// 确认路径是非重解析点目录。文件 → invalid_path；重解析点 → not_a_file；缺失 → not_found。
     /// </summary>
-    internal static void EnsureRecursiveRoot(string path)
+    internal static MetadataNode OpenRecursiveRoot(string path)
     {
-        using MetadataNode node = MetadataNode.Open(path);
-        if (node.IsLink) throw NewerxException.NotAFile(path);
-        if (!node.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(path);
+        MetadataNode node = MetadataNode.Open(path, enumerate: OperatingSystem.IsLinux());
+        if (!node.IsLink && node.IsDirectory) return node;
+        node.Dispose();
+        throw node.IsLink ? NewerxException.NotAFile(path) : NewerxException.RecursiveRequiresDirectory(path);
     }
 
-    /// <summary>扫描一棵目录树。调用方应先对两侧 <see cref="EnsureRecursiveRoot"/>，以便非法组合在遍历前失败。</summary>
     internal static EffectiveMtime ReadEffective(string path)
+    {
+        using MetadataNode root = OpenRecursiveRoot(path);
+        return ReadEffective(root);
+    }
+
+    /// <summary>扫描一棵已经核实的目录树。复查以验证时取得的目录句柄为准。</summary>
+    internal static EffectiveMtime ReadEffective(MetadataNode root)
     {
         lock (ScanGate)
         {
-            return ReadEffectiveCore(path);
+            BeforeEnumerate?.Invoke(root.FullPath);
+            // NtOpenFile 的空相对名和 openat 的 "." 都表示句柄自身。
+            // 复查时间并按需申请枚举权限，避免再次解析输入路径时切换到同名目录。
+            using MetadataNode directory = MetadataNode.Open(root.FullPath, enumerate: true, parent: root,
+                name: OperatingSystem.IsWindows() ? "" : ".");
+            if (directory.IsLink) throw NewerxException.NotAFile(root.FullPath);
+            if (!directory.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(root.FullPath);
+            return ReadEffectiveCore(directory);
         }
     }
 
@@ -54,17 +68,16 @@ internal static class TreeMtime
         internal string Relative { get; } = relative;
         internal List<string> Names { get; } = node.Names();
         internal int Index { get; set; }
-        public void Dispose() => Node.Dispose();
+        public void Dispose()
+        {
+            // 根句柄由验证方持有。栈只负责自己打开的后代。
+            if (Relative.Length != 0) Node.Dispose();
+        }
     }
 
-    private static EffectiveMtime ReadEffectiveCore(string path)
+    private static EffectiveMtime ReadEffectiveCore(MetadataNode root)
     {
-        string rootFull = Path.GetFullPath(path);
-        BeforeEnumerate?.Invoke(rootFull);
-        using MetadataNode root = MetadataNode.Open(rootFull, enumerate: true);
-        if (root.IsLink) throw NewerxException.NotAFile(path);
-        if (!root.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(path);
-        var best = new ObservedNode(root.MtimeUtc, rootFull, "");
+        var best = new ObservedNode(root.MtimeUtc, root.FullPath, "");
         var stack = new Stack<DirFrame>();
         stack.Push(new DirFrame(root, ""));
         try
@@ -81,14 +94,19 @@ internal static class TreeMtime
                 // 较旧的文件无需拼接相对路径。目录仍要入栈，其后代可能更新。
                 if (!child.IsDirectory && child.MtimeUtc < best.MtimeUtc) continue;
                 string relative = frame.Relative.Length == 0 ? name : frame.Relative + "/" + name;
-                best = SelectEvidence(best, new ObservedNode(child.MtimeUtc, full, relative));
-                if (!child.IsDirectory) continue;
+                if (!child.IsDirectory)
+                {
+                    best = SelectEvidence(best, new ObservedNode(child.MtimeUtc, full, relative));
+                    continue;
+                }
                 BeforeEnumerate?.Invoke(full);
                 MetadataNode directory = MetadataNode.Open(full, enumerate: true, parent: frame.Node, name: name);
                 if (directory.IsLink) { directory.Dispose(); continue; }
                 if (!directory.IsDirectory) { directory.Dispose(); throw NewerxException.RecursiveRequiresDirectory(full); }
                 try { stack.Push(new DirFrame(directory, relative)); }
                 catch { directory.Dispose(); throw; }
+                // 避免将初次探测的旧时间或已被链接替换的目录留作证据。
+                best = SelectEvidence(best, new ObservedNode(directory.MtimeUtc, full, relative));
             }
         }
         finally { while (stack.Count > 0) stack.Pop().Dispose(); }

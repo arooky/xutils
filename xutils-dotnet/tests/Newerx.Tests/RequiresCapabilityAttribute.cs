@@ -29,6 +29,7 @@ public sealed class RequiresCapabilityAttribute : FactAttribute
             return capability switch
             {
                 "symlink" => ProbeDirLink(root, CliTests.DirLinkKind.Symlink),
+                "linux" => OperatingSystem.IsLinux() ? null : "仅 Linux 的原始路径解析",
                 "junction" => ProbeDirLink(root, CliTests.DirLinkKind.Junction),
                 "deny-list" => ProbeDenyList(root),
                 "content-block" => ProbeContentBlock(root),

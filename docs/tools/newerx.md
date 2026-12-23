@@ -1,8 +1,22 @@
 # newerx — 比较两个路径谁更新
 
-> 版本：v0.5.3 · 技术栈：C#/.NET
+> 版本：v0.5.4 · 技术栈：C#/.NET
 
 [日常用法与示例](../user/tools/newerx.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.5.4 实际比较路径
+
+Linux 下，若 `jump` 指向 `real/sub`，`newerx jump/../input other` 比较的是 `real/input` 和 `other`。用 `stat -c %Y jump/../input other` 可分别看到这两个时间，`test jump/../input -nt other` 返回 0 表示第一项更新。对已存在的普通文件，尾部加 `/`、`/.` 或作中间目录时，`stat` 报错。Newerx 沿用目录组件无法解析时的 `not_found`，返回 4，不输出胜者。Windows 保留原有的系统完整路径规则，普通文件末尾指定目录分隔符也返回 4。
+
+Linux 把比较路径的中间组件和 `..` 直接交给 `openat`。只去掉末尾的分隔符和 `/.` 来检查最终节点，并在同一元数据句柄上确认目录要求。末段链接即使写成 `link/` 或 `link/.` 也拒绝，返回 3。递归扫描两侧均使用通过验证的根目录句柄，证据的根路径来自 `/proc/self/fd`。这和目录项枚举一样要求能访问进程自己的文件描述符。扫描期间中间链接改指别处，不能把已打开的根替换成另一棵树。证据记录观察时的绝对路径，不保证改名后仍可按原名访问。
+
+两端在枚举前都基于已验证的句柄复查根目录和时间，并按已打开的父目录句柄访问后代。Windows 复查时申请目录枚举权限，证据仍按原始根的完整路径展示。子目录在准备枚举时再次核实类型，以实际用于枚举的句柄所读时间参与比较。复查时已变成链接的子目录直接跳过，不再保留先前探测到的时间。扫描期间仍可能发生后续变动，结果只反映逐项观察到的状态。
+
+## v0.5.4 响应文件路径与展开限制
+
+Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..` 不能提前相消，普通文件后接 `/../` 也不会退回同名文件。Windows 沿用系统完整路径规则。只在一次解析内按区分大小写的路径缓存成功读取的内容。Unix 合并中间的 `.` 和重复分隔符，保留 `..`，不同链接拼写可能分别读取。嵌套路径仍相对进程工作目录，保留 System.CommandLine 逐行分词、引号、整行注释和 BOM 识别。
+
+每次调用最多累计读取和展开 8 MiB 文件字节、65,536 个文件内分词、4,096 次响应文件引用。字节包括 BOM 和注释，分词包括嵌套的 `@文件`。顶层、空文件和缓存命中都按次计入引用，重复展开也重计相应字节和分词。三项分别限制长行、密集短参数和空文件反复引用，仍允许两次引用同一条 1,500 层的普通短路径链。超限按用法错误返回 2。位置复核只重放成功结果，不重读文件，也不重复计费。被拒绝的替换不能在复核时再次展开。
 
 ## v0.5.3 递归扫描的资源与验收
 
@@ -130,7 +144,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `--tolerance <duration>` | mtime 容差（§2.1.1）；缺省不传等于 0；比较的是节点 mtime 或有效 mtime |
 | `--recursive` | 目录对目录：有效 mtime 取根及非链接后代节点的最新 `LastWriteTimeUtc`，并给出证据路径（§2.1.2） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.5.3`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.5.4`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -177,7 +191,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 2. 否则在相对根路径上选择。分隔符一律归一为 `/`，按 Ordinal、区分大小写取最小者。
 3. 选择不得依赖目录枚举顺序或创建顺序。
 
-证据路径的值是该节点 `Path.GetFullPath` 之后的绝对路径。`first` / `second` 字段仍是调用方原样字符串。
+证据路径从已核实的根目录绝对路径开始，追加扫描到的各段名称。Linux 按实际打开的根目录定位，Windows 沿用系统完整路径。`first` / `second` 字段保留调用方原样字符串。
 
 遍历：
 
@@ -325,7 +339,7 @@ newerx --man > newerx.1
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -344,7 +358,7 @@ newerx --man > newerx.1
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -366,7 +380,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -388,7 +402,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -417,8 +431,8 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | `first_mtime` | 否 | 第一路径 UTC mtime。缺省为节点自身；`--recursive` 为有效 mtime |
 | `second_mtime` | 否 | 第二路径 UTC mtime。缺省为节点自身；`--recursive` 为有效 mtime |
 | `newer` | 否 | `"first"` / `"second"` / `"equal"` |
-| `first_evidence_path` | 仅 `--recursive` | 第一侧证据的 `Path.GetFullPath` 绝对路径。缺省模式无此键 |
-| `second_evidence_path` | 仅 `--recursive` | 第二侧证据的 `Path.GetFullPath` 绝对路径。缺省模式无此键 |
+| `first_evidence_path` | 仅 `--recursive` | 第一侧证据的绝对路径。缺省模式无此键 |
+| `second_evidence_path` | 仅 `--recursive` | 第二侧证据的绝对路径。缺省模式无此键 |
 
 人类轨与 `--json` 轨共用 `NewerReport`（conventions §3.1）。缺省模式的字段集合与 v0.3.1 相同。
 
@@ -430,7 +444,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 ## 5. 平台与编码规则
 
-- 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径。证据路径是 `Path.GetFullPath` 的绝对路径，分隔符随运行时平台
+- 路径参数在 Windows 上同时接受 `/` 与 `\`，Linux 按 POSIX 路径处理。证据绝对路径的分隔符随运行时平台。
 - 比较时不读文件内容。文本摘要与静默行以 LF 换行，JSON 用宿主行尾。重定向为无 BOM 的 UTF-8
 - mtime 一律按 UTC 比较与展示；不报告本地时区
 - 路径打开与属性读取交给操作系统；递归遍历不打开文件内容，特殊文件（FIFO 等）只取属性时间
@@ -488,7 +502,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.3`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.4`。
 
 ## 9. 实现与测试要点
 

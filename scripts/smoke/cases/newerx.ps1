@@ -11,7 +11,7 @@ if ($needNewerx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Newerx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.5.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.5.4' }
 
     Invoke-Case -Name '同一文件 mtime 相同' -Exe $Newerx -Expect 1 `
         -CliArgs @($newerxFirst, $newerxFirst) `
@@ -23,7 +23,7 @@ if ($needNewerx) {
         -RequiresPath $newerxFirst `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'newerx' -and $o.version -eq '0.5.3' -and
+            $o.tool -eq 'newerx' -and $o.version -eq '0.5.4' -and
                 $o.command -eq 'newerx' -and $null -ne $o.result -and
                 $o.result.newer -in @('first', 'second', 'equal')
         }
@@ -131,7 +131,7 @@ if ($needNewerx) {
                         "yyyy'-'MM'-'dd'T'HH':'mm':'ss'.'fffffff'Z'",
                         [cultureinfo]::InvariantCulture)
                 }
-                $o.version -eq '0.5.3' -and $o.ok -eq $true -and $o.result.newer -eq 'first' -and
+                $o.version -eq '0.5.4' -and $o.ok -eq $true -and $o.result.newer -eq 'first' -and
                     $gotMtime -eq $newerxMtimeText -and
                     $o.result.first_evidence_path -eq $newerxEvidence -and
                     $o.result.second_evidence_path -eq $newerxRightFull

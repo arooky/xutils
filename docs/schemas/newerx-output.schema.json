@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:newerx:output:0.5.3",
-  "title": "newerx 0.5.3 路径与目录树修改时间比较",
+  "$id": "urn:xutils:newerx:output:0.5.4",
+  "title": "newerx 0.5.4 路径与目录树修改时间比较",
   "description": "单个比较结果。仅递归比较完成时同时给出两侧证据路径。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "newerx"},
-    "version": {"const": "0.5.3"},
+    "version": {"const": "0.5.4"},
     "command": {"enum": ["newerx"]},
     "ok": {"type": "boolean"},
     "result": {},

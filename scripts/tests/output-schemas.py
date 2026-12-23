@@ -821,6 +821,12 @@ def contract(tool, executable, schemas, cwd):
         for name, timestamp in (("older", 1600000000), ("newer", 1600000100)):
             (cwd / name).touch()
             os.utime(cwd / name, (timestamp, timestamp))
+        if os.name == "posix":
+            real = linked_parent(cwd)
+            (real / "older").touch()
+            os.utime(real / "older", (1600000200, 1600000200))
+            linked = run("--json", "jump/../older", "newer")
+            check(linked["result"]["newer"] == "first", "应按原始路径比较实际节点")
         plain = run("--json", "newer", "older")
         malformed(plain, "newer", False)
         run("--json", "older", "newer", code=1)

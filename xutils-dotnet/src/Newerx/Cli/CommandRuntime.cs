@@ -70,10 +70,10 @@ internal static class CommandRuntime
     /// </summary>
     private static NewerReport CompareTrees(string first, string second, TimeSpan tolerance)
     {
-        TreeMtime.EnsureRecursiveRoot(first);
-        TreeMtime.EnsureRecursiveRoot(second);
-        EffectiveMtime firstNode = TreeMtime.ReadEffective(first);
-        EffectiveMtime secondNode = TreeMtime.ReadEffective(second);
+        using MetadataNode firstRoot = TreeMtime.OpenRecursiveRoot(first);
+        using MetadataNode secondRoot = TreeMtime.OpenRecursiveRoot(second);
+        EffectiveMtime firstNode = TreeMtime.ReadEffective(firstRoot);
+        EffectiveMtime secondNode = TreeMtime.ReadEffective(secondRoot);
         NewerSide newer = NewerCompare.Compare(firstNode.MtimeUtc, secondNode.MtimeUtc, tolerance);
         return new NewerReport(
             first,
