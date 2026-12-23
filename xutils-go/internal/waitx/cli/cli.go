@@ -463,7 +463,7 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, color bool, outcome cor
 	if ok && outcome.Report != nil {
 		if outcome.Report.Exec == nil {
 			elapsed := time.Duration(outcome.Report.ElapsedMs * float64(time.Millisecond))
-			fmt.Fprintln(stdout, output.FormatReady(outcome.Report.Kind, outcome.Report.Target, elapsed))
+			fmt.Fprintln(stdout, output.FormatReady(outcome.Report.Kind, outcome.Report.DisplayTarget(), elapsed))
 		}
 		return outcome.ExitCode
 	}

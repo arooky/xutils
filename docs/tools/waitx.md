@@ -1,8 +1,14 @@
 # waitx — 等到条件成立
 
-> 状态：v0.11.1 等待截止与后续命令 · 技术栈：Go · 版本目标：0.11.1
+> 状态：v0.11.2 Linux 进程名与反向判断 · 技术栈：Go · 版本目标：0.11.2
 
 [日常用法与示例](../user/tools/waitx.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.11.2 Linux 进程名与反向判断
+
+Linux 的 `/proc/<pid>/comm` 在名字之后附加一个 LF。给受控进程命名为 `job`、`job\r`、`job\n` 或带空格的 `job `，读到的末尾分别是一个 LF、CR 加 LF、两个 LF 或空格加 LF。沿用 Pidofx 和 Proctree 的做法，只去掉内核附加的一个 LF。直接传给 `waitx --once name job` 的查询只匹配第一种。名称中的首尾空白也参与比较，旧脚本若曾用空格对齐参数，应先删掉多余空格。纯空白名字仍无效。
+
+能看到一个命中就足以证明存在。已枚举的 PID 在读取前消失时跳过。若其他名字不可读，不能根据零命中证明进程已全部退出。此时 `--invert` 不会触发后续命令。单次检查无权限时返回 5，其余单项读取异常或短读返回 1 和 `process table incomplete`。等待模式重试，超时仍为 124。此检查只覆盖当前进程可见范围，无法发现系统完全隐藏的条目。
 
 ## v0.11.0 文件稳定观察
 
@@ -129,7 +135,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.11.1` |
+| `-V, --version` | 版本，输出 `waitx 0.11.2` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -227,10 +233,10 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 
 进程枚举是 I/O（快照非原子、进程可在两次探测之间出现/消失、PID 复用），禁止当纯函数。不杀进程、不按 PID 复用消歧。不改 pidofx 源码、不抽公共匹配库。
 
-- `target` 为进程名；JSON / 人类轨回显用户原文。trim 后为空 → 输入无效（退出码 **3**），**不进入**等待循环。
+- `target` 为进程名。Linux 下按进程名原始字节匹配，`result.target` 保留合法 UTF-8 输入，非法字节沿用 JSON 编码器的替换规则，人类轨对控制字符和首尾空白使用带引号的单行转义。trim 后为空 → 输入无效（退出码 **3**），**不进入**等待循环。
 - 缺省（无 `--invert`）满足条件：本次快照里 **至少有一个** 匹配进程。
-- `--invert` 满足条件：本次快照里 **没有** 匹配进程。
-- `--once` 且零匹配 → 退出码 **1**（**写死，不是 124**）。`--once` 且至少一命中 → **0**。smoke 只跑 `--once` 对一个肯定不存在的名字，**不得**无 `--once` 等待一个永不出现的名字。
+- `--invert` 满足条件：本次快照未见匹配进程，且可见进程的名字没有读取缺口。
+- `--once` 且完整扫描后零匹配 → 退出码 **1**（**写死，不是 124**）。`--once` 且至少一命中 → **0**。smoke 只跑 `--once` 对一个肯定不存在的名字，**不得**无 `--once` 等待一个永不出现的名字。
 - `--contains` / `--expect-status` / `--insecure` / `--method` / `--header` / `--user` 用于 `name` → 用法错误（退出码 **2**）。
 - 可与 `--once` / `--invert` / `--` 组合；`--` 仍仅在本应退出 **0** 之后 spawn。
 - 匹配对齐 pidofx v0.1 名字规则（**不**启用 pidofx 的 `--command-line` 子串，不匹配完整路径）：
@@ -270,7 +276,7 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 | `http` | 非期望状态，或连接/TLS 失败，或 `--contains` 未命中（即正向探测不满足） | 正向探测满足（期望状态且可选子串命中） |
 | `pid` | 该 PID **存在**（`alive`；含权限不足仍视为存在） | 该 PID 不存在（`not found`） |
 | `unix` | 连不上（路径不存在、非套接字、拒绝、超时；与正向「未满足」同一集合） | AF_UNIX 流套接字 connect 成功 |
-| `name` | 本次快照 **零匹配**（`not found`） | 至少有一个匹配进程（`alive`） |
+| `name` | 可见进程的名字读取完整且 **零匹配**（`not found`） | 至少有一个匹配进程（`alive`） |
 | `udp` | 收不到应答（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | 收到任意 UDP 应答（`replied`） |
 
 **file 空约定**（本版必须写死，禁止实现时另猜）：
@@ -484,7 +490,7 @@ waitx --once --user waitx:secret http http://127.0.0.1:1/
 | 2 | 用法错误 | 未知 flag、缺 `kind`/`target`、非法 kind、负超时、间隔 ≤0、`--contains` 空串或用于 tcp/pid/unix/name/udp、`--expect-status` / `--insecure` / `--method` / `--header` / `--user` 用于错误 kind、未知 `--method`、有 `--` 但缺少命令、无 `--` 时多余参数 |
 | 3 | 输入无效 | duration 无法解析、`--expect-status` 非整数、tcp/udp host:port 语法/端口非法、http URL 非法或缺 scheme、pid 非正整数或越界、`--header` 缺 `:` 或名称为空、`--user` 缺 `:` 或用户名为空、unix 路径为空、name 进程名为空、Windows 不支持 AF_UNIX（`unsupported_platform`） |
 | 4 | 资源不存在 | **不占用**：目标不存在是「未就绪」而不是「参数所指资源缺失」；等待走 124，`--once` 走 1。命令未找到走 **127**（shell 惯例），不是 4 |
-| 5 | 权限不足 | `--once` 且 `file --contains` 因权限无法读取，或 `--once name` 整次进程表无法枚举；等待模式不因单次权限失败立即退出。不 spawn |
+| 5 | 权限不足 | `--once` 且 `file --contains` 因权限无法读取，或 `--once name` 整次进程表无法枚举、Linux 未见匹配且有进程名无权读取。等待模式不因单次权限失败立即退出，不启动后续命令 |
 | 10–63 | 工具自定义 | 暂无占用 |
 | 124 | 超时 | 非 `--once` 且在 `--timeout` 内条件从未满足（`--timeout 0` 时本码不因墙钟触发）。不 spawn |
 | 126 | 找到但无法启动 | 探测成功后 `exec.Command.Start()` 失败（shell 惯例） |
@@ -506,7 +512,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -530,7 +536,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -558,7 +564,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -585,7 +591,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -612,7 +618,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -645,7 +651,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -669,7 +675,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -693,7 +699,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -722,7 +728,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -749,7 +755,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.1",
+  "version": "0.11.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -807,7 +813,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 | `usage_error` | 2 | flag / kind / 选项组合非法、未知 `--method`、`--user` 用于非 http、缺 `--` 命令、无 `--` 多余参数 |
 | `invalid_input` | 3 | duration / URL / host:port / udp `host port` / 状态码列表 / pid / `--header` / `--user` 缺 `:` 或空用户 / unix 空路径 / name 空进程名无法解析 |
 | `unsupported_platform` | 3 | Windows 且 OS 不支持 AF_UNIX（`unix` kind，进入等待循环前） |
-| `permission_denied` | 5 | `--once` 文件内容探测权限不足，或 `--once name` 整次进程表无法枚举 |
+| `permission_denied` | 5 | `--once` 文件内容探测权限不足，或 `--once name` 整次进程表无法枚举、Linux 未见匹配且有进程名无权读取 |
 | `command_not_found` | 127 | 探测成功后命令未找到 |
 | `command_failed` | 透传该次命令退出码（Start 失败为 126） | 探测成功后命令非 0 或无法启动 |
 
@@ -903,7 +909,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `linux-x64` / `osx-arm64` | `waitx` |
 
 - 历史版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `waitx 0.11.1`。
+- `-V/--version` 输出 `waitx 0.11.2`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 

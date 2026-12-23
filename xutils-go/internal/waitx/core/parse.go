@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -248,7 +249,7 @@ func ParseUnixTarget(target string) (string, *Error) {
 	return s, nil
 }
 
-// ParseNameTarget 校验进程名：trim 后非空。返回 trim 后的名字供探测使用。
+// ParseNameTarget 拒绝纯空白，Linux 的 comm 本身可以包含首尾空白。
 func ParseNameTarget(target string) (string, *Error) {
 	s := strings.TrimSpace(target)
 	if s == "" {
@@ -256,6 +257,9 @@ func ParseNameTarget(target string) (string, *Error) {
 			Code:    CodeInvalidInput,
 			Message: fmt.Sprintf("name 进程名不能为空：%q", target),
 		}
+	}
+	if runtime.GOOS == "linux" {
+		return target, nil
 	}
 	return s, nil
 }

@@ -4,11 +4,16 @@
 // 禁止依赖 cli/output；时钟、睡眠与探测通过接口注入。
 package core
 
-import "time"
+import (
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.11.1"
+	Version     = "0.11.2"
 	CommandName = "waitx"
 )
 
@@ -82,6 +87,15 @@ type WaitReport struct {
 	StableForMs *float64    `json:"stable_for_ms,omitempty"`
 	LastMessage string      `json:"last_message"`
 	Exec        *ExecReport `json:"exec,omitempty"`
+}
+
+// DisplayTarget 保留 JSON 的原始查询，终端上将特殊进程名限定为一行。
+func (r *WaitReport) DisplayTarget() string {
+	if r.Kind == string(KindName) && (strings.TrimSpace(r.Target) != r.Target ||
+		strings.IndexFunc(r.Target, unicode.IsControl) >= 0 || strings.ContainsAny(r.Target, "\u2028\u2029")) {
+		return strconv.Quote(r.Target)
+	}
+	return r.Target
 }
 
 // Error 是 waitx 自身的结构化错误。

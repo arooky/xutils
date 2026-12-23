@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 func TestNameMatchesWindows(t *testing.T) {
 	t.Parallel()
@@ -52,8 +55,12 @@ func TestParseNameTarget(t *testing.T) {
 		t.Fatalf("got %q %v", got, err)
 	}
 	got, err = ParseNameTarget("  waitx  ")
-	if err != nil || got != "waitx" {
-		t.Fatalf("trim got %q %v", got, err)
+	want := "waitx"
+	if runtime.GOOS == "linux" {
+		want = "  waitx  "
+	}
+	if err != nil || got != want {
+		t.Fatalf("进程名 got %q %v，期望 %q", got, err, want)
 	}
 	if _, e := ParseNameTarget(""); e == nil || e.Code != CodeInvalidInput {
 		t.Fatalf("空名应 invalid_input：%v", e)

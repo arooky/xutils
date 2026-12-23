@@ -2,8 +2,11 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
+
+var errPartialNameRead = errors.New("process table incomplete")
 
 // NameMatches 对齐 pidofx v0.1 名字规则（纯函数，无 I/O）。
 // Windows：ASCII 大小写不敏感，可省略 .exe；Linux/其它：精确 comm，大小写敏感。
@@ -31,13 +34,26 @@ func stripExeSuffix(s string) string {
 	return s
 }
 
-// probeName 缺省等到至少有一个匹配进程：有命中则就绪，零匹配则未就绪。
+// probeName 存在一个命中即可证明正在运行。只有完整的零命中才能证明反向条件。
 func probeName(_ context.Context, target string) ProbeResult {
 	query, err := ParseNameTarget(target)
 	if err != nil {
-		return ProbeResult{OK: false, Message: "not found"}
+		return ProbeResult{Message: "invalid name", incomplete: true}
 	}
-	n, enumErr := countMatchingProcesses(query)
+	return nameResult(countMatchingProcesses(query))
+}
+
+func nameResult(n int, enumErr error) ProbeResult {
+	if n > 0 {
+		detail := fmt.Sprintf("%d matching", n)
+		if enumErr != nil {
+			detail = "at least " + detail
+		}
+		return ProbeResult{OK: true, Message: "alive", Detail: detail}
+	}
+	if errors.Is(enumErr, errPartialNameRead) {
+		return ProbeResult{Message: errPartialNameRead.Error(), Detail: enumErr.Error(), incomplete: true}
+	}
 	if enumErr != nil {
 		return ProbeResult{
 			OK:        false,
@@ -45,9 +61,6 @@ func probeName(_ context.Context, target string) ProbeResult {
 			PermError: true,
 			Detail:    enumErr.Error(),
 		}
-	}
-	if n > 0 {
-		return ProbeResult{OK: true, Message: "alive", Detail: fmt.Sprintf("%d matching", n)}
 	}
 	return ProbeResult{OK: false, Message: "not found"}
 }

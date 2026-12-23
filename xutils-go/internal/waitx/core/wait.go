@@ -66,14 +66,14 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		probe = realProbe(opts)
 	}
 
-	displayTarget := opts.Target
+	target := opts.Target
 	if opts.Kind == KindHTTP {
-		displayTarget = redactHTTPText(displayTarget)
+		target = redactHTTPText(target)
 	}
 	start := now()
 	report := &WaitReport{
 		Kind:        string(opts.Kind),
-		Target:      displayTarget,
+		Target:      target,
 		Once:        opts.Once,
 		Invert:      opts.Invert,
 		IntervalMs:  DurationMs(opts.Interval),
@@ -81,6 +81,7 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		TimeoutMs:   TimeoutMsPtr(opts.Timeout),
 	}
 
+	displayTarget := report.DisplayTarget()
 	limited := !opts.Once && opts.Timeout > 0
 	base := ctx
 	if limited {

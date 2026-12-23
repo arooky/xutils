@@ -865,6 +865,14 @@ def contract(tool, executable, schemas, cwd):
             malformed(killed, "signal", {"number": 0, "name": ""})
             reject({**killed, "result": {**detail, "code": -1}})
     elif tool == "waitx":
+        if sys.platform == "linux":
+            with process_name() as name:
+                run("--once", "--json", "name", name)
+                run("--once", "--json", "name", name.rstrip(), code=1)
+                mark = cwd / "unexpected"
+                row = run("--once", "--json", "--invert", "name", name, "--", sys.executable,
+                          "-I", "-c", "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()", str(mark), code=1)
+                check(not mark.exists() and row["result"]["satisfied"] is False, "不应执行反向等待的子命令")
         (cwd / "data").touch()
         run("--json", "--once", "file", "data")
         row = run("--json", "file", "data", "--interval", "20ms", "--stable-for", "50ms", "--timeout", "3s")
