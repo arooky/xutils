@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.5.2 深度边界按需读取 · 技术栈：Go · 版本目标：0.5.2
+> 状态：v0.5.3 普通目录分批扫描 · 技术栈：Go · 版本目标：0.5.3
 
 [日常用法与示例](../user/tools/emptyx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -14,9 +14,18 @@
 
 </details>
 
+## v0.5.3 普通目录分批扫描
+
+例如 `emptyx --kind dir demo` 即使在开头找到一个空目录，也要检查余下的名字和子树。对照 [Go 标准库目录读取接口](https://go.dev/src/os/dir.go)，`os.ReadDir("demo")` 一次返回按文件名排序的目录项，失败时可能同时返回部分条目和错误。这里改用打开目录后的 `File.ReadDir(n)`，以正数分批取目录项。目录项的类型只用于安排处理顺序，仍以 `Lstat` 确认当前对象。每批数量只影响单批工作内存和单次读取的范围，不限制目录大小。
+
+- 普通目录读到 `io.EOF` 才算枚举完成。只请求目录、只请求文件、遇到隐藏项或匹配排除规则，都不能提前结束本层。只有抵达深度边界、不再访问子项时，才在读到第一个名字后结束。未读到任何名字且正常结束，才可报告空目录。
+- 普通目录中无须输出的普通文件只计数，跳过被排除的项。需要处理的子项按文件名排序，保持错误和跳过链接的深度优先顺序。进入下一层之前关闭目录。多根按参数顺序去重，最终结果仍按展示路径排序。待处理的子目录、链接、命中和错误较多时，内存仍随之增长。
+- 打开或枚举失败时，丢弃该目录尚未确认的子项。根失败不返回部分报告，深层失败记录该目录并保留其它成功分支。已经读到的名字在查询时消失，按子项访问失败处理，父目录仍非空。扫描不提供原子快照，新增或删除的条目是否可见取决于文件系统和时机。
+- 验收包括首项及末项命中、无命中、五万同级文件、多层和多空目录。核对读取项数、取消、句柄释放、权限、部分读取错误、增删、链接、去重、访问计数与输出顺序。对同一夹具重复测量实物与核心扫描分配。
+
 ## v0.5.2 深度边界按需读取
 
-普通目录遍历沿用 Go 标准库 `os.ReadDir` 的按文件名排序结果，保留跨目录和多根结果的最终排序。执行 `emptyx --max-depth 0 demo` 时，直接子目录只请求一个目录项（`File.ReadDir(1)`）。打开或读取失败仍记录错误，未取得目录项且读到 `io.EOF` 才认定为空。发现首项后不再继续枚举，后续批次可能出现的错误也不再探测。
+该版普通目录遍历沿用 Go 标准库 `os.ReadDir` 的按文件名排序结果，保留跨目录和多根结果的最终排序。执行 `emptyx --max-depth 0 demo` 时，直接子目录只请求一个目录项（`File.ReadDir(1)`）。打开或读取失败仍记录错误，未取得目录项且读到 `io.EOF` 才认定为空。发现首项后不再继续枚举，后续批次可能出现的错误也不再探测。
 
 例如 `demo/a` 为空、`demo/b` 只有 `.hidden`、`demo/c` 只有 `skip.txt` 时，`emptyx --max-depth 0 --exclude skip.txt demo` 只报告 `demo/a`。排除项、隐藏项和链接都占用实际目录项，未进入的子项不计入访问统计。
 
@@ -139,7 +148,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.5.2` |
+| `-V, --version` | 版本，输出 `emptyx 0.5.3` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -166,7 +175,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 「空」的定义（写死）：
 
 - **空文件**：`Lstat` 后为普通文件且 `Size()==0`。不打开、不读内容。仅含空白或换行的文件字节数 > 0，**不是**空文件。
-- **空目录**：`ReadDir` 返回的目录项数量为 **0**（Go 的 `ReadDir` 不含 `.` / `..`）。目录里只要有任意条目（含空文件、子目录、链接）就**不是**空目录——「只含空文件的目录」是 deep-empty，本版不做。
+- **空目录**：读到末尾且目录项数量为 **0**（Go 的 `ReadDir` 不含 `.` / `..`）。目录里只要有任意条目（含空文件、子目录、链接）就**不是**空目录——「只含空文件的目录」是 deep-empty，本版不做。
 - 顶层路径本身若是空目录或零字节文件，列入结果（仍受 `--kind` / `--max-depth` / `--exclude` 过滤；扫描根自身不参与 `--exclude` glob）。
 - 顶层路径是非空目录时，递归其子树（受 `--max-depth` 限制），**不**把该顶层目录自身报成空。
 
@@ -221,7 +230,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 - **祖先链判环**（对齐 sizex / hashx，文档语义，**不复制源码**）：遍历时维护当前 DFS 祖先链的目标标识集合。Unix 用 `dev+inode`（`syscall.Stat`），Windows 用卷序列号+文件索引（`GetFileInformationByHandle`）。进入目录（含跟随后的目标）时 push，离开时 pop。仅当跟随目标已是「根到当前节点路径上的祖先」时判为环——跳过该链接、`errors[].code="symlink_loop"`、退出码 **1**（部分失败），遍历终止于该链接、不死循环。
 - **兄弟 DAG 不是环**：两个链接指向同一目标照常进入；展示路径不同可各列一次。判环只与当前祖先栈比较，不与全局已访问集合比较。
 - 顶层路径本身是目录链接：缺省跳过该根，`-L` 时进入目标。根末尾即使带一个或多个本机分隔符也遵守此规则。预检与遍历仅为识别链接去掉尾分隔符，保留卷根、文件系统根和原始输入回显。普通文件带尾分隔符仍按系统原有行为处理。检查范围是根的最后一个路径分量，不防御中间分量的链接或并发替换。
-- 跟随后的空目录以链接的展示路径列入结果（目标目录 `ReadDir` 条数为 0）。
+- 跟随后的空目录以链接的展示路径列入结果（目标目录读到末尾且无条目）。
 - JSON：`follow` 恒为 bool；未指定 `-L` 时为 `false`。
 - 不提供 `--no-follow`。`-L` 是开关，缺省关闭。
 
@@ -263,7 +272,7 @@ v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具�
 |---|----------|------------------------------|
 | 1 | `emptyx --kind file .` | 人类轨按路径升序输出 `file\tbuild/empty.txt`、`file\tsub/z.txt`、`file\tz.txt`；不含非空文件与非空目录 |
 | 2 | `emptyx --kind dir --exclude build .` | 输出 `dir\tempty`、`dir\tsub/deeper`；`build/` 下空目录与空文件都不出现（排除不进入） |
-| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.5.2"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
+| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.5.3"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
 | 4 | `emptyx --max-depth 0 .` | 只输出深度 0 的 `dir\tempty` 与 `file\tz.txt`；`sub/`、`build/` 内项不出现 |
 | 5 | `emptyx -q --kind dir .` | stdout 每行仅路径：`build/empty-cache`、`empty`、`sub/deeper`；不带 `dir<TAB>` 前缀 |
 | 6 | `emptyx -0 --kind file .` | 与示例 1 的三条路径相同，每条路径后仅一个 NUL |
@@ -332,7 +341,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -359,7 +368,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -467,7 +476,7 @@ file	z.txt
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.5.2 | 说明 |
+| 文件 | v0.5.3 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
 | `scripts/smoke/cases/emptyx.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
@@ -496,8 +505,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 源码版本 `0.5.2`。
-- `-V/--version` 输出 `emptyx 0.5.2`。
+- 源码版本 `0.5.3`。
+- `-V/--version` 输出 `emptyx 0.5.3`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

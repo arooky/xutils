@@ -3,11 +3,10 @@ package core
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -50,11 +49,18 @@ func lstatNode(path string) (os.FileInfo, error) {
 
 // Scan 对顶层路径做只读遍历，列出零字节文件与空目录。kinds 在写入 items 时过滤。文件系统是 I/O。
 func Scan(ctx context.Context, req ScanRequest) Outcome {
+	return scan(ctx, req, openDirectory)
+}
+
+func scan(ctx context.Context, req ScanRequest, open func(string) (directory, error)) Outcome {
 	if err := ctx.Err(); err != nil {
 		return interruptOutcome()
 	}
 
 	for _, root := range req.Roots {
+		if ctx.Err() != nil {
+			return interruptOutcome()
+		}
 		if _, err := lstatNode(root); err != nil {
 			return topLevelAccessError(root, err)
 		}
@@ -67,7 +73,11 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		if err := ctx.Err(); err != nil {
 			return interruptOutcome()
 		}
-		if err := walkRoot(ctx, root, report, seen, req); err != nil {
+		w := walker{
+			ctx: ctx, root: root, req: req, report: report, seen: seen,
+			ancestors: map[dirKey]struct{}{}, open: open,
+		}
+		if err := w.visit(root); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return interruptOutcome()
 			}
@@ -76,9 +86,7 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		}
 	}
 
-	sort.Slice(report.Items, func(i, j int) bool {
-		return report.Items[i].Path < report.Items[j].Path
-	})
+	slices.SortFunc(report.Items, func(a, b Item) int { return strings.Compare(a.Path, b.Path) })
 	report.EmptyFiles = 0
 	report.EmptyDirs = 0
 	for _, it := range report.Items {
@@ -128,168 +136,144 @@ func topLevelAccessError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]string, req ScanRequest) error {
-	ancestors := map[dirKey]struct{}{}
-	return visit(ctx, root, root, report, seen, req, ancestors)
+type walker struct {
+	ctx       context.Context
+	root      string
+	req       ScanRequest
+	report    *EmptyReport
+	seen      map[string]string
+	ancestors map[dirKey]struct{}
+	open      func(string) (directory, error)
 }
 
-// visit 递归访问一个节点。不用 filepath.WalkDir：它不进入符号链接目录，无法做祖先链 push/pop。
-func visit(ctx context.Context, root, path string, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
+// 先确认节点可访问，再按相对路径和裸名排除。根自身不参与 glob。
+func (w *walker) inspect(path string) (os.FileInfo, error) {
 	info, err := lstatNode(path)
-	if err != nil {
-		if path == root {
-			return err
-		}
-		appendDeepError(report, path, err)
-		return nil
-	}
-
-	display := path
-
-	// 排除先于深度截断与跟随（设计文档 §2.2）；根自身不参与 glob。
-	if path != root && len(req.Exclude) > 0 {
-		rel, rerr := filepath.Rel(root, path)
+	if err == nil && path != w.root && len(w.req.Exclude) > 0 {
+		rel, rerr := filepath.Rel(w.root, path)
 		if rerr != nil {
 			rel = path
 		}
-		if MatchExclude(rel, info.Name(), req.Exclude) {
-			return nil
+		if MatchExclude(rel, info.Name(), w.req.Exclude) {
+			return nil, nil
 		}
+	}
+	return info, err
+}
+
+func (w *walker) visit(path string) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
+	info, err := w.inspect(path)
+	if err != nil {
+		if path == w.root {
+			return err
+		}
+		appendDeepError(w.report, path, err)
+		return nil
+	}
+	if info == nil {
+		return nil
 	}
 
 	if isSkippedLink(info, path) {
-		return visitLink(ctx, root, path, display, info, report, seen, req, ancestors)
+		return w.visitLink(path)
 	}
 
 	if info.IsDir() {
-		return enterDir(ctx, root, path, display, report, seen, req, ancestors)
+		return w.enterDir(path)
 	}
 
 	if info.Mode().IsRegular() {
-		if !withinDepth(req.MaxDepth, nodeDepth(root, path)) {
-			return nil
-		}
-		report.VisitedFiles++
+		w.report.VisitedFiles++
 		if info.Size() == 0 {
-			addItem(report, seen, display, KindFile, req.Kinds)
+			addItem(w.report, w.seen, path, KindFile, w.req.Kinds)
 		}
 	}
 	return nil
 }
 
-func visitLink(ctx context.Context, root, path, display string, info os.FileInfo, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
-	_ = info
-	if !req.Follow {
-		report.SkippedLinks++
-		report.SkippedPaths = append(report.SkippedPaths, display)
+func (w *walker) visitLink(path string) error {
+	if !w.req.Follow {
+		w.report.SkippedLinks++
+		w.report.SkippedPaths = append(w.report.SkippedPaths, path)
 		return nil
 	}
 
 	targetInfo, err := os.Stat(linkProbePath(path))
 	if err != nil {
-		if path == root && os.IsPermission(err) {
+		if path == w.root && os.IsPermission(err) {
 			return err
 		}
-		appendDeepError(report, display, err)
+		appendDeepError(w.report, path, err)
 		return nil
 	}
 	if !targetInfo.IsDir() {
 		// 文件符号链接即使用了 -L 也不报成空文件。
-		report.SkippedLinks++
-		report.SkippedPaths = append(report.SkippedPaths, display)
+		w.report.SkippedLinks++
+		w.report.SkippedPaths = append(w.report.SkippedPaths, path)
 		return nil
 	}
 
-	id, ok := dirID(path)
-	if ok {
-		if _, onChain := ancestors[id]; onChain {
-			report.Errors = append(report.Errors, ScanError{
-				Path:    display,
-				Code:    CodeSymlinkLoop,
-				Message: "跟随目录链接时检测到环（目标为当前路径祖先）",
-			})
-			return nil
-		}
-	}
-	return enterDir(ctx, root, path, display, report, seen, req, ancestors)
+	return w.enterDir(path)
 }
 
-func enterDir(ctx context.Context, root, path, display string, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
-	var pushed dirKey
-	pushedOK := false
-	if req.Follow {
+func (w *walker) enterDir(path string) error {
+	if w.req.Follow {
 		if id, ok := dirID(path); ok {
-			if _, onChain := ancestors[id]; onChain {
-				// 普通目录沿词法路径不应撞上祖先；防御性跳过以免死循环。
-				report.Errors = append(report.Errors, ScanError{
-					Path:    display,
+			if _, onChain := w.ancestors[id]; onChain {
+				w.report.Errors = append(w.report.Errors, ScanError{
+					Path:    path,
 					Code:    CodeSymlinkLoop,
 					Message: "跟随目录链接时检测到环（目标为当前路径祖先）",
 				})
 				return nil
 			}
-			ancestors[id] = struct{}{}
-			pushed = id
-			pushedOK = true
+			w.ancestors[id] = struct{}{}
+			defer delete(w.ancestors, id)
 		}
 	}
-	if pushedOK {
-		defer delete(ancestors, pushed)
-	}
 
-	report.VisitedDirs++
-	boundary := req.MaxDepth != nil && childDepth(root, path) > *req.MaxDepth
-	entries, readErr := readChildren(path, boundary)
+	w.report.VisitedDirs++
+	boundary := w.req.MaxDepth != nil && childDepth(w.root, path) > *w.req.MaxDepth
+	entries, readErr := w.readChildren(path, boundary)
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
 	if readErr != nil {
-		if path == root {
+		if path == w.root {
 			return readErr
 		}
-		appendDeepError(report, display, readErr)
+		appendDeepError(w.report, path, readErr)
 		return nil
 	}
-	if len(entries) == 0 && withinDepth(req.MaxDepth, nodeDepth(root, path)) {
-		addItem(report, seen, display, KindDir, req.Kinds)
-	}
-	if boundary {
+	if !entries.nonempty && (w.req.MaxDepth == nil || nodeDepth(w.root, path) <= *w.req.MaxDepth) {
+		addItem(w.report, w.seen, path, KindDir, w.req.Kinds)
 		return nil
 	}
 
-	for _, e := range entries {
-		child := childPath(path, e.Name())
-		if err := visit(ctx, root, child, report, seen, req, ancestors); err != nil {
+	// 只在本层成功读完后提交计数和候选，避免读取中途失败留下半份报告。
+	w.report.VisitedFiles += entries.files
+	// 按同层名称排序，保留多根去重、深度优先错误和 -vv 跳过链接的顺序。
+	slices.SortFunc(entries.pending, func(a, b child) int { return strings.Compare(a.path, b.path) })
+	for _, child := range entries.pending {
+		if err := w.ctx.Err(); err != nil {
 			return err
+		}
+		switch {
+		case child.err != nil:
+			appendDeepError(w.report, child.path, child.err)
+		case child.emptyFile:
+			addItem(w.report, w.seen, child.path, KindFile, w.req.Kinds)
+		default:
+			// 递归前重新确认类型，避免把排队期间替换成的链接当成普通目录。
+			if err := w.visit(child.path); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
-}
-
-// 普通遍历由 os.ReadDir 按名称排序。深度边界只判断物理目录是否为空，
-// 即使首项被排除、隐藏或指向链接，该目录也不为空。
-func readChildren(path string, boundary bool) ([]os.DirEntry, error) {
-	if !boundary {
-		return os.ReadDir(path)
-	}
-	dir, err := os.OpenFile(path, os.O_RDONLY|directoryFlag, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(1)
-	if err == io.EOF && len(entries) == 0 {
-		return nil, nil
-	}
-	return entries, err
-}
-
-func withinDepth(max *int, depth int) bool {
-	if max == nil {
-		return true
-	}
-	return depth <= *max
 }
 
 func appendDeepError(report *EmptyReport, path string, err error) {

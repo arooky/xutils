@@ -89,7 +89,7 @@ func TestHelpExamples(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.5.2" || !env.OK {
+		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.5.3" || !env.OK {
 			t.Fatalf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
