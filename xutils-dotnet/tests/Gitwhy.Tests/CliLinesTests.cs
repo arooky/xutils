@@ -173,6 +173,7 @@ public class CliLinesTests
     {
         using var repo = new CliTests.TempRepo();
         repo.Commit("a.txt", "1\n", "c1");
+        string first = repo.RevParse("HEAD^{commit}");
         repo.Commit("a.txt", "2\n", "c2");
         string second = repo.RevParse("HEAD^{commit}");
         repo.Commit("a.txt", "3\n", "c3");
@@ -181,8 +182,13 @@ public class CliLinesTests
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
         Assert.Equal(second, result.GetProperty("revision").GetString());
         Assert.Equal("c2", result.GetProperty("subject").GetString());
-        Assert.Equal(2, result.GetProperty("commits").GetArrayLength());
-        Assert.DoesNotContain("c3", json.StdOut);
+        Assert.Equal(second, result.GetProperty("sha").GetString());
+        JsonElement commits = result.GetProperty("commits");
+        Assert.Equal(2, commits.GetArrayLength());
+        Assert.Equal(second, commits[0].GetProperty("sha").GetString());
+        Assert.Equal("c2", commits[0].GetProperty("subject").GetString());
+        Assert.Equal(first, commits[1].GetProperty("sha").GetString());
+        Assert.Equal("c1", commits[1].GetProperty("subject").GetString());
     }
 
     [Fact]
