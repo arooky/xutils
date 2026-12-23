@@ -6,7 +6,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.7\.0' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.7\.1' }
 
     Invoke-Case -Name '精简 JSONL 只附内存与字段状态' -Exe $Proctree -Expect 0 `
         -CliArgs @('--name', 'proctree', '--json', '--minimal', '--show', 'memory', '--diagnostics', '--watch', '--once') `

@@ -11,6 +11,8 @@
 #include <sstream>
 #include <string>
 #ifdef __linux__
+#include <fstream>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -69,6 +71,9 @@ TEST_CASE("[snapshot] 枚举中断丢弃首项，不能误报完成或查询未�
         CHECK(report.roots.empty());
         CHECK(report.dot.empty());
         CHECK(probe.dot == 0);
+        CHECK(probe.open_process == 0);
+        CHECK(probe.cmdline == 0);
+        CHECK(probe.memory == 0);
         std::ostringstream out, err;
         output::RenderOptions render;
         render.json = true;
@@ -199,6 +204,91 @@ TEST_CASE("[snapshot] Linux 命令行区分 EOF、打开失败、读取失败和
 }
 #endif
 
+TEST_CASE("[snapshot] 按名无匹配时不为无关进程读取详情") {
+    cli::GlobalOptions opts;
+    opts.name = "proctree/no-such-process/in-this-test";
+    opts.json = true;
+    core::SnapshotProbe probe;
+    const auto report = cli::exec_query(opts, &probe);
+    REQUIRE(probe.accepted > 0);
+    CHECK(report.exit_code == 1);
+    CHECK(report.roots.empty());
+    CHECK(probe.open_process == 0);
+    CHECK(probe.path == 0);
+    CHECK(probe.cmdline == 0);
+    CHECK(probe.uid == 0);
+    CHECK(probe.account == 0);
+    CHECK(probe.memory == 0);
+}
+
+TEST_CASE("[snapshot] 进程创建时间不符合快照时放弃补读") {
+    const core::SnapshotFields fields{.memory = true};
+    auto snap = core::take_snapshot(fields, nullptr, true);
+    REQUIRE(snap.ok);
+    core::ProcessRecord target;
+#ifdef _WIN32
+    target.pid = GetCurrentProcessId();
+    snap.snapshot_time = 0;
+#else
+    target.pid = static_cast<std::uint32_t>(getpid());
+    REQUIRE(snap.start_ticks.contains(target.pid));
+    ++snap.start_ticks.at(target.pid);
+#endif
+    core::SnapshotProbe probe;
+    core::read_visible_details(snap, fields, target, &probe);
+    CHECK_FALSE(target.memory.has_value());
+    CHECK(probe.memory == 0);
+}
+
+#ifdef __linux__
+TEST_CASE("[snapshot] 同名父子出现在两棵展示树中，每拍各取一次内存") {
+    std::string name;
+    REQUIRE(std::getline(std::ifstream("/proc/self/comm"), name).good());
+    const auto self = static_cast<std::uint32_t>(getpid());
+    int fds[2];
+    REQUIRE(pipe(fds) == 0);
+    const auto child = fork();
+    if (child == 0) {
+        close(fds[1]);
+        char c;
+        while (read(fds[0], &c, 1) < 0 && errno == EINTR) {}
+        _exit(0);
+    }
+    close(fds[0]);
+    if (child < 0) close(fds[1]);
+    REQUIRE(child > 0);
+    struct ChildGuard {
+        int writer;
+        pid_t pid;
+        ~ChildGuard() {
+            close(writer);
+            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+    } guard{fds[1], child};
+    core::SnapshotProbe probe;
+    probe.next = [a = std::to_string(self), b = std::to_string(child)](DIR* dir) -> dirent* {
+        while (auto* entry = readdir(dir)) {
+            if (entry->d_name == a || entry->d_name == b) return entry;
+        }
+        return nullptr;
+    };
+    cli::GlobalOptions opts;
+    opts.name = name;
+    opts.show = {core::ShowColumn::Memory};
+    const auto report = cli::exec_query(opts, &probe);
+    REQUIRE(report.exit_code == 0);
+    REQUIRE(report.roots.size() == 2);
+    CHECK(report.process_count == 3);
+    CHECK(probe.memory == 2);
+    const auto& parent = report.roots[report.roots[0].proc.pid == self ? 0 : 1];
+    const auto& copy = report.roots[report.roots[0].proc.pid == self ? 1 : 0];
+    REQUIRE(parent.children.size() == 1);
+    REQUIRE(copy.proc.memory.has_value());
+    CHECK(parent.children.front().proc.pid == copy.proc.pid);
+    CHECK(parent.children.front().proc.memory == copy.proc.memory);
+}
+#endif
+
 TEST_CASE("[snapshot] 真实采集按输出所需字段执行，JSON 保持完整") {
     for (const std::string mode : {"tree", "quiet", "verbose", "memory", "user", "dot", "dot-only", "json", "json-quiet"}) {
         CAPTURE(mode);
@@ -228,18 +318,18 @@ TEST_CASE("[snapshot] 真实采集按输出所需字段执行，JSON 保持完�
         const bool memory = mode == "memory" || opts.json;
         const bool user = mode == "user" || opts.json;
         const bool dot = mode == "dot" || mode == "dot-only" || opts.json;
-        CHECK((probe.path > 0) == path);
-        CHECK((probe.memory > 0) == memory);
-        CHECK((probe.account > 0) == user);
+        CHECK(probe.path == (path ? 1u : 0u));
+        CHECK(probe.memory == (memory ? 1u : 0u));
+        CHECK(probe.account == (user ? 1u : 0u));
         CHECK(probe.dot == (dot ? 1 : 0));
         CHECK(report.dot.empty() == !dot);
 #ifdef _WIN32
-        CHECK((probe.open_process > 0) == (path || memory || user));
+        CHECK(probe.open_process == ((path || memory || user) ? 1u : 0u));
         CHECK((probe.session > 0) == opts.json);
-        CHECK((probe.wow64 > 0) == opts.json);
+        CHECK(probe.wow64 == (opts.json ? 1u : 0u));
 #else
-        CHECK((probe.uid > 0) == user);
-        CHECK((probe.cmdline > 0) == opts.json);
+        CHECK(probe.uid == (user ? 1u : 0u));
+        CHECK(probe.cmdline == (opts.json ? 1u : 0u));
 #endif
         if (opts.json) {
             std::ostringstream out, err;

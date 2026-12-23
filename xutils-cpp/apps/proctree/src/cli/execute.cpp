@@ -7,6 +7,7 @@
 #include "core/tree.hpp"
 
 #include <string>
+#include <unordered_map>
 
 namespace proctree::cli {
 
@@ -68,7 +69,9 @@ output::QueryResult exec_query(const GlobalOptions& opts, core::SnapshotProbe* p
             }
         }
     }
-    const auto snap = core::take_snapshot(fields, probe);
+    const bool deferred = (q.kind != core::QueryKind::All || q.depth.has_value()) &&
+                          (fields.path || fields.user || fields.memory || fields.machine_details);
+    const auto snap = core::take_snapshot(fields, probe, deferred);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -90,6 +93,27 @@ output::QueryResult exec_query(const GlobalOptions& opts, core::SnapshotProbe* p
         report.exit_code = core::kExitNo;
         report.error = output::ErrorInfo{"no_match", "没有匹配的进程：" + *opts.name};
         return report;
+    }
+
+    if (deferred) {
+        // 同名根可以共享祖先或子树。同一拍中每个可见 PID 只读一次详情。
+        std::unordered_map<std::uint32_t, const core::ProcessRecord*> seen;
+        std::vector<core::TreeNode*> pending;
+        for (auto& root : forest.roots) pending.push_back(&root);
+        while (!pending.empty()) {
+            auto* node = pending.back();
+            pending.pop_back();
+            for (auto& child : node->children) pending.push_back(&child);
+            auto& proc = node->proc;
+            if (q.kind == core::QueryKind::Name || q.ancestors) {
+                const auto [prior, first] = seen.emplace(proc.pid, &proc);
+                if (!first) {
+                    proc = *prior->second;
+                    continue;
+                }
+            }
+            core::read_visible_details(snap, fields, proc, probe);
+        }
     }
 
     report.roots = std::move(forest.roots);

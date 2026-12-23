@@ -545,7 +545,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(canonical_json(strip_cr(r.out), j, true));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -626,7 +626,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -681,7 +681,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.7.0");
+        CHECK(ij["version"] == "0.7.1");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -698,7 +698,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.7.0");
+        CHECK(tj["version"] == "0.7.1");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -738,7 +738,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.7.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.7.1") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {

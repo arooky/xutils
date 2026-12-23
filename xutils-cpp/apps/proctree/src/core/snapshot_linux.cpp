@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifndef _WIN32
@@ -71,8 +73,26 @@ bool parse_stat(const std::string& line, char& state, std::uint32_t& ppid) {
     return true;
 }
 
-std::optional<int> read_uid(std::uint32_t pid) {
-    std::ifstream in("/proc/" + std::to_string(pid) + "/status");
+std::optional<std::uint64_t> start_ticks(std::string_view stat) {
+    // comm 可能包含空格、括号或换行。跳过最后一个右括号后的第 3 至 21 栏。
+    const auto end = stat.rfind(')');
+    if (end == stat.npos || end + 2 >= stat.size()) return std::nullopt;
+    stat.remove_prefix(end + 2);
+    for (int field = 3; field < 22; ++field) {
+        const auto space = stat.find(' ');
+        if (space == stat.npos) return std::nullopt;
+        stat.remove_prefix(space + 1);
+    }
+    std::uint64_t value = 0;
+    const auto parsed = std::from_chars(stat.data(), stat.data() + stat.size(), value);
+    if (parsed.ec != std::errc{} || parsed.ptr == stat.data() + stat.size() || *parsed.ptr != ' ') {
+        return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<int> read_uid(const std::string& base) {
+    std::ifstream in(base + "/status");
     if (!in) {
         return std::nullopt;
     }
@@ -112,8 +132,8 @@ std::optional<std::string> read_cmdline(const std::string& path) {
     return raw;
 }
 
-std::optional<std::string> read_exe(std::uint32_t pid) {
-    const std::string path = "/proc/" + std::to_string(pid) + "/exe";
+std::optional<std::string> read_exe(const std::string& base) {
+    const auto path = base + "/exe";
     std::vector<char> buf(4096);
     const ssize_t n = readlink(path.c_str(), buf.data(), buf.size() - 1);
     if (n <= 0) {
@@ -122,8 +142,8 @@ std::optional<std::string> read_exe(std::uint32_t pid) {
     return std::string(buf.data(), static_cast<std::size_t>(n));
 }
 
-std::optional<std::uint64_t> read_rss_bytes(std::uint32_t pid) {
-    std::ifstream in("/proc/" + std::to_string(pid) + "/statm");
+std::optional<std::uint64_t> read_rss_bytes(const std::string& base) {
+    std::ifstream in(base + "/statm");
     if (!in) {
         return std::nullopt;
     }
@@ -146,11 +166,34 @@ std::optional<std::string> username_of(int uid) {
     return std::string(pwd.pw_name);
 }
 
+void read_details(const std::string& base, SnapshotFields fields, ProcessRecord& r, SnapshotProbe* probe) {
+    if (fields.user) {
+        if (probe) ++probe->uid;
+        r.uid = read_uid(base);
+        if (r.uid) {
+            if (probe) ++probe->account;
+            r.user = username_of(*r.uid);
+        }
+    }
+    if (fields.machine_details) {
+        if (probe) ++probe->cmdline;
+        r.cmdline = read_cmdline(probe && probe->cmdline_path ? probe->cmdline_path(r.pid) : base + "/cmdline");
+    }
+    if (fields.path) {
+        if (probe) ++probe->path;
+        r.exe = read_exe(base);
+    }
+    if (fields.memory) {
+        if (probe) ++probe->memory;
+        r.memory = read_rss_bytes(base);
+    }
+}
+
 #endif
 
 }  // namespace
 
-Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
+Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe, bool defer_details) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -196,26 +239,10 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
             continue;
         }
         r.state = std::string(1, state);
-        if (fields.user) {
-            if (probe) ++probe->uid;
-            r.uid = read_uid(pid);
-            if (r.uid) {
-                if (probe) ++probe->account;
-                r.user = username_of(*r.uid);
-            }
-        }
-        if (fields.machine_details) {
-            if (probe) ++probe->cmdline;
-            r.cmdline = read_cmdline(probe && probe->cmdline_path ? probe->cmdline_path(pid)
-                                                                  : "/proc/" + std::to_string(pid) + "/cmdline");
-        }
-        if (fields.path) {
-            if (probe) ++probe->path;
-            r.exe = read_exe(pid);
-        }
-        if (fields.memory) {
-            if (probe) ++probe->memory;
-            r.memory = read_rss_bytes(pid);
+        if (defer_details) {
+            if (const auto ticks = start_ticks(stat_line)) s.start_ticks[pid] = *ticks;
+        } else if (fields.path || fields.memory || fields.user || fields.machine_details) {
+            read_details("/proc/" + std::to_string(pid), fields, r, probe);
         }
         if (probe) ++probe->accepted;
         s.processes.push_back(std::move(r));
@@ -223,11 +250,31 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
 #else
     (void)fields;
     (void)probe;
+    (void)defer_details;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
     s.error_message = "proctree 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
+#endif
+}
+
+void read_visible_details(const Snapshot& snap, SnapshotFields fields, ProcessRecord& r, SnapshotProbe* probe) {
+#if defined(__linux__)
+    const auto it = snap.start_ticks.find(r.pid);
+    if (it == snap.start_ticks.end()) return;
+    // 先固定 /proc/<pid> 目录，再核对启动刻度，避免后续字段读取跨到复用该 PID 的进程。
+    const auto close = [](DIR* dir) { closedir(dir); };
+    std::unique_ptr<DIR, decltype(close)> dir(opendir(("/proc/" + std::to_string(r.pid)).c_str()), close);
+    if (!dir) return;
+    const auto base = "/proc/self/fd/" + std::to_string(dirfd(dir.get()));
+    if (start_ticks(read_all(base + "/stat")) != it->second) return;
+    read_details(base, fields, r, probe);
+#else
+    (void)snap;
+    (void)fields;
+    (void)r;
+    (void)probe;
 #endif
 }
 

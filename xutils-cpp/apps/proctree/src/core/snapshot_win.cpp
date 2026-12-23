@@ -82,9 +82,14 @@ void read_details(HANDLE proc, SnapshotFields fields, ProcessRecord& r, Snapshot
 
 }  // namespace
 
-Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
+Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe, bool defer_details) {
     Snapshot s;
     s.platform = "windows";
+    if (defer_details) {
+        FILETIME now{};
+        GetSystemTimePreciseAsFileTime(&now);
+        s.snapshot_time = (static_cast<std::uint64_t>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    }
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) {
         s.error_code = "permission_denied";
@@ -110,6 +115,7 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
         r.name = wide_to_utf8(pe.szExeFile);
         r.thread_count = static_cast<int>(pe.cntThreads);
 
+        // 会话查询不依赖 OpenProcess 权限，仍在枚举时独立尝试。
         if (fields.machine_details) {
             DWORD sid = 0;
             if (probe) ++probe->session;
@@ -117,7 +123,7 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
                 r.session_id = static_cast<int>(sid);
             }
         }
-        if (fields.path || fields.memory || fields.user || fields.machine_details) {
+        if (!defer_details && (fields.path || fields.memory || fields.user || fields.machine_details)) {
             if (probe) ++probe->open_process;
             const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
             if (proc != nullptr) {
@@ -137,6 +143,23 @@ Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
     }
     s.ok = true;
     return s;
+}
+
+void read_visible_details(const Snapshot& snap, SnapshotFields fields, ProcessRecord& r, SnapshotProbe* probe) {
+    if (probe) ++probe->open_process;
+    const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
+    if (!proc) return;
+    // Toolhelp 没有创建时间。拒绝把快照开始之后才创建的同 PID 进程挂到旧节点上。
+    FILETIME created{}, exited{}, kernel{}, user{};
+    DWORD code = 0;
+    if (GetExitCodeProcess(proc, &code) && code == STILL_ACTIVE &&
+        GetProcessTimes(proc, &created, &exited, &kernel, &user)) {
+        const auto started = (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+        if (started <= snap.snapshot_time) {
+            read_details(proc, fields, r, probe);
+        }
+    }
+    CloseHandle(proc);
 }
 
 }  // namespace proctree::core

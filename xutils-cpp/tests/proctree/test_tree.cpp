@@ -329,3 +329,66 @@ TEST_CASE("ancestors：向上遇环深度有限") {
     CHECK_FALSE(f.warnings.empty());
     CHECK(forest_has_pid(f.roots[0], 8));
 }
+
+TEST_CASE("组树：截断环回边不算隐藏孩子，隐藏了普通后代才算") {
+    std::vector<ProcessRecord> rows{rec(8, 9, "svc"), rec(9, 8, "other")};
+    Query q;
+    q.depth = 1;
+    for (const auto kind : {QueryKind::All, QueryKind::Pid, QueryKind::Name}) {
+        q.kind = kind;
+        q.pid = 8;
+        q.name = "svc";
+        const auto whole = build_forest(rows, q, false);
+        CHECK_FALSE(whole.truncated);
+        CHECK(whole.process_count == 2);
+        REQUIRE(whole.warnings.size() == 1);
+        rows.push_back(rec(1, 9, "leaf"));
+        const auto limited = build_forest(rows, q, false);
+        CHECK(limited.truncated);
+        CHECK(limited.process_count == 2);
+        CHECK(limited.warnings == whole.warnings);
+        rows.pop_back();
+    }
+}
+
+TEST_CASE("组树：祖先深度按最终根计算，裁掉目标仍保留匹配和环告警") {
+    const std::vector<ProcessRecord> rows{rec(9, 8, "a"), rec(8, 9, "b"),
+                                          rec(2, 8, "svc"), rec(3, 2, "svc")};
+    Query q;
+    q.kind = QueryKind::Name;
+    q.name = "svc";
+    q.ancestors = true;
+    const auto full = build_forest(rows, q, false);
+    REQUIRE(full.warnings.size() == 2);
+    q.depth = 1;
+    const auto shown = build_forest(rows, q, false);
+    CHECK(shown.truncated);
+    CHECK(shown.match_count == 2);
+    CHECK(shown.process_count == 4);
+    CHECK(shown.warnings == full.warnings);
+    REQUIRE(shown.roots.size() == 2);
+    for (const auto& root : shown.roots) {
+        CHECK(root.proc.pid == 9);
+        REQUIRE(root.children.size() == 1);
+        CHECK(root.children.front().proc.pid == 8);
+        CHECK(root.children.front().children.empty());
+    }
+}
+
+TEST_CASE("组树：大量同名节点按各自深度展示，最后一项没有孩子") {
+    constexpr std::uint32_t n = 3500;
+    std::vector<ProcessRecord> rows;
+    for (std::uint32_t i = 1; i <= n; ++i) rows.push_back(rec(i, i - 1, "svc"));
+    Query q;
+    q.kind = QueryKind::Name;
+    q.name = "svc";
+    q.depth = 1;
+    const auto f = build_forest(rows, q, false);
+    CHECK(f.match_count == static_cast<int>(n));
+    CHECK(f.process_count == static_cast<int>(2 * n - 1));
+    CHECK(f.truncated);
+    REQUIRE(f.roots.size() == n);
+    REQUIRE(f.roots.front().children.size() == 1);
+    CHECK(f.roots.front().children.front().children.empty());
+    CHECK(f.roots.back().children.empty());
+}
