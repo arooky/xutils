@@ -1,5 +1,6 @@
 add_executable(headx_tests
   test_main.cpp
+  test_path_list.cpp
   test_sniff.cpp
   test_zip.cpp
   test_png.cpp

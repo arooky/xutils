@@ -1,6 +1,6 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.16.0 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.16.0 · 日期：2026-12-23
+> 状态：v0.16.1 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.16.1 · 日期：2026-12-23
 
 [日常用法与示例](../user/tools/headx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -13,6 +13,15 @@
 - 位置参数 `-` 所指的[标准输入](#25-stdin)最多使用 64 KiB 前缀。可定位的文件允许按格式进一步读取。查看 ZIP 条目、PNG 块或可执行文件结构前，先核对 §2.7–2.20 的格式条件与读取上限。
 - [退出码](#3-退出码表)和 [JSON 字段](#4-json-输出)区分未知类型、选项不适用和读取失败。多路径调用还应逐项检查。
 - [非目标](#6-非目标)排除完整解码、解压与写回。§10 中 `--guess` 属于候选，完整十六进制转储仍在范围之外。
+
+### v0.16.1 路径清单的读取上限
+
+在 GNU coreutils 8.32 中，`wc --files0-from=paths.bin` 依次统计每项的行数、单词数和字节数，重复项重复计数，空项报错退出 1，缺少最后的 NUL 仍会处理末项。Headx 保留字面路径及顺序，要求每项完整结束，清单无效时不处理任何目标。按清单顺序保留重复路径，逐目标错误和 ZIP 诊断互不影响。
+
+- 以转为系统路径前的原始 UTF-8 字节计。单项不含终止 NUL 最多 96 KiB，可以容纳 [Windows 扩展路径](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)约 32767 个 UTF-16 单元转为 UTF-8 时所需的空间（每单元至多 3 字节），也覆盖 [Linux PATH_MAX](https://github.com/torvalds/linux/blob/master/include/uapi/linux/limits.h)。系统和文件系统仍可拒绝更短的路径。
+- 整单含全部 NUL 最多 16 MiB（256 个 64 KiB 读块），最多 100000 项，重复项逐项计。参考 ZIP 目录已采用的 100000 项规模，16 MiB 可容纳 100000 个平均占用约 167 字节的记录，另限项数以防极短路径生成数百万个结果对象。上限仅约束清单输入，不含格式详情及输出开销。超过任一上限返回 `invalid_path` / 3 和相应上限，`result=null`。按完整 NUL 记录拆批，每批独立核对结果与退出码。
+- 先检查用法和来源。普通文件在已校验的同一句柄上先查大小，超过整单上限直接拒绝。实际读取也累计计量，标准输入不必读到超限数据的结尾。依次校验记录，末项先验 UTF-8 再判断是否缺 NUL。读取失败按 `io_error` / 1 处理，不把失败当空清单。合法清单按已知项数一次预留报告槽位。
+- 验收核对单项、累计和项数恰到上限及超一，文件和标准输入跨块 UTF-8、空项、读取失败、畸形末项与重复路径。另用相同普通 Release 输入对照峰值工作集与读取量，区分成功路径和超限拒绝。
 
 ### v0.16.0 ZIP 中央目录诊断
 
@@ -157,7 +166,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `--macho-links` | 对判定为 `macho` 的文件，列出 thin 动态链接元数据（§2.19）；fat 输出空数组。非 macho 忽略。可单独使用 |
 | `--pe-links` | 对判定为 `pe` 的文件，列出 delay-load DLL 与导出摘要和名称（§2.20）。非 pe 忽略。可单用或与 `--pe` 同用 |
 | `--hex N` | 预览偏移 0 起、已经读入的原始前缀，N 为十进制整数 1–4096（§2.18）。缺值、重复、非法或越界在 I/O 前退出码 **2**。不改变 `bytes_read` |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.16.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.16.1` |
 | `completion bash\|zsh\|pwsh` | 向 stdout 输出静态补全脚本。恰好一个 shell 名。不接受 `--json` 与数据选项 |
 | `man` | 向 stdout 输出 roff 手册页。不接受额外参数、`--json` 与数据选项 |
 
@@ -275,12 +284,12 @@ Preview:    # title
 | `headx --macho-links -` | ✅ 与 `--load-commands -` 同一前缀边界。完整落入前缀的链接命令才列入；名称只在这些字节里找，找不到则为 `null`，不继续读 stdin。fat 为 `links=[]` |
 | `headx --pe -` | ✅ 若前缀判定为 pe：仅解析前缀内完整节表/导入描述符；否则已读到的列入、缺则空数组。若不是 pe（含 macho / wasm / webp）→ 退出码 3 |
 | `headx --hex N -` | ✅ 只编码已经读入的前缀，不把 stdin 读到 EOF，也不为凑满 N 再读。短于 N 则只输出已有字节。非法 N 在读取前退出码 2 |
-| 从 stdin **逐行读路径** | ❌ 不做（与 `headx -` 的内容语义冲突）。路径列表用实参或 xargs |
+| `headx --files0-from -` | 读取 NUL 终止的 UTF-8 路径，整单验证通过后逐项识别。见 v0.16.1 的清单上限。 |
 | 目录 | ❌ 拒绝（退出码 3） |
 
 空 stdin（显式 `-` 且立即 EOF）成功退出：`kind=empty`，`size` / `modified` 为 null。带 `--hex` 时原始前缀为 `""`。零个路径即使 stdin 有数据也是用法错误 2，不把它识别成 empty。
 
-不适用 conventions §4 的「`-` 表示路径列表 stdin」批处理；JSONL 批处理 envelope 也不出现。见 §6。
+只有 `--files0-from -` 从标准输入读路径。位置参数 `-` 仍然读取文件内容。多文件 JSON 只返回一个对象。
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -772,7 +781,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "command": "headx",
   "ok": true,
   "result": {
@@ -958,7 +967,7 @@ kind=tiff 时，`tiff` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "command": "headx",
   "ok": false,
   "result": {
@@ -1077,7 +1086,7 @@ kind=tiff 时，`tiff` 为：
 - ❌ 不递归目录、不 glob。
 - ❌ 不按扩展名猜测类型。
 - ❌ 不做编码/换行转换（encx）；不做哈希（hashx）；不做体积统计（sizex）。
-- ❌ 不做从 stdin 读路径列表（与 `headx -` 内容语义冲突）。
+- ❌ 不从标准输入逐行读路径。含换行的文件名请用 NUL 分隔。
 - ❌ 不在运行时生成 man / completion，也不安装到系统手册或 shell 配置。`headx man` 与 `headx completion bash|zsh|pwsh` 只输出内嵌静态文本。
 - ❌ 不做 AI 增强层（确定性工具，conventions §12 对本工具不启用）。
 - ❌ 不改 hashx / encx 源码；不与其它 C++ 工具同时改 CMake 根。

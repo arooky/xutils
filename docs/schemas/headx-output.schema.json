@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:headx:output:0.16.0",
-  "title": "headx 0.16.0 文件头与格式识别",
+  "$id": "urn:xutils:headx:output:0.16.1",
+  "title": "headx 0.16.1 文件头与格式识别",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "headx"},
-    "version": {"const": "0.16.0"},
+    "version": {"const": "0.16.1"},
     "command": {"enum": ["headx"]},
     "ok": {"type": "boolean"},
     "result": {},

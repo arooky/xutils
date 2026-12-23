@@ -5,14 +5,18 @@
 
 #include "core/file_input.hpp"
 #include "core/fsx.hpp"
-#include "core/strict_utf8.hpp"
+#include "core/path_list.hpp"
 
+#include <array>
+#include <cerrno>
 #include <cstdio>
 #include <iostream>
 
 #ifdef _WIN32
 #include <fcntl.h>
 #include <io.h>
+#else
+#include <unistd.h>
 #endif
 
 namespace headx::cli {
@@ -49,26 +53,47 @@ bool read_paths(output::InspectReport& report, const std::string& source, std::v
         if (input->exit_code != 0) {
             return fail(input->exit_code, input->error_code, "无法打开路径清单：" + source);
         }
+        if (input->size.value_or(0) > core::PathList::max_bytes) {
+            const auto error = core::PathList::too_large;
+            return fail(core::kExitInvalid, error.code, error.message);
+        }
     }
 #ifdef _WIN32
     else if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
         return fail(core::kExitNo, "io_error", "无法以二进制模式读取标准输入");
     }
 #endif
-    auto& stream = input ? input->stream() : std::cin;
-    std::string item;
-    while (std::getline(stream, item, '\0')) {
-        if (!core::strict_utf8(item)) {
-            return fail(core::kExitInvalid, "invalid_encoding", "路径清单不是有效的 UTF-8");
+    auto io_error = [&] { return fail(core::kExitNo, "io_error", "无法读取路径清单：" + source); };
+    core::PathList list;
+    std::array<char, 64 * 1024> block;
+    for (;;) {
+        std::size_t count;
+        if (input) {
+            auto& stream = input->stream();
+            stream.read(block.data(), static_cast<std::streamsize>(block.size()));
+            if (stream.bad() || (stream.fail() && !stream.eof())) return io_error();
+            count = static_cast<std::size_t>(stream.gcount());
+            if (stream.eof() && list.size_bytes() + count < input->size.value_or(0)) return io_error();
+        } else {
+            // 管道一次只取已到达的字节，超限即可退出，不等待填满下一个块。
+#ifdef _WIN32
+            const auto n = _read(_fileno(stdin), block.data(), static_cast<unsigned>(block.size()));
+#else
+            const auto n = ::read(STDIN_FILENO, block.data(), block.size());
+#endif
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) return io_error();
+            count = static_cast<std::size_t>(n);
         }
-        if (item.empty() || stream.eof()) {
-            return fail(core::kExitInvalid, "invalid_path", "路径清单含空项或缺少末尾 NUL");
+        if (count == 0) break;
+        if (const auto error = list.append({block.data(), count})) {
+            return fail(core::kExitInvalid, error->code, error->message);
         }
-        paths.push_back(std::move(item));
     }
-    if (!stream.eof() || stream.bad() || (!input && std::ferror(stdin))) {
-        return fail(core::kExitNo, "io_error", "无法读取路径清单：" + source);
+    if (const auto error = list.finish()) {
+        return fail(core::kExitInvalid, error->code, error->message);
     }
+    paths = std::move(list.paths);
     return true;
 }
 
@@ -120,13 +145,16 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     flags.hex_bytes = opts.hex_bytes;
 
     const auto& paths = opts.files0_from ? listed : arguments;
-    for (const auto& p : paths) {
+    report.files.reserve(paths.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto& p = paths[i];
         output::FileReport one;
         if (!opts.files0_from && p == "-") {
             one = inspect_stdin(flags);
         } else {
             one = core::inspect_path_file(p, flags);
         }
+        if (opts.files0_from) std::string{}.swap(listed[i]);  // 报告已拥有路径。
         if (opts.pe && one.ok && (!one.kind || *one.kind != "pe")) {
             const std::string path = one.path;
             output::FileReport fail;
