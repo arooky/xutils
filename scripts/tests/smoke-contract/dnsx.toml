@@ -1,3 +1,16 @@
 old = '0.12.0'
-version = "0.12.4"
+version = "0.13.0"
 occurrences = 14
+
+[[edit]]
+at = 301
+text = '''
+                            $o.result.requested -eq 2 -and $o.result.completed -eq 2 -and
+'''
+
+[[edit]]
+at = 302
+text = '''
+                            $o.result.attempts[0].status -ceq 'completed' -and
+                            $o.result.attempts[1].status -ceq 'completed' -and
+'''

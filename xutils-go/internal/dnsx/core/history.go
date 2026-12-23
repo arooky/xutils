@@ -30,7 +30,7 @@ func (r *LookupReport) appendEmptyAttempts(ctx context.Context, n int) error {
 	if n == 0 {
 		return nil
 	}
-	empty := Attempt{Records: []Record{}}
+	empty := Attempt{Status: AttemptNotStarted, Records: []Record{}}
 	// 小结果不因超时就强制要求磁盘；仍在相同小块预算中追加。
 	if n <= 16 && (r.history == nil || r.history.file == nil) {
 		for i := 0; i < n; i++ {

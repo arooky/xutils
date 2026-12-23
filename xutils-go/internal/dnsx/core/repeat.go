@@ -9,6 +9,7 @@ import (
 
 func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now func() time.Time, start time.Time, types []string) Outcome {
 	n := opts.Repeat
+	report.RepeatSummary = &RepeatSummary{Requested: n}
 	report.Attempts = make([]Attempt, 0, min(n, 16))
 	report.history = newRecordStore(opts.historyContext, opts.HistoryMemoryBytes, opts.TemporaryRoot)
 	var firstRecords []Record
@@ -37,9 +38,25 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 			break
 		}
 		recs, chain, code, exit := lookupChannel(ctx, repeatOpts, types)
+		if exit == ExitInterrupted {
+			interrupted = true
+			break
+		}
+		var status string
+		switch code {
+		case CodeTimeout:
+			status = AttemptTimeout
+			anyTimeout = true
+		case CodeLookupFailed:
+			status = AttemptFailed
+			anyFailed = true
+		default: // 包含 NODATA 和 NXDOMAIN，均以空集合参加比较。
+			status = AttemptCompleted
+			report.Completed++
+		}
 		// lookupChannel 已将无记录统一为非 nil 的空切片，复制时保留它。
 		recs = slices.Clone(recs)
-		if err := report.appendAttempt(opts.historyContext, Attempt{Records: recs}); err != nil {
+		if err := report.appendAttempt(opts.historyContext, Attempt{Status: status, Records: recs}); err != nil {
 			_ = report.CloseHistory()
 			if ctx.Err() == context.Canceled {
 				return Outcome{ExitCode: ExitInterrupted}
@@ -53,17 +70,6 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		}
 		if i > 0 && !RecordsEqual(firstRecords, recs) {
 			match = false
-		}
-		if exit == ExitInterrupted {
-			interrupted = true
-			break
-		}
-		if exit == ExitTimeout {
-			anyTimeout = true
-			continue
-		}
-		if code == CodeLookupFailed {
-			anyFailed = true
 		}
 	}
 

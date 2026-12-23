@@ -247,6 +247,7 @@
 
 [用法](docs/user/tools/dnsx.md) · [完整参考](docs/tools/dnsx.md)
 
+- **[0.13.0](docs/tools/dnsx.md#v0130-重复查询状态)** 重复查询逐次报告完成、超时、失败和未开始状态，并汇总请求次数与完成次数。超时仍保留已取得的记录并返回 124。
 - **[0.12.4](docs/tools/dnsx.md#v0124-重复查询超时)** `--repeat` 超时仍返回 124 和 `match=false`。首轮有结果时保留记录，超时和未执行轮次的 `records` 由 `null` 修正为 `[]`。请通过 `error.code` 判断超时，空数组也可能表示查询成功但没有记录。
 - **[0.12.3](docs/tools/dnsx.md#v0123-截断应答)** 指定服务器时，UDP 应答截断后在剩余时间内改用 TCP 查询一次。若仍截断，丢弃部分记录并返回 `lookup_failed`（退出 1）。超时仍退出 124，超时历史保持原样。
   单查无所选类型的记录仍返回 `no_records`（退出 1），单查和批量对应行的 `records` 改为 `[]`。`--repeat` 把 NODATA 和 NXDOMAIN 都视为空集合，两次空集合仍匹配（`match=true`，退出 0）。首轮和各次尝试的空集合、查找失败的记录都用 `[]` 表示。脚本请按 `error.code` 和 `match` 判断结果，避免依赖 `null`。

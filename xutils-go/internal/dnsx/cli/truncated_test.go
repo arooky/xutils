@@ -63,11 +63,11 @@ func TestTruncatedTCPResults(t *testing.T) {
 			t.Fatalf("查询失败应为 match=false：%s", out)
 		}
 		if flags[0] == "--repeat" {
-			if len(r.Attempts) != 2 {
+			if len(r.Attempts) != 2 || r.RepeatSummary == nil || r.Requested != 2 || r.Completed != 0 {
 				t.Fatalf("应保留两次查询：%s", out)
 			}
 			for _, attempt := range r.Attempts {
-				if attempt.Records == nil || len(attempt.Records) != 0 {
+				if attempt.Status != "failed" || attempt.Records == nil || len(attempt.Records) != 0 {
 					t.Fatalf("截断的结果应为空数组：%s", out)
 				}
 			}

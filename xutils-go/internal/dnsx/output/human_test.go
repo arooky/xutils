@@ -226,21 +226,22 @@ func TestFormatResultRepeat(t *testing.T) {
 	t.Parallel()
 	ok := true
 	rep := &core.LookupReport{
-		Name:    "dnsx-stub.test",
-		Types:   []string{"A"},
-		Records: []core.Record{{Type: "A", Value: "192.0.2.1"}},
+		Name:          "dnsx-stub.test",
+		Types:         []string{"A"},
+		Records:       []core.Record{{Type: "A", Value: "192.0.2.1"}},
+		RepeatSummary: &core.RepeatSummary{Requested: 2, Completed: 2},
 		Attempts: []core.Attempt{
-			{Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
-			{Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
+			{Status: core.AttemptCompleted, Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
+			{Status: core.AttemptCompleted, Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
 		},
 		Match:     &ok,
 		ElapsedMs: 1.2,
 	}
 	got := FormatResult(rep, false)
-	if !strings.Contains(got, "attempt 1:\n  A:\n    192.0.2.1") {
+	if !strings.Contains(got, "attempt 1: completed\n  A:\n    192.0.2.1") {
 		t.Fatalf("attempt 1：%q", got)
 	}
-	if !strings.Contains(got, "attempt 2:") || !strings.Contains(got, "match: true") {
+	if !strings.Contains(got, "attempt 2: completed") || !strings.Contains(got, "completed: 2/2\nmatch: true") {
 		t.Fatalf("attempt 2 / match：%q", got)
 	}
 	if FormatResult(rep, true) != "true" {

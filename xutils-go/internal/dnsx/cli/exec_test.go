@@ -163,7 +163,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.12.4" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.13.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -448,10 +448,20 @@ func TestExec_RepeatTimeoutRecords(t *testing.T) {
 			r := env.Result
 			if env.OK || env.Error == nil || env.Error.Code != "timeout" || r == nil ||
 				r.Match == nil || *r.Match || len(r.Attempts) != tc.repeat ||
+				r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.answered ||
 				r.Records == nil || len(r.Records) != tc.answered {
 				t.Fatal(stdout.String())
 			}
 			for i, a := range r.Attempts {
+				want := "not_started"
+				if i < tc.answered {
+					want = "completed"
+				} else if i == tc.answered {
+					want = "timeout"
+				}
+				if a.Status != want {
+					t.Fatalf("第 %d 项状态应为 %s：%s", i+1, want, stdout.String())
+				}
 				if i < tc.answered {
 					if len(a.Records) != 1 || a.Records[0].Value != "192.0.2.1" || a.Records[0] != r.Records[0] {
 						t.Fatal(stdout.String())

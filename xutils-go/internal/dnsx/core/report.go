@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.12.4"
+	Version     = "0.13.0"
 	CommandName = "dnsx"
 )
 
@@ -64,8 +64,23 @@ type SOAData struct {
 	Minimum uint32
 }
 
+// 以一次解析调用为单位计数。无记录仍是可比较的完整结果，报文重试不另计轮次。
+const (
+	AttemptCompleted  = "completed"
+	AttemptFailed     = "failed"
+	AttemptTimeout    = "timeout"
+	AttemptNotStarted = "not_started"
+)
+
+// RepeatSummary 仅在 --repeat 时出现。未完成任何一轮时也要明确输出 0。
+type RepeatSummary struct {
+	Requested int `json:"requested"`
+	Completed int `json:"completed"`
+}
+
 // Attempt 是 --repeat 的一个历史位置，包含整体到期后未执行的空项。
 type Attempt struct {
+	Status  string   `json:"status"`
 	Records []Record `json:"records"`
 }
 
@@ -78,10 +93,11 @@ type LookupReport struct {
 	ElapsedMs float64   `json:"elapsed_ms"`
 	TimeoutMs float64   `json:"timeout_ms"`
 	Server    string    `json:"server,omitempty"`
-	System    *[]Record `json:"system,omitempty"`   // 仅 --compare-system；指针以便空切片仍序列化
-	Attempts  []Attempt `json:"attempts,omitempty"` // 仅 --repeat；长度 n
-	Match     *bool     `json:"match,omitempty"`    // --compare-system 或 --repeat
-	CNAME     *[]string `json:"cname,omitempty"`    // 仅 --cname 且 A/AAAA + --server；指针以便空切片仍序列化
+	System    *[]Record `json:"system,omitempty"` // 仅 --compare-system；指针以便空切片仍序列化
+	*RepeatSummary
+	Attempts []Attempt `json:"attempts,omitempty"` // 仅 --repeat；长度 n
+	Match    *bool     `json:"match,omitempty"`    // --compare-system 或 --repeat
+	CNAME    *[]string `json:"cname,omitempty"`    // 仅 --cname 且 A/AAAA + --server；指针以便空切片仍序列化
 }
 
 // Error 是 dnsx 自身的结构化错误。

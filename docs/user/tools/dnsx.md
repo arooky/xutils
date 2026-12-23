@@ -30,9 +30,17 @@ dnsx --server 127.0.0.1:5353 --type A --ttl demo.test
 dnsx --server 127.0.0.1:5353 --type A --repeat 3 --timeout 1s --json demo.test
 ```
 
-三次查询共用一秒。假如第一次得到地址，第二次耗尽剩余时间，第三次就不会发出。此时 `result.records` 保留第一次的地址，`result.attempts` 仍有三项，后两项的 `records` 都是 `[]`。如果第一次就超时且没有记录，`result.records` 也是 `[]`。
+三次查询共用一秒。假如第一次得到地址，第二次耗尽剩余时间，第三次就不会开始。退出码为 124，`result.match` 为 false。`result.records` 仍是第一次的地址，`result.requested` 为 3，`result.completed` 为 1。
 
-从 0.12.4 起，依赖 `records == null` 的脚本请改用退出码 124 或 `error.code == "timeout"` 判断超时。此时 `result.match` 为 false。空数组也可能来自空应答，单凭历史无法确定哪些查询实际发出。
+| 轮次 | `result.attempts[].status` | `records` |
+|---|---|---|
+| 第一次 | `completed` | 第一次得到的地址 |
+| 第二次 | `timeout` | `[]` |
+| 第三次 | `not_started` | `[]` |
+
+空应答也算 `completed`，解析出错则记为 `failed`。从 0.13.0 起，脚本请按 `status` 判断每轮的情况。不要用空数组推测执行状态。若总时间在两轮之间用完，后续各轮会直接标为 `not_started`。判断整条命令超时请用退出码 124 或 `error.code == "timeout"`。
+
+不用 `--json` 时，各轮标题直接显示状态，`completed: 1/3` 表示三次中完成了一次。`-q` 仍只显示比较结果。这里统计的是解析轮次，无法据此推算 DNS 报文数。
 
 ## 使用提示
 

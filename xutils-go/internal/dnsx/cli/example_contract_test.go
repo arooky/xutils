@@ -42,7 +42,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.12.4" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.13.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -259,7 +259,8 @@ func TestExampleContract(t *testing.T) {
 		if hexit != core.ExitOK {
 			t.Fatalf("人类轨 --repeat 应 0，得到 %d", hexit)
 		}
-		if !strings.Contains(human, "attempt 1:") || !strings.Contains(human, "attempt 2:") || !strings.Contains(human, "match: true") {
+		if !strings.Contains(human, "attempt 1: completed") || !strings.Contains(human, "attempt 2: completed") ||
+			!strings.Contains(human, "completed: 2/2") || !strings.Contains(human, "match: true") {
 			t.Fatalf("人类轨应分组 attempts：%q", human)
 		}
 		quiet, _, qexit := runCLI("-q", "--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
@@ -274,7 +275,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(omit), &omitEnv); err != nil {
 			t.Fatal(err)
 		}
-		if omitEnv.Result == nil || omitEnv.Result.Attempts != nil || omitEnv.Result.Match != nil {
+		if omitEnv.Result == nil || omitEnv.Result.Attempts != nil || omitEnv.Result.RepeatSummary != nil || omitEnv.Result.Match != nil {
 			t.Fatalf("未开 flag 应省略 attempts/match：%+v", omitEnv.Result)
 		}
 	})

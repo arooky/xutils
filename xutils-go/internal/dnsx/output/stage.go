@@ -80,20 +80,24 @@ func stageAndPublish(w io.Writer, r *core.LookupReport, encode func(io.Writer) e
 
 // 投影仅决定字段及序列化顺序，业务数据仍取自同一个LookupReport。
 type historyProjection struct {
-	Name      string          `json:"name"`
-	Types     []string        `json:"types"`
-	Records   []core.Record   `json:"records"`
-	ElapsedMs float64         `json:"elapsed_ms"`
-	TimeoutMs float64         `json:"timeout_ms"`
-	Server    string          `json:"server,omitempty"`
-	System    *[]core.Record  `json:"system,omitempty"`
-	Attempts  json.RawMessage `json:"attempts"`
-	Match     *bool           `json:"match,omitempty"`
-	CNAME     *[]string       `json:"cname,omitempty"`
+	Name      string         `json:"name"`
+	Types     []string       `json:"types"`
+	Records   []core.Record  `json:"records"`
+	ElapsedMs float64        `json:"elapsed_ms"`
+	TimeoutMs float64        `json:"timeout_ms"`
+	Server    string         `json:"server,omitempty"`
+	System    *[]core.Record `json:"system,omitempty"`
+	*core.RepeatSummary
+	Attempts json.RawMessage `json:"attempts"`
+	Match    *bool           `json:"match,omitempty"`
+	CNAME    *[]string       `json:"cname,omitempty"`
 }
 
 func writeHistoryJSON(w io.Writer, r *core.LookupReport, ok bool, errObj *core.Error) error {
-	projection := historyProjection{r.Name, r.Types, r.Records, r.ElapsedMs, r.TimeoutMs, r.Server, r.System, json.RawMessage("null"), r.Match, r.CNAME}
+	projection := historyProjection{
+		Name: r.Name, Types: r.Types, Records: r.Records, ElapsedMs: r.ElapsedMs, TimeoutMs: r.TimeoutMs,
+		Server: r.Server, System: r.System, RepeatSummary: r.RepeatSummary, Match: r.Match, CNAME: r.CNAME,
+	}
 	env := struct {
 		Tool    string            `json:"tool"`
 		Version string            `json:"version"`
@@ -192,7 +196,7 @@ func WriteResult(w io.Writer, r *core.LookupReport, quiet bool) error {
 			groups := b.String()
 			for i := 0; i < copies; i++ {
 				index++
-				if _, e := fmt.Fprintf(w, "attempt %d:\n%s", index, groups); e != nil {
+				if _, e := fmt.Fprintf(w, "attempt %d: %s\n%s", index, a.Status, groups); e != nil {
 					return e
 				}
 			}
@@ -201,8 +205,7 @@ func WriteResult(w io.Writer, r *core.LookupReport, quiet bool) error {
 			return e
 		}
 		b.Reset()
-		fmt.Fprintf(&b, "match: %t\n", r.Match != nil && *r.Match)
-		writeElapsed(&b, r.ElapsedMs)
+		writeRepeatSummary(&b, r)
 		_, e := io.WriteString(w, b.String()+"\n")
 		return e
 	})

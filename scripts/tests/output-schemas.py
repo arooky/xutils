@@ -881,7 +881,26 @@ def contract(tool, executable, schemas, cwd):
         malformed(row, "stable_for_ms", 0)
         run("--json", "--once", "file", "absent", code=1)
     elif tool == "dnsx":
-        malformed(run("--json", "127.0.0.1"), "records", False)
+        single = run("--json", "127.0.0.1")
+        check({"requested", "completed", "attempts"}.isdisjoint(single["result"]), "单次查询不应伪造轮次")
+        malformed(single, "records", False)
+
+        def check_attempts(row, completed, total):
+            result = row["result"]
+            expected = ["completed"] * completed
+            if completed < total:
+                expected += ["timeout"] + ["not_started"] * (total - completed - 1)
+            check(result["requested"] == total and result["completed"] == completed
+                  and [a["status"] for a in result["attempts"]] == expected, "逐轮状态与实际应答不符")
+            malformed(row, "completed", -1)
+            malformed(row, "requested", "1")
+            for value in ("unknown", None):
+                bad = deepcopy(row)
+                bad["result"]["attempts"][-1]["status"] = value
+                reject(bad)
+            bad = deepcopy(row)
+            del bad["result"]["attempts"][0]["status"]
+            reject(bad)
 
         def empty_query(rcode, repeat=False):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server, ThreadPoolExecutor(max_workers=1) as pool:
@@ -901,6 +920,7 @@ def contract(tool, executable, schemas, cwd):
         malformed(row, "records", None)
         for rcode in (0, 3):  # NODATA、NXDOMAIN 在重复查询中都按空集合比较。
             row = empty_query(rcode, repeat=True)
+            check_attempts(row, 2, 2)
             result = row["result"]
             check(row["ok"] is True and result["match"] is True and result["records"] == []
                   and [attempt["records"] for attempt in result["attempts"]] == [[], []],
@@ -918,6 +938,10 @@ def contract(tool, executable, schemas, cwd):
                 row = run("--server", address, "--type", "A", "--repeat", str(count),
                           "--json", "--timeout", "500ms", "none.test", code=124)
                 reply.result()
+            check_attempts(row, answered, count)
+            bad = deepcopy(row)
+            bad["result"]["attempts"][-1]["records"] = [{"type": "A", "value": "192.0.2.1"}]
+            reject(bad)
             first = [{"type": "A", "value": "192.0.2.1"}] if answered else []
             result = row["result"]
             check(row["ok"] is False and row["error"]["code"] == "timeout" and result["match"] is False

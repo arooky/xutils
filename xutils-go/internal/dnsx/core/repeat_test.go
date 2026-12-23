@@ -87,7 +87,7 @@ func TestRepeatBothEmptyMatch(t *testing.T) {
 		t.Fatalf("应空 records + 两次 attempts：%+v", out.Report)
 	}
 	for _, attempt := range out.Report.Attempts {
-		if attempt.Records == nil || len(attempt.Records) != 0 {
+		if attempt.Status != AttemptCompleted || attempt.Records == nil || len(attempt.Records) != 0 {
 			t.Fatalf("NXDOMAIN 应保留空集合：%+v", out.Report.Attempts)
 		}
 	}
@@ -244,6 +244,9 @@ func TestRepeatTimeoutHistory(t *testing.T) {
 						t.Errorf("历史未清理：%v %v", files, err)
 					}
 				}()
+				if r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.success {
+					t.Fatalf("轮次统计错误：%+v", r.RepeatSummary)
+				}
 				if r.AttemptCount() != tc.repeat || (r.history.file != nil) != (tc.limit == 1) {
 					t.Fatalf("历史长度或存储错误：%d，溢写 %t", r.AttemptCount(), r.history.file != nil)
 				}
@@ -260,6 +263,15 @@ func TestRepeatTimeoutHistory(t *testing.T) {
 				check(0, r.Records)
 				count := 0
 				err := r.EachAttempt(func(i int, a Attempt) error {
+					want := AttemptNotStarted
+					if i < tc.success {
+						want = AttemptCompleted
+					} else if i == tc.success {
+						want = AttemptTimeout
+					}
+					if a.Status != want {
+						t.Errorf("第 %d 项状态应为 %s，得到 %s", i+1, want, a.Status)
+					}
 					check(i, a.Records)
 					count++
 					return nil
@@ -292,8 +304,11 @@ func TestRepeatTimeoutBetweenQueries(t *testing.T) {
 			r == nil || r.Match == nil || *r.Match || len(r.Records) != 1 || len(r.Attempts) != 3 {
 			t.Fatalf("到期后不应再调用解析器：调用 %d 次，结果 %+v，报告 %+v", calls, out, r)
 		}
+		if r.RepeatSummary == nil || r.Requested != 3 || r.Completed != 1 || r.Attempts[0].Status != AttemptCompleted {
+			t.Fatal(r)
+		}
 		for _, a := range r.Attempts[1:] {
-			if a.Records == nil || len(a.Records) != 0 {
+			if a.Status != AttemptNotStarted || a.Records == nil || len(a.Records) != 0 {
 				t.Fatalf("未执行的查询只保留空数组：%#v", a)
 			}
 		}
@@ -315,7 +330,9 @@ func TestRepeatTimeoutBeforeDeadline(t *testing.T) {
 	r := out.Report
 	if calls != 2 || out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout ||
 		r == nil || r.Match == nil || *r.Match || r.Records == nil || len(r.Records) != 0 ||
-		len(r.Attempts) != 2 || r.Attempts[0].Records == nil || len(r.Attempts[0].Records) != 0 ||
+		r.RepeatSummary == nil || r.Completed != 1 || len(r.Attempts) != 2 ||
+		r.Attempts[0].Status != AttemptTimeout || r.Attempts[1].Status != AttemptCompleted ||
+		r.Attempts[0].Records == nil || len(r.Attempts[0].Records) != 0 ||
 		len(r.Attempts[1].Records) != 1 {
 		t.Fatalf("单次超时后仍有预算：调用 %d 次，结果 %+v，报告 %+v", calls, out, r)
 	}

@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/xutils/xutils-go/internal/dnsx/core"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/xutils/xutils-go/internal/dnsx/core"
 )
 
 func historyReport(t *testing.T, n int, limit int, root string) *core.LookupReport {
@@ -96,6 +98,80 @@ func TestSpilledHistoryJSONAndHumanExactlyMatchInMemory(t *testing.T) {
 		entries, _ := os.ReadDir(root)
 		if len(entries) != 0 {
 			t.Fatal("阶段发布后遗留暂存")
+		}
+	}
+}
+
+// 四次查询没有任何记录，但只有两轮真正完成。存储方式不得改变状态和计数。
+func TestRepeatStatusAfterSpill(t *testing.T) {
+	var beforeJSON, beforeText []byte
+	for _, limit := range []int{0, 1} {
+		root := t.TempDir()
+		calls := 0
+		fixed := time.Now()
+		out := core.Lookup(context.Background(), core.Options{
+			Name: "synthetic.test", Types: []string{"A"}, Repeat: 4,
+			Timeout: time.Minute, TemporaryRoot: root, HistoryMemoryBytes: limit,
+			Now: func() time.Time { return fixed },
+			Lookup: func(context.Context, string, string) ([]net.IP, error) {
+				calls++
+				switch calls {
+				case 1:
+					return nil, &net.DNSError{IsTimeout: true}
+				case 2:
+					return nil, errors.New("server misbehaving")
+				case 3:
+					return nil, &net.DNSError{IsNotFound: true}
+				default:
+					return nil, nil
+				}
+			},
+		})
+		if out.ExitCode != core.ExitTimeout || out.Report == nil || out.Report.HistorySpilled() != (limit == 1) {
+			t.Fatalf("超时优先于查找失败：%+v", out)
+		}
+		r := out.Report
+		var raw, text bytes.Buffer
+		if err := WriteJSON(&raw, r, false, out.Err); err != nil {
+			t.Fatal(err)
+		}
+		if err := WriteResult(&text, r, false); err != nil {
+			t.Fatal(err)
+		}
+		var decoded Envelope
+		if err := json.Unmarshal(raw.Bytes(), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		got := decoded.Result
+		if got == nil || got.RepeatSummary == nil || got.Requested != 4 || got.Completed != 2 || len(got.Attempts) != 4 || got.Match == nil || *got.Match {
+			t.Fatalf("轮次汇总错误：%s", raw.String())
+		}
+		for i, want := range []string{"timeout", "failed", "completed", "completed"} {
+			a := got.Attempts[i]
+			if a.Status != want || a.Records == nil || len(a.Records) != 0 {
+				t.Fatal(a)
+			}
+		}
+		const expected = "attempt 1: timeout\nattempt 2: failed\nattempt 3: completed\nattempt 4: completed\ncompleted: 2/4\nmatch: false\nelapsed: 0s\n"
+		if text.String() != expected {
+			t.Fatalf("逐轮结果：%q", text.String())
+		}
+		if limit == 0 {
+			beforeJSON, beforeText = raw.Bytes(), text.Bytes()
+		} else if !bytes.Equal(beforeJSON, raw.Bytes()) || !bytes.Equal(beforeText, text.Bytes()) {
+			t.Fatal("暂存与内存输出不一致")
+		}
+		reader, writer := io.Pipe()
+		_ = reader.Close()
+		if err := WriteJSON(writer, r, false, out.Err); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatal(err)
+		}
+		_ = writer.Close()
+		if err := r.CloseHistory(); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+			t.Fatal(entries, err)
 		}
 	}
 }

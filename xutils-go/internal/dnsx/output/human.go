@@ -108,16 +108,16 @@ func formatRepeat(report *core.LookupReport, quiet bool) string {
 	var b strings.Builder
 	writeCNAMEChain(&b, report.CNAME, "")
 	for i, att := range report.Attempts {
-		fmt.Fprintf(&b, "attempt %d:\n", i+1)
+		fmt.Fprintf(&b, "attempt %d: %s\n", i+1, att.Status)
 		writeRecordGroups(&b, att.Records, "  ")
 	}
-	if report.Match != nil && *report.Match {
-		b.WriteString("match: true\n")
-	} else {
-		b.WriteString("match: false\n")
-	}
-	writeElapsed(&b, report.ElapsedMs)
+	writeRepeatSummary(&b, report)
 	return b.String()
+}
+
+func writeRepeatSummary(b *strings.Builder, report *core.LookupReport) {
+	fmt.Fprintf(b, "completed: %d/%d\nmatch: %t\n", report.Completed, report.Requested, report.Match != nil && *report.Match)
+	writeElapsed(b, report.ElapsedMs)
 }
 
 func writeCNAMEChain(b *strings.Builder, chain *[]string, indent string) {
