@@ -1,5 +1,6 @@
 add_executable(encx_tests
   test_main.cpp
+  test_path_list.cpp
   test_encoding.cpp
   test_glob.cpp
   test_cli.cpp

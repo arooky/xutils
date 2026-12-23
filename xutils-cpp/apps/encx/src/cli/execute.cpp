@@ -6,16 +6,10 @@
 #include "core/glob.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <iostream>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#endif
 
 namespace encx::cli {
 namespace {
@@ -228,24 +222,8 @@ bool read_paths(output::Report& report, const std::string& source, const std::ve
     if (!arguments.empty() || source.empty()) {
         return fail(core::kExitUsage, "usage_error", "--files0-from 需要清单来源，不能与位置路径混用");
     }
-    auto read = source == "-" ? core::read_stdin_bytes() : core::read_all_bytes(source, true);
+    auto read = core::read_path_list(source, paths);
     if (!read.ok) return fail(read.exit_code, read.error_code, read.error_message);
-    if (source == "-" && (std::cin.bad() || std::ferror(stdin))) {
-        return fail(core::kExitNo, "io_error", "无法从标准输入读取路径清单");
-    }
-    if (read.bytes.empty()) return true;
-    if (!core::is_valid_utf8(read.bytes)) {
-        return fail(core::kExitInvalid, "invalid_encoding", "路径清单不是有效的 UTF-8");
-    }
-    std::string_view bytes(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
-    while (!bytes.empty()) {
-        const auto end = bytes.find('\0');
-        if (end == 0 || end == std::string_view::npos) {
-            return fail(core::kExitInvalid, "invalid_path", "路径清单含空项或缺少末尾 NUL");
-        }
-        paths.emplace_back(bytes.substr(0, end));
-        bytes.remove_prefix(end + 1);
-    }
     return true;
 }
 
@@ -402,7 +380,9 @@ output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::st
     std::vector<std::string> listed_paths;
     if (opts.files0_from && !read_paths(report, *opts.files0_from, arguments, listed_paths)) return report;
     const auto& paths = opts.files0_from ? listed_paths : arguments;
-    for (const auto& p : paths) {
+    report.files.reserve(listed_paths.size());
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto& p = paths[i];
         if (!opts.files0_from && p == "-") {
             auto read = core::read_stdin_bytes();
             auto f = inspect_bytes("-", read.bytes, expect_encoding, expect_newline, control_characters);
@@ -411,8 +391,10 @@ output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::st
             continue;
         }
         auto listed = core::list_targets(p, exclude);
+        if (opts.files0_from && !listed.failed_top) std::string{}.swap(listed_paths[i]);
         if (listed.failed_top) {
-            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            auto f = fail_file(opts.files0_from ? std::move(listed_paths[i]) : p,
+                               listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
             report.files.push_back(std::move(f));
             continue;
@@ -577,7 +559,8 @@ output::Report exec_find(const GlobalOptions& opts, const std::vector<std::strin
     std::vector<std::string> listed_paths;
     if (opts.files0_from && !read_paths(report, *opts.files0_from, arguments, listed_paths)) return report;
     const auto& paths = opts.files0_from ? listed_paths : arguments;
-    for (const auto& p : paths) {
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        const auto& p = paths[i];
         if (!opts.files0_from && p == "-") {
             auto read = core::read_stdin_bytes();
             auto f = inspect_bytes("-", read.bytes, std::nullopt, std::nullopt, false);
@@ -591,8 +574,10 @@ output::Report exec_find(const GlobalOptions& opts, const std::vector<std::strin
             continue;
         }
         auto listed = core::list_targets(p, exclude);
+        if (opts.files0_from && !listed.failed_top) std::string{}.swap(listed_paths[i]);
         if (listed.failed_top) {
-            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            auto f = fail_file(opts.files0_from ? std::move(listed_paths[i]) : p,
+                               listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
             report.files.push_back(std::move(f));
             continue;

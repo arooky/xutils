@@ -1,5 +1,6 @@
 #include "fsx.hpp"
 #include "glob.hpp"
+#include "path_list.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -13,13 +14,15 @@
 #endif
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <system_error>
 
 #ifndef _WIN32
-#include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -315,7 +318,35 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
     return out;
 }
 
-ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
+namespace {
+
+template<class Read>
+ReadResult read_list_blocks(std::vector<std::string>& paths, std::uint64_t size, Read read) {
+    auto invalid = [](PathList::Error error) {
+        return fail_read(error.code, error.message, kExitInvalid);
+    };
+    if (size > PathList::max_bytes) return invalid(PathList::too_large);
+    PathList list;
+    std::array<char, 64 * 1024> block;
+    ReadResult result;
+    for (;;) {
+        const auto count = read(block.data(), block.size());
+        if (count < 0 || (count == 0 && result.size < size)) {
+            return fail_read("io_error", "读取路径清单中途失败", kExitNo);
+        }
+        if (count == 0) break;
+        const auto n = static_cast<std::size_t>(count);
+        if (auto error = list.append({block.data(), n})) return invalid(*error);
+        result.size += n;
+    }
+    if (auto error = list.finish()) return invalid(*error);
+    paths = std::move(list.paths);
+    result.ok = true;
+    return result;
+}
+
+// 普通业务文件仍按原大小完整读取。清单复用同一句柄的类型、大小与权限检查。
+ReadResult read_file(std::string_view open_utf8, std::vector<std::string>* path_list) {
     const auto path = utf8_to_path(open_utf8);
     const std::string shown(open_utf8);
     auto not_regular = [&]() {
@@ -349,6 +380,14 @@ ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
         static_cast<unsigned long long>(size.QuadPart) >
             static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
+    if (path_list) {
+        return read_list_blocks(*path_list, static_cast<std::uint64_t>(size.QuadPart),
+            [&](char* data, std::size_t amount) -> int {
+                DWORD n = 0;
+                if (!ReadFile(file.handle, data, static_cast<DWORD>(amount), &n, nullptr)) return -1;
+                return static_cast<int>(n);
+            });
     }
     ReadResult r;
     r.bytes.resize(static_cast<std::size_t>(size.QuadPart));
@@ -411,6 +450,14 @@ ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
         static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
+    if (path_list) {
+        return read_list_blocks(*path_list, static_cast<std::uint64_t>(st.st_size),
+            [&](char* data, std::size_t amount) {
+                ssize_t n;
+                do { n = ::read(file.fd, data, amount); } while (n < 0 && errno == EINTR);
+                return n;
+            });
+    }
     ReadResult r;
     r.source_mode = st.st_mode & 0777;
     r.bytes.resize(static_cast<std::size_t>(st.st_size));
@@ -432,6 +479,32 @@ ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
     r.size = r.bytes.size();
     return r;
 #endif
+}
+
+}  // namespace
+
+ReadResult read_all_bytes(std::string_view open_utf8) {
+    return read_file(open_utf8, nullptr);
+}
+
+ReadResult read_path_list(std::string_view source, std::vector<std::string>& paths) {
+    if (source != "-") return read_file(source, &paths);
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1) {
+        return fail_read("io_error", "无法以二进制模式读取标准输入", kExitNo);
+    }
+#endif
+    // 短读立即交给解析器，管道超限时不必等待对端关闭。
+    return read_list_blocks(paths, 0, [](char* data, std::size_t amount) {
+        for (;;) {
+#ifdef _WIN32
+            const auto n = _read(_fileno(stdin), data, static_cast<unsigned>(amount));
+#else
+            const auto n = ::read(STDIN_FILENO, data, amount);
+#endif
+            if (n >= 0 || errno != EINTR) return n;
+        }
+    });
 }
 
 ReadResult read_stdin_bytes() {

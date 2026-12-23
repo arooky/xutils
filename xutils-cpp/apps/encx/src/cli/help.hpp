@@ -11,6 +11,7 @@ inline constexpr std::string_view kHelpDescription = R"(检查文本编码和换
   encx --expect-encoding utf-8 README.txt
 
 只读清单：--files0-from 文件或 -，每个 UTF-8 路径以 NUL 结束，不能混用位置路径。
+单项不含 NUL 最多 96 KiB，整单含 NUL 最多 16 MiB、100000 项。超限返回 3，请按完整记录拆批。
 短文本可能兼容多种编码。检查结果与预期不符时退出 1。
 convert 和 newline 默认会改写文件，请先用 --dry-run 预览。)";
 

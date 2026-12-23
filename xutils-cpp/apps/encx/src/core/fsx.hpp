@@ -75,7 +75,9 @@ struct ReadResult {
     int exit_code = kExitOk;
 };
 
-ReadResult read_all_bytes(std::string_view open_utf8, bool path_list = false);
+ReadResult read_all_bytes(std::string_view open_utf8);
+// 仅整单成功后交出路径；失败时不返回部分结果。
+ReadResult read_path_list(std::string_view source, std::vector<std::string>& paths);
 ReadResult read_stdin_bytes();
 
 bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err);

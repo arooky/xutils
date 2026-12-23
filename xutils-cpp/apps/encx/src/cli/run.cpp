@@ -146,7 +146,9 @@ static int run_impl(int argc, char** argv) {
 
     std::string files0;
     auto add_list = [&](CLI::App* cmd) {
-        return cmd->add_option("--files0-from", files0, "只读 UTF-8 路径清单，每项以 NUL 结束，- 从标准输入读取")
+        return cmd->add_option("--files0-from", files0,
+                               "只读 UTF-8 清单，- 从标准输入读取。每项以 NUL 结束，"
+                               "不含 NUL 最多 96 KiB，整单含 NUL 最多 16 MiB、100000 项")
             ->type_name("文件|-")->multi_option_policy(CLI::MultiOptionPolicy::Throw);
     };
     std::vector<std::string> inspect_paths;

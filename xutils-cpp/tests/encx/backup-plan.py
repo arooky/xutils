@@ -61,6 +61,8 @@ for command, target, converted in (("convert", "utf-8-bom", b"\xef\xbb\xbf" + so
         conflict("资料/a.bak", "资料/a", "--dry-run")
         conflict("资料/a.bak", "资料/a", human=True)
         conflict("资料/a", "./资料/a")
+        conflict("earlier", "资料/a", "./资料/a", "--dry-run")
+        conflict("earlier", "资料/a", "./资料/a")
         conflict("资料/a", str(backup.resolve()))
         conflict(".")
         conflict("资料", "资料/a", "--exclude", "*.bak")
@@ -81,11 +83,15 @@ for command, target, converted in (("convert", "utf-8-bom", b"\xef\xbb\xbf" + so
             (root / "nested").symlink_to(child, target_is_directory=True)
             conflict("nested/../a", "资料/a.bak")
         # 排除已有备份后只改写源文件。替换任一目录项都不能连带改写其它硬链接。
+        before = snapshot()
+        preview = run("--backup", "资料", "--exclude", "*.bak", "--dry-run", "--json")
+        assert json.loads(preview.stdout)["result"]["files"][0]["changed"] and snapshot() == before
         p = run("--backup", "资料", "--exclude", "*.bak", "--json")
         if not json.loads(p.stdout)["ok"] or a.read_bytes() != converted or backup.read_bytes() != source:
             raise AssertionError(p.stdout)
         if (root / "other").read_bytes() != old or (root / "same").read_bytes() != source:
             raise AssertionError("改写了原有硬链接")
+        assert set(snapshot()) == set(before), "留下了临时文件或额外备份"
         run("资料/a", "资料/a.bak")
         if backup.read_bytes() != converted or (sub / "a.bak.bak").exists():
             raise AssertionError("未启用备份时不得拒绝两个普通输入")

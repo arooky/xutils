@@ -828,7 +828,7 @@ def contract(tool, executable, schemas, cwd):
         if tool in ("linex", "headx", "encx"):
             run("--json", "--files0-from", "-", text="data\0")
             run("--json", "--files0-from", "-", text="data", code=3)
-        if tool == "headx":
+        if tool in ("headx", "encx"):
             # 首项真实存在。末项超长时不能泄漏已处理文件的结果。
             (cwd / "too-long").write_bytes(b"data\0" + b"x" * (96 * 1024 + 1) + b"\0")
             error = run("--json", "--files0-from", "too-long", code=3)
