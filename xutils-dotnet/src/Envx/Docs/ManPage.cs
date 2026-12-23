@@ -3,7 +3,7 @@ namespace Envx;
 /// <summary>完整离线手册，与工具版本同源，文本由标准UTF8输出路径写出。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH ENVX 1 \"2026-12-13\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
+    internal static string Text => ($".TH ENVX 1 \"2026-12-23\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         envx \- 查询变量、读取配置和检查PATH
@@ -14,12 +14,15 @@ internal static class ManPage
         .B envx \-\-check
         [\-\-non\-empty] [options] name [name ...]
         .br
+        .B envx \-\-check
+        [\-\-non\-empty] \-\-names\-from path
+        .br
         .B envx \-\-completion
         bash|zsh|pwsh
         .br
         .B envx \-\-man
         .SH DESCRIPTION
-        指定名称时查询一个变量；不传名称时列出目标的全部变量值。
+        指定名称时查询一个变量。省略名称且未开启检查时列出目标的全部变量值。
         .br
         只读查询，不设置环境变量，也不把配置注入进程环境。
         .TP
@@ -42,6 +45,17 @@ internal static class ManPage
         .br
         Windows 环境忽略大小写，Linux 环境和两端的配置文本区分大小写。
         .TP
+        .B \-\-names\-from path
+        仅与 \-\-check 同用，每行一个名字，检查当前进程。path 为 \- 时读标准输入。
+        .br
+        不得附带位置名称、\-\-file、\-\-target 或 \-\-split。整份有效才查询。
+        .br
+        严格 UTF-8，可带 BOM，分行用 LF 或 CRLF。不裁剪空白，不接受空清单、空白行或赋值。
+        .br
+        最多 1 MiB、65536 项。每项最多 32767 个 UTF-16 代码单元。
+        .br
+        清单检查追加总数、缺失、空值和通过数。重复项单独计数，\-q 隐藏汇总。
+        .TP
         .B \-\-non\-empty
         仅与 \-\-check 同用，要求每个名字都存在且值非空，空格也算内容。
         .TP
@@ -62,6 +76,8 @@ internal static class ManPage
         单名包含name、exists、value、target、file、split和entries。
         .br
         检查结果含 target、file、non_empty 和 checks。每项含 name、state、passed。
+        .br
+        仅清单检查另含 summary，记录 total、missing、empty、passed 四个计数。
         .br
         有未通过项时返回 check_failed 和全部检查结果。
         .br
@@ -98,7 +114,7 @@ internal static class ManPage
         用法错误或选项组合不适用。
         .TP
         .B 3
-        无效名称、目标、配置行或编码。
+        无效名称、目标、配置行、编码或超限清单。
         .TP
         .B 4
         文件不存在或不是普通文件。
@@ -109,6 +125,8 @@ internal static class ManPage
         .nf
         envx PATH
         envx --check PATH ENVX_DEMO
+        envx --check --names-from names.txt
+        envx --check --non-empty --names-from - --json
         envx --check --non-empty --file .env FOO EMPTY
         envx --file .env FOO
         envx --file - FOO

@@ -32,7 +32,7 @@ VERSION_UPDATES = {
     "driftx": ("0.7.0", "0.11.1", 7),
     "emptyx": ("0.4.4", "0.5.2", 2),
     "encx": ("0.12.0", "0.13.1", 3),
-    "envx": ("0.6.0", "0.7.0", 2),
+    "envx": ("0.6.0", "0.8.0", 2),
     "gitrecent": ("0.7.0", "0.12.0", 5),
     "gitwhy": ("0.6.0", "0.8.1", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.1", 2),
@@ -288,6 +288,28 @@ def verify_structure(original, run):
             assert expected_chunk.count(before) == 1
             expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
             expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
+            anchor = "    $envxStdin = "
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-EnvxIsolated -Name '名称清单汇总重复项与缺失项' -Exe $Envx -Expect 1 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`r`nENVX_SMOKE_MISSING`nENVX_SMOKE_PRESENT")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $s = $o.result.summary
+            $s.total -eq 3 -and $s.missing -eq 1 -and $s.empty -eq 0 -and $s.passed -eq 2 -and
+                $o.error.code -eq 'check_failed' -and ($r.StdOut + $r.StdErr) -notmatch 'synthetic-present'
+        }
+    Invoke-EnvxIsolated -Name '非法名称行不泄露值' -Exe $Envx -Expect 3 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`nBAD=do-not-print")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_name' -and
+                ($r.StdOut + $r.StdErr) -notmatch 'do-not-print|synthetic-present'
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "gitrecent":
             anchor = "        Invoke-Case -Name '--range quiet 仍只列文件' -Exe $Gitrecent -Expect 0 `\n"
             assert expected_chunk.count(anchor) == 1

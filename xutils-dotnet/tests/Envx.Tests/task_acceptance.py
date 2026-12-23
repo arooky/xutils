@@ -63,7 +63,7 @@ def main():
 
     def query(out, _):
         value = json.loads(out)
-        assert value['version'] == '0.7.0'
+        assert value['version'] == '0.8.0'
         assert value['result']['value'] == '中文值😀'
         assert value['result']['exists'] is True
 
@@ -80,7 +80,7 @@ def main():
             assert not err
         return check
 
-    run('version', ['--version'], contains=('envx 0.7.0',))
+    run('version', ['--version'], contains=('envx 0.8.0',))
     help_bytes = run('help', ['--help'], contains=('查询变量', '查看用法和示例', '查看版本', 'envx --split PATH'))
     help_text = help_bytes.decode('utf-8')
     for forbidden in ['envelope', '机器轨', '标准流读写失败', '通用退出码', '静态模板', '内嵌roff']:
@@ -108,6 +108,36 @@ def main():
     run('example-check-non-empty', ['--check', '--non-empty', '--file', '.env', 'FOO', 'EMPTY'],
         code=1, expect=b'non_empty\tFOO\nempty\tEMPTY\n')
     run('check-quiet', ['--check', '-q', 'ENVX_EMPTY', 'ENVX_SYNTHETIC'], expect=b'')
+    names = b'ENVX_SYNTHETIC\r\nENVX_EMPTY\nENVX_ABSENT\nENVX_SYNTHETIC'
+    (root / 'names.txt').write_bytes(b'\xef\xbb\xbf' + names)
+    run('names-file', ['--check', '--names-from', 'names.txt'], code=1,
+        expect=('non_empty\tENVX_SYNTHETIC\nempty\tENVX_EMPTY\nmissing\tENVX_ABSENT\n'
+                'non_empty\tENVX_SYNTHETIC\n汇总\t总数 4，缺失 1，空值 1，通过 3\n').encode())
+
+    def check_name_list(out, err):
+        obj = json.loads(out)
+        assert not err and '中文值' not in out
+        assert not obj['ok'] and obj['error']['code'] == 'check_failed'
+        result = obj['result']
+        assert set(result) == {'target', 'file', 'non_empty', 'checks', 'summary'}
+        assert result['target'] == 'process' and result['file'] is None and result['non_empty']
+        assert result['summary'] == {'total': 4, 'missing': 1, 'empty': 1, 'passed': 2}
+        assert [c['name'] for c in result['checks']] == names.decode().splitlines()
+        assert all(set(c) == {'name', 'state', 'passed'} for c in result['checks'])
+        assert [c['passed'] for c in result['checks']] == [True, False, False, True]
+
+    run('names-stdin', ['--check', '--non-empty', '--names-from', '-', '--json'], data=names, code=1, check=check_name_list)
+    run('names-quiet', ['--check', '--names-from', '-', '-q', '-v'], data=names, code=1, expect=b'ENVX_ABSENT\n')
+    run('names-all-pass', ['--check', '--names-from', '-', '-q'], data=b'ENVX_EMPTY\nENVX_SYNTHETIC', expect=b'')
+    run('names-bad-assignment', ['--check', '--names-from', '-', '--json'], data=b'PATH\nKEY=never-echo',
+        code=3, check=lambda out, err: 'never-echo' not in out + err and error_code('invalid_name')(out, err))
+    run('names-invalid-utf8', ['--check', '--names-from', '-', '--json'], data=b'PATH\n\xf0',
+        code=3, check=error_code('invalid_encoding'))
+    run('names-empty', ['--check', '--names-from', '-', '--json'], code=3, check=error_code('invalid_name'))
+    run('names-too-large', ['--check', '--names-from', '-', '--json'], data=b'A' * 1048577,
+        code=3, check=error_code('invalid_input'))
+    run('names-conflict', ['--check', '--names-from', '-', '--file', '-', '--json'], code=2, check=error_code('usage'))
+
     def check_states(out, err):
         obj = json.loads(out)
         assert not err and '中文值' not in out and 'value' not in out
@@ -162,7 +192,7 @@ def main():
     for shell in ['bash', 'zsh', 'pwsh']:
         script = run('completion-' + shell, ['--completion', shell], contains=('# envx', '--file', '--target', '--completion', '--man'))
         (root / ('envx-completion.' + shell)).write_bytes(script)
-    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.7.0', '.SH EXIT STATUS', '.SH EXAMPLES'))
+    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.8.0', '.SH EXIT STATUS', '.SH EXAMPLES'))
     (root / 'envx.1').write_bytes(manual)
     run('redirect-file-source', ['-q', '--file', '.env', 'FOO'], expect='中文值😀\n'.encode())
     # 独立文件重定向：不经捕获流解码，不让文本模式掩盖BOM、换行或非BMP损失。

@@ -170,7 +170,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.7.0\n", r.StdOut);
+        Assert.Equal("envx 0.8.0\n", r.StdOut);
     }
 
     [Fact]
@@ -241,7 +241,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -478,7 +478,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.7.0", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -687,7 +687,7 @@ public partial class CliTests
         CliResult r = Run("--json", "--file", path, "FOO");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal(path, result.GetProperty("file").GetString());
@@ -1384,6 +1384,11 @@ public partial class CliTests
 
     private static void AssertPermissionDenied(string path, string secret)
     {
+        var names = Run("--json", "--check", "--names-from", path);
+        Assert.Equal(ExitCodes.PermissionDenied, names.Exit);
+        Assert.Equal("permission_denied", Envelope(names.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.DoesNotContain(secret, names.StdOut + names.StdErr);
+
         CliResult r = Run("--json", "--file", path, "TOKEN");
         Assert.Equal(ExitCodes.PermissionDenied, r.Exit);
         JsonElement env = Envelope(r.StdOut);
@@ -1646,7 +1651,7 @@ public partial class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal("-", result.GetProperty("file").GetString());
@@ -1669,7 +1674,7 @@ public partial class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-", "FOO");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement hit = Envelope(json.StdOut);
-        Assert.Equal("0.7.0", hit.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", hit.GetProperty("version").GetString());
         Assert.Equal("bar", hit.GetProperty("result").GetProperty("value").GetString());
         Assert.Equal("-", hit.GetProperty("result").GetProperty("file").GetString());
         Assert.Equal("file", hit.GetProperty("result").GetProperty("target").GetString());

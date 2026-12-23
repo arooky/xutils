@@ -61,6 +61,15 @@ public static class Program
         }
         if (parseResult.Errors.Count > 0)
         {
+            if (parseResult.GetResult(globals.NamesFrom) is { Implicit: false })
+            {
+                // 解析器消息可能包含误传的赋值内容，清单模式只给固定用法提示。
+                var error = EnvxException.Usage("请用 envx --check --names-from 文件或 -，只指定一份名称清单。");
+                if (parseResult.GetResult(globals.Json) is { Implicit: false })
+                    Console.WriteLine(JsonOut.FailEnvelope(error));
+                else Console.Error.WriteLine($"envx: {error.Message}");
+                return error.ExitCode;
+            }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {

@@ -26,7 +26,7 @@ p = argparse.ArgumentParser()
 p.add_argument('executable')
 p.add_argument('--fixtures', required=True)
 p.add_argument('--report', required=True)
-p.add_argument('--version', default='0.7.0')
+p.add_argument('--version', default='0.8.0')
 a = p.parse_args()
 exe = pathlib.Path(a.executable).resolve()
 root = pathlib.Path(a.fixtures).resolve()
@@ -213,14 +213,20 @@ if win:
     kernel.CreateFileW.restype=ctypes.c_void_p
     handle=kernel.CreateFileW(str(locked),0x80000000,0,None,3,0,None)
     assert handle != ctypes.c_void_p(-1).value
-    try:case('Windows共享拒读',['--json','--file',str(locked)],5,check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
+    try:
+        case('Windows共享拒读',['--json','--file',str(locked)],5,check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
+        case('名称清单-Windows共享拒读',['--json','--check','--names-from',str(locked)],5,
+             check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
     finally:kernel.CloseHandle(ctypes.c_void_p(handle))
     for args in [['--json','--file','目录-العربية.env','FOO'],['-q','--file','目录-العربية.env','FOO'],['--json','--file','-','FOO'],['--no-color','-v','--file','目录-العربية.env','FOO']]:
         case('受控CP936-'+repr(args),args,body=('FOO='+value).encode(),cp936=True,check=jvalue(value) if '--json' in args else (lambda o,e:value in o and 'source' in o and not e) if '-v' in args else lambda o,e:o==value+'\n' and not e)
 else:
     assert os.getuid()!=0
     denied=root/'denied.env';denied.write_text('TOKEN=ENVX_SYNTHETIC_SECRET');denied.chmod(0)
-    try:case('Linux权限',['--json','--file',str(denied)],5,check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
+    try:
+        case('Linux权限',['--json','--file',str(denied)],5,check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
+        case('名称清单-Linux权限',['--json','--check','--names-from',str(denied)],5,
+             check=lambda o,e:error('permission_denied')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)
     finally:denied.chmod(0o600)
     fifo=root/'fifo';os.mkfifo(fifo)
     sock=socket.socket(socket.AF_UNIX);sock.bind(str(root/'socket'))
@@ -230,12 +236,17 @@ else:
         case('普通文件链接',['--json','--file','regular-link','FOO'],check=jvalue('file'))
         for path in ['fifo','fifo-link','socket','dir-link','broken-link','/dev/null','/dev/zero','/dev/tty']:
             case('非普通文件-'+path,['--json','--file',path],4,held=True,check=error('not_found'))
+            case('名称清单-非普通文件-'+path,['--json','--check','--names-from',path],4,held=True,check=error('not_found'))
         # 用目录作为 stdin 文件描述符制造真实 read(2) EISDIR，确保不是空流。
         fd=os.open(root,os.O_RDONLY)
         try:
-            q=subprocess.run([str(exe),'--json','--file','-'],stdin=fd,capture_output=True,env=env,cwd=root,timeout=5)
-            ok=q.returncode==1 and error('io_error')(q.stdout.decode(),q.stderr.decode())
-            cases.append(dict(name='真实stdin读失败',actual=q.returncode,status='PASS' if ok else 'FAIL',stdout=q.stdout.decode(),stderr=q.stderr.decode()))
+            for title,args in [('真实stdin读失败',['--file','-']), ('名称清单-真实stdin读失败',['--check','--names-from','-'])]:
+                command=[str(exe),'--json',*args]
+                q=subprocess.run(command,stdin=fd,capture_output=True,env=env,cwd=root,timeout=5)
+                ok=q.returncode==1 and error('io_error')(q.stdout.decode(),q.stderr.decode())
+                cases.append(dict(name=title,command=command,expected=1,actual=q.returncode,status='PASS' if ok else 'FAIL',
+                                  stdout_base64=base64.b64encode(q.stdout).decode(),stderr_base64=base64.b64encode(q.stderr).decode(),
+                                  stdout=q.stdout.decode(),stderr=q.stderr.decode()))
         finally:os.close(fd)
     finally:sock.close()
 save()

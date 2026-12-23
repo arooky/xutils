@@ -111,7 +111,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.7.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.8.0' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
         param($r)
@@ -130,7 +130,7 @@ if ($needEnvx) {
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.7.0' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.8.0' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and
@@ -174,6 +174,24 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--file 与 --target 同现退出 2' -Exe $Envx -Expect 2 `
         -CliArgs @('--file', $envxDotenv, '--target', 'process', 'FOO')
+
+    Invoke-EnvxIsolated -Name '名称清单汇总重复项与缺失项' -Exe $Envx -Expect 1 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`r`nENVX_SMOKE_MISSING`nENVX_SMOKE_PRESENT")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $s = $o.result.summary
+            $s.total -eq 3 -and $s.missing -eq 1 -and $s.empty -eq 0 -and $s.passed -eq 2 -and
+                $o.error.code -eq 'check_failed' -and ($r.StdOut + $r.StdErr) -notmatch 'synthetic-present'
+        }
+    Invoke-EnvxIsolated -Name '非法名称行不泄露值' -Exe $Envx -Expect 3 `
+        -CliArgs @('--check', '--names-from', '-', '--json') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`nBAD=do-not-print")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_name' -and
+                ($r.StdOut + $r.StdErr) -notmatch 'do-not-print|synthetic-present'
+        }
 
     $envxStdin = [System.Text.UTF8Encoding]::new($false).GetBytes("FOO=synthetic-stdin`n")
     Invoke-EnvxIsolated -Name '--file - FOO 原始 stdin' -Exe $Envx -Expect 0 `

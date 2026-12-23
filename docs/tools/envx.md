@@ -1,6 +1,6 @@
 # envx — 环境变量只读查询
 
-> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13。
+> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-23。
 
 [日常用法与示例](../user/tools/envx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -9,9 +9,18 @@
 
 ## 现行契约
 
-只核对一组名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询和无名列举会输出值。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
+名字来自文件或管道时用[名称清单](#v080-从名称清单检查进程环境)。直接传入名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询和无名列举会输出值。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
 
 检查未全部通过时仍报告全部状态，见[退出码表](#3-退出码表)与[机器结果](#4-json-输出)。§2.0 及文末各版记录用于核对旧调用与兼容修复。
+
+## v0.8.0 从名称清单检查进程环境
+
+在 `names.txt` 每行写一个名字，例如 `PATH` 和 `ENVX_DEMO`，再运行 `envx --check --names-from names.txt`。用 `envx --check --non-empty --names-from - --json` 从标准输入读同一份清单，额外要求值非空。`printenv PATH ENVX_DEMO` 只打印已找到的值，缺项返回 1。Envx 检查按输入顺序逐一给出名字和状态，重复项分别计数，便于排查缺项而无需记录值。
+
+- 只检查当前进程。`--names-from` 需要 `--check`，只能出现一次。不能混用位置名、`--target`（包括显式 `process`）、`--file`、`--split`、补全或手册。组合错误返回 2，在读清单之前结束。`-` 表示标准输入，`./-` 仍是普通文件。
+- 文件和重定向输入采用严格 UTF-8，可带一个起始 BOM。Windows 交互式控制台按 Unicode 读入后以 UTF-8 计量。用 LF 或 CRLF 分行，最后一行可不带换行。无注释、引号、转义或裁剪规则，`#` 和开头的减号按名字处理。不允许空清单、空白行、单独的 `-`、`=`、NUL 或孤立 CR。上述错误返回 3 和 `invalid_name`，编码错误为 `invalid_encoding`。清单不接受赋值内容，错误诊断不包含原行。
+- 清单最多 1 MiB（含 BOM 与换行）、65,536 项，单名最多 32,767 个 UTF-16 代码单元。超限返回 3 和 `invalid_input`。文件沿用配置文件的普通文件及读取句柄校验，缺失或非普通文件返回 4，拒绝读取返回 5。标准输入读取失败返回 1 和 `io_error`。整份校验通过才查询，任何输入错误都没有部分结果。
+- 每项与位置名检查相同。清单模式末尾增加总数、缺失数、空值数和通过数，`-q` 只列未通过的名字。JSON 保留 `target="process"`、`file=null`、`non_empty` 和 `checks`，仅清单模式还提供 `result.summary`，含 `total`、`missing`、`empty`、`passed` 四个整数。默认空值也通过，启用 `--non-empty` 时空值不通过。全部满足返回 0，否则返回 1 和 `check_failed`，保留所有状态和汇总。检查报告不含变量值或值长度。
 
 ## v0.7.0 多变量检查
 
@@ -33,7 +42,7 @@
 
 ## 1. 一句话定位
 
-检查多个变量是否存在或非空、查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境；省略变量名会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
+检查多个变量是否存在或非空、查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境。省略名称且未开启检查时会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
 
 本文面向维护者，记录命令契约和验收要求。日常使用见 `envx -h`，完整参考见 `envx --man`。
 
@@ -76,14 +85,15 @@
 ```
 envx [options] [name]
 envx [options] --check [--non-empty] name [name ...]
+envx [options] --check [--non-empty] --names-from <path|->
 ```
 
 平坦设计下 JSON `command` 字段恒等于工具名 `envx`。
 
 | 位置参数 | 约束 |
 |----------|------|
-| `[name]` | 普通查询可选一个，检查时必须提供一个或多个环境变量名 |
-| 省略 | 普通查询列出指定目标全部变量，检查时返回 2 |
+| `[name]` | 普通查询可选一个。检查时使用位置名称或名称清单，二者互斥 |
+| 省略 | 普通查询列出指定目标全部变量。检查时未提供 `--names-from` 则返回 2 |
 | 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 / 不列出 |
 | 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
 
@@ -103,6 +113,7 @@ envx [options] --check [--non-empty] name [name ...]
 | v0.5.0（已发布） | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
 | v0.5.1（已发布） | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
 | **v0.6.0（已发布）** | 真实Windows终端Unicode输入输出、任务帮助、`--completion`及`--man`；修复`--`后的减号名称查询 | 严格UTF8重定向、既有JSON字段及业务0/1保留；详细范围见文末 |
+| v0.8.0 | `--check --names-from` | 读取清单并汇总各项状态 |
 | v0.7.0 | `--check`、`--non-empty` | 多变量状态检查，见文首 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
@@ -136,6 +147,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 |------|------|
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
 | `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
+| `--names-from <path>` | 与 `--check` 一起逐行检查进程环境，`-` 读标准输入。文件、编码和大小限制见[名称清单](#v080-从名称清单检查进程环境) |
 | `--check` | 逐项检查一个或多个名字，保留顺序和重复项，不返回变量值 |
 | `--non-empty` | 与 `--check` 同用，要求每项的值均非空。两开关均不接受附带值 |
 | `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。参数精确为 `-` 时改为读原始 stdin 至 EOF。缺省不加 |
@@ -347,9 +359,9 @@ duplicates  1
 
 ### 2.3 stdin
 
-本版不做「从 stdin 读名称列表」的批处理，也不提供 `--read0`（名称列表见 §6）。
+`--check --names-from -` 从标准输入读取[逐行名称清单](#v080-从名称清单检查进程环境)，只查进程环境。
 
-`--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。位置参数里的单独 `-` 仍是非法名称（退出码 **3**）；只有 `--file` 的值精确为 `-` 才表示 stdin。
+`--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。位置参数里的单独 `-` 仍是非法名称（退出码 **3**）。
 
 ### 2.4 常用任务示例（帮助选取其中常用项，每条都有对应测试）
 
@@ -428,11 +440,11 @@ envx --file - FOO
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | 全部检查通过；变量已设置（值可为空）；无参数时列出完成 |
-| 1 | 一般性失败 / 结果为否 | 检查未全部通过（`check_failed`，保留全部状态）；变量未设置（`not_set`，result 仍在）；`--file -` 读取 stdin 失败（`io_error`，result 为 null） |
-| 2 | 用法错误 | 未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
-| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
-| 4 | 资源不存在 | `--file` 指定的文件不存在（含目录及其他非普通文件） |
-| 5 | 权限不足 | `--file` 无权读取，或普通文件已存在但读取失败；拆分条目无权限仍按 missing、不改退出码 5。stdin 读失败走退出码 1 的 `io_error`，不是 5 |
+| 1 | 一般性失败 / 结果为否 | 检查未全部通过（`check_failed`，保留全部状态）；变量未设置（`not_set`，result 仍在）；`--file -` 或 `--names-from -` 读取 stdin 失败（`io_error`，result 为 null） |
+| 2 | 用法错误 | `--names-from` 缺路径或与其他来源混用、未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
+| 3 | 输入无效 | 空或超限清单、空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
+| 4 | 资源不存在 | `--file` 或 `--names-from` 指定的文件不存在（含目录及其他非普通文件） |
+| 5 | 权限不足 | `--file` 或 `--names-from` 无权读取，或普通文件已存在但读取失败。拆分条目无权限仍按 missing。stdin 读失败走退出码 1 的 `io_error` |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（本版无超时控制，不会出现） |
 
@@ -613,7 +625,7 @@ envx --file - FOO
 
 检查模式未全部通过时用 `check_failed`，退出码 1，结果字段见文首 v0.7.0。
 
-`not_set` · `check_failed` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `io_error` · `usage`
+`not_set` · `check_failed` · `invalid_input` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `io_error` · `usage`
 
 `not_set` 只在查询完成且变量未设置时与 `result` 一同出现。`io_error` 只在 `--file -` 读取原始流失败时出现，退出码 1，`result` 为 null，与 `not_set` 不同。除 `check_failed` 外，其余错误尚未形成报告，`result` 为 `null`。
 
@@ -639,10 +651,9 @@ envx --file - FOO
 - ❌ 不做递归 include / `source` / 多文件合并
 - ❌ 不做引号展开、插值、多行值、行内 `#` 注释
 - ❌ 不做命令解析、PATHEXT、PATH 占位符展开（那是 whichx）
-- ❌ 不做从 stdin 读名称列表或批处理（`--file -` 只读整份 KEY=VALUE 文本，不是名称列表）
+- 名称清单只支持逐行检查当前进程，不支持用名称清单导出变量值、指定其他环境或使用 NUL 分隔符。
 - ❌ 不做环境快照 diff（可组合：两次 `envx --json` + diffline）
 - ❌ 不做前缀匹配（Windows `set NAME`）
-- ❌ 不做 man / completion（本版不交付）
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
 - ❌ 不在非 Windows 上模拟 User/Machine 注册表
 

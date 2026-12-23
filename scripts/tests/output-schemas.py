@@ -459,6 +459,32 @@ def contract(tool, executable, schemas, cwd):
         items[0]["value"] = "secret"
         reject(checked)
         run("--json", "--file", "missing", "A", code=4)
+        # 只把合成变量交给清单检查，防止误把宿主环境写入测试输出。
+        env = {k: os.environ[k] for k in ("SystemRoot", "WINDIR") if k in os.environ}
+        env.update(XR_VALUE="synthetic-check-value", XR_EMPTY="")
+        names = "\ufeffXR_VALUE\r\nXR_EMPTY\nXR_MISSING\nXR_VALUE"
+        (cwd / "names.txt").write_bytes(names.encode())
+        opts = ("--json", "--check", "--names-from")
+        checked = run(*opts, "names.txt", "--non-empty", code=1)
+        result = checked["result"]
+        check(result["summary"] == {"total": 4, "missing": 1, "empty": 1, "passed": 2}
+              and checked["error"]["code"] == "check_failed", "清单汇总")
+        check([(c["name"], c["state"], c["passed"]) for c in result["checks"]] == [
+            ("XR_VALUE", "non_empty", True), ("XR_EMPTY", "empty", False),
+            ("XR_MISSING", "missing", False), ("XR_VALUE", "non_empty", True)], "清单顺序与重复项")
+        check("synthetic-check-value" not in json.dumps(checked), "检查泄露环境变量值")
+        for patch in ({"empty": -1}, {"passed": True}, {"value": "unexpected"}):
+            broken = deepcopy(checked)
+            broken["result"]["summary"].update(patch)
+            reject(broken)
+        del result["summary"]["passed"]
+        reject(checked)
+        ok = run(*opts, "-", text="XR_EMPTY\nXR_VALUE\n")
+        check(ok["result"]["summary"] == {"total": 2, "missing": 0, "empty": 1, "passed": 2}, "存在性检查")
+        bad = run(*opts, "-", text="XR_VALUE\nBAD=never-print-this\n", code=3)
+        check(bad["result"] is None and bad["error"]["code"] == "invalid_name"
+              and "never-print-this" not in json.dumps(bad), "全量校验并保护无效行")
+        run(*opts, "missing", code=4)
     elif tool == "driftx":
         rules = cwd / "requirements.json"
         requirement = {"schema": "driftx.requirements.v1", "env": [{"name": "XR_SELECTED", "state": "unset"}]}

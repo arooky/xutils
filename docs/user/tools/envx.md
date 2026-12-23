@@ -21,6 +21,19 @@ envx --check --non-empty --file .env FOO EMPTY
 
 检查也能用 `--file -` 从管道读取配置，或用 `--target` 选择环境。Windows 环境忽略大小写，Linux 环境区分大小写。配置文本始终区分大小写，同名键以最后一条为准。不要和 `--split` 同用。
 
+## 按文件或管道里的名字检查
+
+在 `names.txt` 里每行写一个变量名，例如第一行 `PATH`，第二行 `ENVX_DEMO`。只写名字，不写等号和值。
+
+```sh
+envx --check --names-from names.txt
+envx --check --non-empty --names-from - --json
+```
+
+第一条列出各项状态，末尾汇总总数、缺失、空值和通过数。第二条从标准输入读同样的清单，要求每项非空，计数见 `result.summary`。重复名称按出现次数统计。`-q` 只列未通过的名字。
+
+清单只查当前进程，与 `--file` 读取的配置分开使用。请使用 UTF-8、每行一个名字，不要留空行。最多 1 MiB 和 65,536 项。格式错误时不会输出部分结果。
+
 ## 逐项查看搜索目录
 
 ```sh

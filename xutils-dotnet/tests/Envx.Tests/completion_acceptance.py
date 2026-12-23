@@ -36,6 +36,12 @@ cases = [
     ('目标等号枚举', ['--target=pro'], ['--target=process']),
     ('检查选项', ['--che'], ['--check']),
     ('要求非空', ['--check', '--non-e'], ['--non-empty']),
+    ('检查名称清单', ['--check', '--nam'], ['--names-from']),
+    ('配置不建议清单', ['--check', '--file', 'example.env', '--nam'], []),
+    ('位置名称不混入清单', ['--check', 'PATH', '--nam'], []),
+    ('清单不建议配置', ['--check', '--names-from', 'example.txt', '--fil'], []),
+    ('清单不建议目标', ['--check', '--names-from=example.txt', '--tar'], []),
+    ('清单不建议位置名称', ['--check', '--names-from', '-', 'ENVX_C'], []),
     ('检查隐藏拆分', ['--check', '--spl'], []),
     ('拆分隐藏检查', ['--split', '--che'], []),
     ('检查可补第二名', ['--check', 'PATH', 'ENVX_C'], ['ENVX_COMPLETION_SYNTHETIC']),
@@ -76,7 +82,8 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
     script.write_text(invoke([str(exe), '--completion', shell]), encoding='utf-8', newline='\n')
     if shell == 'bash':
         text = 'set -e\nsource ' + shlex.quote(str(script)) + '\ncomplete -p envx\n'
-        queries = cases + [('文件路径保持原子', ['--file', '__envx_'], [filename]),
+        queries = cases + [('名称清单路径保持原子', ['--check', '--names-from', '__envx_'], [filename]),
+                           ('文件路径保持原子', ['--file', '__envx_'], [filename]),
                            ('Readline等号切词', ['--target', '=', 'pro'], ['process']),
                            ('Readline等号目标状态', ['--target', '=', 'user', '--no-color', 'ENVX_C'], []),
                            ('Readline等号文件路径', ['--file', '=', '__envx_'], [filename])]

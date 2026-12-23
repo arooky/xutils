@@ -167,7 +167,24 @@ internal sealed record EnvCheck(string Name, string State, bool Passed)
         => new(name, state, state == "non_empty" || (!nonEmpty && state == "empty"));
 }
 
-internal sealed record EnvCheckReport(string Target, string? File, bool NonEmpty, EnvCheck[] Checks)
+internal sealed record EnvCheckSummary(int Total, int Missing, int Empty, int Passed)
+{
+    internal static EnvCheckSummary Count(EnvCheck[] checks)
+    {
+        int missing = 0, empty = 0, passed = 0;
+        foreach (var item in checks)
+        {
+            if (item.State == "missing") missing++;
+            if (item.State == "empty") empty++;
+            if (item.Passed) passed++;
+        }
+        return new(checks.Length, missing, empty, passed);
+    }
+}
+
+internal sealed record EnvCheckReport(string Target, string? File, bool NonEmpty, EnvCheck[] Checks,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    EnvCheckSummary? Summary = null)
 {
     internal bool Passed => Checks.All(item => item.Passed);
 
@@ -181,6 +198,8 @@ internal sealed record EnvCheckReport(string Target, string? File, bool NonEmpty
             text.Append(item.Name.Replace("\\", "\\\\").Replace("\t", "\\t")
                 .Replace("\r", "\\r").Replace("\n", "\\n")).Append('\n');
         }
+        if (!quiet && Summary is { } summary)
+            text.Append($"汇总\t总数 {summary.Total}，缺失 {summary.Missing}，空值 {summary.Empty}，通过 {summary.Passed}\n");
         if (verbose && !quiet) text.Append("source\t").Append(Target).Append('\n');
         return text.ToString();
     }

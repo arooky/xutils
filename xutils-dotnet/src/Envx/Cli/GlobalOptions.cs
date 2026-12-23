@@ -17,6 +17,7 @@ internal sealed record GlobalOptions(
     Option<bool> NonEmpty,
     Option<string> Target,
     Option<string?> File,
+    Option<string?> NamesFrom,
     Option<string?> Completion,
     Option<bool> Man)
 {
@@ -70,6 +71,13 @@ internal sealed record GlobalOptions(
             Arity = ArgumentArity.ExactlyOne,
         };
 
+        var namesFromOption = new Option<string?>("--names-from")
+        {
+            Description = "与 --check 同用，从 UTF-8 文件或 - 逐行读取名称，检查当前进程并汇总",
+            HelpName = "path",
+            Arity = ArgumentArity.ExactlyOne,
+        };
+
         var completionOption = new Option<string?>("--completion")
         {
             Description = "生成 shell 补全脚本（单独使用）",
@@ -88,7 +96,8 @@ internal sealed record GlobalOptions(
         root.Options.Add(nonEmptyOption);
         root.Options.Add(targetOption);
         root.Options.Add(fileOption);
+        root.Options.Add(namesFromOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, checkOption, nonEmptyOption, targetOption, fileOption, completionOption, manOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, checkOption, nonEmptyOption, targetOption, fileOption, namesFromOption, completionOption, manOption);
     }
 }

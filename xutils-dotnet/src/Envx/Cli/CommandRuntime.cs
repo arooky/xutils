@@ -36,7 +36,18 @@ internal static partial class CommandRuntime
             bool nonEmpty = parseResult.GetResult(globals.NonEmpty) is { Implicit: false };
             if (nonEmpty && !check)
                 throw EnvxException.Usage("--non-empty 需要与 --check 同用");
-            if (check)
+            bool fromList = parseResult.GetResult(globals.NamesFrom) is { Implicit: false };
+            if (fromList)
+            {
+                if (!check || names.Length != 0 || ctx.TargetSpecified || ctx.FilePath is not null ||
+                    parseResult.GetResult(globals.Split) is { Implicit: false } ||
+                    parseResult.GetResult(globals.NamesFrom) is OptionResult { IdentifierTokenCount: > 1 })
+                    throw EnvxException.Usage("--names-from 只能与 --check 一起检查当前进程，不能混用位置名称、--target、--file 或 --split");
+                string? input = parseResult.GetValue(globals.NamesFrom);
+                if (string.IsNullOrWhiteSpace(input)) throw EnvxException.InvalidPath("名称清单路径为空");
+                names = EnvNameList.Parse(input == "-" ? ReadNamesStdin() : ReadTextFile(input, nameList: true));
+            }
+            else if (check)
             {
                 if (parseResult.GetResult(globals.Split) is { Implicit: false } || names.Length == 0)
                     throw EnvxException.Usage("--check 至少需要一个名字，且不能与 --split 同用");
@@ -67,7 +78,7 @@ internal static partial class CommandRuntime
                     throw EnvxException.InvalidPath("file path is empty");
                 }
 
-                fileMap = stdin ? ReadStdin() : ReadFile(filePath);
+                fileMap = stdin ? ReadStdin() : EnvFileParser.Parse(ReadTextFile(filePath, nameList: false));
                 targetToken = FileTarget;
             }
             else
@@ -102,7 +113,8 @@ internal static partial class CommandRuntime
                     }
                     checks[i] = EnvCheck.For(requested, state, nonEmpty);
                 }
-                var checkedNames = new EnvCheckReport(targetToken, filePath, nonEmpty, checks);
+                var checkedNames = new EnvCheckReport(targetToken, filePath, nonEmpty, checks,
+                    fromList ? EnvCheckSummary.Count(checks) : null);
                 if (ctx.Json) Console.WriteLine(JsonOut.CheckEnvelope(checkedNames));
                 else Console.Write(checkedNames.ToHumanText(ctx.Quiet, ctx.Verbose > 0));
                 return checkedNames.Passed ? ExitCodes.Ok : ExitCodes.ResultNo;
@@ -160,7 +172,7 @@ internal static partial class CommandRuntime
 
         if (!literalName && name != "-" && name.StartsWith('-'))
         {
-            throw EnvxException.Usage($"unknown option '{name}'");
+            throw EnvxException.Usage(name.Contains('=') ? "unknown option" : $"unknown option '{name}'");
         }
 
         string? invalid = EnvName.InvalidReason(name);
@@ -193,6 +205,56 @@ internal static partial class CommandRuntime
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
             throw EnvxException.IoError("failed to read stdin");
+        }
+    }
+
+    private static string ReadNamesStdin()
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows() || Console.IsInputRedirected)
+                return ReadNamesStream(Console.OpenStandardInput());
+
+            // Windows 终端返回 UTF-16。编码器要跨块保留可能被拆开的代理对。
+            using var output = new MemoryStream();
+            using (var writer = new StreamWriter(output, Utf8Strict, 4096, leaveOpen: true))
+            {
+                char[] chars = new char[4096];
+                int count;
+                while ((count = Console.In.Read(chars, 0, chars.Length)) != 0)
+                {
+                    writer.Write(chars, 0, count);
+                    if (output.Length > EnvNameList.MaxBytes) throw NameListTooLarge();
+                }
+            }
+            if (output.Length > EnvNameList.MaxBytes) throw NameListTooLarge();
+            return DecodeUtf8(output.ToArray());
+        }
+        catch (EncoderFallbackException)
+        {
+            throw EnvxException.InvalidEncoding("名称清单含无效 Unicode 字符");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            throw EnvxException.IoError("无法从标准输入读取名称清单");
+        }
+    }
+
+    private static EnvxException NameListTooLarge()
+        => EnvxException.InvalidInput("名称清单不能超过 1 MiB");
+
+    // 同一打开句柄上至多读取上限再加一个字节，也适用于管道和读取期间增长的文件。
+    internal static string ReadNamesStream(Stream input)
+    {
+        using var bytes = new MemoryStream();
+        byte[] chunk = new byte[8192];
+        while (true)
+        {
+            int remaining = EnvNameList.MaxBytes - (int)bytes.Length;
+            int read = input.Read(chunk, 0, Math.Min(chunk.Length, remaining + 1));
+            if (read == 0) return DecodeUtf8(bytes.ToArray());
+            if (read > remaining) throw NameListTooLarge();
+            bytes.Write(chunk, 0, read);
         }
     }
 
@@ -272,67 +334,69 @@ internal static partial class CommandRuntime
     private const int HResultInvalidName = unchecked((int)0x8007007B);
 
     /// <summary>
-    /// 打开并读取 KEY=VALUE 文本。读文件是 I/O；解析是纯函数。
+    /// 打开并读取配置或名称清单。读取时只使用已经核定类型的句柄。
     /// 目录、FIFO、设备、socket 及指向它们的链接在读取正文之前拒绝；实际读取句柄再次核定类型。
     /// </summary>
-    private static Dictionary<string, string> ReadFile(string path)
+    private static string ReadTextFile(string path, bool nameList)
     {
+        string label = nameList ? "--names-from" : path;
         byte[] bytes;
         try
         {
             // GetAttributes 对 Unix FIFO 返回 Normal，不能据此打开。
             if (!IsRegularFile(path))
             {
-                throw EnvxException.NotFound($"file not found: {path}");
+                throw EnvxException.NotFound($"file not found: {label}");
             }
 
             // 路径探测只维持既有错误优先级；实际读取句柄必须再次核定类型且不能重新按路径打开。
             using Stream input = OpenRegularReadStream(path);
+            if (nameList) return ReadNamesStream(input);
             using var buffer = new MemoryStream();
             input.CopyTo(buffer);
             bytes = buffer.ToArray();
         }
-        catch (EnvxException)
+        catch (EnvxException e) when (nameList && e.Code == "not_found")
         {
-            throw;
+            throw EnvxException.NotFound("找不到普通名称清单文件");
         }
         catch (ArgumentException)
         {
-            throw EnvxException.InvalidPath($"invalid path: {path}");
+            throw EnvxException.InvalidPath($"invalid path: {label}");
         }
         catch (NotSupportedException)
         {
-            throw EnvxException.InvalidPath($"invalid path: {path}");
+            throw EnvxException.InvalidPath($"invalid path: {label}");
         }
         catch (PathTooLongException)
         {
-            throw EnvxException.InvalidPath($"invalid path: {path}");
+            throw EnvxException.InvalidPath($"invalid path: {label}");
         }
         catch (UnauthorizedAccessException)
         {
-            throw EnvxException.PermissionDenied($"permission denied: {path}");
+            throw EnvxException.PermissionDenied($"permission denied: {label}");
         }
         catch (FileNotFoundException)
         {
-            throw EnvxException.NotFound($"file not found: {path}");
+            throw EnvxException.NotFound($"file not found: {label}");
         }
         catch (DirectoryNotFoundException)
         {
-            throw EnvxException.NotFound($"file not found: {path}");
+            throw EnvxException.NotFound($"file not found: {label}");
         }
         catch (IOException ex) when (ex.HResult == HResultInvalidName)
         {
-            throw EnvxException.InvalidPath($"invalid path: {path}");
+            throw EnvxException.InvalidPath($"invalid path: {label}");
         }
         catch (IOException)
         {
             // 能走到这里说明不是「不存在」，也不是非法文件名。
             // 拒绝访问或共享冲突都算读不了，不能再报 not_found，也不能改判成输入错误。
             // 诊断不附带异常原文，避免把路径以外的系统文本带出去。
-            throw EnvxException.PermissionDenied($"permission denied: {path}");
+            throw EnvxException.PermissionDenied($"permission denied: {label}");
         }
 
-        return EnvFileParser.Parse(DecodeUtf8(bytes));
+        return DecodeUtf8(bytes);
     }
 
     /// <summary>剥离 UTF-8 BOM 后严格解码。坏字节不替换，也不改判为 UTF-16/UTF-32。</summary>
@@ -440,14 +504,15 @@ internal static partial class CommandRuntime
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
             Console.Error.WriteLine(e.Code switch
             {
-                "usage" => "用 envx --help 检查变量名及 --file、--target、--split 的组合。",
+                "usage" => "用 envx --help 检查变量名和各选项的组合。",
+                "invalid_input" => "请缩短名称或将名称清单分批检查。",
                 "invalid_name" => "请提供一个不含 = 或 NUL 的非空变量名；减号名称放在 -- 之后。",
                 "invalid_target" or "unsupported_target" => "--target 只接受 process、user、machine；后两项仅 Windows 可用。",
                 "invalid_line" => "请检查指定行的 KEY=VALUE 格式；不支持 export 前缀。",
-                "invalid_encoding" => "请使用 UTF-8 配置；不接受 UTF-16、坏字节或截断序列。",
-                "invalid_path" or "not_found" => "请确认 --file 指向普通配置文件；从输入读取可使用 --file -。",
-                "permission_denied" => "请检查配置文件的读取权限与共享占用。",
-                "io_error" => "请确认输入来源可继续读取；未返回部分配置。",
+                "invalid_encoding" => "请使用 UTF-8 输入。请检查是否有 UTF-16、坏字节或截断序列。",
+                "invalid_path" or "not_found" => "请确认 --file 或 --names-from 指向普通文件，也可用 - 从标准输入读取。",
+                "permission_denied" => "请检查文件的读取权限与共享占用。",
+                "io_error" => "请确认输入来源可继续读取。未返回部分结果。",
                 _ => "用 envx --help 查看查询用法。",
             });
         }
@@ -457,7 +522,7 @@ internal static partial class CommandRuntime
 
     /// <summary>
     /// 打开前确认路径是普通文件。Windows 用属性句柄（不列父目录）；Unix 用跟随链接的 statx/stat。
-    /// 失败时抛出与 <see cref="File.GetAttributes"/> 同类的异常，交给 <see cref="ReadFile"/> 原分类。
+    /// 失败时抛出与 <see cref="File.GetAttributes"/> 同类的异常，交给 <see cref="ReadTextFile"/> 分类。
     /// </summary>
     private static bool IsRegularFile(string path)
     {

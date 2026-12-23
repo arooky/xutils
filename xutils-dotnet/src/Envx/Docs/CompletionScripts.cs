@@ -16,7 +16,7 @@ internal static class CompletionScripts
         _envx_complete() {
             COMPREPLY=()
             local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0 check=0 split=0
-            local flags='--json --quiet -q --verbose -v --no-color --split --check --non-empty --target --file --completion --man --help -h --version -V'
+            local flags='--json --quiet -q --verbose -v --no-color --split --check --non-empty --names-from --target --file --completion --man --help -h --version -V'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 if [[ -n "$pending" ]]; then
                     # Bash默认COMP_WORDBREAKS会把--target=value拆成三个词。
@@ -30,6 +30,8 @@ internal static class CompletionScripts
                     --target) source=target; queried=1; pending=--target ;;
                     --completion) artifact=1; pending=--completion ;;
                     --completion=*|--man) artifact=1 ;;
+                    --names-from) source=names; queried=1; filemode=1; pending=--names-from ;;
+                    --names-from=*) source=names; queried=1; filemode=1 ;;
                     --file) source=file; queried=1; filemode=1; pending=--file ;;
                     --file=*) source=file; queried=1; filemode=1 ;;
                     --target=*) source=target; queried=1; [[ "$word" == --target=process ]] || filemode=1 ;;
@@ -44,7 +46,7 @@ internal static class CompletionScripts
             case "$pending" in
                 --target) COMPREPLY=( $(compgen -W 'process user machine' -- "$cur") ); return ;;
                 --completion) COMPREPLY=( $(compgen -W 'bash zsh pwsh' -- "$cur") ); return ;;
-                --file) mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
+                --file|--names-from) mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return ;;
             esac
             if (( ! literal )); then case "$cur" in
                 --target=*)
@@ -61,6 +63,8 @@ internal static class CompletionScripts
                 local flag; local -a available=()
                 for flag in $flags; do
                     [[ "$source" == file && "$flag" == --target || "$source" == target && "$flag" == --file ]] && continue
+                    [[ "$flag" == --names-from && ( "$check" == 0 || -n "$source" || "$hasname" == 1 ) ]] && continue
+                    [[ "$source" == names && ( "$flag" == --file || "$flag" == --target || "$flag" == --split ) ]] && continue
                     (( queried )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                     (( check )) && [[ "$flag" == --split ]] && continue
                     (( ! check )) && [[ "$flag" == --non-empty ]] && continue
@@ -80,7 +84,7 @@ internal static class CompletionScripts
         _envx() {
             local cur="${words[CURRENT]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0 check=0 split=0
             local -a flags
-            flags=(--json --quiet -q --verbose -v --no-color --split --check --non-empty --target --file --completion --man --help -h --version -V)
+            flags=(--json --quiet -q --verbose -v --no-color --split --check --non-empty --names-from --target --file --completion --man --help -h --version -V)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 if [[ -n "$pending" ]]; then
                     if [[ "$pending" == --target && "$word" != process ]]; then filemode=1; fi
@@ -92,6 +96,8 @@ internal static class CompletionScripts
                     --target) source=target; queried=1; pending=--target ;;
                     --completion) artifact=1; pending=--completion ;;
                     --completion=*|--man) artifact=1 ;;
+                    --names-from) source=names; queried=1; filemode=1; pending=--names-from ;;
+                    --names-from=*) source=names; queried=1; filemode=1 ;;
                     --file) source=file; queried=1; filemode=1; pending=--file ;;
                     --file=*) source=file; queried=1; filemode=1 ;;
                     --target=*) source=target; queried=1; [[ "$word" == --target=process ]] || filemode=1 ;;
@@ -106,7 +112,7 @@ internal static class CompletionScripts
             case "$pending" in
                 --target) compadd -- process user machine; return ;;
                 --completion) compadd -- bash zsh pwsh; return ;;
-                --file) _files; return ;;
+                --file|--names-from) _files; return ;;
             esac
             if (( ! literal )); then case "$cur" in
                 --target=*) compset -P '*='; compadd -- process user machine; return ;;
@@ -117,6 +123,8 @@ internal static class CompletionScripts
                 local flag; local -a available
                 for flag in $flags; do
                     [[ "$source" == file && "$flag" == --target || "$source" == target && "$flag" == --file ]] && continue
+                    [[ "$flag" == --names-from && ( "$check" == 0 || -n "$source" || "$hasname" == 1 ) ]] && continue
+                    [[ "$source" == names && ( "$flag" == --file || "$flag" == --target || "$flag" == --split ) ]] && continue
                     (( queried )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                     (( check )) && [[ "$flag" == --split ]] && continue
                     (( ! check )) && [[ "$flag" == --non-empty ]] && continue
@@ -154,6 +162,8 @@ internal static class CompletionScripts
                     '--completion' { $artifact=$true; $pending='--completion' }
                     '--completion=*' { $artifact=$true }
                     '--man' { $artifact=$true }
+                    '--names-from' { $source='names'; $queried=$true; $filemode=$true; $pending='--names-from' }
+                    '--names-from=*' { $source='names'; $queried=$true; $filemode=$true }
                     '--file' { $source='file'; $queried=$true; $filemode=$true; $pending='--file' }
                     '--file=*' { $source='file'; $queried=$true; $filemode=$true }
                     '--target=*' { $source='target'; $queried=$true; if ($token -ne '--target=process') { $filemode=$true } }
@@ -164,9 +174,9 @@ internal static class CompletionScripts
                     default { if (!$token.StartsWith('-')) { $hasname=$true; $queried=$true } }
                 }
             }
-            $flags = @('--json','--quiet','-q','--verbose','-v','--no-color','--split','--check','--non-empty','--target','--file','--completion','--man','--help','-h','--version','-V')
+            $flags = @('--json','--quiet','-q','--verbose','-v','--no-color','--split','--check','--non-empty','--names-from','--target','--file','--completion','--man','--help','-h','--version','-V')
             $values = if ($pending -eq '--target') { @('process','user','machine') } elseif ($pending -eq '--completion') { @('bash','zsh','pwsh') } else { $null }
-            if ($pending -eq '--file') {
+            if ($pending -in @('--file','--names-from')) {
                 [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
                 return
             }
@@ -178,6 +188,8 @@ internal static class CompletionScripts
                 elseif (!$literal -and $wordToComplete.StartsWith('-')) {
                     $values=@($flags | Where-Object {
                         !($source -eq 'file' -and $_ -eq '--target') -and !($source -eq 'target' -and $_ -eq '--file') -and
+                        !($_ -eq '--names-from' -and (!$check -or $source -or $hasname)) -and
+                        !($source -eq 'names' -and $_ -in @('--file','--target','--split')) -and
                         !($check -and $_ -eq '--split') -and !(!$check -and $_ -eq '--non-empty') -and
                         !($split -and $_ -eq '--check') -and !($queried -and $_ -in @('--completion','--man'))
                     })
