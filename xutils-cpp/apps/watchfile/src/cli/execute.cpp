@@ -39,12 +39,17 @@ std::atomic<core::Watcher*> g_watcher{nullptr};
 std::atomic<bool> g_stop{false};
 
 #ifdef _WIN32
+// 控制台回调在独立线程运行，退出监视时应先等已取到的指针用完。
+SRWLOCK g_stop_lock = SRWLOCK_INIT;
+
 BOOL WINAPI console_handler(DWORD type) {
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
         g_stop.store(true);
+        AcquireSRWLockShared(&g_stop_lock);
         if (auto* w = g_watcher.load()) {
             w->request_stop();
         }
+        ReleaseSRWLockShared(&g_stop_lock);
         return TRUE;
     }
     return FALSE;
@@ -58,17 +63,31 @@ void on_signal(int) {
 }
 #endif
 
-void install_stop_handler() {
+struct StopRegistration {
+    explicit StopRegistration(core::Watcher* watcher) {
+        g_stop.store(false);
+        g_watcher.store(watcher);
 #ifdef _WIN32
-    SetConsoleCtrlHandler(console_handler, TRUE);
+        SetConsoleCtrlHandler(console_handler, TRUE);
 #else
-    struct sigaction sa {};
-    sa.sa_handler = on_signal;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
+        struct sigaction sa {};
+        sa.sa_handler = on_signal;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, nullptr);
+        sigaction(SIGTERM, &sa, nullptr);
 #endif
-}
+    }
+
+    ~StopRegistration() {
+#ifdef _WIN32
+        AcquireSRWLockExclusive(&g_stop_lock);
+        g_watcher.store(nullptr);
+        ReleaseSRWLockExclusive(&g_stop_lock);
+#else
+        g_watcher.store(nullptr);
+#endif
+    }
+};
 
 void emit_fail(const output::RenderOptions& render, std::string_view code, std::string_view message) {
     if (render.json) {
@@ -81,13 +100,20 @@ void emit_fail(const output::RenderOptions& render, std::string_view code, std::
 // 跑一次 --then。dry-run 只写 stderr。返回 >=0 表示应退出（找不到命令）；
 // 成功 spawn 时写入 then_exit。dry-run 或未 spawn 时 then_exit 保持原值。
 int invoke_then(const GlobalOptions& opts, const output::RenderOptions& render, std::optional<int>& then_exit) {
+    // 停止只冲刷已有事件。命令准备期间收到的信号另在系统启动调用前复查。
+    if (g_stop.load()) {
+        return -1;
+    }
     if (opts.dry_run) {
         if (!opts.quiet) {
             std::cerr << "watchfile: would run: " << core::format_command(opts.then_cmd) << '\n';
         }
         return -1;
     }
-    const auto sr = core::run_command(opts.then_cmd);
+    const auto sr = core::run_command(opts.then_cmd, {render.json, &g_stop});
+    if (sr.stopped) {
+        return -1;
+    }
     if (sr.not_found) {
         emit_fail(render, "command_not_found", sr.error.empty() ? "找不到命令" : sr.error);
         return core::kExitNotFound;
@@ -202,9 +228,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         return opened.exit_code;
     }
 
-    install_stop_handler();
-    g_stop.store(false);
-    g_watcher.store(opened.watcher.get());
+    const StopRegistration stop(opened.watcher.get());
 
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
@@ -218,7 +242,6 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         std::cerr << '\n';
     }
     if (!output::flush_standard_streams()) {
-        g_watcher.store(nullptr);
         return core::kExitNo;
     }
 
@@ -241,16 +264,13 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         std::optional<int> code;
         const int rc = invoke_then(opts, render, code);
         if (rc >= 0) {
-            g_watcher.store(nullptr);
             return rc;
         }
         if (opts.once && code && *code != 0) {
             emit_fail(render, "then_failed", "--then 命令退出码 " + std::to_string(*code));
-            g_watcher.store(nullptr);
             return core::kExitNo;
         }
         if (!output::flush_standard_streams()) {
-            g_watcher.store(nullptr);
             return core::kExitNo;
         }
     }
@@ -258,7 +278,6 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     while (true) {
         if (g_stop.load()) {
             const int rc = flush_group(pending, opts, render, backend);
-            g_watcher.store(nullptr);
             return rc >= 0 ? rc : core::kExitOk;
         }
 
@@ -271,7 +290,6 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             if (remain.count() == 0) {
                 const int rc = flush_group(pending, opts, render, backend);
                 if (rc >= 0) {
-                    g_watcher.store(nullptr);
                     return rc;
                 }
                 continue;
@@ -284,35 +302,30 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         if (timed_out) {
             if (!pending.empty()) {
                 const int rc = flush_group(pending, opts, render, backend);
-                g_watcher.store(nullptr);
                 return rc >= 0 ? rc : core::kExitOk;
             }
             emit_fail(render, "timeout", "等待文件变化超时");
-            g_watcher.store(nullptr);
             return core::kExitTimeout;
         }
 
         auto wr = opened.watcher->wait(wait);
         if (wr.stopped || g_stop.load()) {
+            g_stop.store(true);
             const int rc = flush_group(pending, opts, render, backend);
-            g_watcher.store(nullptr);
             return rc >= 0 ? rc : core::kExitOk;
         }
         if (wr.permission_denied) {
             emit_fail(render, "permission_denied",
                       wr.gone_message.empty() ? "权限不足，无法读取监视根" : wr.gone_message);
-            g_watcher.store(nullptr);
             return core::kExitPermission;
         }
         if (wr.watch_gone) {
             pending.push_back(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt});
             (void)flush_group(pending, opts, render, backend);
             if (!output::flush_standard_streams()) {
-                g_watcher.store(nullptr);
                 return core::kExitNotFound;
             }
             emit_fail(render, "watch_gone", wr.gone_message.empty() ? "监视目录已失效" : wr.gone_message);
-            g_watcher.store(nullptr);
             return core::kExitNotFound;
         }
 
@@ -352,12 +365,12 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
                 pending = {te};
                 const int rc = flush_group(pending, opts, render, backend);
                 if (rc >= 0) {
-                    g_watcher.store(nullptr);
                     return rc;
                 }
             } else {
                 pending.push_back(std::move(te));
                 pending_last = recv;
+                core::observe("debounce-pending", 0, static_cast<std::int64_t>(pending.size()));
             }
         }
     }

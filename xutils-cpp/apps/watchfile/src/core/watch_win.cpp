@@ -75,9 +75,7 @@ public:
         if (stop_event_ != nullptr) {
             SetEvent(stop_event_);
         }
-        if (dir_ != INVALID_HANDLE_VALUE && pending_) {
-            CancelIoEx(dir_, &ov_);
-        }
+        // 回调线程只唤醒等待。pending_ 和 ov_ 由监视线程独占，在析构时取消未完成的读取。
     }
 
     WaitResult wait(std::chrono::milliseconds timeout) override {

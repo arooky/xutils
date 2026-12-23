@@ -156,6 +156,17 @@ TEST_CASE("空 argv 不启动") {
     CHECK_FALSE(sr.started);
 }
 
+TEST_CASE("准备命令时已停止，无启动失败也无子进程") {
+    const std::atomic<bool> stop{true};
+    for (const bool redirect : {false, true}) {
+        const auto sr = watchfile::core::run_command({WATCHFILE_ARGV_ECHO, "exit", "37"}, {redirect, &stop});
+        CHECK(sr.stopped);
+        CHECK_FALSE(sr.started);
+        CHECK_FALSE(sr.not_found);
+        CHECK(sr.error.empty());
+    }
+}
+
 #endif
 
 #if defined(__linux__)

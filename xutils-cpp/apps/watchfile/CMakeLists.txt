@@ -1,5 +1,5 @@
 # watchfile 可执行文件 + 可单测的 core/output 静态库。
-set(WATCHFILE_VERSION_VALUE "0.8.5")
+set(WATCHFILE_VERSION_VALUE "0.8.6")
 
 set(WATCHFILE_CORE_SRCS
   src/core/duration.cpp

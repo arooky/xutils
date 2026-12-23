@@ -10,8 +10,69 @@
 #endif
 #include <windows.h>
 
+#include <array>
+#include <cstddef>
+
 namespace watchfile::core {
 namespace {
+
+// --json 下只传递标准输入和诊断流的副本。不能把父进程的结果管道或其他可继承句柄一起交给命令。
+struct ChildStreams {
+    std::array<HANDLE, 2> handles{};
+    std::vector<std::byte> storage;
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = nullptr;
+
+    ~ChildStreams() {
+        if (attributes) {
+            DeleteProcThreadAttributeList(attributes);
+        }
+        for (HANDLE h : handles) {
+            if (h && h != INVALID_HANDLE_VALUE) {
+                CloseHandle(h);
+            }
+        }
+    }
+
+    static bool copy_stream(DWORD id, HANDLE& copy) {
+        const HANDLE source = GetStdHandle(id);
+        if (source && source != INVALID_HANDLE_VALUE) {
+            const HANDLE self = GetCurrentProcess();
+            return DuplicateHandle(self, source, self, &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) != FALSE;
+        }
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        copy = CreateFileW(L"NUL", id == STD_INPUT_HANDLE ? GENERIC_READ : GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
+        return copy != INVALID_HANDLE_VALUE;
+    }
+
+    bool prepare(STARTUPINFOEXW& info) {
+        if (!copy_stream(STD_INPUT_HANDLE, handles[0]) || !copy_stream(STD_ERROR_HANDLE, handles[1])) {
+            return false;
+        }
+        SIZE_T size = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        if (!size) {
+            return false;
+        }
+        storage.resize(size);
+        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+        if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) {
+            return false;
+        }
+        attributes = list;
+        if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
+                                       sizeof(HANDLE) * handles.size(), nullptr, nullptr)) {
+            return false;
+        }
+        info.lpAttributeList = list;
+        info.StartupInfo.cb = sizeof(info);
+        info.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        info.StartupInfo.hStdInput = handles[0];
+        info.StartupInfo.hStdOutput = handles[1];
+        info.StartupInfo.hStdError = handles[1];
+        return true;
+    }
+};
 
 // CommandLineToArgvW：反斜杠只在紧挨引号时特殊。
 // 引号前 n 个反斜杠写成 2n+1；我们补上的结束引号前 n 个写成 2n。
@@ -66,7 +127,7 @@ std::string format_command(const std::vector<std::string>& argv) {
     return s;
 }
 
-SpawnResult run_command(const std::vector<std::string>& argv) {
+SpawnResult run_command(const std::vector<std::string>& argv, SpawnOptions options) {
     SpawnResult r;
     if (argv.empty()) {
         r.not_found = true;
@@ -80,11 +141,21 @@ SpawnResult run_command(const std::vector<std::string>& argv) {
         }
         cmd += quote_arg(utf8_to_wide(argv[i]));
     }
-    std::wstring mutable_cmd = cmd;
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si.StartupInfo);
+    ChildStreams streams;
+    if (options.stdout_to_stderr && !streams.prepare(si)) {
+        r.error = "无法重定向命令输出：" + argv[0];
+        return r;
+    }
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    if (options.stopping()) {
+        r.stopped = true;
+        return r;
+    }
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, options.stdout_to_stderr ? TRUE : FALSE,
+                        options.stdout_to_stderr ? EXTENDED_STARTUPINFO_PRESENT : 0,
+                        nullptr, nullptr, &si.StartupInfo, &pi)) {
         const DWORD err = GetLastError();
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) {
             r.not_found = true;

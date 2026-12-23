@@ -24,7 +24,7 @@ target_compile_definitions(watchfile_tests PRIVATE
   WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
   WATCHFILE_ARGV_ECHO="$<TARGET_FILE:watchfile_argv_echo>"
   WATCHFILE_DIAGNOSTIC_DRIVER="$<TARGET_FILE:watchfile_diagnostic_driver>"
-  WATCHFILE_VERSION="0.8.5"
+  WATCHFILE_VERSION="0.8.6"
   WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
 )
 add_dependencies(watchfile_tests watchfile watchfile_argv_echo watchfile_diagnostic_driver)
@@ -36,3 +36,7 @@ add_test(NAME watchfile_help_tasks COMMAND "${Python3_EXECUTABLE}"
 add_test(NAME watchfile_prepared_diff COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/reliability_acceptance.py"
   --executable "$<TARGET_FILE:watchfile>" --driver "$<TARGET_FILE:watchfile_diagnostic_driver>" --prepared-only)
+add_test(NAME watchfile_then_control COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/then_acceptance.py"
+  --executable "$<TARGET_FILE:watchfile>" --driver "$<TARGET_FILE:watchfile_diagnostic_driver>")
+set_tests_properties(watchfile_then_control PROPERTIES TIMEOUT 90)

@@ -51,12 +51,12 @@ def fresh_repository(cwd):
     return env
 
 
-def observe(executable, cwd):
+def observe(executable, cwd, *then):
     """同一临时文件触发本机的一个真实事件，禁止无限等待。"""
     target = cwd / "event.txt"
     target.touch()
     with subprocess.Popen([executable, "--once", "--json", "--debounce", "0ms",
-                           "--timeout", "6s", target.name], cwd=cwd, stdin=subprocess.DEVNULL,
+                           "--timeout", "6s", target.name, *then], cwd=cwd, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
         try:
             for i in range(40):
@@ -117,12 +117,14 @@ def contract(tool, executable, schemas, cwd):
     def run(*args, text="", code=0, lines=0):
         nonlocal positive
         if tool == "watchfile":
-            proc = observe(executable, cwd)
+            proc = observe(executable, cwd, *args)
         else:
             proc = subprocess.run([executable, *args], cwd=cwd, env=env, timeout=20,
                                   input=text.encode(), capture_output=True)
         check(proc.returncode == code, (args, proc.returncode, proc.stderr[:300]))
-        if code >= 2 and proc.stderr:
+        if tool == "watchfile" and args:
+            check(proc.stderr.splitlines() == [b"child-output"], proc.stderr[:300])
+        elif code >= 2 and proc.stderr:
             check(proc.stderr.startswith((tool + ":").encode()), (args, proc.stderr[:300]))
         else:
             check(not proc.stderr, (args, proc.stderr[:300]))
@@ -966,6 +968,10 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "watchfile":
         row = run()
         malformed(row, "count", -1)
+        # 子命令的普通输出不能在本次 JSON 事件前后插入文本。
+        row = run("--then", "--", sys.executable, "-I", "-c", "print('child-output')")
+        check(row["result"]["then_exit_code"] == 0, "事件应保留真实子命令退出码")
+        malformed(row, "then_exit_code", "0")
     else:
         raise AssertionError(f"{tool} 尚无机器输出用例")
     check(positive > 0 and negative > 0, tool)

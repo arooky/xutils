@@ -13,7 +13,7 @@ std::string format_command(const std::vector<std::string>& argv) {
     return s;
 }
 
-SpawnResult run_command(const std::vector<std::string>&) {
+SpawnResult run_command(const std::vector<std::string>&, SpawnOptions) {
     SpawnResult r;
     r.error = "当前平台不受支持";
     return r;

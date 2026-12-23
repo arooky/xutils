@@ -188,6 +188,27 @@ void write_errno_and_exit(int fd, int exec_errno) {
     _exit(127);
 }
 
+// 只在 fork 后的子进程调用。若调用者关闭了 stderr，2 号描述符可能已被监视器复用，
+// 不能用 dup2 清除内部描述符的 CLOEXEC 并将其交给命令。
+void redirect_stdout(int error_pipe) {
+    int dest = STDERR_FILENO;
+    const int flags = ::fcntl(dest, F_GETFD);
+    if (flags < 0 || (flags & FD_CLOEXEC)) {
+        dest = ::open("/dev/null", O_WRONLY);
+        if (dest < 0) {
+            write_errno_and_exit(error_pipe, errno);
+        }
+    }
+    while (::dup2(dest, STDOUT_FILENO) < 0) {
+        if (errno != EINTR) {
+            write_errno_and_exit(error_pipe, errno);
+        }
+    }
+    if (dest != STDOUT_FILENO && dest != STDERR_FILENO) {
+        ::close(dest);
+    }
+}
+
 }  // namespace
 
 std::string format_command(const std::vector<std::string>& argv) {
@@ -207,7 +228,7 @@ std::string format_command(const std::vector<std::string>& argv) {
     return s;
 }
 
-SpawnResult run_command(const std::vector<std::string>& argv) {
+SpawnResult run_command(const std::vector<std::string>& argv, SpawnOptions options) {
     SpawnResult r;
     if (argv.empty()) {
         r.not_found = true;
@@ -248,6 +269,12 @@ SpawnResult run_command(const std::vector<std::string>& argv) {
         return r;
     }
 
+    if (options.stopping()) {
+        close_fd(pipefd[0]);
+        close_fd(pipefd[1]);
+        r.stopped = true;
+        return r;
+    }
     const pid_t pid = ::fork();
     if (pid < 0) {
         close_fd(pipefd[0]);
@@ -258,6 +285,10 @@ SpawnResult run_command(const std::vector<std::string>& argv) {
     if (pid == 0) {
         if (pipefd[0] >= 0) {
             ::close(pipefd[0]);
+        }
+        // 仅改子进程。重定向失败与 exec 失败共用 CLOEXEC 管道。
+        if (options.stdout_to_stderr) {
+            redirect_stdout(pipefd[1]);
         }
         int remembered = ENOENT;
         int saw_eacces = 0;
