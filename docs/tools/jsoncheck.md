@@ -1,10 +1,24 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 版本：v0.14.1 · 技术栈：C#/.NET · 修订：2026-12-23 · 质量汇总历史记录
+> 版本：v0.14.2 · 技术栈：C#/.NET · 修订：2026-12-23 · 质量汇总历史记录
 
 [日常用法与示例](../user/tools/jsoncheck.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.14.2 长值、长行和首错
+
+以 `jsoncheck --json large.json` 检查单个大值。成功仍报告根类型、深度、去重后的根属性数或数组长度与完整字节数。普通检查、`--expect-type`、`-v`、`-q` 和对应的 JSONL 校验走同一分块路径。64 KiB 是复用的解析窗口，字符串值、数字和物理行可以跨过任意多个窗口。根对象的去重键名仍须按解码后的实际内容保存，内存随这些键增长。
+
+[.NET 10 的 Utf8JsonReader 流式示例](https://learn.microsoft.com/dotnet/standard/serialization/system-text-json/use-utf8jsonreader#read-from-a-stream-using-utf8jsonreader)按 `BytesConsumed` 重交未读部分，遇到长词法单元时将数组翻倍。0.14.1 在 16 MiB 的单个数字上仍需为结尾分隔符或 EOF 增长缓冲。现在仅在官方解析器已经读过但还需要后续字节时缩短字符串内容和连续数字，保留转义、数字语法状态和原位置。语法仍交给官方解析器。按 [RFC 8259 §6、§7、§9](https://www.rfc-editor.org/rfc/rfc8259.html#section-6) 保留数值文法、字符串转义及既有 64 层容器限制。只校验数字写法，不将其转换成浮点数。
+
+- 键与冒号之间的长空白可移到键前，保留原键、换行和冒号位置。遇到原行中的语法错误才向系统解析器补齐省略的列宽并重放当前块，无需重新读取输入。换行后按新行计列。孤立代理转义仍定位到原始起始引号。
+- 只断言根节点存在或类型时，直接使用校验所得的根类型。仅统计根类型的质量报告同样适用。需要取值、美化、排序、检查重复键、断言子节点、判空串、核对枚举或比较结构时，仍保存一份完整文档或当前 JSONL 记录。比较还需保留另一侧的模型。
+- 整份 JSON 语法失败后，分块检查释放词法缓存与去重集合，停止语法解析，继续统计字节和验证编码到 EOF。严格解码只处理新收到的字节。发现确定非法的 UTF-8 即可结束当前文档，返回 3 和 `invalid_encoding`，包括上游尚未关闭的管道。残缺多字节序列要等后续输入或 EOF 才能判断。逐行检查仍需读完该行，完整计数后继续下一行。
+- `-v` 的错误上下文只保留 256 个 UTF-8 字节，覆盖短行或错误附近的片段。长行在错误附近前后各取约 128 字节，从而限制摘录和指针缩进的分配。截取时不切开字符，省略处标为 `...`。若错误指向早已移走的起始引号，则说明原行省略并给出位置。行列从 1 开始，列按原始 UTF-8 字节计算。
+- `input_too_large` 表示当前操作必须保留的连续输入超出 .NET 10 的 `Array.MaxLength`（2,147,483,591 字节）。整份模型按原文件长度（含 BOM）和实际读取量检查，逐行模型按去除终止符后的行长检查。根对象键等无法缩短的未读片段也受连续数组限制。该边界只说明可表示长度，实际可用内存、键名集合、模型和输出仍影响容量。超限返回 3，普通整份报告的 `result` 为 null。JSONL 保留 `record_line`、`bytes`，位置为 null，继续后续记录。质量报告仅在存在此类记录时增加 `oversized_records`，这类行计入失败行，不计为语法错。按基准比较仍保留来源及行号。
+
+验收包括长字符串、整数、小数和指数，跨窗口 UTF-8、代理对、截断、BOM、CRLF，深度 64 与 65，多顶层值，根键名去重，以及与整份解析一致的结构、首错位置和字节数。管道核对非法编码、后到坏字节及关闭前的逐行结果。常规大数组与单一长值分别测量。[长输入单测](../../xutils-dotnet/tests/Jsoncheck.Tests/LongInputTests.cs) 对 4 MiB 字符串值、数字、短键后空白检查线程分配，夹具在测量前生成，512 KiB 预算给读取、解析和诊断保留八个窗口大小的空间，不涵盖进程、根键集合或完整模型。
 
 ## v0.14.1 响应文件路径与展开限制
 
@@ -58,7 +72,7 @@ jsoncheck --input-format jsonl --quality [--assert [type:]pointer]... [--expect-
 - 必须显式指定一次 `--input-format jsonl` 和一次 `--quality`。可重复指定 `--assert`，报告模式每个指针最多一次。未声明断言时统计根指针 `""`。只在报告模式接受一次 `--sample-limit`，默认 10，范围 0 至 100 的十进制整数，0 只留计数。与 `--baseline`、`--structure`、`--pointer`、`--get`、`--pretty`、`--sort-keys`、补全及手册互斥。混用、重名指针及样本上限错误返回 2，指针语法错误返回 3，均先于文件访问。现有逐行校验和基准比较的命令与输出保持。
 - 省略文件或单独 `-` 读取标准输入，不混用。沿用 JSONL 的严格 UTF-8、LF/CRLF、末行无换行、空行及逐行 BOM 规则。文件和物理行均从 1 编号，换文件时行号重新开始。文件打开或读取失败只计一次输入错误，继续处理下一份，不把中断的残片计成记录。空输入产生一份零计数报告。记录、问题和类型计数使用 64 位整数。
 - `--json` 仅输出一份 `command=quality` 的[报告](../schemas/jsoncheck-output.schema.json)。`records = valid + invalid`，`input_errors` 不计入记录。每条失败记录按先后次序只计入编码、语法、重名键、根类型或断言错误中的一类。语法、编码、启用的重名键及根类型检查通过后才求值指针，`pointers` 按声明顺序列出通过、缺失、歧义、类型不符次数及实际类型分布。找到的 JSON null 计入 null 类型。类型不符仍计实际类型。同一行多个断言失败只增加一条失败记录。
-- `samples` 按文件、物理行、断言次序保留前 N 个问题。每项只有 `source_index`、`record_line`、`pointer` 和 `code`。输入错误的行号为 null，非断言问题的指针为 null。`omitted` 是未展示的问题数，可能大于失败行数。任何模式都不回显路径、字段值、原行、任意重名键或底层异常，`-v` 也不摘录。声明的指针仍可见。人类轨同源，`-q` 仅给 valid 或 invalid，JSON 优先。逐行释放输入，保留最大单行缓冲、断言树、计数器和有限样本。
+- `samples` 按文件、物理行、断言次序保留前 N 个问题。每项只有 `source_index`、`record_line`、`pointer` 和 `code`。输入错误的行号为 null，非断言问题的指针为 null。`omitted` 是未展示的问题数，可能大于失败行数。任何模式都不回显路径、字段值、原行、任意重名键或底层异常，`-v` 也不摘录。声明的指针仍可见。人类轨同源，`-q` 仅给 valid 或 invalid，JSON 优先。逐行释放输入，保留断言树、计数器和有限样本。仅涉及根类型时按块处理，其余按行保留完整模型。
 - 全部通过返回 0，语法、重名、根类型或断言未通过返回 `quality_failed` / 1，无效编码和非法输入 3，缺文件 4，权限不足 5。合并取最大退出码，同级保留最先的错误码。已开始读输入后始终给汇总结果，参数错误无结果。标准输出失败仍返回 1。
 
 ## v0.11.0 按基准逐项比较结构
@@ -89,7 +103,7 @@ Windows x64，SDK 10.0.115、运行时 10.0.15 Release。用 `StructureAllocatio
 - 对象按解码键名 Ordinal 排序，数组按从零起的下标对应，按深度优先报告。缺失、新增或类型变化仅报告最上层变化，停止比较该分支。类型仍为六种，布尔值同型。人类轨显示结论和变化路径（JSON 字符串形式），`-q` 只给 `equal` 或 `different`。
 - 单份 JSON 报告的 `command` 为 `diff`。相同返回 0、`ok=true`、`error=null`。不同返回 1、`ok=false`、`error.code=structure_mismatch`。两者均给出 `result={pointer,equal,changes}`。每项变化包含绝对 `pointer`、`kind`（`missing`、`added` 或 `type_changed`）与 `before_type`、`after_type`。缺侧为 JSON null，实际 null 节点的类型为字符串 `"null"`。无法比较时 `result=null`。比较与校验的机器契约见[输出 Schema](../schemas/jsoncheck-output.schema.json)。
 
-普通 JSON 仅校验（可带根类型断言、不需详细摘录）使用 Utf8JsonReader 分块读取，保留未完成的单个词法单元和根对象去重键名。语法出错仍读取余下字节，保证编码错误优先且字节数准确。超长单个词法单元和大根对象仍可能耗费大量内存。取值、美化、重复键、详细摘录、节点断言及比较保留整份输入，DOM 直接引用输入内存。多条断言按解码后的共同路径分组，每个相关对象只扫描一次，按原始下标回填，重名歧义传播到所有后代。JSONL 仍按记录增量处理。用 `python xutils-dotnet/tests/Jsoncheck.Tests/benchmark_inputs.py <新目录>` 生成 10 和 100 MiB 样本、十万属性对象及单条和 128 条断言场景，按目录内 `cases.json` 的参数和预期分开测量，验收覆盖边界分块、诊断位置、嵌套深度、断言顺序和语义等价。
+v0.10 的普通校验开始使用 Utf8JsonReader 分块读取，当时保留未完成的单个词法单元和根对象去重键名，详细摘录仍需整份输入。当前长值和错误行的处理见文首。多条断言按解码后的共同路径分组，每个相关对象只扫描一次，按原始下标回填，重名歧义传播到所有后代。用 `python xutils-dotnet/tests/Jsoncheck.Tests/benchmark_inputs.py <新目录>` 生成 10 和 100 MiB 样本、十万属性对象及单条和 128 条断言场景，按目录内 `cases.json` 的参数和预期分开测量，验收覆盖边界分块、诊断位置、嵌套深度、断言顺序和语义等价。
 
 ## v0.9.0 一次检查多个节点
 
@@ -167,7 +181,7 @@ v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、
 
 记录按严格 UTF-8 检查，不允许记录前导 BOM。先做严格解码：非法 UTF-8 为 `invalid_encoding` / **3**，不把字节替换成 U+FFFD。解码通过但以 EF BB BF 开头时，按 `invalid_json` / **1** 拒绝，**不**走既有剥 BOM 路径。坏记录不阻止下一条。文件按 argv 顺序，记录按物理行顺序；同一路径出现多次就各读一次，`record_line` 在每个路径实例内从 1 重新计数。省略路径或单独 `-` 仍是 stdin；`-` 与其它路径混用仍是 **2**。
 
-读取是增量的：凑齐一条就校验、写出并 flush，不等待整个文件或 stdin EOF。内存随当前记录增长，不保留全部输入，也不缓存全部报告。单条记录仍要放进内存后交给 `System.Text.Json`；不承诺无限长的单条记录，也不把一条值拆成流式语法分析。
+读取是增量的。凑齐一条就写出并 flush，不等待整个文件或 stdin EOF。普通校验会按块处理同一条记录。需要完整模型时才将单条记录放进内存后交给 `System.Text.Json`。不保留全部输入，也不缓存全部报告。
 
 `--duplicate-keys`、`--expect-type`、`--get` 对每条记录独立生效，顺序仍是：重复键 → 根类型 → Pointer 求值。歧义成员、缺失节点与 JSON `null` 的区别保持不变。只有 `jsonl` 允许 `--get` 面对多条记录和多个文件。该模式在读取前用与 `JsonPointer.TryParse` 相同的规则检查 Pointer 语法；非法则退出 **3** / `invalid_pointer`，不打开路径、不读 stdin。`json` 模式仍在该文档通过语法、重复键和根类型之后才检查 Pointer 语法。
 
@@ -249,7 +263,7 @@ jsoncheck --input-format jsonl --get /ok -   # 从每条记录取出 /ok
 - 注释、尾随逗号、JSONC、多份顶层值、NDJSON：一律视为语法失败
 - 重复对象键：RFC 8259 未禁止；**不传 `--duplicate-keys` 时不报告、不当失败**（与 v0.1 相同）。`properties` 计唯一键；`--pretty` 按枚举保留重复键
 - 嵌套深度上限跟随 `JsonDocument` 默认 **64**：64 层容器可以解析，`depth` 为 64；第 65 层视为语法/结构失败（退出码 1）。不另设字节数或文件大小上限
-- `json` 模式整份输入读入内存。`jsonl` 模式按记录增量读取，见 §2.0 v0.7；单条记录仍整段交给解析器
+- 具体读取模式见文首。普通校验按块读取，完整模型按文档或记录保留输入
 
 成功时人类轨（默认，无 `--pretty`，无 `--get`，**单文档**）输出结构摘要，字段来自同一 `CheckResult`：
 
@@ -537,7 +551,7 @@ message    JSON Pointer '/a/x' not found
 | 0 | 成功 | 文档是合法 JSON；若开了 `--duplicate-keys` 则同时无重复键；若开了 `--expect-type` 则根类型相符；若开了 `--get` 则指针命中；若开了 `--assert` 则全部通过。多文件或 `jsonl` 时表示**全部**已处理的文件和记录成功。`jsonl` 的空输入默认成功，仍须满足显式最低记录数 |
 | 1 | 一般性失败 / 结果为否 | 整批记录数不足；有节点断言失败；或语法或基本结构校验不通过（含超深度、尾随内容、空输入、`jsonl` 空行）；或 `--duplicate-keys` 发现重复键；或 `--expect-type` 根类型不符；或 `--get` 路径不存在；或 `--get` 引用了不唯一的对象成员。多文件或 `jsonl` 时若最大值为此码。标准流写失败也是此码（`io_error`），并立即停止 |
 | 2 | 用法错误 | 规则选项缺值、重复、混用或使用 stdin，质量报告的格式、互斥、样本上限或重复指针错误，`--assert` 缺值、类型非法或与取值、美化、排序同用，未知 flag、`--pretty` 与多文件同现、`--pretty` 与 `--get` 同现、`json` 模式下 `--get` 与多文件同现、`--get` 缺 pointer、`--expect-type` 缺值 / 非法值 / 重复指定、`--sort-keys` 缺 `--pretty`、`--input-format` 缺值 / 非法值 / 重复指定、`jsonl` 与 `--pretty` 或 `--sort-keys` 同现、`-` 与其它路径混用；工件选项缺值、非法值、重复或混用；响应文件读取失败或循环引用 |
-| 3 | 输入无效 | 质量规则无效或越界、`--assert` 指针非法、非法 UTF-8、空路径、当前平台的非法路径、路径不是普通文件、`--get` 指针非法语法（`json` 模式仅当该文档已通过语法、重复键与根类型断言；`jsonl` 模式在读取前拒绝） |
+| 3 | 输入无效 | 质量规则无效或越界、连续数组长度超限、`--assert` 指针非法、非法 UTF-8、空路径、当前平台的非法路径、路径不是普通文件、`--get` 指针非法语法（`json` 模式仅当该文档已通过语法、重复键与根类型断言；`jsonl` 模式在读取前拒绝） |
 | 4 | 资源不存在 | 文件不存在 |
 | 5 | 权限不足 | 无权读取该文件；文件被占用而无法读取；读取中途的 `IOException`。不是非法路径的兜底码 |
 | 10-63 | 暂无占用 | 预留 |
@@ -763,7 +777,7 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 
 ### 4.3 错误码（error.code）
 
-`invalid_rules` · `quality_failed` · `assertion_failed` · `invalid_json` · `duplicate_keys` · `type_mismatch` · `ambiguous_pointer` · `invalid_encoding` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage` · `io_error`
+`invalid_rules` · `quality_failed` · `assertion_failed` · `invalid_json` · `duplicate_keys` · `type_mismatch` · `ambiguous_pointer` · `invalid_encoding` · `input_too_large` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage` · `io_error`
 
 `io_error` 只用于 stdout 写失败（退出 **1**）。此时不再向 stdout 写 envelope；进程退出码就是信号。`jsonl` 记录级 `invalid_encoding` 的 `result` 不是 null。
 
@@ -803,7 +817,7 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 - ❌ 不做 YAML / TOML / XML
 - ❌ 不做默认（无 flag）的重复键失败；未开 `--duplicate-keys` 时重复键合法且不报告
 - ❌ 不做 stdin 路径列表。`json` 模式的单独 `-` 仍是整份一份文档
-- ❌ `json` 模式不做流式无限大文件，仅校验可分块处理，需 DOM 的模式整份读入内存。`jsonl` 按记录增量处理，但不承诺无限长的单条记录，也不流式解析单个 JSON 值
+- ❌ 不承诺无限大输入。普通校验分块处理，根键去重仍需要内存。需 DOM 的模式整份读入文档或单条记录
 - ❌ `json` 模式的 `--get` 不做多文档、不与 `--pretty` 组合、不写回。`jsonl` 的 `--get` 可以多记录、多文件，仍不与 `--pretty` 组合，仍不写回
 - ❌ `--expect-type` 不修改 JSON，不放宽 `--pretty` / `--get` 的互斥；`jsonl` 另禁止 `--pretty` / `--sort-keys`
 - ❌ 不按文件扩展名或内容猜测输入格式；不引入 JSON Schema 依赖
@@ -852,7 +866,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 ### JSONL 分帧与基准
 
-按块查找 LF。块内完整记录直接复制成独立数组，只把块尾未完成的片段写入可复用缓冲。跨块时与终段合并，CR 仅在紧贴 LF 时移除。末行无 LF 时保留尾部 CR。中断不交付半行，枚举器不拥有输入流，交出的数组不随读缓冲复用而改变。单行内存仍与最长记录有关，不设新的业务行长限制。
+按块查找 LF。CR 仅在紧贴 LF 时移除。末行无 LF 时保留尾部 CR。中断不交付半行，枚举器不拥有输入流。普通校验直接处理借用的片段，跨行复用工作窗口。需要完整记录时按行合并片段，交出的数组不随读缓冲复用而改变，超长记录的临时缓冲在该行结束后释放。下列基准只测完整记录分帧。
 
 分别执行以下命令，比较同一机器、同一固定 SDK 下新旧实现的五轮数据。旧版将同一份 `JsonlFramerBenchmark.cs` 放到其测试目录即可。短行 500000 条，每条 63 字节。长行 512 条，每条 65537 字节，均另加 CRLF。先核对行号和内容，再计分帧吞吐（含终止符）、当前线程分配和测试宿主峰值工作集。峰值含输入和运行时开销，基准不代表端到端 JSON 解析速度。
 

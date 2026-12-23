@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（结构相同；合法 JSON；多文件或 JSONL 则全部成功；空 JSONL 默认成功）
           1    结构不同或校验不通过（非法 JSON / 重复键 / 根类型不符 / 记录数不足 / 节点断言未通过 / Pointer 不存在或成员不唯一 / stdout 写失败）
           2    用法错误（含 --expect-type 缺值、非法值或重复指定；--sort-keys 缺 --pretty；--input-format 缺值、非法值或重复指定；jsonl 不能与 --pretty / --sort-keys 同用）
-          3    输入无效（比较时语法错误、重名、两侧未找到子树 / 非法 UTF-8 / 空路径 / 非法路径 / 非普通文件 / 非法 Pointer / 质量规则无效或越界）
+          3    输入无效（比较时语法错误、重名、两侧未找到子树 / 非法 UTF-8 / 连续缓冲超限 / 空路径 / 非法路径 / 非普通文件 / 非法 Pointer / 质量规则无效或越界）
           4    资源不存在
           5    权限不足
           多文件与 JSONL 最终退出码取各结果最大值

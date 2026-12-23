@@ -1,9 +1,8 @@
-using System.Buffers;
 using System.Text.Json;
 
 namespace Jsoncheck;
 
-/// <summary>系统解析器会延迟解码字符串。对可能包含代理转义的词法单元提前要求可解码。</summary>
+/// <summary>系统解析器已经检查转义语法，但会延迟解码。只补查代理配对，避免为整个值租用解码数组。</summary>
 internal static class UnicodeScalars
 {
     private static bool MayContainSurrogate(ReadOnlySpan<byte> bytes)
@@ -20,14 +19,49 @@ internal static class UnicodeScalars
     {
         if (reader.TokenType is not (JsonTokenType.String or JsonTokenType.PropertyName)
             || !reader.ValueIsEscaped || !MayContainSurrogate(reader.ValueSpan)) return;
-        byte[] scratch = ArrayPool<byte>.Shared.Rent(reader.ValueSpan.Length);
-        try { reader.CopyString(scratch); }
-        catch (InvalidOperationException)
+        bool invalid = false;
+        int complete = Scan(reader.ValueSpan, ref invalid);
+        if (!invalid && complete == reader.ValueSpan.Length) return;
+        Advance(buffer[..(int)reader.TokenStartIndex], ref line, ref column);
+        throw new InvalidPair(line, column);
+    }
+
+    internal sealed class InvalidPair(long line, long column)
+        : JsonException("字符串含未配对的 Unicode 代理转义。", null, line, column);
+
+    // 仅处理 Utf8JsonReader 已扫描的字符串内部。返回能安全移走的前缀长度，
+    // 未结束的转义或可能与下块配对的高代理项从反斜杠起保留。字面 \\ 不引入转义。
+    internal static int Scan(ReadOnlySpan<byte> bytes, ref bool invalid)
+    {
+        int i = 0;
+        while (i < bytes.Length)
         {
-            Advance(buffer[..(int)reader.TokenStartIndex], ref line, ref column);
-            throw new JsonException("字符串含未配对的 Unicode 代理转义。", null, line, column);
+            int next = bytes[i..].IndexOfAny((byte)'\\', (byte)'"');
+            if (next < 0) return bytes.Length;
+            i += next;
+            var tail = bytes[i..];
+            if (tail[0] == '"' || tail.Length < 2) break;
+            if (tail[1] != 'u') { i += 2; continue; }
+            if (tail.Length < 6) break;
+            if (tail[2] is (byte)'d' or (byte)'D')
+            {
+                if (tail[3] is (byte)'8' or (byte)'9' or (byte)'A' or (byte)'a' or (byte)'B' or (byte)'b')
+                {
+                    if (tail.Length < 12) break;
+                    if (tail[6..].StartsWith("\\u"u8) && tail[8] is (byte)'D' or (byte)'d' && Low(tail[9]))
+                    {
+                        i += 12;
+                        continue;
+                    }
+                    invalid = true;
+                }
+                else if (Low(tail[3])) invalid = true;
+            }
+            i += 6;
         }
-        finally { ArrayPool<byte>.Shared.Return(scratch, clearArray: true); }
+        return i;
+
+        static bool Low(byte digit) => digit is >= (byte)'C' and <= (byte)'F' or >= (byte)'c' and <= (byte)'f';
     }
 
     internal static void Advance(ReadOnlySpan<byte> bytes, ref long line, ref long column)

@@ -3,7 +3,7 @@ namespace Jsoncheck;
 /// <summary>完整手册与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-22\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-23\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         jsoncheck \- 检查JSON配置和逐行记录
@@ -24,6 +24,12 @@ internal static class ManPage
         以 \- 开头的文件名可放在 \-\- 后，或使用 ./\-file。
         .br
         只读取输入并输出结果，不写回文件。合法性检查采用RFC8259和System.Text.Json。
+        .br
+        普通校验和只检查根类型时分块处理，JSONL 每行独立。整份 JSON 即使有语法错误也要等到输入结束，
+        以便统计字节数并检查后续编码。确定 UTF-8 无效时返回 3。JSONL 仍读到行尾并继续下一行。
+        .br
+        取值、非根节点断言、内容规则、重复键、美化和结构比较需要完整文档或记录。
+        超出连续数组长度时返回 3（input_too_large），可拆成独立记录再检查。
         .SH OPTIONS
         .TP
         .B diff \-\-structure
@@ -111,7 +117,8 @@ internal static class ManPage
         质量汇总只显示整批的valid或invalid。普通检查每份/条显示valid或invalid；资源读取失败显示error。
         .TP
         .B \-v, \-\-verbose
-        普通检查失败时在错误通道显示出错行摘录，质量汇总不显示摘录。
+        普通检查失败时在错误通道摘录最多 256 个 UTF-8 字节，列按原行的字节位置从 1 计数。
+        原位置已移出窗口时只提示位置。质量汇总不显示摘录。
         .TP
         .B \-\-no\-color
         不使用颜色；也尊重NO_COLOR和非终端输出。

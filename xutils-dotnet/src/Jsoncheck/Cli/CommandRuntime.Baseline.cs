@@ -10,7 +10,7 @@ internal static partial class CommandRuntime
         int exit = ExitCodes.Ok;
         try
         {
-            using var baseline = StructureDiff.Parse(WithInput(request.Baseline, ReadDocument), "基准文件");
+            using var baseline = StructureDiff.Parse(WithInput(request.Baseline, stream => ReadDocument(stream, "基准文件")), "基准文件");
             StructureDiff.ValidateBaseline(baseline.RootElement, request.Tokens);
             foreach (string file in request.Files)
             {
@@ -20,9 +20,13 @@ internal static partial class CommandRuntime
                     {
                         if (request.Jsonl)
                         {
-                            foreach (var frame in JsonlFramer.Read(input)) Compare(frame.Content, frame.RecordLine);
+                            foreach (var frame in JsonlFramer.Read(input))
+                            {
+                                if (frame.Oversized.HasValue) Emit(file, frame.RecordLine, null, JsoncheckException.InputTooLarge());
+                                else Compare(frame.Content, frame.RecordLine);
+                            }
                         }
-                        else Compare(ReadDocument(input), null);
+                        else Compare(ReadDocument(input, "待查输入"), null);
                         return 0;
                     });
                 }

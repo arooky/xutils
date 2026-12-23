@@ -168,16 +168,7 @@ internal static class JsonChecker
                 return result;
             }
 
-            AssertionResult[] items = assertions.Evaluate(root);
-            int failures = items.Count(item => !item.Passed);
-
-            return result with
-            {
-                Assertions = items,
-                Valid = failures == 0,
-                ErrorCode = failures == 0 ? null : "assertion_failed",
-                Message = failures == 0 ? null : $"{items.Length} 条节点断言中有 {failures} 条未通过",
-            };
+            return WithAssertions(result, assertions.Evaluate(root));
         }
         catch (JsonException ex)
         {
@@ -188,44 +179,16 @@ internal static class JsonChecker
         }
     }
 
-    /// <summary>
-    /// 取出出错行。非法 UTF-8 返回 false，不把原始字节送进会抛错的严格解码后再冒泡。
-    /// </summary>
-    internal static bool TryGetErrorLine(ReadOnlySpan<byte> utf8, long line1Based, out string line)
+    internal static CheckResult WithAssertions(CheckResult result, AssertionResult[] items)
     {
-        try
+        int failures = items.Count(item => !item.Passed);
+        return result with
         {
-            line = ErrorLine(utf8, line1Based);
-            return true;
-        }
-        catch (DecoderFallbackException)
-        {
-            line = "";
-            return false;
-        }
-    }
-
-    /// <summary>从原始 UTF-8（可含 BOM）取出出错行文本，供 -v 摘录。行号 1-based。</summary>
-    internal static string ErrorLine(ReadOnlySpan<byte> utf8, long line1Based)
-    {
-        ReadOnlySpan<byte> payload = StripBom(utf8);
-        int current = 1;
-        int start = 0;
-        for (int i = 0; i <= payload.Length; i++)
-        {
-            bool atEnd = i == payload.Length;
-            bool isLf = !atEnd && payload[i] == (byte)'\n';
-            if (!atEnd && !isLf) continue;
-            if (current == line1Based)
-            {
-                int end = i;
-                if (end > start && payload[end - 1] == (byte)'\r') end--;
-                return Utf8Strict.GetString(payload[start..end]);
-            }
-            current++;
-            start = i + 1;
-        }
-        return "";
+            Assertions = items,
+            Valid = failures == 0,
+            ErrorCode = failures == 0 ? null : "assertion_failed",
+            Message = failures == 0 ? null : $"{items.Length} 条节点断言中有 {failures} 条未通过",
+        };
     }
 
     /// <summary>

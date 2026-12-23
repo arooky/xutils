@@ -127,6 +127,7 @@
 
 [用法](docs/user/tools/jsoncheck.md) · [完整参考](docs/tools/jsoncheck.md)
 
+- **[0.14.2](docs/tools/jsoncheck.md)** 分段校验长字符串、数字和 JSONL 记录，保留字节位置与坏行后的恢复。整份输入确定编码无效后可提前返回，必须连续存储的数据超出数组上限时返回 3。
 - **[0.14.1](docs/tools/jsoncheck.md#v0141-响应文件路径与展开限制)** `@参数文件` 在 Unix 上按实际目录解析 `..`。单次命令累计最多读取 8 MiB、展开 65,536 个分词、引用 4,096 次，重复引用也计入。超限返回 2，过大的清单请分批传入。
 - **[0.14.0](docs/tools/jsoncheck.md#v0140-检查批量记录数和字符串内容)** JSONL 的 `--rules` 文件可用 `min_records` 拦住空批次，用 `non_empty` 拒绝空字符串，用 `enums` 限定允许的字符串。后两项需先声明对应的 `string:` 断言。旧规则继续可用，旧程序读取新字段会返回 3。脚本请按退出码或 `ok` 决定是否继续，记录数不足时即使 `invalid` 为 0 也会返回 1。长行跨块时按块查找换行，减少逐字节处理。
 - **[0.13.0](docs/tools/jsoncheck.md#v0130-复用-jsonl-质量规则)** `--input-format jsonl --quality --rules rules.json` 可复用本地规则，报告格式不变。迁移时把 `--assert`、`--expect-type` 和 `--duplicate-keys` 一起移入文件，混用返回 2。

@@ -2,85 +2,102 @@ using System.Buffers;
 
 namespace Jsoncheck;
 
-/// <summary>一条 JSONL 记录：物理行号，以及不含行终止符的原始内容。</summary>
-internal readonly record struct JsonlFrame(long RecordLine, byte[] Content);
+/// <summary>需要完整模型时才保存整行。超出数组可表示长度时仍记实际行号和字节数。</summary>
+internal readonly record struct JsonlFrame(long RecordLine, byte[] Content, long? Oversized = null);
 
-/// <summary>
-/// 按原始字节以 LF 分帧。CRLF 的终止 CR 不计入内容；末尾没有 LF 的最后一条仍交出；
-/// 末尾单独的 LF 不额外制造空记录。不解码、不校验 JSON。
-/// </summary>
 internal static class JsonlFramer
 {
     internal const int DefaultBufferSize = 8192;
+    private static readonly byte[] Cr = [(byte)'\r'];
+    private readonly record struct Part(ReadOnlyMemory<byte> Content, bool Final);
 
-    /// <summary>
-    /// 增量读取。<paramref name="firstRecordLine"/> 用于验证 64 位行号，正常调用从 1 开始。
-    /// 单条记录会留在内存里；不承诺无限长的单条记录。
-    /// </summary>
-    internal static IEnumerable<JsonlFrame> Read(Stream stream, int bufferSize = DefaultBufferSize, long firstRecordLine = 1)
+    /// <summary>片段只在下一次读取前有效。LF 分帧，只有紧贴 LF 的一个 CR 属于终止符。</summary>
+    private static IEnumerable<Part> Parts(Stream stream, int bufferSize)
     {
-        if (bufferSize < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(bufferSize));
-        }
-
-        if (firstRecordLine < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(firstRecordLine));
-        }
-
-        var pending = new ArrayBufferWriter<byte>();
+        ArgumentOutOfRangeException.ThrowIfLessThan(bufferSize, 1);
         var chunk = new byte[bufferSize];
-        long line = firstRecordLine;
+        bool pendingCr = false, partial = false;
         while (true)
         {
             int n = stream.Read(chunk, 0, chunk.Length);
-            if (n == 0)
-            {
-                break;
-            }
-
+            if (n == 0) break;
+            if (pendingCr && chunk[0] != '\n') yield return new(Cr, false);
+            pendingCr = false;
             int start = 0;
             while (start < n)
             {
-                int length = chunk.AsSpan(start, n - start).IndexOf((byte)'\n');
-                if (length < 0)
+                int lf = chunk.AsSpan(start, n - start).IndexOf((byte)'\n');
+                partial = lf < 0;
+                int end = partial ? n : start + lf;
+                int length = end - start;
+                if (length > 0 && chunk[end - 1] == '\r')
                 {
-                    // 只有块末尚未遇到 LF 的片段需要暂存。
-                    pending.Write(chunk.AsSpan(start, n - start));
-                    break;
+                    length--;
+                    pendingCr = partial;
                 }
-
-                byte[] content = CopyRecord(pending.WrittenSpan, chunk.AsSpan(start, length));
-                pending.ResetWrittenCount();
-                start += length + 1;
-                yield return new JsonlFrame(line, content);
-                line = checked(line + 1);
+                if (length != 0 || !partial) yield return new(chunk.AsMemory(start, length), !partial);
+                start = end + 1;
             }
         }
+        if (partial) yield return new(pendingCr ? Cr : ReadOnlyMemory<byte>.Empty, true);
+    }
 
-        if (pending.WrittenCount > 0)
+    internal static IEnumerable<(CheckResult Result, ErrorExcerpt? Excerpt)> Validate(Stream stream,
+        string source, string? expectedType, bool verbose, int bufferSize = DefaultBufferSize)
+    {
+        long line = 1;
+        byte[]? workspace = null;
+        JsonValidation? validation = null;
+        ErrorExcerpt? excerpt = null;
+        foreach (Part part in Parts(stream, bufferSize))
         {
-            yield return new JsonlFrame(line, pending.WrittenSpan.ToArray());
+            if (validation is null)
+            {
+                excerpt = verbose ? new() : null;
+                if (!part.Final) workspace ??= new byte[JsonValidation.Block];
+                validation = new(source, expectedType, line, excerpt, workspace);
+            }
+            validation.Append(part.Content.Span, part.Final);
+            if (!part.Final) continue;
+            yield return (validation.Finish() with { RecordLine = line }, excerpt);
+            validation = null;
+            line = checked(line + 1);
         }
     }
 
-    // 已找到 LF。若它在块首，配对的 CR 可能留在上一块。
-    private static byte[] CopyRecord(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> tail)
+    /// <summary>完整模型每次只保留当前行。交出的数组不随下一次读取改变。</summary>
+    internal static IEnumerable<JsonlFrame> Read(Stream stream, int bufferSize = DefaultBufferSize,
+        long firstRecordLine = 1, int? maxBytes = null)
     {
-        if (!tail.IsEmpty)
+        ArgumentOutOfRangeException.ThrowIfLessThan(firstRecordLine, 1);
+        int limit = maxBytes ?? Array.MaxLength;
+        var pending = new ArrayBufferWriter<byte>();
+        long line = firstRecordLine, length = 0;
+        foreach (Part part in Parts(stream, bufferSize))
         {
-            if (tail[^1] == (byte)'\r') tail = tail[..^1];
+            length = checked(length + part.Content.Length);
+            if (length > limit)
+            {
+                if (pending.WrittenCount != 0) pending = new();
+                if (!part.Final) continue;
+                yield return new(line, [], length);
+            }
+            else if (part.Final)
+            {
+                byte[] content = GC.AllocateUninitializedArray<byte>((int)length);
+                pending.WrittenSpan.CopyTo(content);
+                part.Content.Span.CopyTo(content.AsSpan(pending.WrittenCount));
+                if (pending.Capacity > JsonValidation.Block * 2) pending = new();
+                else pending.ResetWrittenCount();
+                yield return new(line, content);
+            }
+            else
+            {
+                pending.Write(part.Content.Span);
+                continue;
+            }
+            length = 0;
+            line = checked(line + 1);
         }
-        else if (!prefix.IsEmpty && prefix[^1] == (byte)'\r')
-        {
-            prefix = prefix[..^1];
-        }
-
-        if (prefix.IsEmpty) return tail.ToArray();
-        byte[] content = GC.AllocateUninitializedArray<byte>(checked(prefix.Length + tail.Length));
-        prefix.CopyTo(content);
-        tail.CopyTo(content.AsSpan(prefix.Length));
-        return content;
     }
 }

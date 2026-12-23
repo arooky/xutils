@@ -78,11 +78,26 @@ internal static partial class CommandRuntime
         return ReadJsonl(ctx, stream, file, multi);
     }
 
+    private static IEnumerable<(CheckResult Result, byte[] Content, ErrorExcerpt? Excerpt)> Records(
+        RunContext ctx, Stream stream, string source, bool verbose)
+    {
+        if (ctx.Streaming)
+        {
+            foreach (var (result, excerpt) in JsonlFramer.Validate(stream, source, ctx.ExpectType, verbose))
+                yield return (ctx.CheckRoot(result), [], excerpt);
+        }
+        else
+        {
+            foreach (var frame in JsonlFramer.Read(stream))
+                yield return (CheckRecord(ctx, source, frame), frame.Content, verbose ? new() : null);
+        }
+    }
+
     private static int ReadJsonl(RunContext ctx, Stream stream, string source, bool multi)
     {
         int exit = ExitCodes.Ok;
         bool emitted = false;
-        using IEnumerator<JsonlFrame> frames = JsonlFramer.Read(stream).GetEnumerator();
+        using var frames = Records(ctx, stream, source, ctx.Verbose > 0 && !ctx.Quiet).GetEnumerator();
         while (true)
         {
             bool moved;
@@ -114,13 +129,12 @@ internal static partial class CommandRuntime
                 return exit;
             }
 
-            JsonlFrame frame = frames.Current;
-            CheckResult result = CheckRecord(ctx, source, frame);
-            WriteJsonlResult(ctx, result, frame.Content);
+            var (result, content, excerpt) = frames.Current;
+            WriteJsonlResult(ctx, result, content, excerpt);
             emitted = true;
             int recordExit = result.Valid
                 ? ExitCodes.Ok
-                : result.ErrorCode == "invalid_encoding"
+                : result.ErrorCode is "invalid_encoding" or "input_too_large"
                     ? ExitCodes.InvalidInput
                     : ExitCodes.ResultNo;
             if (recordExit > exit)
@@ -130,8 +144,10 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static CheckResult CheckRecord(RunContext ctx, string source, JsonlFrame frame)
+    internal static CheckResult CheckRecord(RunContext ctx, string source, JsonlFrame frame)
     {
+        if (frame.Oversized is long size)
+            return CheckResult.RecordError(source, size, frame.RecordLine, JsoncheckException.InputTooLarge());
         try
         {
             CheckResult result = JsonChecker.Check(
@@ -148,11 +164,11 @@ internal static partial class CommandRuntime
         }
         catch (JsoncheckException ex) when (ex.Code == "invalid_encoding")
         {
-            return CheckResult.InvalidEncoding(source, frame.Content.Length, frame.RecordLine);
+            return CheckResult.RecordError(source, frame.Content.Length, frame.RecordLine, ex);
         }
     }
 
-    private static void WriteJsonlResult(RunContext ctx, CheckResult result, byte[] record)
+    private static void WriteJsonlResult(RunContext ctx, CheckResult result, byte[] record, ErrorExcerpt? excerpt)
     {
         if (ctx.Json)
         {
@@ -171,10 +187,7 @@ internal static partial class CommandRuntime
             WriteStdout(result.ToJsonlLine(ctx.Color));
         }
 
-        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is long line && result.Column is long column)
-        {
-            WriteExcerpt(ctx, record, line, checked((int)column), result.Duplicates is { Length: > 0 });
-        }
+        WriteExcerpt(ctx, result, record, excerpt);
     }
 
     /// <summary>

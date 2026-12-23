@@ -322,6 +322,8 @@ def contract(tool, executable, schemas, cwd):
         data = '{"ok":null}'
         quality = ("--json", "--input-format", "jsonl", "--quality", "--assert", "boolean:/ok")
         good = run(*quality, "-", text='{"ok":true}\n')
+        check("oversized_records" not in good["result"], "没有超长记录时应省略计数")
+        reject({**good, "result": {**good["result"], "oversized_records": 1}})
         rules = {"schema": "jsoncheck.rules.v1", "assertions": ["boolean:/ok"]}
         rule_schema = json.loads((schemas / "jsoncheck-rules.schema.json").read_text(encoding="utf-8"))
         local_only(rule_schema)
@@ -373,6 +375,12 @@ def contract(tool, executable, schemas, cwd):
               and "hidden" not in json.dumps(bad) and bad["result"]["omitted"] == 1, "聚合与脱敏")
         samples = bad["result"]["samples"]
         check(len(samples) == 1 and samples[0]["record_line"] == 1, "样本限额及物理行号")
+        # 复用失败报告逐项破坏计数和记录归属，不需要在常规回归中读入超大文件。
+        for invalid_count in (0, -1, True):
+            reject({**bad, "result": {**bad["result"], "oversized_records": invalid_count}})
+        misplaced = deepcopy(bad)
+        misplaced["result"]["samples"][0]["code"] = "input_too_large"
+        reject(misplaced)
         samples[0]["record_line"] = 0
         reject(bad)
         run("--json", "-", text=data)

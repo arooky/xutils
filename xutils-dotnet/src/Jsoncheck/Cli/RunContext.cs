@@ -11,6 +11,10 @@ internal sealed record RunContext(
     bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get,
     string? ExpectType, bool SortKeys, string InputFormat, AssertionPlan? Assertions = null)
 {
+    internal bool Streaming => !Pretty && !DuplicateKeys && Get is null && Assertions is not { RootTypesOnly: false };
+
+    internal CheckResult CheckRoot(CheckResult result) => Assertions?.CheckRoot(result) ?? result;
+
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
     {

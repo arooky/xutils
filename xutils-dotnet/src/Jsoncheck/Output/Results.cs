@@ -207,6 +207,9 @@ internal sealed record CheckResult(
     /// jsonl 记录不是严格 UTF-8。保留 source、行号和原始内容长度，不编造结构或行列。
     /// </summary>
     internal static CheckResult InvalidEncoding(string source, long bytes, long recordLine)
+        => RecordError(source, bytes, recordLine, JsoncheckException.InvalidEncoding(source));
+
+    internal static CheckResult RecordError(string source, long bytes, long recordLine, JsoncheckException error)
         => new(
             source,
             Valid: false,
@@ -217,9 +220,9 @@ internal sealed record CheckResult(
             bytes,
             Line: null,
             Column: null,
-            Message: $"invalid UTF-8 encoding: '{source}'",
+            Message: error.Message,
             RecordLine: recordLine,
-            ErrorCode: "invalid_encoding");
+            ErrorCode: error.Code);
 
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";

@@ -87,8 +87,8 @@ internal static partial class CommandRuntime
                 if (string.IsNullOrWhiteSpace(file)) throw JsoncheckException.InvalidPath("输入路径无效");
                 WithInput(file, stream =>
                 {
-                    foreach (var frame in JsonlFramer.Read(stream))
-                        report.Count(i + 1, CheckRecord(ctx, file, frame));
+                    foreach (var row in Records(ctx, stream, file, verbose: false))
+                        report.Count(i + 1, row.Result);
                     return 0;
                 });
             }

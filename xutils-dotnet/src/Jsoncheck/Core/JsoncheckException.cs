@@ -21,6 +21,9 @@ internal sealed class JsoncheckException(string code, string message, int exitCo
     public static JsoncheckException InvalidEncoding(string source)
         => new("invalid_encoding", $"invalid UTF-8 encoding: '{source}'", ExitCodes.InvalidInput);
 
+    public static JsoncheckException InputTooLarge()
+        => new("input_too_large", $"当前操作需要连续缓冲，不能超过 {Array.MaxLength} 字节。请拆分输入或只校验语法。", ExitCodes.InvalidInput);
+
     public static JsoncheckException NotAFile(string path)
         => new("not_a_file", $"not a regular file: '{path}'", ExitCodes.InvalidInput);
 

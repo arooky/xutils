@@ -46,6 +46,7 @@
               "$ref": "#/$defs/qualityReport",
               "properties": {
                 "min_records_met": { "const": true },
+                "oversized_records": false,
                 "invalid": { "const": 0 }, "input_errors": { "const": 0 }, "samples": { "maxItems": 0 }, "omitted": { "const": 0 }
               }
             }
@@ -55,7 +56,7 @@
           "properties": {
             "ok": { "const": false },
             "error": { "type": "object", "properties": { "code": { "enum": [
-              "quality_failed", "invalid_encoding", "invalid_path", "not_a_file", "not_found", "permission_denied"
+              "quality_failed", "invalid_encoding", "input_too_large", "invalid_path", "not_a_file", "not_found", "permission_denied"
             ] } } },
             "result": {
               "$ref": "#/$defs/qualityReport",
@@ -91,6 +92,7 @@
         "invalid": { "$ref": "#/$defs/count" },
         "invalid_json": { "$ref": "#/$defs/count" },
         "invalid_encoding": { "$ref": "#/$defs/count" },
+        "oversized_records": { "$ref": "#/$defs/count", "minimum": 1 },
         "duplicate_keys": { "$ref": "#/$defs/count" },
         "root_type_mismatches": { "$ref": "#/$defs/count" },
         "assertion_failures": { "$ref": "#/$defs/count" },
@@ -138,7 +140,7 @@
         } },
         { "properties": {
           "record_line": { "type": "integer" }, "pointer": { "type": "null" },
-          "code": { "enum": ["invalid_json", "invalid_encoding", "duplicate_keys", "type_mismatch"] }
+          "code": { "enum": ["invalid_json", "invalid_encoding", "input_too_large", "duplicate_keys", "type_mismatch"] }
         } },
         { "properties": {
           "record_line": { "type": "integer" }, "pointer": { "type": "string" },
@@ -176,7 +178,7 @@
               "type": "object",
               "properties": {
                 "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file",
-                  "invalid_encoding", "permission_denied", "invalid_json", "duplicate_keys", "ambiguous_pointer", "pointer_not_found"] }
+                  "invalid_encoding", "input_too_large", "permission_denied", "invalid_json", "duplicate_keys", "ambiguous_pointer", "pointer_not_found"] }
               }
             }
           }
@@ -232,7 +234,7 @@
             "result": { "type": "null" },
             "error": {
               "type": "object",
-              "properties": { "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file", "invalid_encoding", "permission_denied"] } }
+              "properties": { "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file", "invalid_encoding", "input_too_large", "permission_denied"] } }
             }
           }
         },
@@ -259,7 +261,7 @@
             },
             {
               "properties": {
-                "error": { "properties": { "code": { "const": "invalid_encoding" } } },
+                "error": { "properties": { "code": { "enum": ["invalid_encoding", "input_too_large"] } } },
                 "result": {
                   "$ref": "#/$defs/unparsed",
                   "required": ["record_line"],

@@ -135,7 +135,9 @@ public class JsonCheckerTests
         CheckResult r = JsonChecker.Check(utf8, "in");
         Assert.False(r.Valid);
         Assert.True(r.Line >= 1);
-        string line = JsonChecker.ErrorLine(utf8, r.Line!.Value);
+        var excerpt = new ErrorExcerpt();
+        excerpt.Observe(utf8, r.Line - 1, r.Column - 1);
+        string line = excerpt.Format(r.Line!.Value, r.Column!.Value);
         Assert.Contains("\"a\"", line);
     }
 

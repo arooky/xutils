@@ -43,8 +43,8 @@ internal static partial class CommandRuntime
             if (DiffCommand.Requested(parseResult, globals))
             {
                 var (pointer, tokens) = DiffCommand.ReadOptions(parseResult, globals, parsedFiles, files);
-                using var before = StructureDiff.Parse(WithInput(files[1], ReadDocument), "原文件");
-                using var after = StructureDiff.Parse(WithInput(files[2], ReadDocument), "新文件");
+                using var before = StructureDiff.Parse(WithInput(files[1], stream => ReadDocument(stream, "原文件")), "原文件");
+                using var after = StructureDiff.Parse(WithInput(files[2], stream => ReadDocument(stream, "新文件")), "新文件");
                 DiffResult result = StructureDiff.Compare(before.RootElement, after.RootElement, pointer, tokens);
                 if (ctx.Json) WriteStdoutLine(JsonOut.Diff(result));
                 else WriteStdout(result.Format(ctx.Quiet));
@@ -155,19 +155,19 @@ internal static partial class CommandRuntime
         {
             ReadOnlyMemory<byte> utf8 = default;
             CheckResult result;
-            if (!ctx.Pretty && !ctx.DuplicateKeys && ctx.Get is null && ctx.Assertions is null
-                && (ctx.Verbose == 0 || ctx.Quiet))
+            var excerpt = ctx.Verbose > 0 && !ctx.Quiet ? new ErrorExcerpt() : null;
+            if (ctx.Streaming)
             {
-                result = WithInput(source, stream => ValidateStream(stream, source, ctx.ExpectType));
+                result = ctx.CheckRoot(WithInput(source, stream => ValidateStream(stream, source, ctx.ExpectType, excerpt: excerpt)));
             }
             else
             {
-                utf8 = WithInput(source, ReadDocument);
+                utf8 = WithInput(source, input => ReadDocument(input, source));
                 result = JsonChecker.Check(
                     utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys,
                     assertions: ctx.Assertions);
             }
-            WriteResult(ctx, result, utf8.Span, multi);
+            WriteResult(ctx, result, utf8.Span, multi, excerpt);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
         catch (JsoncheckException e)
@@ -182,7 +182,7 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static void WriteResult(RunContext ctx, CheckResult result, ReadOnlySpan<byte> utf8, bool multi)
+    private static void WriteResult(RunContext ctx, CheckResult result, ReadOnlySpan<byte> utf8, bool multi, ErrorExcerpt? excerpt)
     {
         if (ctx.Json)
         {
@@ -209,10 +209,7 @@ internal static partial class CommandRuntime
             WriteStdout(result.ToHumanBlock(ctx.Color));
         }
 
-        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is long line && result.Column is long column)
-        {
-            WriteExcerpt(ctx, utf8, line, checked((int)column), result.Duplicates is { Length: > 0 });
-        }
+        WriteExcerpt(ctx, result, utf8, excerpt);
     }
 
     private static void WriteIoError(RunContext ctx, string source, JsoncheckException error)
@@ -251,6 +248,7 @@ internal static partial class CommandRuntime
                     "not_a_file" => "请选择普通JSON文件；目录、管道和设备不能作为输入文件。",
                     "permission_denied" => "请检查文件读取权限或占用情况。",
                     "invalid_encoding" => "输入必须为UTF8；请检查来源编码后重新读取。",
+                    "input_too_large" => "按独立文档或记录拆分后再试。",
                     "invalid_path" => "请检查文件名；以减号开头的文件可放在 -- 后。",
                     "invalid_pointer" => "JSON Pointer 应为空字符串或以 / 开头；~ 仅用 ~0 或 ~1 转义。",
                     _ => "用 jsoncheck --help 检查用法与选项组合。",
@@ -287,19 +285,13 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static void WriteExcerpt(RunContext ctx, ReadOnlySpan<byte> utf8, long line, int column, bool duplicateKey)
+    private static void WriteExcerpt(RunContext ctx, CheckResult result, ReadOnlySpan<byte> utf8, ErrorExcerpt? excerpt)
     {
-        string hint = duplicateKey ? "duplicate object key" : "invalid JSON";
+        if (excerpt is null || result.Valid || result.Line is not long line || result.Column is not long column) return;
+        string hint = result.Duplicates is { Length: > 0 } ? "duplicate object key" : "invalid JSON";
         Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {hint}");
-        if (!JsonChecker.TryGetErrorLine(utf8, line, out string excerpt))
-        {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} error excerpt omitted because the record is not valid UTF-8");
-            return;
-        }
-
-        Console.Error.WriteLine($"  {excerpt}");
-        int caret = Math.Max(1, column);
-        Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
+        if (!ctx.Streaming) excerpt.Observe(JsonChecker.HasBom(utf8) ? utf8[3..] : utf8, line - 1, column - 1);
+        Console.Error.WriteLine(excerpt.Format(line, column));
     }
 
     private static T WithInput<T>(string source, Func<Stream, T> read)
@@ -317,37 +309,37 @@ internal static partial class CommandRuntime
         finally { if (owns) input.Dispose(); }
     }
 
-    private static ReadOnlyMemory<byte> ReadDocument(Stream input)
+    internal static ReadOnlyMemory<byte> ReadDocument(Stream input, string source, int? maxBytes = null)
     {
-        // 只把同一文件句柄的长度当作初始容量，仍按实际 EOF 处理增长、缩短和零长度虚拟文件。
+        // 完整模型需要连续数组。先核实文件长度，再按实际读取量兜底，包括增长与不可寻址流。
         long length = input is FileStream ? input.Length : 0;
-        int initial = length is > 0 and <= int.MaxValue ? (int)length : 0;
-        using var bytes = new MemoryStream(initial);
-        input.CopyTo(bytes);
-        return bytes.GetBuffer().AsMemory(0, (int)bytes.Length);
-    }
-
-    internal static CheckResult ValidateStream(Stream input, string source, string? expectedType, int block = 65536)
-    {
-        var validation = new JsonValidation(source, expectedType);
-        byte[] buffer = new byte[block];
-        int retained = 0;
-        bool first = true;
+        int limit = maxBytes ?? Array.MaxLength;
+        if (length > limit) throw JsoncheckException.InputTooLarge();
+        var validator = new Utf8Validation();
+        int block = length is > 0 and < JsonValidation.Block ? (int)length : JsonValidation.Block;
+        var chunk = new byte[block];
+        using var bytes = new MemoryStream();
         while (true)
         {
-            // 尽量填满再解析，避免慢管道中的长字符串反复从头扫描。
-            int count = retained + input.ReadAtLeast(buffer.AsSpan(retained), buffer.Length - retained,
-                throwOnEndOfStream: false);
-            bool final = count < buffer.Length;
-            int start = first && JsonChecker.HasBom(buffer.AsSpan(0, count)) ? 3 : 0;
-            first = false;
-            int consumed = start + validation.Consume(buffer.AsSpan(start, count - start), retained, final);
-            if (final) return validation.Finish();
-            retained = count - consumed;
-            if (retained == buffer.Length)
-                Array.Resize(ref buffer, checked(buffer.Length * 2));
-            else if (retained > 0)
-                buffer.AsSpan(consumed, retained).CopyTo(buffer);
+            int n = input.Read(chunk, 0, chunk.Length);
+            validator.Check(chunk.AsSpan(0, n), n == 0, source);
+            if (n == 0) return bytes.GetBuffer().AsMemory(0, (int)bytes.Length);
+            if (bytes.Length + n > limit) throw JsoncheckException.InputTooLarge();
+            if (bytes.Length == 0 && length > 0) bytes.Capacity = (int)length;
+            bytes.Write(chunk, 0, n);
+        }
+    }
+
+    internal static CheckResult ValidateStream(Stream input, string source, string? expectedType,
+        int block = JsonValidation.Block, ErrorExcerpt? excerpt = null)
+    {
+        var validation = new JsonValidation(source, expectedType, excerpt: excerpt);
+        byte[] buffer = new byte[block];
+        while (true)
+        {
+            int count = input.Read(buffer, 0, buffer.Length);
+            validation.Append(buffer.AsSpan(0, count), count == 0);
+            if (count == 0) return validation.Finish();
         }
     }
 

@@ -33,8 +33,12 @@ internal sealed record PointerAssertion(string Pointer, string? ExpectedType, st
     }
 
     internal AssertionResult Result(PointerEvaluation status, JsonElement node)
+        => Evaluate(status, status == PointerEvaluation.Found ? JsonChecker.RootKind(node.ValueKind) : null, node);
+
+    internal AssertionResult RootTypeResult(string kind) => Evaluate(PointerEvaluation.Found, kind, default);
+
+    private AssertionResult Evaluate(PointerEvaluation status, string? actual, JsonElement node)
     {
-        string? actual = status == PointerEvaluation.Found ? JsonChecker.RootKind(node.ValueKind) : null;
         string? error = status switch
         {
             PointerEvaluation.Missing => "not_found",

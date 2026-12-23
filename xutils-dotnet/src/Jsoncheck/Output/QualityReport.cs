@@ -52,6 +52,8 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
     public long Invalid => Records - Valid;
     public long InvalidJson { get; private set; }
     public long InvalidEncoding { get; private set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public long OversizedRecords { get; private set; }
     public long DuplicateKeys { get; private set; }
     public long RootTypeMismatches { get; private set; }
     public long AssertionFailures { get; private set; }
@@ -102,11 +104,13 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
         switch (code)
         {
             case "invalid_encoding": InvalidEncoding++; break;
+            case "input_too_large": OversizedRecords++; break;
             case "duplicate_keys": DuplicateKeys++; break;
             case "type_mismatch": RootTypeMismatches++; break;
             default: InvalidJson++; break;
         }
-        Issue(index, result.RecordLine, null, code, code == "invalid_encoding" ? ExitCodes.InvalidInput : ExitCodes.ResultNo);
+        Issue(index, result.RecordLine, null, code,
+            code is "invalid_encoding" or "input_too_large" ? ExitCodes.InvalidInput : ExitCodes.ResultNo);
     }
 
     internal string Format(bool quiet)
@@ -118,6 +122,7 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
         text.Append($"记录 {Records}，通过 {Valid}，失败 {Invalid}，输入错误 {InputErrors}\n");
         if (MinRecordsMet is bool met) text.Append(met ? "最低记录数已达标\n" : "最低记录数未达标\n");
         text.Append($"语法错误 {InvalidJson}，编码错误 {InvalidEncoding}，重复键 {DuplicateKeys}，根类型不符 {RootTypeMismatches}，断言失败 {AssertionFailures}\n");
+        if (OversizedRecords > 0) text.Append($"超长记录 {OversizedRecords}\n");
         foreach (PointerQuality p in Pointers)
         {
             text.Append($"指针 {Quote(p.Pointer)}，预期 {p.ExpectedType ?? "存在"}，通过 {p.Passed}，缺失 {p.Missing}，歧义 {p.Ambiguous}，类型不符 {p.TypeMismatches}");

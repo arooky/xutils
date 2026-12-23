@@ -41,7 +41,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "校验失败时显示出错行摘录，质量报告不显示摘录",
+            Description = "校验失败时摘录最多 256 字节，质量报告不显示摘录",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount

@@ -118,8 +118,8 @@ public partial class CliTests
         var padding = new byte[1024 * 1024];
         Array.Fill(padding, (byte)' ');
         for (int i = 0; i < 2048; i++)
-            Assert.Equal(padding.Length, validation.Consume(padding, 0, false));
-        validation.Consume("?"u8, 0, true);
+            validation.Append(padding, false);
+        validation.Append("?"u8, true);
         var result = validation.Finish();
         Assert.False(result.Valid);
         Assert.Equal(2147483649L, result.Bytes);

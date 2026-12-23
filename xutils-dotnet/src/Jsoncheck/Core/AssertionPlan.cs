@@ -16,10 +16,12 @@ internal sealed class AssertionPlan
     private readonly PointerAssertion[] _assertions;
 
     internal IReadOnlyList<PointerAssertion> Assertions => _assertions;
+    internal bool RootTypesOnly { get; }
 
     internal AssertionPlan(PointerAssertion[] assertions)
     {
         _assertions = assertions;
+        RootTypesOnly = assertions.All(a => a.Tokens.Length == 0 && !a.NonEmpty && a.Allowed is null);
         for (int i = 0; i < assertions.Length; i++)
         {
             Node node = _root;
@@ -32,6 +34,13 @@ internal sealed class AssertionPlan
             }
             node.Ends.Add(i);
         }
+    }
+
+    internal CheckResult CheckRoot(CheckResult result)
+    {
+        if (!result.Valid) return result;
+        if (!RootTypesOnly) throw new InvalidOperationException("节点断言或内容检查需要完整文档。");
+        return JsonChecker.WithAssertions(result, Array.ConvertAll(_assertions, a => a.RootTypeResult(result.RootKind!)));
     }
 
     internal AssertionResult[] Evaluate(JsonElement root)
