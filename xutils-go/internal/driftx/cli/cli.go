@@ -214,7 +214,7 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 	rep.Diagnostics = opts.Diagnostics
 	rep.Warnings = warns
 	if !opts.DryRun {
-		if e := core.WriteDocument(file, doc); e != nil {
+		if e := core.WriteDocumentContext(probe.Context, file, doc); e != nil {
 			out.ExitCode = core.ExitCodeFor(e)
 			out.Err = e
 			return out

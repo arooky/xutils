@@ -71,7 +71,7 @@ func TestProtectedTemporaryFileBeforeFirstWriteAndACLFailure(t *testing.T) {
 	if err = windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
 		t.Fatal(err)
 	}
-	f, err := createSnapshotTemp(dir, 0600, true, p)
+	f, err := createSnapshotTemp(p, 0600, true)
 	if err != nil {
 		t.Fatal(err)
 	}

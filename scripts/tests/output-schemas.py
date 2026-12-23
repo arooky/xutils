@@ -87,6 +87,14 @@ def process_name():
         comm.write_bytes(previous)
 
 
+def linked_parent(cwd):
+    """jump/.. 在 Unix 上落在 real，不能提前折叠到 cwd。"""
+    real = cwd / "real"
+    (real / "sub").mkdir(parents=True)
+    (cwd / "jump").symlink_to("real/sub", target_is_directory=True)
+    return real
+
+
 def contract(tool, executable, schemas, cwd):
     schema = json.loads((schemas / f"{tool}-output.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
@@ -503,6 +511,15 @@ def contract(tool, executable, schemas, cwd):
               and "never-print-this" not in json.dumps(bad), "全量校验并保护无效行")
         run(*opts, "missing", code=4)
     elif tool == "driftx":
+        if os.name == "posix":
+            real = linked_parent(cwd)
+            (real / "snapshot").symlink_to("state.json")
+            (real / "state.json").write_bytes(b"original")
+            (cwd / "state.json").write_bytes(b"other")
+            run("snapshot", "--json", "--scope", "path", "jump/../snapshot")
+            check((cwd / "state.json").read_bytes() == b"other" and (real / "snapshot").is_symlink()
+                  and json.loads((real / "state.json").read_bytes())["schema"] == "driftx.snapshot.v1",
+                  "应保留同名文件和链接，只替换真实目标")
         rules = cwd / "requirements.json"
         requirement = {"schema": "driftx.requirements.v1", "env": [{"name": "XR_SELECTED", "state": "unset"}]}
         # 用当前进程已有的合成变量是否存在确定预期，只观察状态。

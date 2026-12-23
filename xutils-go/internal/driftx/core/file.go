@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,11 @@ import (
 
 // WriteDocument 把快照文档写成 UTF-8 JSON 文件（覆盖已有普通文件）。这是 I/O。
 func WriteDocument(path string, doc *Document) *Error {
+	return WriteDocumentContext(context.Background(), path, doc)
+}
+
+// WriteDocumentContext 在写临时文件之前和提交替换之前检查调用方的取消请求。
+func WriteDocumentContext(ctx context.Context, path string, doc *Document) *Error {
 	if err := CheckUserPath(path); err != nil {
 		return err
 	}
@@ -30,7 +36,7 @@ func WriteDocument(path string, doc *Document) *Error {
 	if err := enc.Encode(doc); err != nil {
 		return &Error{Code: CodeInvalidSnapshot, Message: fmt.Sprintf("无法序列化快照：%v", err)}
 	}
-	if err := writeSnapshotBytes(path, buf.Bytes()); err != nil {
+	if err := writeSnapshotBytesContext(ctx, path, buf.Bytes()); err != nil {
 		if errors.Is(err, errNotRegularFile) {
 			return notAFile(path)
 		}
@@ -63,6 +69,13 @@ type snapshotDest struct {
 // 文件符号链接（含相对链接与链接链）跟随到最终普通文件，链接本身不替换。
 // 替换前失败或替换失败都保留目标原字节，并删除本次临时文件。禁止先删除旧目标再重试。
 func writeSnapshotBytes(path string, data []byte) error {
+	return writeSnapshotBytesContext(context.Background(), path, data)
+}
+
+func writeSnapshotBytesContext(ctx context.Context, path string, data []byte) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	dest, err := resolveSnapshotDest(path)
 	if err != nil {
 		return err
@@ -73,7 +86,7 @@ func writeSnapshotBytes(path string, data []byte) error {
 	if err := ensureWritableFile(dest.path); err != nil {
 		return err
 	}
-	f, err := createSnapshotTemp(filepath.Dir(dest.path), dest.mode, dest.existing, dest.path)
+	f, err := createSnapshotTemp(dest.path, dest.mode, dest.existing)
 	if err != nil {
 		return err
 	}
@@ -81,6 +94,11 @@ func writeSnapshotBytes(path string, data []byte) error {
 	if err := writeSyncClose(f, data); err != nil {
 		_ = os.Remove(tmp)
 		return err
+	}
+	// Sync 可能耗时。已观察到取消就保留旧快照，不能在返回取消时仍提交替换。
+	if ctx != nil && ctx.Err() != nil {
+		_ = os.Remove(tmp)
+		return ctx.Err()
 	}
 	if err := replaceSnapshot(tmp, dest.path); err != nil {
 		_ = os.Remove(tmp)
@@ -132,21 +150,35 @@ func resolveSnapshotDest(path string) (snapshotDest, error) {
 }
 
 func symlinkVisitKey(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	if os.PathSeparator == '/' {
+		// Abs 会消去 ..，必须先按真实目录区分 jump/../name 和 ./name。
+		dir, name := filepath.Split(path)
+		if dir != "" {
+			parent, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				return "", err
+			}
+			path = filepath.Join(parent, name)
+		}
 	}
-	return filepath.Clean(abs), nil
+	return filepath.Abs(path)
 }
 
-// followSymlink 读取链接文本，按内核顺序解析：先展开中间符号链接，再处理 ..。
-// 不用 filepath.Join/Clean 先按字面消掉 ..。目录部分交给 EvalSymlinks；
-// 最终文件名在解析后再接上，因此目标文件尚不存在时目录仍然正确。
+// followSymlink 保留中间链接和 .. 的先后顺序，交给下一轮 Lstat。
 func followSymlink(link string) (string, error) {
 	target, err := os.Readlink(link)
 	if err != nil {
 		return "", err
 	}
+	if os.PathSeparator == '/' {
+		if filepath.IsAbs(target) {
+			return target, nil
+		}
+		// Split 保留末尾分隔符，不折叠原路径，也不把 Unix 文件名中的反斜杠当分隔符。
+		dir, _ := filepath.Split(link)
+		return dir + target, nil
+	}
+	// Windows 的路径 API 会先折叠 ..，仍显式解析链接目标中的目录。
 	dirPart, file := splitRawLinkTarget(target)
 	var dirToEval string
 	if filepath.IsAbs(target) {
@@ -245,16 +277,18 @@ func ensureWritableFile(path string) error {
 	return f.Close()
 }
 
-// createSnapshotTemp 以 mode 独占创建临时文件。
+// createSnapshotTemp 在目标的原始父目录以 mode 独占创建临时文件。
 // restoreMode 为真时，在写入任何字节之前 chmod 到 mode，避免 umask 或默认 0644 放宽既有目标。
-func createSnapshotTemp(dir string, mode fs.FileMode, restoreMode bool, dest string) (*os.File, error) {
+func createSnapshotTemp(dest string, mode fs.FileMode, restoreMode bool) (*os.File, error) {
+	// Dir 和 Join 都会提前消去 ..，导致临时文件与实际目标分处两个目录。
+	dir, _ := filepath.Split(dest)
 	var last error
 	for i := 0; i < 32; i++ {
 		var rnd [8]byte
 		if _, err := rand.Read(rnd[:]); err != nil {
 			return nil, err
 		}
-		name := filepath.Join(dir, ".driftx-"+hex.EncodeToString(rnd[:])+".tmp")
+		name := dir + ".driftx-" + hex.EncodeToString(rnd[:]) + ".tmp"
 		f, err := createSnapshotFile(name, mode, restoreMode, dest)
 		if err == nil {
 			if restoreMode {

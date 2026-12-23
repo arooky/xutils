@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -191,6 +192,29 @@ func TestReadDirectoryAndWritePermission(t *testing.T) {
 	}
 	if !bytes.Equal(got, old) {
 		t.Fatalf("只读文件被改写：%q", got)
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestSnapshotCancelDuringSyncKeepsTarget(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "snapshot.json")
+	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	original := syncSnapshot
+	t.Cleanup(func() { syncSnapshot = original })
+	syncSnapshot = func(f *os.File) error {
+		cancel()
+		return original(f)
+	}
+	if err := writeSnapshotBytesContext(ctx, target, []byte("new")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("期望取消，得到 %v", err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
+		t.Fatalf("旧快照被修改：%q %v", got, err)
 	}
 	assertNoDriftxTemp(t, dir)
 }
