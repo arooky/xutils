@@ -623,6 +623,14 @@ def contract(tool, executable, schemas, cwd):
         row["result"]["candidates"][0]["path_index"] = 0
         reject(row)
         run("--json", "xr-does-not-exist-8137", code=1)
+        snapshot = cwd / "env.json"
+        # 使用有效 JSON 和合法尾空白，只让字节上限决定失败。
+        payload = b'{"path":"."}'
+        with snapshot.open("wb") as stream:
+            stream.write(payload)
+            stream.write(b" " * (8 * 1024 * 1024 + 1 - len(payload)))
+        bad = run("path", "--env", snapshot.name, "--json", code=3)
+        check(bad["error"]["code"] == "invalid_env_file", "超限快照不是缺失文件")
         if os.name == "posix":
             # 两个目录都有同名程序。路径、候选元数据和摘要必须取自同一个文件。
             name = "xr-path-identity"
@@ -638,6 +646,10 @@ def contract(tool, executable, schemas, cwd):
             first = result["candidates"][0]
             check(result["selected"] == first["path"] and Path(first["path"]).is_absolute()
                   and Path(first["path"]).samefile(target), "链接后上级目录的实际命中")
+            # 快照本身和 PATH 的目录都必须按实际对象读取，不能误用 cwd 的超限同名文件。
+            (cwd / "real" / snapshot.name).write_text('{"path":"real"}', encoding="utf-8")
+            hit = run("resolve", name, "--env", "link/../env.json", "--json")["result"]
+            check(Path(hit["selected"]).samefile(target), "应按快照路径中的真实目录查找")
             check(first["size_bytes"] == len(payload)
                   and first["content_hash"] == hashlib.sha256(payload).hexdigest()[:16], "候选详情来源")
             env = {"PATH": f"{name}/..", "LANG": "C"}

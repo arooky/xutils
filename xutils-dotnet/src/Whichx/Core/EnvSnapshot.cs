@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
@@ -14,12 +15,14 @@ public sealed record EnvSnapshotDto(string? Path, string? Pathext);
 /// <summary>
 /// --env 环境快照读取（设计文档 §2.3）：只读的"在那个环境下会解析到什么"查询。
 /// 文件不存在、路径是目录、空路径或平台非法路径 → env_file_not_found（退出码 4）。
-/// 非普通文件、非 JSON、缺 path，或 BOM 选定编码下的畸形/截断字节 → invalid_env_file（退出码 3）。
+/// 非普通文件、超过 8 MiB、非 JSON、缺 path，或 BOM 选定编码下的畸形/截断字节 → invalid_env_file（退出码 3）。
 /// 按 BOM 识别与 File.ReadAllText 相同的兼容编码，但使用严格解码器，不把非法字节替换成 U+FFFD。
 /// 无 BOM 视为 UTF-8。带 BOM 的 UTF-16（含 Windows PowerShell ConvertTo-Json 重定向）与 UTF-32 仍可读。
 /// </summary>
 internal static partial class EnvSnapshot
 {
+    internal const int MaxBytes = 8 * 1024 * 1024;
+
     // 严格解码器。不要改回 StreamReader：它按 BOM 换上的是带替换回退的静态 Encoding，非法字节会变成 U+FFFD。
     private static readonly UTF8Encoding Utf8Strict =
         new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -42,20 +45,11 @@ internal static partial class EnvSnapshot
     /// </summary>
     internal static EnvSnapshotDto Load(string file)
     {
-        byte[] bytes;
+        ReadOnlyMemory<byte> bytes;
         try
         {
-            if (Directory.Exists(file))
-            {
-                throw WhichxException.EnvFileNotFound(file);
-            }
-
-            if (!RegularFileProbe.IsRegularFile(file))
-            {
-                throw WhichxException.InvalidEnvFile($"env snapshot path is not a regular file: '{file}'");
-            }
-
-            bytes = File.ReadAllBytes(file);
+            using var input = RegularFileProbe.OpenSnapshot(file);
+            bytes = ReadBytes(input, file);
         }
         catch (WhichxException)
         {
@@ -76,7 +70,7 @@ internal static partial class EnvSnapshot
         string text;
         try
         {
-            text = Decode(bytes);
+            text = Decode(bytes.Span);
         }
         catch (DecoderFallbackException)
         {
@@ -85,6 +79,22 @@ internal static partial class EnvSnapshot
         }
 
         return Parse(text, file);
+    }
+
+    // 按实际读取的字节数判断是否超限。大小可能在打开后变化，不能按声明长度分配或提前当成 EOF。
+    internal static ReadOnlyMemory<byte> ReadBytes(Stream input, string file)
+    {
+        var buffer = new ArrayBufferWriter<byte>(4096);
+        while (buffer.WrittenCount < MaxBytes)
+        {
+            Span<byte> free = buffer.GetSpan(1);
+            int read = input.Read(free[..Math.Min(free.Length, MaxBytes - buffer.WrittenCount)]);
+            if (read == 0) return buffer.WrittenMemory;
+            buffer.Advance(read);
+        }
+        if (input.ReadByte() != -1)
+            throw WhichxException.InvalidEnvFile($"env snapshot exceeds 8 MiB: '{file}'");
+        return buffer.WrittenMemory;
     }
 
     /// <summary>

@@ -108,7 +108,7 @@ public static class ManPage
         .SS resolve 专属选项
         .TP
         \fB\-\-env\fR \fIfile\fR
-        从 JSON 快照文件读取 path / pathext 替代当前环境（只读查询）。
+        从 JSON 快照文件读取 path / pathext 替代当前环境（只读，普通文件含 BOM 最多 8 MiB）。
         无 BOM 按 UTF-8；带 BOM 的 UTF-8、UTF-16（含 Windows PowerShell 重定向）与 UTF-32 仍可读。
         畸形或截断字节拒绝（退出码 3），不替换为 U+FFFD。
         .TP
@@ -155,7 +155,7 @@ public static class ManPage
         用法错误（管理动作的多余参数、缺少必需名称/参数、非法 flag、向工件命令传 \-\-json）。
         .TP
         .B 3
-        输入无效（命令名含路径分隔符/盘符/非法字符或为空串；\-\-env 快照格式或编码非法）。
+        输入无效（命令名含路径分隔符/盘符/非法字符或为空串；\-\-env 快照超限、格式或编码非法）。
         .TP
         .B 4
         资源不存在（\-\-env 快照文件不存在）。

@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>whichx</AssemblyName>
     <RootNamespace>Whichx</RootNamespace>
-    <Version>0.7.4</Version>
+    <Version>0.7.5</Version>
     <XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>
     <!-- LibraryImport 源生成的文件类型探测编组桩需要 unsafe。 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

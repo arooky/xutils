@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.4')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.5')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。
@@ -122,12 +122,25 @@ snapshot('relative.json','bin one'+sep+'目录 العربية 😀')
 case('捕获cwd相对PATH',['resolve','probe','--env','relative.json','--relative','--json'],check=lambda o,e:result(o)['selected']==str(selected) and result(o)['candidates'][0]['relative']==os.path.relpath(selected,root) and not e)
 case('path相对项保留',['path','--env','relative.json','-q'],check=lambda o,e:o=='bin one\n目录 العربية 😀\n' and not e)
 # env解码与类型，resolve/path同错误映射。
+# 合法快照末尾加空格。超出边界的唯一差别是一个字节，BOM 一同计入。
+limit=write(root/'limit.json',(b'\xef\xbb\xbf'+snap.read_bytes()).ljust(8*1024*1024,b' '))
+case('快照含BOM恰好8MiB',['resolve','probe','--env',limit.name,'--json'],check=lambda o,e:result(o)['selected']==str(selected) and not e)
+with limit.open('ab') as f:f.write(b' ')
+case('超限快照先于stdin失败',['resolve','-','--env',limit.name,'--json'],3,check=errcode('invalid_env_file'),held=True)
+case('超限快照静默诊断',['path','-q','--env',limit.name],3,check=lambda o,e:not o and '8 MiB' in e)
+if not win:
+    sub=root/'target'/'sub';sub.mkdir(parents=True)
+    (root/'jump').symlink_to(sub,target_is_directory=True)
+    # 错误的词法折叠将打开无写端的 FIFO。case 对子进程设置 5 秒超时。
+    os.mkfifo(root/'unfolded.json')
+    write(root/'target'/'unfolded.json',snap.read_bytes())
+    case('链接后跟父目录',['resolve','probe','--env','jump/../unfolded.json','--json'],check=lambda o,e:result(o)['selected']==str(selected) and not e)
 text=json.dumps(dict(path=env['PATH']),ensure_ascii=False)
 encodings=[('utf8',b'', 'utf-8'),('utf8bom',b'\xef\xbb\xbf','utf-8'),('utf16le',b'\xff\xfe','utf-16-le'),('utf16be',b'\xfe\xff','utf-16-be'),('utf32le',b'\xff\xfe\0\0','utf-32-le'),('utf32be',b'\0\0\xfe\xff','utf-32-be')]
 for name,bom,encoding in encodings:
     write(root/(name+'.json'),bom+text.encode(encoding))
     case('合法BOM-'+name,['resolve','probe','--env',name+'.json','--json'],check=lambda o,e:result(o)['selected']==str(selected) and not e)
-bad=[b'\xff',b'\xef\xbb',b'{"path":"\xc3"}',b'\xff\xfe{',b'\xfe\xff\xd8\0',b'\xff\xfe\0\0{',b'\0\0\xfe\xff\0\0\xd8\0',b'{}',b'[]',b'{"path":7}',b'null']
+bad=[b'',b'\xff',b'\xef\xbb',b'{"path":"\xc3"}',b'\xff\xfe{',b'\xfe\xff\xd8\0',b'\xff\xfe\0\0{',b'\0\0\xfe\xff\0\0\xd8\0',b'{}',b'[]',b'{"path":7}',b'null']
 for i,data in enumerate(bad):
     write(root/('bad'+str(i)),data)
     for cmd in [['path'],['resolve','-']]:case('非法快照-'+str(i)+'-'+cmd[0],[*cmd,'--env','bad'+str(i),'--json'],3,check=errcode('invalid_env_file'),held=cmd[0]=='resolve')
@@ -167,6 +180,7 @@ else:
     locked.chmod(0)
     try:
         assert not os.access(locked/'..',os.F_OK)
+        case('无权读取目录仍按目录处理',['path','--env','closed','--json'],4,check=errcode('env_file_not_found'))
         case('目录无搜索权限时保留回退序号',['resolve','probe','--env','parents.json','--why','--json'],
              check=lambda o,e:not e and result(o)['selected']==str(selected)
              and result(o)['selection']['path_index']==2 and len(result(o)['candidates'])==1)

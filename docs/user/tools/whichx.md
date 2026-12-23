@@ -24,6 +24,8 @@ whichx -a whichx
 
 ## 使用提示
 
+`--env` 可读取普通文件或指向它的符号链接。快照连同 BOM 最多 8 MiB。超限时退出 3，JSON 中的错误码是 `invalid_env_file`。可只导出 `path` 和可选的 `pathext` 再试。
+
 命令名与子命令重名时，在名称前加 --。查不到 git 时，检查它的安装目录是否在当前 PATH 中。
 
 PowerShell 可能优先调用别名、函数或脚本。Unix 上仅列当前调用身份可执行的普通文件，权限位本身不足以确认命中。结果有出入时用 `Get-Command whichx -All` 查看当前会话。文件版本探测不会执行候选。

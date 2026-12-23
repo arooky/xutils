@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.4 搜索目录解析 · 技术栈：C#/.NET · 版本目标：0.7.4 · 修订：2026-12-23
+> 状态：v0.7.5 快照读取 · 技术栈：C#/.NET · 版本目标：0.7.5 · 修订：2026-12-23
 
 [日常用法与示例](../user/tools/whichx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -12,6 +12,13 @@
 查一个名称用 `whichx git`，解释选择顺序用 `whichx resolve --why git`，排查搜索目录用 `whichx path`。从[命令面](#2-命令面)按任务查找选项，批量名称按[标准输入规则](#24-stdin-批处理v01-起支持)处理。
 
 未命中和目录诊断发现问题均可返回 1，见[退出码表](#3-退出码表)。候选资格依[当前平台规则](#5-平台与编码规则)判定。§2.0 和 §10 追溯引入版本及交付记录。
+
+## v0.7.5 快照读取
+
+Linux 下，若 `jump` 指向 `target/sub`，`whichx path --env jump/../env.json` 读取 `target/env.json`。即使当前目录的 `env.json` 是没有写端的 FIFO，也不会因折叠 `..` 而卡住。可用 `cat jump/../env.json` 核对普通文件的内容。
+
+- Unix 以 `O_NONBLOCK | O_NOCTTY` 只读打开原路径，用 `statx(AT_EMPTY_PATH)` 或 `fstat` 核对描述符。Windows 在只读句柄上检查文件类型和属性。确认是普通文件后沿用该句柄读取，路径被替换也不会切换对象。原文件被直接改写时，不保证读到一致的内容。
+- 快照只使用 `path` 和可选的 `pathext`。为容纳长列表、JSON 转义和 UTF-16/32 等多字节编码，允许最多 **8 MiB**（8,388,608 字节，含 BOM、空白及额外字段）。按实际读取量扩展缓冲区，不按文件声明长度分配。达到上限后再探测一个字节，有更多数据即以 `invalid_env_file` 退出 3，批处理不读取 stdin。
 
 ## v0.7.4 搜索目录解析
 
@@ -175,8 +182,8 @@ whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成�
 
 - 快照文件不存在或路径是目录 → `error.code="env_file_not_found"`，退出码 **4**
 - 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**；文件存在但不可读同按格式非法处理（v0.2 实现时定稿）
-- 文件类型（v0.6.3）：只打开普通文件；探测跟随符号链接检查最终目标。FIFO、设备、socket 及指向它们的链接在读取前返回 `invalid_env_file`、退出码 **3**，不得等待写端或读取设备；普通文件链接仍可读
-- 空路径与平台非法路径（v0.6.4）：`--env` 为空字符串、被运行时判定为空路径的空白，或被平台拒绝的路径（路径中的 NUL、Windows 非法文件名、超长路径、Unix 上超过名称长度上限的分量）在打开前归一为 `env_file_not_found`、退出码 **4**。不得把 `ArgumentException` 或 `PathTooLongException` 泄漏到 stderr；JSON 模式 stdout 仍是完整 envelope，不得为空或混入异常文本。这与 v0.6.3 之前 `File.Exists` 对这类路径返回 false 的结果一致。不得退回“只做存在性判断后直接读取”，文件类型探测保持上一条
+- 文件类型与大小（v0.7.5）：只读取普通文件，含 BOM 最多 8 MiB。超限返回 `invalid_env_file`、退出码 **3**。跟随符号链接检查最终目标。FIFO、设备、socket 及指向它们的链接在读取前返回 `invalid_env_file`、退出码 **3**，不得等待写端或读取设备；普通文件链接仍可读
+- 空路径与平台非法路径（v0.6.4）：`--env` 为空字符串、被运行时判定为空路径的空白，或被平台拒绝的路径（路径中的 NUL、Windows 非法文件名、超长路径、Unix 上超过名称长度上限的分量）统一归为 `env_file_not_found`、退出码 **4**。不得把 `ArgumentException` 或 `PathTooLongException` 泄漏到 stderr；JSON 模式 stdout 仍是完整 envelope，不得为空或混入异常文本。这与 v0.6.3 之前 `File.Exists` 对这类路径返回 false 的结果一致。不得退回“只做存在性判断后直接读取”，文件类型探测保持上一条
 - 编码（v0.6.2）：先按 BOM 识别与 `File.ReadAllText` 相同的既有兼容编码，再对去掉 BOM 后的正文使用严格解码器。无 BOM 视为 UTF-8。BOM 对照：`EF BB BF` → UTF-8；`FF FE` 且其后不是 `00 00` → UTF-16 LE；`FE FF` → UTF-16 BE；`FF FE 00 00` → UTF-32 LE；`00 00 FE FF` → UTF-32 BE。BOM 本身不进入 JSON 正文
 - 畸形或截断的字节（非法 UTF-8、未完成的 UTF-8 序列、奇数长度或未完成的 UTF-16/UTF-32）不替换为 U+FFFD，返回 `invalid_env_file`，退出码 **3**。诊断信息不包含文件正文，也不包含 U+FFFD
 - Windows PowerShell 5.1 的 `ConvertTo-Json` 经 `>` 重定向写出带 BOM 的 UTF-16 LE，仍然可读。不把 UTF-16 整类拒绝。PowerShell 7 的 `>` 默认为无 BOM 的 UTF-8，同样可读。正文里已经是合法 UTF-8 的 U+FFFD 字符（字节 `EF BF BD`）仍接受；被拒绝的是解码器无法翻译的字节
@@ -565,7 +572,7 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 | 0 | 成功 | `resolve` 命中；`path` 检查未发现问题 |
 | 1 | 一般性失败 / 结果为否 | `resolve` 命令未命中（与传统 which 语义一致）；`path` 发现缺失或重复目录 |
 | 2 | 用法错误 | 管理动作的多余参数、缺少必需名称/参数、非法 flag |
-| 3 | 输入无效 | 命令名含路径分隔符/盘符/非法字符或为空串；v0.2+ `--env` 快照格式非法；v0.6.2 起快照编码非法（畸形或截断的 UTF-8/UTF-16/UTF-32）；v0.6.3 起快照路径为 FIFO、设备、socket 或指向它们的链接 |
+| 3 | 输入无效 | 命令名含路径分隔符/盘符/非法字符或为空串；v0.2+ `--env` 快照格式非法；v0.6.2 起快照编码非法（畸形或截断的 UTF-8/UTF-16/UTF-32）；v0.6.3 起快照路径为 FIFO、设备、socket 或指向它们的链接，v0.7.5 起快照超过 8 MiB 也归入此码 |
 | 4 | 资源不存在 | v0.2+ `--env` 快照文件不存在或路径是目录；v0.6.4 起空路径与平台非法路径同样归入此码，不新增错误码（**注意**：命令未命中不用 4——`resolve` 是检查型命令，"结果为否"归退出码 1） |
 | 5 | 权限不足 | （预留；v0.1 对无法读取的 PATH 目录按不存在处理并 `-v` 提示，不报 5） |
 | 10-63 | 暂无占用 | — |
@@ -588,7 +595,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -608,7 +615,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -623,7 +630,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "command": "resolve",
   "ok": false,
   "result": null,

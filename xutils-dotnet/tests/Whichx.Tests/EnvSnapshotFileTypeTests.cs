@@ -175,7 +175,7 @@ public class EnvSnapshotFileTypeTests
             using JsonDocument document = JsonDocument.Parse(result.StdOut);
             JsonElement root = document.RootElement;
             Assert.Equal("whichx", root.GetProperty("tool").GetString());
-            Assert.Equal("0.7.4", root.GetProperty("version").GetString());
+            Assert.Equal("0.7.5", root.GetProperty("version").GetString());
             Assert.Equal(command, root.GetProperty("command").GetString());
             Assert.False(root.GetProperty("ok").GetBoolean());
             Assert.Equal("env_file_not_found", root.GetProperty("error").GetProperty("code").GetString());
@@ -283,13 +283,9 @@ public class EnvSnapshotFileTypeTests
 
     private static string WhichxExe()
     {
-        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
-        string config = baseDir.Parent!.Name;
+        // ProjectReference 将本次构建的 apphost 与依赖复制到测试输出目录。
         string file = OperatingSystem.IsWindows() ? "whichx.exe" : "whichx";
-        string exe = Path.GetFullPath(Path.Combine(
-            AppContext.BaseDirectory,
-            "..", "..", "..", "..", "..",
-            "src", "Whichx", "bin", config, "net10.0", file));
+        string exe = Path.Combine(AppContext.BaseDirectory, file);
         Assert.True(File.Exists(exe), $"找不到 whichx 可执行文件：{exe}");
         return exe;
     }

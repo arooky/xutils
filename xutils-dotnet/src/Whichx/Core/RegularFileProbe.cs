@@ -6,6 +6,8 @@ namespace Whichx;
 /// <summary>只读跟随链接探测普通文件类型，读取之前排除 FIFO、socket 与设备。</summary>
 internal static partial class RegularFileProbe
 {
+    private enum FileKind { Other, Directory, Regular }
+
     internal static bool IsRegularFile(string path)
     {
         if (path.Contains('\0'))
@@ -18,53 +20,99 @@ internal static partial class RegularFileProbe
             : IsUnixRegularFile(path);
     }
 
-    private static bool IsWindowsRegularFile(string path)
+    /// <summary>打开快照并在同一句柄上确认类型。搜索候选只需属性，仍走 IsRegularFile。</summary>
+    internal static FileStream OpenSnapshot(string path)
     {
-        using SafeFileHandle handle = OpenWindowsAttributes(path);
-        uint kind = GetFileType(handle) & ~FileTypeRemote;
-        if (kind != FileTypeDisk)
-        {
-            return false;
-        }
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (path.Contains('\0')) throw new ArgumentException("invalid path");
 
-        if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info))
+        bool windows = OperatingSystem.IsWindows();
+        SafeFileHandle handle = windows ? OpenWindows(path, GenericRead) : OpenUnix(path);
+        try
         {
-            throw Win32ToIoException(Marshal.GetLastPInvokeError());
+            FileKind kind = windows
+                ? WindowsFileType(handle)
+                : UnixFileTypeOrThrow("", handle.DangerousGetHandle().ToInt32());
+            if (kind == FileKind.Directory) throw WhichxException.EnvFileNotFound(path);
+            if (kind != FileKind.Regular)
+                throw WhichxException.InvalidEnvFile($"env snapshot path is not a regular file: '{path}'");
+            if (!windows) LockForReading(handle);
+            // 禁用预读，限额后只探测一个字节。句柄所有权转交 FileStream。
+            return new FileStream(handle, FileAccess.Read, bufferSize: 1);
         }
-
-        uint attributes = info.FileAttributes;
-        return (attributes & FileAttributeDirectory) == 0 && (attributes & FileAttributeDevice) == 0;
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
     }
 
-    private static SafeFileHandle OpenWindowsAttributes(string path)
+    private static SafeFileHandle OpenUnix(string path)
+    {
+        // O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC。打开 FIFO 不等待写端。
+        int flags = OperatingSystem.IsMacOS() ? 0x4 | 0x20000 | 0x1000000 : 0x800 | 0x100 | 0x80000;
+        int fd;
+        do { fd = NativeOpen(path, flags); }
+        while (fd < 0 && Marshal.GetLastPInvokeError() == 4);
+        if (fd < 0)
+        {
+            int error = Marshal.GetLastPInvokeError();
+            // 目录缺少读取权限时无法取得句柄。只为区分目录和不可读文件查询原路径，绝不据此读文件。
+            if (error is 1 or 13 && UnixFileTypeOrThrow(path) == FileKind.Directory)
+                throw new DirectoryNotFoundException();
+            throw ErrnoToIoException(error);
+        }
+        return new SafeFileHandle(fd, ownsHandle: true);
+    }
+
+    private static void LockForReading(SafeFileHandle handle)
+    {
+        // 保持原先共享读的建议锁策略，锁冲突不等待。
+        string? disabled = Environment.GetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING");
+        if (disabled == "1" || string.Equals(disabled, "true", StringComparison.OrdinalIgnoreCase)) return;
+        int rc;
+        do { rc = Flock(handle, 1 | 4); } // LOCK_SH | LOCK_NB
+        while (rc != 0 && Marshal.GetLastPInvokeError() == 4);
+        if (rc != 0 && Marshal.GetLastPInvokeError() == (OperatingSystem.IsMacOS() ? 35 : 11))
+            throw new IOException("file is locked");
+    }
+
+    private static bool IsWindowsRegularFile(string path)
+    {
+        using var handle = OpenWindows(path, FileReadAttributes);
+        return WindowsFileType(handle) == FileKind.Regular;
+    }
+
+    private static FileKind WindowsFileType(SafeFileHandle handle)
+    {
+        if ((GetFileType(handle) & ~FileTypeRemote) != FileTypeDisk) return FileKind.Other;
+        if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info))
+            throw Win32ToIoException(Marshal.GetLastPInvokeError());
+        if ((info.FileAttributes & FileAttributeDirectory) != 0) return FileKind.Directory;
+        return (info.FileAttributes & FileAttributeDevice) == 0 ? FileKind.Regular : FileKind.Other;
+    }
+
+    private static SafeFileHandle OpenWindows(string path, uint access)
     {
         string full = Path.GetFullPath(path);
-        if (TryCreateAttributesHandle(full, out SafeFileHandle? handle, out int error))
-        {
+        if (TryOpenWindows(full, access, out SafeFileHandle? handle, out int error))
             return handle!;
-        }
-
         string extended = ToExtendedWin32Path(full);
         if (!string.Equals(extended, full, StringComparison.Ordinal)
-            && TryCreateAttributesHandle(extended, out handle, out error))
-        {
+            && TryOpenWindows(extended, access, out handle, out error))
             return handle!;
-        }
-
-        if (error == ErrorPipeBusy)
-        {
-            throw new IOException("path is not a regular file");
-        }
-
+        if (access == GenericRead && error == ErrorAccessDenied && Directory.Exists(full))
+            throw new DirectoryNotFoundException();
+        if (error == ErrorPipeBusy) throw new IOException("path is not a regular file");
         throw Win32ToIoException(error);
     }
 
-    private static bool TryCreateAttributesHandle(string path, out SafeFileHandle? handle, out int error)
+    private static bool TryOpenWindows(string path, uint access, out SafeFileHandle? handle, out int error)
     {
         SafeFileHandle opened = CreateFileW(
             path,
-            FileReadAttributes,
-            FileShareAll,
+            access,
+            access == GenericRead ? (uint)(FileShare.Read | FileShare.Delete) : FileShareAll,
             IntPtr.Zero,
             OpenExisting,
             FileFlagBackupSemantics,
@@ -107,17 +155,17 @@ internal static partial class RegularFileProbe
     };
 
     private static bool IsUnixRegularFile(string path)
-        => UnixFileTypeOrThrow(path) == UnixRegular;
+        => UnixFileTypeOrThrow(path) == FileKind.Regular;
 
-    private static uint UnixFileTypeOrThrow(string path)
+    private static FileKind UnixFileTypeOrThrow(string path, int fd = AtFdcwd)
     {
         if (OperatingSystem.IsLinux())
         {
             try
             {
-                if (TryStatx(path, out uint type, out int errno))
+                if (TryStatx(fd, path, out uint type, out int errno))
                 {
-                    return type;
+                    return KindFromMode(type);
                 }
 
                 if (errno != UnixEnosys)
@@ -135,17 +183,24 @@ internal static partial class RegularFileProbe
             }
         }
 
-        return StatFileTypeOrThrow(path);
+        return KindFromMode(StatFileTypeOrThrow(fd, path));
     }
 
-    private static bool TryStatx(string path, out uint type, out int errno)
+    private static FileKind KindFromMode(uint mode) => (mode & UnixTypeMask) switch
+    {
+        UnixDirectory => FileKind.Directory,
+        UnixRegular => FileKind.Regular,
+        _ => FileKind.Other,
+    };
+
+    private static bool TryStatx(int fd, string path, out uint type, out int errno)
     {
         type = 0;
         errno = 0;
         IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
         try
         {
-            int rc = Statx(AtFdcwd, path, 0, StatxType, buffer);
+            int rc = Statx(fd, path, fd == AtFdcwd ? 0 : AtEmptyPath, StatxType, buffer);
             if (rc != 0)
             {
                 errno = Marshal.GetLastPInvokeError();
@@ -160,7 +215,7 @@ internal static partial class RegularFileProbe
             }
 
             uint mode = unchecked((ushort)Marshal.ReadInt16(buffer, 28));
-            type = mode & UnixTypeMask;
+            type = mode;
             return true;
         }
         finally
@@ -169,13 +224,13 @@ internal static partial class RegularFileProbe
         }
     }
 
-    private static uint StatFileTypeOrThrow(string path)
+    private static uint StatFileTypeOrThrow(int fd, string path)
     {
         (int offset, int width) = UnixModeField();
         IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
         try
         {
-            if (Stat(path, buffer) != 0)
+            if ((fd == AtFdcwd ? Stat(path, buffer) : FStat(fd, buffer)) != 0)
             {
                 throw ErrnoToIoException(Marshal.GetLastPInvokeError());
             }
@@ -183,7 +238,7 @@ internal static partial class RegularFileProbe
             uint mode = width == 2
                 ? unchecked((ushort)Marshal.ReadInt16(buffer, offset))
                 : unchecked((uint)Marshal.ReadInt32(buffer, offset));
-            return mode & UnixTypeMask;
+            return mode;
         }
         catch (DllNotFoundException ex)
         {
@@ -231,6 +286,9 @@ internal static partial class RegularFileProbe
         return new IOException($"file type probe failed: {errno}");
     }
 
+    private const int AtEmptyPath = 0x1000;
+    private const uint UnixDirectory = 0x4000;
+    private const uint GenericRead = 0x80000000;
     private const int StatBufferBytes = 1024;
     private const uint FileReadAttributes = 0x80;
     private const uint FileShareAll = 0x00000007;
@@ -287,6 +345,15 @@ internal static partial class RegularFileProbe
         public uint FileIndexHigh;
         public uint FileIndexLow;
     }
+
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int NativeOpen(string path, int flags);
+
+    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static partial int Flock(SafeFileHandle file, int operation);
+
+    [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+    private static partial int FStat(int fd, IntPtr buffer);
 
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int Statx(int dirFd, string path, int flags, uint mask, IntPtr buffer);

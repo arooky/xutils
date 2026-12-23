@@ -13,7 +13,7 @@ public static class HelpText
           0   成功（resolve 命中；path 检查未发现问题）
           1   结果为否（resolve 命令未命中；path 发现缺失或重复目录）
           2   用法错误（管理动作的多余参数、缺少必需名称/参数、非法 flag、互斥 flag 组合如 -0/--zero × --json）
-          3   输入无效（命令名含路径分隔符/盘符/非法字符或为空串；--env 快照格式或编码非法）
+          3   输入无效（命令名含路径分隔符/盘符/非法字符或为空串；--env 快照超限、格式或编码非法）
           4   资源不存在（--env 快照文件不存在）
         """;
 
@@ -40,7 +40,7 @@ public static class HelpText
           -a, --all       列出全部命中，默认只给选中路径
           --json          输出 JSON；多名称或 stdin 时每条一行
           --why           解释选中原因；更多详情见 resolve --help
-          --env <file>    在指定环境快照中查询
+          --env <file>    在指定环境快照中查询（普通文件，含 BOM 最多 8 MiB）
           -0, --zero      输出路径以 NUL 结尾
           --read0         与 - 配合，按 NUL 读取 stdin 名称
           -q, --quiet     只给路径，抑制说明
