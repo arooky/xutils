@@ -18,7 +18,7 @@ def record(name,args,result,expected,check,channels='stdout',json_output=None):
   text=result.stdout.decode('utf-8','strict');error=result.stderr.decode('utf-8','strict')
   machine=('--json' in args or any(value.startswith('--json=') and value!='--json=false' for value in args)) if json_output is None else json_output
   value=json.loads(text) if machine and channels!='stderr' else text
-  if machine and channels!='stderr':assert value['tool']=='diffline' and value['version']=='0.6.4' and value['command']=='diffline' and set(value)=={'tool','version','command','ok','result','error'}
+  if machine and channels!='stderr':assert value['tool']=='diffline' and value['version']=='0.6.5' and value['command']=='diffline' and set(value)=={'tool','version','command','ok','result','error'}
   row['passed']=result.returncode==expected and not (result.stderr if channels=='stdout' else result.stdout if channels=='stderr' else b'') and not result.stdout.startswith(b'\xef\xbb\xbf') and not result.stderr.startswith(b'\xef\xbb\xbf') and bool(check(value,error))
  except (ValueError,TypeError,KeyError,AssertionError) as error:row['failure']=repr(error)
  save();return result
@@ -34,7 +34,7 @@ run('根例4左stdin',['-','after.txt'],data=after.read_bytes(),check=lambda v,e
 run('根例5右stdin',['before.txt','-'],data=before.read_bytes(),check=lambda v,e:'identical  true' in v)
 run('根例6差异明细',['-v','before.txt','after.txt'],1,check=lambda v,e:v.startswith('change left=1 right=1\n'))
 run('根例7Bash补全',['--completion','bash'],check=lambda v,e:'complete -F _diffline_complete diffline' in v and '\r' not in v)
-run('根例8完整手册',['--man'],check=lambda v,e:v.startswith('.TH DIFFLINE 1') and 'diffline 0.6.4' in v and '.SH EXIT STATUS' in v and 'io_error' in v and '\r' not in v)
+run('根例8完整手册',['--man'],check=lambda v,e:v.startswith('.TH DIFFLINE 1') and 'diffline 0.6.5' in v and '.SH EXIT STATUS' in v and 'io_error' in v and '\r' not in v)
 run('文档元选项兼容',['--no-color','-q','-v','--man'],check=lambda v,e:v.startswith('.TH DIFFLINE'))
 for name,data in [('中文非BMP','中文😀\n'.encode()),('前导BOM',b'\xef\xbb\xbf'+ '中文😀\n'.encode()),('NUL和CtrlZ',b'A\0\x1a\n'),('合法U+FFFD','�\n'.encode()),('大于16KiB',('中'*6000+'😀\n').encode()),('空输入',b'')]:
  file=put('byte-'+name+'.txt',data)
@@ -59,6 +59,17 @@ for args in [[],['before.txt'],['--json'],['--json','--unknown'],['--json','befo
  machine='--json' in args;run('用法负例-'+str(args),args,2,channels='stdout' if machine else 'stderr',check=(lambda v,e:v['error']['code']=='usage') if machine else lambda v,e:'左右两个文本' in e)
 for args in [['--man=false'],['--man','--man'],['--json','--man'],['--completion','fish'],['--completion','bash','before.txt'],['--man','--ignore-case'],['--completion','bash','--man']]:run('文档负例-'+str(args),args,2,channels='stderr')
 run('缺少shell的恢复',['--completion'],2,channels='stderr',check=lambda v,e:'--completion后需要shell名称' in e)
+# 让 CR 位于首块末尾，表情跨多字节边界，归一化连续空白时也保留空行。
+prefix = 'x' * (16 * 1024 - 4)
+tail = 'a' * (16 * 1024 - 3)
+edge = ('\ufeff' + prefix + '\r\n' + tail + '😃\t' + ' ' * (32 * 1024) + '字\r\n\r\n末').encode()
+put('edge.txt', edge)
+plain = (prefix + '\n' + tail + '😃 字\n\n末\n').encode()
+put('plain.txt', plain)
+run('左管道跨块BOM和CRLF', ['--json', '--collapse-space', '-', 'plain.txt'], data=edge, check=same)
+run('右管道与跨块文件归一化', ['--json', '--collapse-space', 'edge.txt', '-'], data=plain, check=same)
+run('末尾截断不保留半份比较', ['--json', 'plain.txt', '-'], 3, data=edge[:-1],
+    check=lambda v, e: v['result'] is None and v['error']['code'] == 'invalid_encoding' and "'-'" in v['error']['message'])
 run('坏左编码先于右缺失',['--json','bad.txt','missing.txt'],3,check=lambda v,e:v['error']['code']=='invalid_encoding')
 run('缺失左先于坏右编码',['--json','missing.txt','bad.txt'],4,check=lambda v,e:v['error']['code']=='not_found')
 for side in ['left','right']:

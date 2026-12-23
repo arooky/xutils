@@ -4,15 +4,6 @@ namespace Diffline;
 
 internal static partial class CommandRuntime
 {
-    // 实际打开后核定同一句柄；保持原按侧严格解码和共享读/取消行为。
-    private static byte[] ReadRegularBytes(string nativePath, string displayPath, CancellationToken token)
-    {
-        using FileStream input = OpenRegularInput(nativePath, displayPath);
-        using var bytes = new MemoryStream();
-        input.CopyToAsync(bytes, token).GetAwaiter().GetResult();
-        return bytes.ToArray();
-    }
-
     internal static FileStream OpenResponseFile(string path) => OpenRegularInput(path, path, followFinalLink: true);
 
     private static FileStream OpenRegularInput(string nativePath, string displayPath, bool followFinalLink = false)

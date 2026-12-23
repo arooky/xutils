@@ -44,46 +44,28 @@ internal static partial class CommandRuntime
             ValidatePathToken(left,literalLeft);
             ValidatePathToken(right,literalRight);
 
-            // 每一侧读完立刻解码。两个普通文件先左后右，左侧非法 UTF-8 不再被右侧缺失盖过。
-            // 只有一侧是 "-" 时，先完整读取并解码普通文件；成功后才读取并解码 stdin。
-            string leftText;
-            string rightText;
+            // 按侧完整解码。右侧是文件且左侧为 stdin 时，先确认文件成功，再等待管道。
+            var storage = new ComparisonStorage();
+            var splitter = new LineSplitter(ctx.IgnoreSpace, ctx.CollapseSpace, storage, token);
+            IReadOnlyList<string> leftLines, rightLines;
             if (left == "-")
             {
-                rightText = ReadAndDecodeFile(right, token);
-                leftText = ReadAndDecodeStdin(token);
-            }
-            else if (right == "-")
-            {
-                leftText = ReadAndDecodeFile(left, token);
-                rightText = ReadAndDecodeStdin(token);
+                rightLines = ReadFile(right, splitter, token);
+                leftLines = ReadStdin(splitter, token);
             }
             else
             {
-                leftText = ReadAndDecodeFile(left, token);
-                rightText = ReadAndDecodeFile(right, token);
-            }
-            string[] leftLines = LineSplitter.Split(leftText);
-            string[] rightLines = LineSplitter.Split(rightText);
-            if (ctx.IgnoreSpace)
-            {
-                leftLines = LineSplitter.TrimEnds(leftLines);
-                rightLines = LineSplitter.TrimEnds(rightLines);
-            }
-
-            if (ctx.CollapseSpace)
-            {
-                leftLines = LineSplitter.CollapseSpace(leftLines);
-                rightLines = LineSplitter.CollapseSpace(rightLines);
+                leftLines = ReadFile(left, splitter, token);
+                rightLines = right == "-" ? ReadStdin(splitter, token) : ReadFile(right, splitter, token);
             }
 
             StringComparison comparison = ctx.IgnoreCase
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
-            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison, token);
+            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison, token, storage: storage);
             var report = new DiffReport(
                 left, right, diff.Identical, diff.Added, diff.Deleted, diff.Changed, diff.FirstLine, diff.Hunks);
-            WriteResult(ctx, report);
+            WriteResult(ctx, report, token);
             return report.Identical ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
         catch (DifflineException e)
@@ -113,39 +95,22 @@ internal static partial class CommandRuntime
         }
     }
 
-    /// <summary>读取普通文件并立刻严格解码。解码失败时调用方尚未碰下一侧。</summary>
-    private static string ReadAndDecodeFile(string path, CancellationToken token)
-        => LineSplitter.DecodeUtf8(ReadFile(path, token), path);
-
-    /// <summary>读取 stdin 原始字节并立刻严格解码。来源名保持调用方写下的 <c>-</c>。</summary>
-    private static string ReadAndDecodeStdin(CancellationToken token)
-        => LineSplitter.DecodeUtf8(ReadStdin(token), "-");
-
-    /// <summary>
-    /// 从借用的stdin句柄读到EOF的原始字节；不使用会吞读失败的ConsoleStream。
-    /// 不能用 <see cref="Console.In"/>：文本解码会把非法 UTF-8 换成 U+FFFD，退出码 3 不再发生。
-    /// 调用方已排除两个参数都是 "-"，并且另一侧普通文件已经读取并解码成功。
-    /// </summary>
-    [LibraryImport("kernel32.dll", EntryPoint="GetStdHandle")]
+    [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle")]
     private static partial nint InputStandardHandle(int handle);
 
-    private static byte[] ReadStdin(CancellationToken token)
+    private static IReadOnlyList<string> ReadStdin(LineSplitter splitter, CancellationToken token)
     {
         try
         {
-            if (OperatingSystem.IsWindows() && !Console.IsInputRedirected)
+            // 同步管道与控制台读取可能阻塞。取消等待后由读任务自行释放包装，不关闭借用的标准句柄。
+            return Task.Run(() =>
             {
-                // Console.In的同步包装可能在ReadToEndAsync返回Task前阻塞。独立等待保留F04取消协议。
-                TextReader reader=Console.In;
-                string text=Task.Run(reader.ReadToEnd,CancellationToken.None).WaitAsync(token).GetAwaiter().GetResult();
-                return System.Text.Encoding.UTF8.GetBytes(text);
-            }
-            using var input = new FileStream(new SafeFileHandle(OperatingSystem.IsWindows() ? InputStandardHandle(-10) : 0, ownsHandle: false), FileAccess.Read);
-            using var buffer = new MemoryStream();
-            // 标准输入可能是非 overlapped 的同步管道；取消等待，不依赖其底层 Read 可中断。
-            // 尚未完成的读取仅留在线程池后台，入口随后退出；不继续消费任何结果。
-            input.CopyToAsync(buffer, token).WaitAsync(token).GetAwaiter().GetResult();
-            return buffer.ToArray();
+                if (OperatingSystem.IsWindows() && !Console.IsInputRedirected)
+                    return splitter.Read(Console.In);
+                using var input = new FileStream(new SafeFileHandle(
+                    OperatingSystem.IsWindows() ? InputStandardHandle(-10) : 0, ownsHandle: false), FileAccess.Read);
+                return splitter.Read(input, "-");
+            }, token).WaitAsync(token).GetAwaiter().GetResult();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -153,8 +118,9 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static byte[] ReadFile(string path, CancellationToken token)
+    private static IReadOnlyList<string> ReadFile(string path, LineSplitter splitter, CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         FileAttributes attr;
         try
         {
@@ -206,7 +172,8 @@ internal static partial class CommandRuntime
 
         try
         {
-            return ReadRegularBytes(path, path, token);
+            using FileStream input = OpenRegularInput(path, path);
+            return splitter.Read(input, path);
         }
         catch (ArgumentException)
         {
@@ -263,17 +230,15 @@ internal static partial class CommandRuntime
         return win32 is 87 or 123 or 161 or 206;
     }
 
-    private static void WriteResult(RunContext ctx, DiffReport report)
+    private static void WriteResult(RunContext ctx, DiffReport report, CancellationToken token)
     {
-        if (ctx.Json)
-        {
-            Console.WriteLine(JsonOut.Envelope(report));
-            return;
-        }
-
-        Console.Write(ctx.Quiet
-            ? report.ToQuietLine() + "\n"
-            : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1));
+        token.ThrowIfCancellationRequested();
+        string output = ctx.Json
+            ? JsonOut.Envelope(report)
+            : ctx.Quiet ? report.ToQuietLine() + "\n" : report.ToHumanBlock(ctx.Color, ctx.Verbose >= 1, token);
+        token.ThrowIfCancellationRequested();
+        if (ctx.Json) Console.WriteLine(output);
+        else Console.Write(output);
     }
 
     private static int Fail(RunContext ctx, DifflineException e)

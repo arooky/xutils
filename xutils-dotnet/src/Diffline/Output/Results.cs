@@ -19,13 +19,14 @@ internal sealed record DiffReport(
     internal string ToQuietLine() => $"{Added} {Deleted} {Changed} {FirstLine ?? 0}";
 
     /// <summary>默认人类轨摘要块（设计文档 §2.2）。</summary>
-    internal string ToHumanBlock(bool color, bool verbose)
+    internal string ToHumanBlock(bool color, bool verbose, CancellationToken token = default)
     {
         var sb = new StringBuilder();
         if (verbose)
         {
             foreach (DiffHunk hunk in Hunks)
             {
+                token.ThrowIfCancellationRequested();
                 sb.Append(KindName(hunk.Kind));
                 sb.Append(" left=");
                 sb.Append(hunk.LeftStart);

@@ -51,7 +51,8 @@ internal static class LineDiffer
         IReadOnlyList<string> right,
         StringComparison comparison = StringComparison.Ordinal,
         CancellationToken cancellationToken = default,
-        long workspaceBudget = DefaultWorkspaceBudget)
+        long workspaceBudget = DefaultWorkspaceBudget,
+        ComparisonStorage? storage = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         // 单侧为空时编辑脚本只有一种：整段插入或整段删除。
@@ -63,20 +64,30 @@ internal static class LineDiffer
 
         if (left.Count == 0)
         {
+            storage?.CheckResult(1);
             return new LineDiff(false, 1, 0, 0, 1, [new DiffHunk(HunkKind.Add, 1, 0, 1, right.Count)]);
         }
 
         if (right.Count == 0)
         {
+            storage?.CheckResult(1);
             return new LineDiff(false, 0, 1, 0, 1, [new DiffHunk(HunkKind.Delete, 1, left.Count, 1, 0)]);
         }
 
         // 稀疏且无歧义的公共行可以直接确定全部间隙。
         LineDiff? sparse = TrySparse(left, right, comparison, cancellationToken, workspaceBudget);
-        if (sparse is not null) return sparse;
+        if (sparse is not null)
+        {
+            // 稀疏分支至多产生 65 个块。
+            cancellationToken.ThrowIfCancellationRequested();
+            storage?.CheckResult(sparse.Hunks.Length);
+            return sparse;
+        }
 
-        List<Op> script = Myers(left, right, comparison, cancellationToken, workspaceBudget);
-        return Coalesce(script);
+        var (script, count) = Myers(left, right, comparison, cancellationToken, workspaceBudget);
+        cancellationToken.ThrowIfCancellationRequested();
+        storage?.CheckResult(count);
+        return Coalesce(script, count, cancellationToken);
     }
 
     internal const long DefaultWorkspaceBudget = 64L * 1024 * 1024;
@@ -125,7 +136,7 @@ internal static class LineDiffer
             x = nextX + 1;
             y = nextY + 1;
         }
-        return Summarize(hunks);
+        return Summarize([.. hunks], token);
     }
 
     private static DiffHunk Gap(int leftStart, int leftCount, int rightStart, int rightCount)
@@ -134,7 +145,7 @@ internal static class LineDiffer
         return new DiffHunk(kind, leftStart, leftCount, rightStart, rightCount);
     }
 
-    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b,
+    private static (List<Op> Script, int Count) Myers(IReadOnlyList<string> a, IReadOnlyList<string> b,
         StringComparison comparison, CancellationToken token, long budget)
     {
         int n = a.Count, m = b.Count;
@@ -149,6 +160,8 @@ internal static class LineDiffer
             if (Advance(frontier, distance, a, b, comparison, token, -distance, distance)) break;
         }
 
+        if (distance == 0) return ([], 0);
+
         // 同一层缓冲区在两个子区间间复用；活跃数组数为1+ceil(log2(D+1))。
         int levels = 1;
         for (int span = distance; span > 0; span /= 2) levels++;
@@ -159,10 +172,13 @@ internal static class LineDiffer
         frontier[max + 1] = 0;
         for (int level = 1; level < levels; level++) buffers[level] = new int[frontier.Length];
         var ops = new List<Op>(max);
+        // 相邻编辑分块与遍历方向无关，回溯时计数，结果数组只分配一次。
+        int hunkCount = 0;
+        bool editing = false;
         int x = n, y = m;
         Replay(0, distance, 0);
         ops.Reverse();
-        return ops;
+        return (ops, hunkCount);
 
         void Replay(int first, int last, int depth)
         {
@@ -203,9 +219,12 @@ internal static class LineDiffer
             while (x > prevX && y > prevY)
             {
                 if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
+                editing = false;
                 ops.Add(Op.Equal); x--; y--;
             }
             if (first == 0) return;
+            if (!editing) hunkCount++;
+            editing = true;
             ops.Add(x == prevX ? Op.Insert : Op.Delete);
             x = prevX; y = prevY;
         }
@@ -243,14 +262,16 @@ internal static class LineDiffer
             throw DifflineException.ResourceLimit(required, budget);
     }
 
-    private static LineDiff Coalesce(List<Op> ops)
+    private static LineDiff Coalesce(List<Op> ops, int count, CancellationToken token)
     {
-        var hunks = new List<DiffHunk>();
+        var hunks = new DiffHunk[count];
+        int index = 0;
         int leftLine = 1;
         int rightLine = 1;
         int i = 0;
         while (i < ops.Count)
         {
+            if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
             if (ops[i] == Op.Equal)
             {
                 leftLine++;
@@ -265,6 +286,7 @@ internal static class LineDiffer
             int rightCount = 0;
             while (i < ops.Count && ops[i] != Op.Equal)
             {
+                if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
                 if (ops[i] == Op.Delete)
                 {
                     leftCount++;
@@ -279,16 +301,17 @@ internal static class LineDiffer
                 i++;
             }
 
-            hunks.Add(Gap(leftStart, leftCount, rightStart, rightCount));
+            hunks[index++] = Gap(leftStart, leftCount, rightStart, rightCount);
         }
-        return Summarize(hunks);
+        return Summarize(hunks, token);
     }
 
-    private static LineDiff Summarize(List<DiffHunk> hunks)
+    private static LineDiff Summarize(DiffHunk[] hunks, CancellationToken token)
     {
         int added = 0, deleted = 0, changed = 0;
         foreach (DiffHunk hunk in hunks)
         {
+            token.ThrowIfCancellationRequested();
             switch (hunk.Kind)
             {
                 case HunkKind.Add: added++; break;
@@ -297,7 +320,7 @@ internal static class LineDiffer
             }
         }
 
-        int? first = hunks.Count == 0 ? null : hunks[0].LeftStart;
-        return new LineDiff(hunks.Count == 0, added, deleted, changed, first, [.. hunks]);
+        int? first = hunks.Length == 0 ? null : hunks[0].LeftStart;
+        return new LineDiff(hunks.Length == 0, added, deleted, changed, first, hunks);
     }
 }

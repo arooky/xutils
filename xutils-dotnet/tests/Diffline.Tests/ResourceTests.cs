@@ -94,9 +94,9 @@ public class ResourceTests(ITestOutputHelper output)
             foreach (bool collapse in new[] { false, true })
                 foreach (bool ignoreCase in new[] { false, true })
                 {
-                    string[] a = trim ? LineSplitter.TrimEnds(left) : left;
-                    string[] b = trim ? LineSplitter.TrimEnds(right) : right;
-                    if (collapse) { a = LineSplitter.CollapseSpace(a); b = LineSplitter.CollapseSpace(b); }
+                    string[] a = trim ? TestLines.TrimEnds(left) : left;
+                    string[] b = trim ? TestLines.TrimEnds(right) : right;
+                    if (collapse) { a = TestLines.CollapseSpace(a); b = TestLines.CollapseSpace(b); }
                     AssertLegacy(a, b, ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
                 }
     }

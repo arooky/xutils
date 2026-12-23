@@ -1,6 +1,6 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 版本：v0.6.4 · 技术栈 C#/.NET · 修订于 2026-12-13
+> 版本：v0.6.5 · 技术栈 C#/.NET · 修订于 2026-12-23
 
 [日常用法与示例](../user/tools/diffline.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -12,6 +12,14 @@
 日常命令和退出码以第 2、3 节为准。机器输出见第 4 节和[可校验的 JSON Schema](../schemas/diffline-output.schema.json)。比较结果不同时仍有完整结果及 `different` 错误，输入失败时结果为 null。旧版示例的版本号只表示当时的输出。
 
 比较规范化后的行。没有公共行时整段为一个改块。如果所有公共行在两侧都唯一、顺序一致且数量很少，它们组成唯一最长公共子序列，逐段统计间隙即可。重复、交叉、稠密或索引预算不足时保留精确 Myers 和原有并列选择规则。工作区上限仍为 64 MiB，构建和查询索引时响应取消。此优化不保证加速任意高差异文本。
+
+### v0.6.5 大文本输入与结果内存
+
+普通文件和重定向输入按块严格解码 UTF-8，首个 BOM 只去掉一次。每次最多处理 16,384 个 UTF-16 代码单元。分行时完成首尾空白处理，再按需折叠空格和 TAB。跨块保留未完成的行、CRLF 和连续空白的状态。无末尾换行的全空白行即使规范化为空也算一行。比较前仍需保留两侧的行序列，连续相同的块内短行可以共用一个字符串。只有跨块行及最后待确认的行需要临时拼接。精确回溯时统计相邻编辑块数，直接分配最终差异数组。
+
+除算法的 64 MiB 工作区外，两侧行和结果共用 **1 GiB 估算预算**。新字符串按 32 字节加每个 UTF-16 代码单元 2 字节估算，空串及已复用的字符串无需重计。引用表按容量和指针宽度计，扩容时计入旧表。另计当前拼接缓冲和分段余量，差异结果按每块 512 字节预留数组及输出空间。估算依据是处理时保留的数据，无法从文件字节数直接推断。运行时、垃圾回收时机和系统缓冲会影响进程峰值，这两项预算均不承诺进程内存硬上限。
+
+任一预算不足时返回 1，JSON 中 `error.code` 为 `resource_limit`，`result` 为 null。提示注明所需字节和预算，可缩小比较范围。读取前后、跨块复制、搜索、回溯、收块和输出前检查取消，取消时返回 1 和 `cancelled`。二者均不输出部分比较结果。普通文件底层的同步读取和已经开始的输出不能保证即时中断。
 
 ### v0.6.4 重复、交叉与大段移动
 
@@ -90,7 +98,7 @@ v0.5.2 兼容：私有 Windows CP936 子进程已实证成功 JSON、人类摘�
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全；不组合输入路径、比较选项、JSON或手册；不抢位置名completion/man |
 | `--man` | 独立输出完整手册；补全/手册可用quiet/verbose/no-color，内容不变 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.6.4`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.6.5`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -113,7 +121,7 @@ diffline samples/fixtures/tree/docs/README.md -
 输入来源：
 
 - 两个参数都必须显式给出。省略任一侧不会自动改读 stdin；不接受路径列表，也不把 stdin 读第二次
-- 参数**精确等于** `-` 时，这一侧从 stdin 读取原始字节直到 EOF，再走与文件完全相同的严格 UTF-8 / BOM 解码和分行。最多一侧可以是 `-`。`left` / `right` 结果字段原样保留 `-`
+- 参数**精确等于** `-` 时，这一侧从 stdin 读取文本。重定向输入与文件共用分块 UTF-8 严格解码、BOM 处理和分行规则。最多一侧可以是 `-`。`left` / `right` 结果字段原样保留 `-`
 - 两个参数都是 `-` → 退出码 **2**（`usage`）。必须在打开文件或读取 stdin **之前**返回；stdin 一直不关闭也不能等待
 - `./-` 与其他含 `-` 的路径仍是实际文件，不表示 stdin。以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
 - 非 `-` 的参数必须是普通文件；Windows 上路径同时接受 `/` 与 `\`
@@ -121,8 +129,8 @@ diffline samples/fixtures/tree/docs/README.md -
 - 空路径字符串 → 退出码 **3**
 - 当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。包括非法字符，以及 Windows 上会落到设备或报路径语法错误的名字（如 `NUL`、`CON`、`NUL:`、`\\.\NUL`，以及含 `|`、`?`、`*` 的路径）。不打开这些路径，诊断不转发系统异常原文，也不把它们报成缺失（4）或权限不足（5）。本平台允许作为普通文件名创建的拼写（例如当前 Windows 上的 `nul.txt`）仍按普通文件处理：不存在是 **4**，读到内容再按行比较。Unix 上超长文件名或路径按不存在处理，退出码 **4**；Windows 上超长组件仍按本条拒绝
 - 非 stdin 的参数在打开前确认是普通文件。Unix 用跟随链接的 `statx` / `stat`；Windows 用 `CreateFileW(FILE_READ_ATTRIBUTES)` 加 `GetFileType`，非磁盘类型拒绝。FIFO、字符设备（`/dev/null`）以及指向它们的路径都是 `not_a_file`，不打开、不阻塞。目录与重解析点（含指向普通文件或 FIFO 的符号链接）仍在探测前拒绝，不跟随读取目标。读取中的异常按原分类结构化返回，不泄漏未处理异常
-- 两个参数都是普通文件时，按左 `ReadFile` + `DecodeUtf8`、再右 `ReadFile` + `DecodeUtf8`。左侧解码失败就不再读取右侧，所以左侧非法 UTF-8 优先于右侧不存在、目录或非普通文件。左路径先失败时仍用原来的路径错误分类，不解码右侧
-- stdin 使用 `Console.OpenStandardInput` 读到 EOF，不用 `Console.In`（后者会把非法字节换成 U+FFFD）。非法 UTF-8 仍是 `invalid_encoding` / 退出码 **3**，来源名是 `-`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin；普通文件已经失败（含非法 UTF-8、不存在、目录、非普通文件）时不读 stdin
+- 两个参数都是普通文件时，左侧先完成解码与分行，再处理右侧。左侧解码失败就不再读取右侧，所以左侧非法 UTF-8 优先于右侧不存在、目录或非普通文件。左路径先失败时仍用原来的路径错误分类，不解码右侧
+- 重定向和 Unix stdin 借用标准输入句柄读取严格 UTF-8，Windows 交互终端通过共享的 Unicode 读取器分块读入。非法 UTF-8 仍是 `invalid_encoding` / 退出码 **3**，来源名是 `-`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin；普通文件已经失败（含非法 UTF-8、不存在、目录、非普通文件）时不读 stdin
 
 行规则（v0.4 定稿；缺省与 v0.3 / v0.2 / v0.1 相同）：
 
@@ -244,7 +252,7 @@ diffline --man > diffline.1
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 两文件行序列相同（含 `--ignore-space` 去首尾空白后相同，或 `--ignore-case` 忽略大小写后相同，或 `--collapse-space` 折叠行内空白后相同） |
-| 1 | 一般性失败 / 结果为否 | 两文件有差异、算法资源不足、用户取消或标准流失败 |
+| 1 | 一般性失败 / 结果为否 | 两文件有差异、工作区或输入与结果预算不足、用户取消或标准流失败 |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数、两个参数都是 `-` |
 | 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8（文件或 stdin） |
 | 4 | 资源不存在 | 左或右路径不存在。Unix 上超长文件名或路径同样记为不存在 |
@@ -263,7 +271,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -285,7 +293,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -387,7 +395,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 - 项目位置：`xutils-dotnet/src/Diffline/` + `xutils-dotnet/tests/Diffline.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `LineSplitter.Split` / `LineSplitter.TrimEnds` / `LineSplitter.CollapseSpace` 与 `LineDiffer.Compare` 纯函数，零 I/O；文件读取在 `CommandRuntime`
+- `CommandRuntime` 打开并核实句柄，`LineSplitter.Read` 分块读取、解码、分行和预处理，`LineDiffer.Compare` 只比较已规范化的行
 - `--ignore-space` 在切分之后、Myers 之前调用 `TrimEnds`；缺省路径不得 trim
 - `--collapse-space` 在可选 Trim 之后、Myers 之前调用 `CollapseSpace`；缺省路径不得折叠；只折叠空格与 TAB
 - `--ignore-case` 把 Myers 行相等改为 `StringComparison.OrdinalIgnoreCase`；缺省仍为 Ordinal；三 flag 同用时先 Trim，再折叠，再忽略大小写
@@ -402,12 +410,12 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
 - 必测 Unix：300 字符的缺失文件名，以及总长超过 PATH_MAX 的缺失路径，都是退出码 4（`not_found`）。Windows 上超长组件仍是退出码 3
 - 前置路径和类型检查后，业务文本以 NOFOLLOW/OPEN_REPARSE_POINT 打开并核定同一句柄为普通磁盘文件，之后读取；目录、重解析点仍拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
-- 精确 `-` 不走路径探测；Windows 真 CONIN 使用 Unicode 投影，重定向和 Unix stdin 借用实际句柄读取严格原始字节。两个 `-` 在探测和读取之前抛 `usage`。两个普通文件按左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin。真正不可读句柄映射为 `io_error`/1，不泄漏未处理异常；启动前 fd0 历史不由当前句柄推断
+- 精确 `-` 不走路径探测；Windows 真 CONIN 使用 Unicode 投影，重定向和 Unix stdin 借用实际句柄读取严格原始字节。两个 `-` 在探测和读取之前抛 `usage`。两个普通文件先完整解码左侧，再处理右侧。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin。真正不可读句柄映射为 `io_error`/1，不泄漏未处理异常；启动前 fd0 历史不由当前句柄推断
 - `./-` 按普通文件读取。名为 `-` 的文件要用 `./-` 访问；参数 `-` 不会打开当前目录里的这个文件
 - 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理。超时只终止测试自己启动的子进程
 - 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
 - 必测解码顺序：左文件仅含非法 UTF-8、右文件不存在时，真实子进程退出码 3（`invalid_encoding`），不是 4。左右两种 stdin 位置在 stdin 保持打开时，坏 UTF-8 普通文件已经返回 3，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍在读取 stdin 之前按原分类失败。左路径缺失配右侧坏 UTF-8 仍是 4
-- 交叉点（最小）：`scripts/smoke/cases/diffline.ps1` 核对 `--version` 和 JSON 中的版本 `0.6.4`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 已包含 Diffline。旧版 `release-dotnet.yml` 已移除。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
+- 交叉点（最小）：`scripts/smoke/cases/diffline.ps1` 核对 `--version` 和 JSON 中的版本 `0.6.5`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 已包含 Diffline。旧版 `release-dotnet.yml` 已移除。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
 
 ## 10. v0.5.2 范围冻结
 

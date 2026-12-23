@@ -9,8 +9,8 @@ internal sealed class DifflineException(string code, string message, int exitCod
     /// <summary>对应的进程退出码（conventions §2）。</summary>
     public int ExitCode { get; } = exitCode;
 
-    public static DifflineException ResourceLimit(long required, long budget)
-        => new("resource_limit", $"comparison workspace requires {required} bytes; budget is {budget} bytes; compare smaller sections", ExitCodes.ResultNo);
+    public static DifflineException ResourceLimit(long required, long budget, string area = "comparison workspace")
+        => new("resource_limit", $"{area} requires {required} bytes; budget is {budget} bytes; compare smaller sections", ExitCodes.ResultNo);
 
     public static DifflineException Cancelled()
         => new("cancelled", "comparison cancelled", ExitCodes.ResultNo);

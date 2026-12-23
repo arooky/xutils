@@ -153,13 +153,13 @@ public class LineDifferTests
     public void TrimEndsThenCompare_IgnoresEndSpaceButNotCase()
     {
         LineDiff same = LineDiffer.Compare(
-            LineSplitter.TrimEnds(["  Foo\t"]),
-            LineSplitter.TrimEnds(["Foo"]));
+            TestLines.TrimEnds(["  Foo\t"]),
+            TestLines.TrimEnds(["Foo"]));
         Assert.True(same.Identical);
 
         LineDiff different = LineDiffer.Compare(
-            LineSplitter.TrimEnds([" Foo "]),
-            LineSplitter.TrimEnds([" foo "]));
+            TestLines.TrimEnds([" Foo "]),
+            TestLines.TrimEnds([" foo "]));
         Assert.False(different.Identical);
     }
 
@@ -167,8 +167,8 @@ public class LineDifferTests
     public void TrimEndsThenIgnoreCase_MakesIdentical()
     {
         LineDiff d = LineDiffer.Compare(
-            LineSplitter.TrimEnds([" Foo "]),
-            LineSplitter.TrimEnds([" foo "]),
+            TestLines.TrimEnds([" Foo "]),
+            TestLines.TrimEnds([" foo "]),
             StringComparison.OrdinalIgnoreCase);
         Assert.True(d.Identical);
     }
@@ -177,8 +177,8 @@ public class LineDifferTests
     public void CollapseSpaceThenCompare_FoldsInternalRuns()
     {
         LineDiff d = LineDiffer.Compare(
-            LineSplitter.CollapseSpace(["foo  bar"]),
-            LineSplitter.CollapseSpace(["foo bar"]));
+            TestLines.CollapseSpace(["foo  bar"]),
+            TestLines.CollapseSpace(["foo bar"]));
         Assert.True(d.Identical);
     }
 
@@ -186,8 +186,8 @@ public class LineDifferTests
     public void TrimThenCollapseThenIgnoreCase_MakesIdentical()
     {
         LineDiff d = LineDiffer.Compare(
-            LineSplitter.CollapseSpace(LineSplitter.TrimEnds([" Foo  Bar "])),
-            LineSplitter.CollapseSpace(LineSplitter.TrimEnds(["foo bar"])),
+            TestLines.CollapseSpace(TestLines.TrimEnds([" Foo  Bar "])),
+            TestLines.CollapseSpace(TestLines.TrimEnds(["foo bar"])),
             StringComparison.OrdinalIgnoreCase);
         Assert.True(d.Identical);
     }

@@ -2,117 +2,20 @@ using System.Text;
 
 namespace Diffline;
 
-/// <summary>
-/// 按换行切分行（设计文档 §2.2）。纯函数，零 I/O。
-/// 空输入为 0 行；末尾换行不额外产生空行。
-/// </summary>
-internal static class LineSplitter
+/// <summary>分块严格解码、分行并规范化。只保留最终的行，至多一行需要跨块拼接。</summary>
+internal sealed class LineSplitter(bool trim, bool collapse, ComparisonStorage storage, CancellationToken token)
 {
-    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    internal const int BlockChars = 16 * 1024;
+    private static readonly UTF8Encoding Utf8Strict = new(false, true);
 
-    /// <summary>切分一份字符序列。识别 LF / CRLF / 单独 CR；行内容不含换行符。</summary>
-    internal static string[] Split(ReadOnlySpan<char> text)
+    internal IReadOnlyList<string> Read(Stream input, string source)
     {
-        if (text.Length == 0)
-        {
-            return [];
-        }
-
-        var lines = new List<string>();
-        int start = 0;
-        int i = 0;
-        while (i < text.Length)
-        {
-            char c = text[i];
-            if (c is '\n' or '\r')
-            {
-                lines.Add(text[start..i].ToString());
-                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
-                {
-                    i++;
-                }
-
-                i++;
-                start = i;
-                continue;
-            }
-
-            i++;
-        }
-
-        if (start < text.Length)
-        {
-            lines.Add(text[start..].ToString());
-        }
-
-        return [.. lines];
-    }
-
-    /// <summary>
-    /// 去掉每行首尾 Unicode 空白（设计文档 §2.2.1）。不折叠行内空白。纯函数，零 I/O。
-    /// </summary>
-    internal static string[] TrimEnds(IReadOnlyList<string> lines)
-    {
-        var trimmed = new string[lines.Count];
-        for (int i = 0; i < lines.Count; i++)
-        {
-            trimmed[i] = lines[i].Trim();
-        }
-
-        return trimmed;
-    }
-
-    /// <summary>
-    /// 把每行内连续空格 / TAB（U+0020 / U+0009）折成单个空格（设计文档 §2.2.3）。
-    /// 不 trim、不折叠其他 Unicode 空白。纯函数，零 I/O。
-    /// </summary>
-    internal static string[] CollapseSpace(IReadOnlyList<string> lines)
-    {
-        var collapsed = new string[lines.Count];
-        for (int i = 0; i < lines.Count; i++)
-        {
-            collapsed[i] = CollapseLine(lines[i]);
-        }
-
-        return collapsed;
-    }
-
-    private static string CollapseLine(string line)
-    {
-        if (line.Length == 0)
-        {
-            return line;
-        }
-
-        var buffer = new StringBuilder(line.Length);
-        bool inRun = false;
-        foreach (char c in line)
-        {
-            if (c is ' ' or '\t')
-            {
-                if (!inRun)
-                {
-                    buffer.Append(' ');
-                    inRun = true;
-                }
-            }
-            else
-            {
-                buffer.Append(c);
-                inRun = false;
-            }
-        }
-
-        return buffer.ToString();
-    }
-
-    /// <summary>剥离 UTF-8 BOM 后严格解码。非法 UTF-8 抛 <see cref="DifflineException"/>。</summary>
-    internal static string DecodeUtf8(ReadOnlySpan<byte> utf8, string source)
-    {
-        ReadOnlySpan<byte> payload = StripBom(utf8);
+        // 不自动识别 UTF-16/32。首个 UTF-8 BOM 在严格解码之后剥离，拆成多次读取也同样处理。
+        using var reader = new StreamReader(input, Utf8Strict, detectEncodingFromByteOrderMarks: false,
+            bufferSize: BlockChars, leaveOpen: true);
         try
         {
-            return Utf8Strict.GetString(payload);
+            return Read(reader);
         }
         catch (DecoderFallbackException)
         {
@@ -120,13 +23,93 @@ internal static class LineSplitter
         }
     }
 
-    internal static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
+    internal IReadOnlyList<string> Read(TextReader reader)
     {
-        if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
+        var lines = new List<string>();
+        var buffer = new char[BlockChars];
+        StringBuilder? pending = null;
+        int keep = 0;
+        bool first = true, afterCr = false, inRun = false;
+        while (true)
         {
-            return utf8[3..];
+            token.ThrowIfCancellationRequested();
+            int count = reader.Read(buffer, 0, buffer.Length);
+            token.ThrowIfCancellationRequested();
+            if (count == 0) break;
+            Span<char> block = buffer.AsSpan(0, count);
+            if ((first && block[0] == '\uFEFF') || (afterCr && block[0] == '\n'))
+                block = block[1..];
+            first = afterCr = false;
+            while (!block.IsEmpty)
+            {
+                int end = block.IndexOfAny('\r', '\n');
+                if (end < 0)
+                {
+                    Append(block, complete: false);
+                    break;
+                }
+                Append(block[..end], complete: true);
+                bool cr = block[end] == '\r';
+                block = block[(end + 1)..];
+                if (!cr) continue;
+                if (block.IsEmpty) afterCr = true;
+                else if (block[0] == '\n') block = block[1..];
+            }
         }
+        // pending 也能表示被规范化为空的无换行末行。
+        if (pending is not null) Append([], complete: true);
+        return lines;
 
-        return utf8;
+        void Append(Span<char> part, bool complete)
+        {
+            if (trim && (pending is null || pending.Length == 0)) part = part.TrimStart();
+            if (collapse) part = part[..Collapse(part, ref inRun)];
+            if (complete && pending is null)
+            {
+                if (trim) part = part.TrimEnd();
+                // 连续相同的短行可直接共用字符串。只按完全相同复用，忽略大小写仍由比较阶段处理。
+                string? previous = lines.Count > 0 && part.SequenceEqual(lines[^1]) ? lines[^1] : null;
+                storage.RetainLine(lines, previous is null ? part.Length : 0, 0);
+                lines.Add(previous ?? part.ToString());
+            }
+            else
+            {
+                int length = pending?.Length ?? 0;
+                long temporary = storage.CheckPending(length + part.Length);
+                // 末尾空白可能跨块。只记录最后保留的位置，遇到下一段非空白时再更新。
+                int used = trim ? part.TrimEnd().Length : part.Length;
+                if (used != 0) keep = length + used;
+                pending ??= new StringBuilder(part.Length);
+                pending.Append(part);
+                if (!complete) return;
+                storage.RetainLine(lines, keep, temporary);
+                lines.Add(string.Create(keep, (pending, token), static (target, state) =>
+                {
+                    foreach (ReadOnlyMemory<char> chunk in state.pending.GetChunks())
+                    {
+                        state.token.ThrowIfCancellationRequested();
+                        int take = Math.Min(target.Length, chunk.Length);
+                        chunk.Span[..take].CopyTo(target);
+                        target = target[take..];
+                        if (target.IsEmpty) break;
+                    }
+                }));
+                pending = null;
+                keep = 0;
+            }
+            inRun = false;
+        }
+    }
+
+    private static int Collapse(Span<char> chars, ref bool inRun)
+    {
+        int n = 0;
+        foreach (char c in chars)
+        {
+            bool space = c is ' ' or '\t';
+            if (!space || !inRun) chars[n++] = space ? ' ' : c;
+            inRun = space;
+        }
+        return n;
     }
 }
