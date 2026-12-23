@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -314,18 +315,8 @@ std::string rel_key(const std::filesystem::path& watch_dir, const std::filesyste
     return path_to_utf8(rel);
 }
 
-void seed_file(DiffStore& store, const std::filesystem::path& watch_dir, const std::filesystem::path& full,
-               bool slash_keys) {
-    auto text = read_utf8_text(full);
-    if (!text) {
-        return;
-    }
-    auto key = rel_key(watch_dir, full);
-    // 轮询事件的 path 固定为 /。不传 --poll 时保持平台分隔符，与 v0.7.1 相同。
-    if (slash_keys) {
-        key = norm_sep(key);
-    }
-    store.last[std::move(key)] = std::move(*text);
+std::size_t charge(const std::string& key, const TextSnapshot& text) {
+    return kDiffEntryCharge + key.size() + text->size();
 }
 
 }  // namespace
@@ -386,13 +377,63 @@ DiffText unified_diff(std::string_view old_text, std::string_view new_text, std:
     return out;
 }
 
+TextSnapshot DiffStore::remove(const std::string& path) {
+    auto node = last_.extract(path);
+    if (node.empty()) {
+        return {};
+    }
+    used_ -= charge(node.key(), node.mapped());
+    return std::move(node.mapped());
+}
+
+void DiffStore::remember(std::string path, TextSnapshot text, std::string* seed_cutoff) {
+    const auto bytes = charge(path, text);
+    if (recursive_) {
+        // 启动时只保留按键排序能放下的最长前缀。首次落选的键界定后续候选，
+        // 避免遍历顺序影响结果，也不为整棵树另建路径列表。
+        while (bytes > budget_ - used_) {
+            limited_ = true;
+            if (last_.empty() || (seed_cutoff && path > last_.rbegin()->first)) {
+                if (seed_cutoff) {
+                    *seed_cutoff = path;
+                }
+                return;
+            }
+            const auto tail = std::prev(last_.end());
+            if (seed_cutoff) {
+                *seed_cutoff = tail->first;
+            }
+            used_ -= charge(tail->first, tail->second);
+            last_.erase(tail);
+        }
+    }
+    used_ += bytes;
+    last_.emplace(std::move(path), std::move(text));
+}
+
 void DiffStore::seed(const WatchConfig& cfg) {
-    last.clear();
+    last_.clear();
+    used_ = 0;
+    recursive_ = cfg.recursive && !cfg.filter_utf8;
+    limited_ = false;
     std::error_code ec;
-    const bool slash_keys = cfg.poll_interval.has_value();
+    std::string cutoff;
+    const auto seed_file = [&](const std::filesystem::path& full) {
+        auto key = rel_key(cfg.watch_dir, full);
+        if (cfg.poll_interval) {
+            key = norm_sep(key);
+        }
+        if (!cutoff.empty() && key >= cutoff) {
+            return;
+        }
+        if (auto text = read_utf8_text(full)) {
+            remove(key);
+            remember(std::move(key), std::make_shared<const std::string>(std::move(*text)), &cutoff);
+        }
+    };
     if (cfg.filter_utf8) {
         const auto full = event_full_path(cfg.watch_dir, *cfg.filter_utf8);
-        seed_file(*this, cfg.watch_dir, full, slash_keys);
+        seed_file(full);
         return;
     }
     if (!std::filesystem::is_directory(cfg.watch_dir, ec) || ec) {
@@ -412,7 +453,7 @@ void DiffStore::seed(const WatchConfig& cfg) {
                 continue;
             }
             if (it->is_regular_file(sec) && !sec) {
-                seed_file(*this, cfg.watch_dir, it->path(), slash_keys);
+                seed_file(it->path());
             }
         }
         return;
@@ -425,42 +466,31 @@ void DiffStore::seed(const WatchConfig& cfg) {
         }
         std::error_code sec;
         if (it->is_regular_file(sec) && !sec) {
-            seed_file(*this, cfg.watch_dir, it->path(), slash_keys);
+            seed_file(it->path());
         }
     }
 }
 
-std::optional<DiffText> DiffStore::capture(const RawEvent& e, const std::filesystem::path& watch_dir) {
+DiffObservation DiffStore::capture(const RawEvent& e, const std::filesystem::path& watch_dir) {
+    const bool renamed = e.kind == EventKind::Renamed && e.old_path;
+    auto before = remove(renamed ? *e.old_path : e.path);
     if (e.kind == EventKind::Deleted) {
-        last.erase(e.path);
-        return std::nullopt;
+        return {};
     }
-
-    std::optional<std::string> old_text;
-    if (e.kind == EventKind::Renamed && e.old_path) {
-        const auto it = last.find(*e.old_path);
-        if (it != last.end()) {
-            old_text = std::move(it->second);
-        }
-        last.erase(*e.old_path);
-    } else {
-        const auto it = last.find(e.path);
-        if (it != last.end()) {
-            old_text = it->second;
-        }
+    if (renamed) {
+        remove(e.path);  // 覆盖已有目标时也退回目标的额度，不能拿其正文代替旧名。
     }
-
-    const auto full = event_full_path(watch_dir, e.path);
-    const auto neu = read_utf8_text(full);
-    if (!neu) {
-        last.erase(e.path);
-        return std::nullopt;
+    auto text = read_utf8_text(event_full_path(watch_dir, e.path));
+    if (!text) {
+        return {};
     }
-    last[e.path] = *neu;
-    if (!old_text) {
-        return std::nullopt;
+    auto after = std::make_shared<const std::string>(std::move(*text));
+    const bool missing = limited_ && !before && e.kind != EventKind::Created;
+    remember(e.path, after);
+    if (!before) {
+        return {{}, {}, missing};
     }
-    return unified_diff(*old_text, *neu, e.path);
+    return {std::move(before), std::move(after), false};
 }
 
 }  // namespace watchfile::core

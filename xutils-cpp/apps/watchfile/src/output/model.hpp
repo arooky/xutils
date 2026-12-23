@@ -17,7 +17,7 @@ struct EventResult {
     core::EventKind kind = core::EventKind::Modified;
     std::string path;
     std::optional<std::string> old_path;
-    int count = 1;
+    std::uint64_t count = 1;
     std::string backend;
     bool include_hash = false;
     std::optional<std::string> hash;
@@ -25,6 +25,7 @@ struct EventResult {
     bool has_diff = false;
     std::string diff;
     bool diff_truncated = false;
+    bool diff_cache_limited = false;
     std::optional<int> then_exit_code;
 };
 

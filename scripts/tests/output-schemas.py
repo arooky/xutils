@@ -1034,6 +1034,11 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "watchfile":
         row = run()
         malformed(row, "count", -1)
+        for patch in ({"diff_cache_limited": False}, {"diff_cache_limited": True, "diff": ""},
+                      {"diff_cache_limited": True, "truncated": False}):
+            broken = deepcopy(row)
+            broken["result"].update(patch)
+            reject(broken)
         # 子命令的普通输出不能在本次 JSON 事件前后插入文本。
         row = run("--then", "--", sys.executable, "-I", "-c", "print('child-output')")
         check(row["result"]["then_exit_code"] == 0, "事件应保留真实子命令退出码")

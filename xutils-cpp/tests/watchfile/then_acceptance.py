@@ -52,6 +52,33 @@ def stop(proc):
         proc.send_signal(signal.SIGINT)
 
 
+def publish_stream(root, watch, proc, error):
+    # 每次都等接收确认，保证轮询不会吞并两次有意区分的修改。
+    def wait_count(count):
+        token = f"debounce-pending code=0 count={count} ".encode()
+        wait_for(proc, lambda: token in error.read_bytes(), f"未收到第 {count} 条有效事件")
+
+    def publish(path, data):
+        staging = root / "staging"
+        staging.write_bytes(data)
+        staging.replace(watch / path)
+
+    publish("ignore.txt", b"excluded")
+    publish("noise.log", b"wrong extension")
+    publish("probe.txt", b"first")
+    wait_count(1)
+    (watch / "probe.txt").unlink()
+    wait_count(2)
+    publish("probe.txt", b"first")  # 先删后建，同内容也必须保留。
+    wait_count(3)
+    publish("probe.txt", b"first")  # 同哈希不能改变 count。
+    publish("other.txt", b"other")
+    wait_count(4)
+    for i in range(12):
+        publish("probe.txt", f"修改 {i}\r\n".encode())
+        wait_count(5 + i)
+
+
 def run_case(name, exe, args, folder):
     folder.mkdir()
     pending = name.startswith("pending")
@@ -61,6 +88,11 @@ def run_case(name, exe, args, folder):
         root = Path(temp)
         watch = root / "watch"
         watch.mkdir()
+        if name == "pending-limited":
+            # 128 份单文件上限的正文已达 32 MiB，路径及节点也计费。
+            for i in range(128):
+                (watch / f"{i:03}.txt").write_bytes(b"A" * (256 * 1024))
+            (watch / "probe.txt").write_bytes(b"seed")
         runs = root / "runs"
         output, error = folder / "stdout.bin", folder / "stderr.bin"
         argv = [str(exe), "watch", *args, "--then", "--", sys.executable, "-B",
@@ -78,7 +110,15 @@ def run_case(name, exe, args, folder):
                 if pending or running:
                     # driver 与产品共用监视代码，直到实际提交监听后才写文件。
                     wait_for(proc, lambda: b"watch-submitted " in error.read_bytes(), "监视未提交")
-                    (watch / "probe.txt").write_bytes(b"payload")
+                    if name == "pending-stream":
+                        wait_for(proc, lambda: b"seed-end " in error.read_bytes(), "尚未完成启动预读")
+                        publish_stream(root, watch, proc, error)
+                    elif name == "pending-limited":
+                        wait_for(proc, lambda: b"seed-end code=0 count=127 " in error.read_bytes(), "缓存项数错误")
+                        (root / "staging").write_bytes(b"changed")
+                        (root / "staging").replace(watch / "probe.txt")
+                    else:
+                        (watch / "probe.txt").write_bytes(b"payload")
                     if pending:
                         wait_for(proc, lambda: b"debounce-pending " in error.read_bytes(), "没有待冲刷事件")
                     else:
@@ -121,6 +161,16 @@ def run_case(name, exe, args, folder):
                     checks["failure"] = failure["code"] == "then_failed" if running else failure is None
                 if running:
                     checks["finished"] = (root / "finished").is_file()
+                if name == "pending-stream":
+                    checks["stream"] = result["kind"] == "mixed" and result["count"] == 16 and result["old_path"] is None
+                    checks["last_hash"] = result["hash"] == hashlib.sha256("修改 11\r\n".encode()).hexdigest()
+                    checks["last_pair"] = ("-修改 10\n+修改 11\n" in result["diff"] and
+                                           not result["truncated"] and "diff_cache_limited" not in result)
+                if name == "pending-limited":
+                    checks["limited"] = (result["diff_cache_limited"] is True and "diff" not in result and
+                                         "truncated" not in result and result["kind"] == "modified")
+                    charged = 127 * (256 * 1024 + len("000.txt") + 128)
+                    checks["budget"] = f"diff-cache code=0 count={charged} ".encode() in diagnostics
             except (ValueError, TypeError, KeyError, IndexError):
                 checks["one_json"] = False
         if name == "initial-closed":
@@ -148,6 +198,9 @@ def main():
     cases = [
         ("pending-native", driver, pending),
         ("pending-once", driver, poll + pending + ["--once", "--timeout", "15s"]),
+        ("pending-stream", driver, poll + pending + ["--recursive", "--diff", "--hash", "--ext", "txt",
+                                                     "--exclude", "ignore.txt"]),
+        ("pending-limited", driver, poll + pending + ["--recursive", "--diff"]),
         ("pending-broken", driver, poll + pending),
         ("running", driver, poll + ["--json", "--once", "--debounce", "0"]),
         ("initial-json", exe, initial + ["--json"]),

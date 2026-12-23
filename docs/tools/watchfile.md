@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.8.6 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.6 · 日期：2026-12-23
+> 状态：v0.8.7 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.7 · 日期：2026-12-23
 
 [日常用法与示例](../user/tools/watchfile.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -13,6 +13,20 @@
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。v0.8.0 新增显式 opt-in **`--poll <interval>`**（下限 **50ms**）：用 `std::filesystem` 快照对比作为监视后端，产出与原生后端相同的事件模型，并复用同一条过滤、防抖、`--hash`、`--diff`、`--then` 流水线。不传 `--poll` 时原生后端与事件流不变（envelope `version` 升为 `0.8.0`）。不自动降级。轮询不识别重命名（`deleted` + `created`），路径分隔符固定为 `/`。不做完整 `.gitignore`、macOS FSEvents。
 
 </details>
+
+## v0.8.7 连续变化和递归正文缓存
+
+以连续保存文件为例，[inotifywait](https://man7.org/linux/man-pages/man1/inotifywait.1.html) 的 `inotifywait demo` 默认等一次变化，向 stdout 写目标、事件名和文件名，诊断走 stderr。加 `-mr` 可持续监视子树，注册大量子目录会受系统配额限制。[inotify](https://man7.org/linux/man-pages/man7/inotify.7.html) 可能合并尚未读取的相同事件，[ReadDirectoryChangesW](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-readdirectorychangesw) 缓冲区溢出时可能丢失整批详细记录。watchfile 保留尾部防抖和溢出事件。`count` 只统计过滤后实际接收的逻辑事件，不能据此还原磁盘写入次数。
+
+防抖期间只保留一个待输出批次。每次接收通过过滤的事件时仍立即读取需要的哈希和正文，更新上一份快照。只有最后一条事件可能输出差异，因此出批时才用它在观察时已采集的两份正文生成 unified 文本。防抖结束和命令执行后都不再为这次比较读文件。持续写入不会强制定期出批，停止与超时沿用下节规则。
+
+仅对目录的 `--recursive --diff` 限制快照缓存。Windows x64 普通 Release 对照中，2,048 个各 32 KiB 的文本文件合计 64 MiB，旧版三次启动后改一个文件，工作集峰值约 74 MiB。取该正文规模的一半作为常驻快照的 **32 MiB** 逻辑预算。每项按 UTF-8 相对路径字节数、原正文的字节数与 128 字节固定开销计费。固定项估算 64 位有序映射节点、字符串和共享所有权的开销，使空文件也消耗预算。即使忽略路径也至多容纳 262,144 项。预算不限制整个进程，分配器开销、临时读取、防抖末条所引用的旧正文、差异计算、哈希记录、后端队列和轮询元数据另计。每份正文仍限 256 KiB。
+
+启动时按路径键的字节序保留能放下的最长前缀，扫描顺序不影响同一组键及正文的选择。事件到来后优先保留本次读到的正文，必要时从缓存中字节序最大的其他键开始回收。删除、读不到正文、重命名和覆盖均先退回对应旧项额度。重命名只取旧名快照作比较依据。后续可读事件重新建立快照，即使缓存已满也能继续跟踪最近修改的文件。
+
+当缓存曾受限，批尾修改或重命名读到了新正文却没有旧快照，JSON 会带 `diff_cache_limited: true`，人类轨提示缺旧快照，仍省略 `diff` 和 `truncated`。这只说明本轮曾受限，无法断言该文件缺失的具体原因。重新配对后标记消失，空差异仅在实际比较后才可能出现。新建、删除、非文本、读取失败和未启用递归差异时不加该标记。`-q` 人类轨仍只打印路径。
+
+验收用固定序列逐批比对总数、类型、路径、重命名两端、哈希和正文对，覆盖无静默窗口、跨路径交错、删除再创建和零防抖。另在真实目录核对缓存边界、回收、观察时点与双轨输出，并保留停止、过滤、子进程及超时验收。
 
 ## v0.8.6 停止与命令输出
 
@@ -122,7 +136,7 @@ v0.8.1 兼容：仅 Windows `--diff` / `--hash` 文件打开改用允许 `FILE_S
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。不传 `--poll` 时该行与 v0.7.1 相同。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.6` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.7` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -201,8 +215,8 @@ Duration 格式（waitx 子集，非法 → **3** / `invalid_input`）：非负�
 #### 2.2.4 `--diff`（v0.6）
 
 - **形态**：opt-in 有限 unified diff，**不是** git diff 全家桶。无 `diff --git` / index / mode / 二进制 hex / `/dev/null` 新建文件头 / `\ No newline at end of file`。头为 `--- a/<path>` 与 `+++ b/<path>`（path 的 `\` 归一为 `/`），后接标准 `@@` hunk（上下文 3 行）。无短 flag，无 `--algorithm` / `--context` / `--max-bytes`。
-- **时机**：`--exclude` 与 `--hash` 之后、debounce / `--then` 之前。读文件是 I/O，禁止当纯函数 mock 掉命令级用例。`--diff` **不**因内容丢弃事件（过滤仍只由 `--hash` 负责）。
-- **启动快照**：打开监视成功后、`--initial` / wait 循环之前，对监视范围内**已存在**的普通文件读一次 UTF-8 正文作为「上一拍」（否则 `--once` 改已有文件时没有旧内容）。文件目标只读该文件；目录默认直接子项；`--recursive` 时 walk 子树（不跟随目录符号链接）。读失败 / 非文本 / 超过快照上限不入表，不算错误。这不是完整 `.gitignore` 预扫。
+- **时机**：`--exclude`、`--ext` 与 `--hash` 过滤后逐事件读取正文，出批时在 `--then` 之前生成末条的差异。`--diff` 不丢弃事件。
+- **启动快照**：打开监视成功后、`--initial` 和等待循环之前预读已有普通文件。文件目标只读该文件，目录默认只读直接子项。`--recursive` 遍历子树，不跟随目录符号链接。启动快照不按后缀筛选，递归缓存用完后可略过排在入选范围以外的正文。读失败、非文本和超过单文件上限的正文不入表。
 - **对象**：把事件 `path` 拼到监视根。仅两侧都是可解码 UTF-8 的**普通文件**正文时才出现 `diff`。目录、已删除、非普通文件、打开/读失败、含 NUL、非法 UTF-8、单侧快照超过 **256 KiB** → **省略** `diff` 与 `truncated`（不写 `null`、不塞 hex）。
 - **省略（契约写死，不写空对象）**：`overflow`、`watch_gone`、目录事件、**新建无旧内容**（进程内该路径尚无上一拍）、**删除无新内容**、二进制 / 无法当 UTF-8 解码。
 - **`deleted`**：省略 `diff`，并清除该路径快照。
@@ -224,7 +238,7 @@ Duration 格式（waitx 子集，非法 → **3** / `invalid_input`）：非负�
 - **`renamed`**：`path` 或 `old_path` 任一命中即保留。若任一侧已被 `--exclude` 命中，则先排除，不再因另一侧命中 `--ext` 而保留。
 - **不计**：被滤事件不进入 pending，因此不计入 `count`，不触发 `--then` / `--once`，不刷新防抖计时。事件全部被滤时，`--once --timeout` 仍为 **124**。
 - **不经过滤**：`overflow`、`watch_gone`。`--initial` 仍在进入 wait 循环之前按 §2.2.2 跑 `--then`，不看后缀。
-- **不是读取隔离**：不按后缀减少 Windows `bWatchSubtree` 或 Linux `inotify_add_watch`，不改变目录 rename 的 wd / 相对路径维护。无后缀目录的创建、移入、改名之后，其中后缀命中的文件仍可被监视。`--diff` 的启动预读范围与 v0.6.2 相同（监视范围内已有普通文件，含不在白名单内的文件）。只有通过 `--ext` 的事件才进入随后的 `--hash` / `--diff` 捕获。
+- **读取范围**：不按后缀减少 Windows `bWatchSubtree` 或 Linux `inotify_add_watch`，不改变目录重命名时对相对路径的维护。无后缀目录创建、移入、改名后仍可监视其中匹配的文件。`--diff` 启动预读也考虑白名单外的普通文件，递归时受同一缓存预算限制。只有通过 `--ext` 的事件才进入随后的 `--hash` 和 `--diff` 捕获。
 - **组合**：可与 `--exclude` / `--hash` / `--diff` / `--once` / `--timeout` / `--recursive` / `--then` / `--initial` 同时使用。
 - **不做**：完整 `.gitignore`、把命中目录当 SkipDir、按后缀卸载内核监视、自动改走轮询、macOS FSEvents。
 
@@ -395,7 +409,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -416,7 +430,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.8.6",
+  "version": "0.8.7",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -446,11 +460,12 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `kind` | string | 否 | `created` · `modified` · `deleted` · `renamed` · `overflow` · `mixed` |
 | `path` | string | 否 | 该批代表路径（`renamed` 为新名；`overflow` 为监视根）。非递归为直接子项名；`--recursive` 为相对监视根的相对路径 |
 | `old_path` | string\|null | 是 | 仅 `renamed` 为旧名，其它恒 `null` |
-| `count` | integer | 否 | 本批合并的原始内核事件数（`renamed` 配对计 1） |
+| `count` | integer | 否 | 本批通过过滤的逻辑事件数，按 64 位无符号整数累计，`renamed` 配对计 1 |
 | `backend` | string | 否 | 不传 `--poll`：Windows `read_directory_changes`，Linux `inotify`。`--poll`：两平台都是 `poll` |
 | `hash` | string\|null | 是 | **仅 `--hash` 时出现**。普通文件成功为 SHA-256 小写 hex；否则 `null`。未传 `--hash` 时字段不出现 |
 | `diff` | string | 是 | **仅 `--diff` 且两侧均有可解码 UTF-8 正文时出现**。有限 unified 文本（可能为空字符串：内容相同无 hunk）。未传 `--diff`、二进制、目录、新建无旧、删除无新、overflow/watch_gone：字段不出现 |
 | `truncated` | boolean | 是 | **仅与 `diff` 同时出现**。unified 输出超过 4096 字节则为 `true` |
+| `diff_cache_limited` | boolean | 是 | 仅递归差异缓存曾受限且末条修改或重命名有新正文却无旧快照时为 `true`。此时不输出 `diff` 和 `truncated` |
 | `then_exit_code` | integer\|null | 是 | 未使用 `--then`、`--dry-run`、或尚未 spawn 则为 `null`；spawn 成功则为子进程退出码，含成功启动后的 126 与 127 |
 
 `kind` 判定：本批归一后的逻辑事件若全是同一 kind 则用该 kind；`renamed` 配对成功算一种；否则 `mixed`。`mixed` 时 `path` 取本批最后一条逻辑事件的 path，`old_path` 仍为 null。v0.7 **不**把 `--exclude` 模式列表或 `--ext` 后缀列表写入每批 `result`（过滤发生在成批之前，不新增字段）；**不**为 `--initial` 合成 `kind`；未传 `--hash` 时 `result` 不出现 `hash`；未传 `--diff` 或无法配对正文时 `result` 不出现 `diff` / `truncated`。两轨都来自同一个 `EventBatch`。
@@ -521,7 +536,7 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 
 ### 5.5 防抖（纯函数，`debounce.cpp`）
 
-尾部防抖：按时间戳排序后，相邻事件间隔 ≤ debounce 则并入同一批；间隔更大则新开一批。`debounce == 0` 时每条逻辑事件单独一批。超时到来时若仍有未冲刷的 pending，**先冲刷再判超时**（有批次则 `--once` 成功，否则 124）。被 `--exclude` / `--ext` / `--hash` 丢掉的事件不进入 pending，不重置防抖计时，也不计入 `count`。`--diff` 不丢弃事件。`--initial` 的 `--then` 不进入 pending。
+按后端交付顺序增量合并，时间相同也不重排。纯函数按相邻间隔 ≤ debounce 分批，实际监听在每轮等待前检查静默时长。`debounce == 0` 时每条逻辑事件单独一批。超时到来时仍有待输出事件就先出批，否则返回 124。被 `--exclude`、`--ext` 或 `--hash` 丢掉的事件不重置防抖计时，也不计入 `count`。`--diff` 不丢弃事件。`--initial` 的 `--then` 不进入批次。
 
 ### 5.6 排除（纯函数，`glob.cpp`）
 
@@ -633,7 +648,7 @@ xutils-cpp/
 - §2.5 示例 8：隔离临时目录，`--diff --once --timeout 200ms` → **124**。
 - §2.5 示例 9：隔离临时目录，`--ext txt --once --timeout 200ms` → **124**。
 - §2.5 示例 10：隔离临时目录，`--poll 100ms --once --timeout 200ms` → **124**，stdout 空。
-- `-V` → `watchfile 0.8.6`。
+- `-V` → `watchfile 0.8.7`。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2；`--ext` 缺值 → 2；`--initial` 无 `--then` → 2。
 - `--debounce -1ms` 或 `abc` → 3。
 - `--debounce` / `--timeout`：每种单位恰好可表示与正常值（含 `0` / `0ms` / `0s` / `0m`）被接受（缺失路径仍为 **4** / `not_found`，不打开监视）；超过一单位与超长数字 → **3**，`--json` 时 `invalid_input`、`result=null`。
@@ -642,7 +657,7 @@ xutils-cpp/
 - `--ext ""`、`--ext .`、`--ext txt,md`、`--ext "*.txt"` → **3**；`--json` 时 `invalid_input`、`result=null`。`--ext txt` 与 `--ext .txt` 配缺失路径仍为 **4**（值已被接受，监视未因后缀校验打开失败）。
 - `--ext txt <缺失路径> --json`、`--ext=txt <缺失路径> --json`、路径在 `--ext` 前或后、重复 `--ext txt --ext md`：退出 **4**，`not_found`，`result=null`。路径不被当成第二个后缀。`--ext txt --json`（无 path）仍为 **2** / `usage_error`。`--ext "*.txt" <缺失路径> --json` 与 `--ext=txt,md <缺失路径> --json` 仍为 **3** / `invalid_input`。
 - `--exclude *.tmp <缺失路径> --json` 与 `--exclude=*.log <缺失路径> --json` 同样为 **4** / `not_found`。glob 语义不变。
-- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）；`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.8.6`。
+- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）；`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.8.7`。
 - `--poll 0`、`--poll 0ms`、`--poll 49ms` → **3**，`--json` 时 `invalid_input`。`--poll` 缺值 → **2**。`--poll 50ms` 配缺失路径 → **4**（值已被接受）。
 - 临时目录 `--poll 100ms --once --timeout 8s --debounce 0`：创建、修改、删除各一次。人类轨含对应 kind 与 `probe.txt`；`--json` 时 `kind` 精确为 `created` / `modified` / `deleted`，`backend=poll`，`path` 为 `probe.txt`，`old_path` 为 null，无 `hash` / `diff` / `truncated`。`-v` 人类轨含 `backend=poll`。
 - `--poll 100ms --recursive`：写入 `nested/probe.txt` 后 `path` 为 `nested/probe.txt`（含 `/`，不含 `\`）。Windows 与 Linux 都如此。
@@ -680,14 +695,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.8.6`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死，也不得把该条改成 SKIP。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.8.7`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死，也不得把该条改成 SKIP。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.8.6`。
+- `-V/--version` 输出 `watchfile 0.8.7`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

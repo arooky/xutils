@@ -1,57 +1,49 @@
 #include "debounce.hpp"
 
+#include <utility>
+
 namespace watchfile::core {
 
+void PendingBatch::append(TimedEvent event) {
+    // 成批后只有总数和种类依赖前缀。其余字段始终属于同一条末事件。
+    if (empty()) {
+        batch_.kind = event.kind;
+    } else if (batch_.kind != event.kind) {
+        batch_.kind = EventKind::Mixed;
+    }
+    ++batch_.count;
+    batch_.path = std::move(event.path);
+    batch_.old_path = batch_.kind == EventKind::Renamed ? std::move(event.old_path) : std::nullopt;
+    batch_.hash = std::move(event.hash);
+    batch_.diff = std::move(event.diff);
+}
+
+EventBatch PendingBatch::take() {
+    return std::exchange(batch_, {});
+}
+
 EventBatch make_batch(const std::vector<TimedEvent>& group) {
-    EventBatch b;
-    if (group.empty()) {
-        return b;
+    PendingBatch pending;
+    for (const auto& event : group) {
+        pending.append(event);
     }
-    b.kind = group.front().kind;
-    b.count = static_cast<int>(group.size());
-    b.path = group.back().path;
-    for (const auto& e : group) {
-        if (e.kind != b.kind) {
-            b.kind = EventKind::Mixed;
-            break;
-        }
-    }
-    if (b.kind == EventKind::Renamed) {
-        b.old_path = group.back().old_path;
-    }
-    b.hash = group.back().hash;
-    b.has_diff = group.back().has_diff;
-    b.diff = group.back().diff;
-    b.diff_truncated = group.back().diff_truncated;
-    return b;
+    return pending.take();
 }
 
 std::vector<EventBatch> coalesce(const std::vector<TimedEvent>& events, std::chrono::milliseconds debounce) {
     std::vector<EventBatch> out;
-    if (events.empty()) {
-        return out;
-    }
-    const auto win = debounce.count();
-    if (win <= 0) {
-        for (const auto& e : events) {
-            out.push_back(make_batch({e}));
+    PendingBatch pending;
+    std::int64_t previous = 0;
+    for (const auto& event : events) {
+        if (!pending.empty() && (debounce.count() <= 0 || event.t_ms - previous > debounce.count())) {
+            out.push_back(pending.take());
         }
-        return out;
+        pending.append(event);
+        previous = event.t_ms;
     }
-
-    std::vector<TimedEvent> group;
-    group.push_back(events.front());
-    for (std::size_t i = 1; i < events.size(); ++i) {
-        const auto gap = events[i].t_ms - group.back().t_ms;
-        if (gap <= win) {
-            group.push_back(events[i]);
-        } else {
-            out.push_back(make_batch(group));
-            group.clear();
-            group.push_back(events[i]);
-        }
+    if (!pending.empty()) {
+        out.push_back(pending.take());
     }
-    out.push_back(make_batch(group));
     return out;
 }
 

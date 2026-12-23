@@ -44,6 +44,7 @@ using watchfile::core::EventKind;
 using watchfile::core::RawEvent;
 using watchfile::core::WatchConfig;
 using watchfile::core::kDiffOutputLimit;
+using watchfile::core::kDiffEntryCharge;
 using watchfile::core::read_utf8_text;
 using watchfile::core::unified_diff;
 
@@ -57,7 +58,7 @@ TEST_CASE("Windows DELETE-sharing rename keeps startup diff and hash") {
     cfg.watch_dir = dir;
     DiffStore store;
     store.seed(cfg);
-    REQUIRE(store.last.at("notes.log") == "OLDLOG\n");
+    REQUIRE(*store.snapshots().at("notes.log") == "OLDLOG\n");
     write_bin(old_path, "NEWLOG\n");
     const auto expected_hash = watchfile::core::sha256_file(old_path);
     REQUIRE(expected_hash);
@@ -84,12 +85,14 @@ TEST_CASE("Windows DELETE-sharing rename keeps startup diff and hash") {
         event.kind = EventKind::Renamed;
         event.path = "notes.txt";
         event.old_path = "notes.log";
-        const auto diff = store.capture(event, dir);
-        REQUIRE(diff);
-        CHECK(diff->text.find("-OLDLOG") != std::string::npos);
-        CHECK(diff->text.find("+NEWLOG") != std::string::npos);
-        CHECK_FALSE(store.last.contains("notes.log"));
-        CHECK(store.last.at("notes.txt") == "NEWLOG\n");
+        const auto pair = store.capture(event, dir);
+        REQUIRE(pair.before);
+        REQUIRE(pair.after);
+        const auto diff = unified_diff(*pair.before, *pair.after, event.path);
+        CHECK(diff.text.find("-OLDLOG") != std::string::npos);
+        CHECK(diff.text.find("+NEWLOG") != std::string::npos);
+        CHECK_FALSE(store.snapshots().contains("notes.log"));
+        CHECK(*store.snapshots().at("notes.txt") == "NEWLOG\n");
     }
 }
 
@@ -210,21 +213,22 @@ TEST_CASE("DiffStore 启动 seed 后改内容才有 diff；新建无旧则省略
     cfg.watch_dir = dir;
     DiffStore store;
     store.seed(cfg);
-    CHECK(store.last.count("keep.txt") == 1);
+    CHECK(store.snapshots().count("keep.txt") == 1);
 
     RawEvent e;
     e.kind = EventKind::Modified;
     e.path = "keep.txt";
     write_bin(dir / "keep.txt", "line1\nCHANGED_LINE\nline3\n");
-    const auto d = store.capture(e, dir);
-    REQUIRE(d);
-    CHECK(d->text.find("+CHANGED_LINE") != std::string::npos);
+    const auto pair = store.capture(e, dir);
+    REQUIRE(pair.before);
+    REQUIRE(pair.after);
+    CHECK(unified_diff(*pair.before, *pair.after, e.path).text.find("+CHANGED_LINE") != std::string::npos);
 
     RawEvent created;
     created.kind = EventKind::Created;
     created.path = "new.txt";
     write_bin(dir / "new.txt", "fresh\n");
-    CHECK_FALSE(store.capture(created, dir));
+    CHECK_FALSE(store.capture(created, dir).before);
 }
 
 TEST_CASE("DiffStore deleted 省略并清除快照") {
@@ -237,6 +241,109 @@ TEST_CASE("DiffStore deleted 省略并清除快照") {
     RawEvent e;
     e.kind = EventKind::Deleted;
     e.path = "gone.txt";
-    CHECK_FALSE(store.capture(e, dir));
-    CHECK(store.last.count("gone.txt") == 0);
+    CHECK_FALSE(store.capture(e, dir).before);
+    CHECK(store.snapshots().count("gone.txt") == 0);
+}
+
+TEST_CASE("递归缓存计入空文件和路径，启动保留能放下的最长前缀") {
+    const auto dir = make_temp_dir();
+    // 创建次序与按路径选取的次序相反，不能因 c 较小就跳过放不下的 b。
+    write_bin(dir / "c", "");
+    write_bin(dir / "b", "xxxx");
+    write_bin(dir / "a", "");
+    WatchConfig cfg;
+    cfg.watch_dir = dir;
+    cfg.recursive = true;
+    constexpr auto exact = 2 * (kDiffEntryCharge + 1) + 4;
+    DiffStore store(exact);
+    store.seed(cfg);
+    REQUIRE(store.snapshots().size() == 2);
+    CHECK(store.snapshots().contains("a"));
+    CHECK(store.snapshots().contains("b"));
+    CHECK(store.cached_bytes() == exact);
+    DiffStore smaller(exact - 1);
+    smaller.seed(cfg);
+    REQUIRE(smaller.snapshots().size() == 1);
+    CHECK(smaller.snapshots().contains("a"));
+    CHECK(smaller.cached_bytes() == kDiffEntryCharge + 1);
+    cfg.recursive = false;
+    smaller.seed(cfg);
+    CHECK(smaller.snapshots().size() == 3);
+    CHECK(smaller.cached_bytes() == exact + kDiffEntryCharge + 1);
+}
+
+TEST_CASE("预算耗尽、回收与恢复比较均以事件发生时的正文为准") {
+    const auto dir = make_temp_dir();
+    write_bin(dir / "a", "old-a");
+    write_bin(dir / "b", "old-b");
+    WatchConfig cfg;
+    cfg.watch_dir = dir;
+    cfg.recursive = true;
+    constexpr auto limit = kDiffEntryCharge + 1 + 5;
+    DiffStore store(limit);
+    store.seed(cfg);
+    CHECK(store.cached_bytes() == limit);
+    REQUIRE(store.snapshots().contains("a"));
+    const RawEvent b{EventKind::Modified, "b", {}};
+    write_bin(dir / "b", "new-b");
+    const auto missing = store.capture(b, dir);
+    CHECK_FALSE(missing.before);
+    CHECK_FALSE(missing.after);
+    CHECK(missing.cache_limited);
+    CHECK(store.cached_bytes() == limit);
+    CHECK_FALSE(store.snapshots().contains("a"));
+    const auto unchanged = store.capture(b, dir);
+    REQUIRE(unchanged.before);
+    REQUIRE(unchanged.after);
+    CHECK_FALSE(unchanged.cache_limited);
+    CHECK(unified_diff(*unchanged.before, *unchanged.after, "b").text.empty());
+    write_bin(dir / "b", "next");
+    const auto paired = store.capture(b, dir);
+    REQUIRE(paired.before);
+    REQUIRE(paired.after);
+    CHECK(store.cached_bytes() == limit - 1);
+    write_bin(dir / "b", std::string("b\0", 2));
+    const auto binary = store.capture(b, dir);
+    CHECK_FALSE(binary.before);
+    CHECK_FALSE(binary.cache_limited);
+    CHECK(store.cached_bytes() == 0);
+    CHECK(*paired.before == "new-b");
+    CHECK(*paired.after == "next");
+    const auto evicted = store.capture({EventKind::Modified, "a", {}}, dir);
+    CHECK(evicted.cache_limited);
+    CHECK(store.cached_bytes() == limit);
+    store.capture({EventKind::Deleted, "a", {}}, dir);
+    CHECK(store.cached_bytes() == 0);
+    write_bin(dir / "a", "fresh");
+    const auto created = store.capture({EventKind::Created, "a", {}}, dir);
+    CHECK_FALSE(created.before);
+    CHECK_FALSE(created.cache_limited);
+    CHECK(store.cached_bytes() == limit);
+}
+
+TEST_CASE("重命名覆盖同时退回两项额度，缺源时不用目标旧正文") {
+    const auto dir = make_temp_dir();
+    write_bin(dir / "src", "A");
+    write_bin(dir / "target", "B");
+    WatchConfig cfg;
+    cfg.watch_dir = dir;
+    cfg.recursive = true;
+    DiffStore store;
+    store.seed(cfg);
+    CHECK(store.cached_bytes() == 2 * kDiffEntryCharge + 11);
+    std::filesystem::remove(dir / "src");
+    write_bin(dir / "target", "A2");
+    const auto paired = store.capture({EventKind::Renamed, "target", "src"}, dir);
+    REQUIRE(paired.before);
+    REQUIRE(paired.after);
+    CHECK(*paired.before == "A");
+    CHECK(*paired.after == "A2");
+    CHECK(store.cached_bytes() == kDiffEntryCharge + 8);
+    const auto absent = store.capture({EventKind::Renamed, "target", "missing"}, dir);
+    CHECK_FALSE(absent.before);
+    CHECK_FALSE(absent.cache_limited);
+    CHECK(store.cached_bytes() == kDiffEntryCharge + 8);
+    std::filesystem::remove(dir / "target");
+    store.capture({EventKind::Renamed, "gone", "target"}, dir);
+    CHECK(store.cached_bytes() == 0);
 }

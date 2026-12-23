@@ -98,6 +98,8 @@ nlohmann::ordered_json result_json(const EventResult& ev) {
     if (ev.include_diff && ev.has_diff) {
         j["diff"] = ev.diff;
         j["truncated"] = ev.diff_truncated;
+    } else if (ev.include_diff && ev.diff_cache_limited) {
+        j["diff_cache_limited"] = true;
     }
     j["then_exit_code"] = ev.then_exit_code ? nlohmann::json(*ev.then_exit_code) : nlohmann::json(nullptr);
     return j;
@@ -207,6 +209,9 @@ bool write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
     }
     if (ev.include_hash && ev.hash) {
         out << "  hash=" << *ev.hash;
+    }
+    if (ev.include_diff && !ev.has_diff && ev.diff_cache_limited) {
+        out << "  缺少旧快照，未比较（递归缓存曾达上限）";
     }
     if (opts.verbose > 0) {
         out << "  backend=" << ev.backend << " count=" << ev.count;

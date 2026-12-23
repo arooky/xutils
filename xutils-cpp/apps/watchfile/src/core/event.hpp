@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,26 +41,30 @@ struct RawEvent {
     std::optional<std::string> old_path;
 };
 
+// 只共享观察时已读到的不可变正文。出批时不再打开文件。
+using TextSnapshot = std::shared_ptr<const std::string>;
+struct DiffObservation {
+    TextSnapshot before;
+    TextSnapshot after;
+    bool cache_limited = false;
+};
+
 struct TimedEvent {
     std::int64_t t_ms = 0;
     EventKind kind = EventKind::Modified;
     std::string path;
     std::optional<std::string> old_path;
     std::optional<std::string> hash;
-    bool has_diff = false;
-    std::string diff;
-    bool diff_truncated = false;
+    DiffObservation diff;
 };
 
 struct EventBatch {
     EventKind kind = EventKind::Modified;
     std::string path;
     std::optional<std::string> old_path;
-    int count = 1;
+    std::uint64_t count = 0;
     std::optional<std::string> hash;
-    bool has_diff = false;
-    std::string diff;
-    bool diff_truncated = false;
+    DiffObservation diff;
 };
 
 }  // namespace watchfile::core

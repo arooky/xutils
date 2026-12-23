@@ -118,7 +118,7 @@ int run_impl(int argc, char** argv) {
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     app.add_flag("--initial", opts.initial, "进入监视循环前立刻执行一次 --then");
     app.add_flag("--hash", opts.hash, "普通文件附带 SHA-256；同哈希事件丢弃");
-    app.add_flag("--diff", opts.diff, "普通文本附带有限 unified diff（4096 字节上限）");
+    app.add_flag("--diff", opts.diff, "普通文本附带有限 unified diff（4096 字节上限）。递归快照共 32 MiB，缺旧快照时省略差异");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令，--json 时命令输出转到 stderr，停止后不再启动");
 
     std::string debounce_s = "300ms";

@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -126,27 +127,30 @@ int invoke_then(const GlobalOptions& opts, const output::RenderOptions& render, 
     return -1;
 }
 
-int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opts, const output::RenderOptions& render,
+int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const output::RenderOptions& render,
                 const std::string& backend) {
     if (pending.empty()) {
         return -1;
     }
-    const auto batch = core::make_batch(pending);
-    pending.clear();
+    auto batch = pending.take();
 
     output::EventResult ev;
     ev.time = output::format_rfc3339();
     ev.kind = batch.kind;
-    ev.path = batch.path;
-    ev.old_path = batch.old_path;
+    ev.path = std::move(batch.path);
+    ev.old_path = std::move(batch.old_path);
     ev.count = batch.count;
     ev.backend = backend;
     ev.include_hash = opts.hash;
-    ev.hash = batch.hash;
+    ev.hash = std::move(batch.hash);
     ev.include_diff = opts.diff;
-    ev.has_diff = batch.has_diff;
-    ev.diff = batch.diff;
-    ev.diff_truncated = batch.diff_truncated;
+    ev.diff_cache_limited = batch.diff.cache_limited;
+    if (batch.diff.before && batch.diff.after && (render.json || !render.quiet)) {
+        auto diff = core::unified_diff(*batch.diff.before, *batch.diff.after, ev.path);
+        ev.has_diff = true;
+        ev.diff = std::move(diff.text);
+        ev.diff_truncated = diff.truncated;
+    }
 
     if (opts.then_flag) {
         std::optional<int> code;
@@ -248,7 +252,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
 
-    std::vector<core::TimedEvent> pending;
+    core::PendingBatch pending;
     clock::time_point pending_last = start;
     const std::string backend = opened.watcher->backend();
     const bool no_debounce = opts.debounce.count() <= 0;
@@ -257,7 +261,8 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     if (opts.diff) {
         core::observe("seed-begin");
         diff_store.seed(cfg);
-        core::observe("seed-end", 0, static_cast<std::int64_t>(diff_store.last.size()));
+        core::observe("seed-end", 0, static_cast<std::int64_t>(diff_store.snapshots().size()));
+        core::observe("diff-cache", 0, static_cast<std::int64_t>(diff_store.cached_bytes()));
     }
 
     if (opts.initial) {
@@ -320,7 +325,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             return core::kExitPermission;
         }
         if (wr.watch_gone) {
-            pending.push_back(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt});
+            pending.append(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt, {}, {}});
             (void)flush_group(pending, opts, render, backend);
             if (!output::flush_standard_streams()) {
                 return core::kExitNotFound;
@@ -330,7 +335,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         }
 
         const auto recv = clock::now();
-        for (const auto& e : wr.events) {
+        for (auto& e : wr.events) {
             // exclude 任一侧命中先丢掉。ext 只做词法后缀过滤，不进入 hash / diff / debounce。
             // overflow 两者都不走；watch_gone 在本循环之外。
             if (e.kind != core::EventKind::Overflow &&
@@ -349,28 +354,21 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             core::TimedEvent te;
             te.t_ms = std::chrono::duration_cast<std::chrono::milliseconds>(recv - start).count();
             te.kind = e.kind;
-            te.path = e.path;
-            te.old_path = e.old_path;
-            if (opts.hash) {
-                te.hash = std::move(hex);
-            }
+            te.hash = std::move(hex);
             if (opts.diff && e.kind != core::EventKind::Overflow) {
-                if (auto d = diff_store.capture(e, cfg.watch_dir)) {
-                    te.has_diff = true;
-                    te.diff = std::move(d->text);
-                    te.diff_truncated = d->truncated;
-                }
+                te.diff = diff_store.capture(e, cfg.watch_dir);
             }
+            te.path = std::move(e.path);
+            te.old_path = std::move(e.old_path);
+            pending.append(std::move(te));
             if (no_debounce) {
-                pending = {te};
                 const int rc = flush_group(pending, opts, render, backend);
                 if (rc >= 0) {
                     return rc;
                 }
             } else {
-                pending.push_back(std::move(te));
                 pending_last = recv;
-                core::observe("debounce-pending", 0, static_cast<std::int64_t>(pending.size()));
+                core::observe("debounce-pending", 0, static_cast<std::int64_t>(pending.count()));
             }
         }
     }
