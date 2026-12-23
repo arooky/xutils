@@ -4,7 +4,7 @@
 
 ## 复现方法
 
-准备包含 Linex 0.7.0 实物的目录。在仓库根目录运行以下命令，`--output` 指定尚不存在的结果目录。Linux 需要 `/usr/bin/time`。
+当前脚本核对 Linex 0.7.2 实物。在仓库根目录运行以下命令，`--output` 指定尚不存在的结果目录。Linux 需要 `/usr/bin/time`。
 
 ```sh
 python scripts/tests/linex-path-scale.py --bin ./bin --output .ci-local/linex-scale

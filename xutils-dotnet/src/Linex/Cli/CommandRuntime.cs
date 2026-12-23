@@ -99,14 +99,14 @@ internal static partial class CommandRuntime
     {
         var items = new List<FileStat>();
         var errors = new List<SkipError>();
-        var seen = new HashSet<string>(PathComparer);
+        using var batch = new FileBatch();
         List<LongLineHit>? hits = longerThan is null ? null : [];
 
         if (list is not null)
         {
             // 空清单也走此分支，不回落到扫描当前目录。连字符等名称在清单中均为字面路径。
             foreach (string path in list)
-                AddPath(path, extensions, items, errors, seen, topLevel: true, longerThan, hits, textMetrics);
+                AddPath(path, extensions, items, errors, batch, topLevel: true, longerThan, hits, textMetrics);
         }
         else
         {
@@ -130,11 +130,11 @@ internal static partial class CommandRuntime
 
             if (raw == "-")
             {
-                if (seen.Add("-")) items.Add(CountStdin(longerThan, hits, textMetrics));
+                if (batch.Seen.Add("-")) items.Add(CountStdin(longerThan, hits, textMetrics));
                 return;
             }
 
-            AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits, textMetrics);
+            AddPath(raw, extensions, items, errors, batch, topLevel: true, longerThan, hits, textMetrics);
         }
     }
 
@@ -143,7 +143,7 @@ internal static partial class CommandRuntime
         HashSet<string>? extensions,
         List<FileStat> items,
         List<SkipError> errors,
-        HashSet<string> seen,
+        FileBatch batch,
         bool topLevel,
         int? longerThan,
         List<LongLineHit>? hits,
@@ -202,7 +202,7 @@ internal static partial class CommandRuntime
 
         if (isDir)
         {
-            WalkDirectory(raw, lookup, extensions, items, errors, seen, longerThan, hits, textMetrics);
+            WalkDirectory(raw, lookup, extensions, items, errors, batch, longerThan, hits, textMetrics);
             return;
         }
 
@@ -217,7 +217,7 @@ internal static partial class CommandRuntime
             return;
         }
 
-        CountFile(raw, lookup, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits, textMetrics);
+        CountFile(raw, lookup, items, errors, batch, topLevel, longerThan, hits, textMetrics);
     }
 
     /// <summary>
@@ -232,80 +232,113 @@ internal static partial class CommandRuntime
         HashSet<string>? extensions,
         List<FileStat> items,
         List<SkipError> errors,
-        HashSet<string> seen,
+        FileBatch batch,
         int? longerThan,
         List<LongLineHit>? hits,
         bool textMetrics)
     {
-        var stack = new Stack<(DirectoryPin Pin, List<(string Native, string Display)> Children, int Next)>();
+        var stack = new Stack<(DirectoryPin Pin, int Start)>();
+        var entries = batch.Entries;
         var fileErrors = new List<SkipError>();
-        (DirectoryPin Pin, List<(string Native, string Display)> Children, int Next)? Prepare(string nativePath, string displayPath, bool root)
+
+        static string Display(string parent, string entry) =>
+            Path.Join(parent.AsSpan(), Path.GetFileName(entry.AsSpan()));
+
+        void Prepare(string nativePath, string displayPath, bool root)
         {
+            // 前半段保留祖先尚未访问的子目录。本层先完整枚举，枚举失败时整段丢弃。
+            int start = entries.Count;
             DirectoryPin? pin = null;
             try
             {
                 pin = new DirectoryPin(nativePath, displayPath);
-                var entries = Directory.EnumerateFileSystemEntries(pin.NativePath).Order(StringComparer.Ordinal).ToArray();
-                var children = new List<(string Native, string Display)>();
-                foreach (string entry in entries)
+                bool ordered = true;
+                foreach (string entry in Directory.EnumerateFileSystemEntries(pin.NativePath))
                 {
-                    string display = Path.Combine(displayPath, Path.GetFileName(entry));
+                    if (ordered && entries.Count > start && string.CompareOrdinal(entries[^1], entry) > 0)
+                        ordered = false;
+                    entries.Add(entry);
+                }
+                if (!ordered) entries.Sort(start, entries.Count - start, StringComparer.Ordinal);
+
+                // 升序处理文件，原地留下子目录。之后从尾部取出，保持原来的降序深度优先遍历。
+                int next = start;
+                for (int i = start; i < entries.Count; i++)
+                {
+                    string entry = entries[i];
+                    entries[i] = string.Empty;
                     FileAttributes attr;
                     try { attr = File.GetAttributes(entry); }
-                    catch (UnauthorizedAccessException) { errors.Add(new SkipError(display, "permission_denied", $"permission denied: '{display}'")); continue; }
-                    catch (FileNotFoundException) { errors.Add(new SkipError(display, "not_found", $"path does not exist: '{display}'")); continue; }
-                    catch (DirectoryNotFoundException) { errors.Add(new SkipError(display, "not_found", $"path does not exist: '{display}'")); continue; }
-                    catch (IOException) { errors.Add(new SkipError(display, "permission_denied", $"permission denied: '{display}'")); continue; }
+                    catch (Exception error) when (error is UnauthorizedAccessException or IOException)
+                    {
+                        string path = Display(displayPath, entry);
+                        errors.Add(error is FileNotFoundException or DirectoryNotFoundException
+                            ? new SkipError(path, "not_found", $"path does not exist: '{path}'")
+                            : new SkipError(path, "permission_denied", $"permission denied: '{path}'"));
+                        continue;
+                    }
                     if ((attr & FileAttributes.ReparsePoint) != 0) continue;
-                    if ((attr & FileAttributes.Directory) != 0) children.Add((entry, display));
+                    if ((attr & FileAttributes.Directory) != 0) entries[next++] = entry;
                     else
                     {
-                        string lookupPath = lookup == dir ? display : lookup + display[dir.Length..];
-                        CountFile(display, lookupPath, extensions, applyFilter: true, items, fileErrors, seen,
+                        if (extensions is not null && !ExtensionMatches(entry, extensions)) continue;
+                        string display = Display(displayPath, entry);
+                        string lookupPath = lookup == dir ? display : string.Concat(lookup, display.AsSpan(dir.Length));
+                        CountFile(display, lookupPath, items, fileErrors, batch,
                             topLevel: false, longerThan, hits, textMetrics, resourcePath: entry);
                     }
                 }
-                var result = (pin, children, children.Count - 1);
-                pin = null;
-                return result;
+                if (next > start)
+                {
+                    entries.RemoveRange(next, entries.Count - next);
+                    stack.Push((pin, start));
+                    pin = null; // 祖先句柄交给深度栈，直至本层最后一个子目录返回。
+                }
             }
             catch (LinexException error) when (error.Code == "not_a_file")
-            { if (root) throw; return null; }
+            { if (root) throw; }
             catch (FileNotFoundException)
             {
                 if (root) throw LinexException.NotFound(displayPath);
-                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'")); return null;
+                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'"));
             }
             catch (DirectoryNotFoundException)
             {
                 if (root) throw LinexException.NotFound(displayPath);
-                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'")); return null;
+                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'"));
             }
             catch (UnauthorizedAccessException)
             {
                 if (root) throw LinexException.PermissionDenied(displayPath);
-                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'")); return null;
+                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'"));
             }
             catch (IOException)
             {
                 if (root) throw LinexException.PermissionDenied(displayPath);
-                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'")); return null;
+                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'"));
             }
-            finally { pin?.Dispose(); }
+            finally
+            {
+                if (pin is not null)
+                {
+                    pin.Dispose();
+                    entries.RemoveRange(start, entries.Count - start);
+                }
+            }
         }
         try
         {
-            if (Prepare(dir, dir, root: true) is { } first) stack.Push(first);
-            while (stack.Count > 0)
+            Prepare(dir, dir, root: true);
+            while (stack.TryPeek(out var frame))
             {
-                var frame = stack.Pop();
-                if (frame.Next < 0) { frame.Pin.Dispose(); continue; }
-                var child = frame.Children[frame.Next];
-                stack.Push((frame.Pin, frame.Children, frame.Next - 1));
-                if (Prepare(child.Native, child.Display, root: false) is { } next) stack.Push(next);
+                if (entries.Count == frame.Start) { stack.Pop().Pin.Dispose(); continue; }
+                string child = entries[^1];
+                entries.RemoveAt(entries.Count - 1);
+                Prepare(child, Display(frame.Pin.DisplayPath, child), root: false);
             }
             // 仍先报遍历错误，再按原Ordinal文件顺序报告读取错误；核心最终统一排序items/hits。
-            errors.AddRange(fileErrors.OrderBy(error => error.Path, StringComparer.Ordinal));
+            SortIfNeeded(fileErrors, static (a, b) => string.CompareOrdinal(a.Path, b.Path));
+            errors.AddRange(fileErrors);
         }
         finally { while (stack.TryPop(out var frame)) frame.Pin.Dispose(); }
     }
@@ -313,22 +346,15 @@ internal static partial class CommandRuntime
     private static void CountFile(
         string path,
         string lookup,
-        HashSet<string>? extensions,
-        bool applyFilter,
         List<FileStat> items,
         List<SkipError> errors,
-        HashSet<string> seen,
+        FileBatch batch,
         bool topLevel,
         int? longerThan,
         List<LongLineHit>? hits,
         bool textMetrics,
         string? resourcePath = null)
     {
-        if (applyFilter && extensions is not null && !ExtensionMatches(path, extensions))
-        {
-            return;
-        }
-
         string key;
         try
         {
@@ -339,15 +365,15 @@ internal static partial class CommandRuntime
             key = path;
         }
 
-        if (!seen.Add(key))
+        if (!batch.Seen.Add(key))
         {
             return;
         }
 
         try
         {
-            using Stream input = OpenRegularInput(resourcePath ?? path, path, followLinks: false);
-            if (CountStream(input, path, applyFilter, longerThan, hits, textMetrics) is not Utf8Count counted)
+            using Stream input = OpenRegularInput(resourcePath ?? path, path, followLinks: false, bufferSize: 1);
+            if (CountStream(input, path, !topLevel, longerThan, hits, textMetrics, batch.Buffer) is not Utf8Count counted)
             {
                 errors.Add(new SkipError(path, "binary_file", $"skipped binary file: '{path}'"));
                 return;
@@ -411,19 +437,30 @@ internal static partial class CommandRuntime
 
     private static bool ExtensionMatches(string path, HashSet<string> extensions)
     {
-        string ext = Path.GetExtension(path);
+        ReadOnlySpan<char> ext = Path.GetExtension(path.AsSpan());
         if (ext.Length > 0 && ext[0] == '.')
         {
             ext = ext[1..];
         }
 
-        return ext.Length > 0 && extensions.Contains(ext);
+        return ext.Length > 0 && extensions.GetAlternateLookup<ReadOnlySpan<char>>().Contains(ext);
+    }
+
+    // 单层目录的明细和命中通常已有序。多路径或多层目录出现逆序时仍需全局排序。
+    private static void SortIfNeeded<T>(List<T> values, Comparison<T> compare)
+    {
+        for (int i = 1; i < values.Count; i++)
+        {
+            if (compare(values[i - 1], values[i]) <= 0) continue;
+            values.Sort(compare);
+            return;
+        }
     }
 
     /// <summary>
     /// 把已计入的 <see cref="FileStat"/> 收成一份 <see cref="LineReport"/>。
     /// 汇总行数与四桶用 64 位累加，避免多个未超过 <see cref="int.MaxValue"/> 的文件合计回绕；
-    /// 单文件计数、最长行、行号与文件数仍是 32 位。测试可直接传入合成统计，不必造数十亿行文件。
+    /// 报告接管已收集的列表，调用方不再写入。单文件计数、最长行、行号与文件数仍是 32 位。
     /// </summary>
     internal static LineReport BuildReport(
         List<FileStat> items,
@@ -433,10 +470,10 @@ internal static partial class CommandRuntime
         bool histogram,
         bool textMetrics = false)
     {
-        items.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        SortIfNeeded(items, static (a, b) => string.CompareOrdinal(a.Path, b.Path));
         if (hits is not null)
         {
-            hits.Sort((a, b) =>
+            SortIfNeeded(hits, static (a, b) =>
             {
                 int c = string.CompareOrdinal(a.Path, b.Path);
                 return c != 0 ? c : a.Line.CompareTo(b.Line);
@@ -471,7 +508,7 @@ internal static partial class CommandRuntime
 
         return new LineReport(
             files, lines, empty, nonempty, longest, longestPath,
-            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits], hist, metrics);
+            items, errors, longerThan, hits, hist, metrics);
     }
 
     /// <summary>
@@ -511,13 +548,13 @@ internal static partial class CommandRuntime
     {
         if (ctx.Json)
         {
-            Console.WriteLine(JsonOut.Envelope(report));
+            JsonOut.WriteEnvelope(report, Console.Out);
             return;
         }
 
         foreach (SkipError error in report.Errors)
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {error.Message}");
-        if (report.Errors.Length > 0)
+        if (report.Errors.Count > 0)
             Console.Error.WriteLine("部分文件未统计；请检查路径、UTF8编码或读取权限后重试。");
 
         if (report.LongerThan is not null)

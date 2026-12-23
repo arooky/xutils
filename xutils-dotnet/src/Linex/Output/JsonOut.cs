@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -50,12 +51,23 @@ internal static class JsonOut
     };
 
     /// <summary>统计完成：ok 跟随 result.Errors 是否为空。</summary>
-    internal static string Envelope(LineReport result)
+    private static EnvelopeDto CreateEnvelope(LineReport result)
     {
         ErrorDto? error = result.Ok
             ? null
-            : new ErrorDto("partial_failure", $"{result.Errors.Length} path(s) skipped");
-        return Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: result.Ok, result, error));
+            : new ErrorDto("partial_failure", $"{result.Errors.Count} path(s) skipped");
+        return new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: result.Ok, result, error);
+    }
+
+    internal static string Envelope(LineReport result) => Serialize(CreateEnvelope(result));
+
+    // 不构造整份 UTF-16 报告。输出仍经过已装配的标准流，保留终端编码和断管处理。
+    internal static void WriteEnvelope(LineReport result, TextWriter output)
+    {
+        using var stream = new JsonTextStream(output);
+        JsonSerializer.Serialize(stream, CreateEnvelope(result), EnvelopeType);
+        stream.Finish();
+        output.WriteLine();
     }
 
     /// <summary>I/O / 用法失败：ok=false、result=null。</summary>
@@ -63,6 +75,35 @@ internal static class JsonOut
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
 
-    private static string Serialize(EnvelopeDto envelope)
-        => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+    private static JsonTypeInfo<EnvelopeDto> EnvelopeType => (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto));
+
+    private static string Serialize(EnvelopeDto envelope) => JsonSerializer.Serialize(envelope, EnvelopeType);
+
+    private sealed class JsonTextStream(TextWriter output) : Stream
+    {
+        private readonly Decoder decoder = new UTF8Encoding(false, true).GetDecoder();
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> bytes)
+        {
+            Span<char> chars = stackalloc char[4096];
+            while (!bytes.IsEmpty)
+            {
+                decoder.Convert(bytes, chars, flush: false, out int used, out int written, out _);
+                output.Write(chars[..written]);
+                bytes = bytes[used..];
+            }
+        }
+
+        internal void Finish() => decoder.GetChars([], Span<char>.Empty, flush: true);
+        public override void Flush() => output.Flush();
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
 }

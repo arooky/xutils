@@ -18,7 +18,7 @@ python scripts/regression.py run --check version-source --evidence .ci-local/sou
 python scripts/regression.py verify --evidence .ci-local/source-01
 ```
 
-`directory-scale` 是可单独运行的目录对照。两个目录各提供 Sizex、Emptyx、Linex 的同平台旧新程序，Linux 需有 GNU `/usr/bin/time`。它在新证据目录下临时创建 5 万个同级文件、空目录和多层小文件，交替执行三轮。夹具生成和删除不计入各程序耗时。按预先设定的内容检查逻辑字节、空项、行数和结果顺序，再对照两版完整结果。原始双流、样本、程序摘要和计量方法保存在 `directory-scale/measure`。峰值为每轮整个进程的工作集或最大 RSS，耗时含启动和输出。比较同机同配置的中位数并检查各轮离散程度，不能由单次波动推断提速。硬链接、权限错误和扫描时目录变化另用单品专项核实。
+`directory-scale` 是可单独运行的目录对照。两个目录各提供 Sizex、Emptyx、Linex 的同平台旧新程序，Linux 需有 GNU `/usr/bin/time`。它在新证据目录下临时创建 5 万个同级文件、空目录和多层小文件，交替执行三轮。Sizex 对照单路和四路并发，Emptyx 校验全部空项，Linex 分别只统计 txt 文件和完整输出所有文件明细。夹具生成和删除不计入各程序耗时。按预先设定的内容检查逻辑字节、空项、行数和结果顺序，再对照两版完整结果。原始双流、样本、程序摘要和计量方法保存在 `directory-scale/measure`。峰值为每轮整个进程的工作集或最大 RSS，耗时含启动和输出。比较同机同配置的中位数并检查各轮离散程度，不能由单次波动推断提速。硬链接、权限错误和扫描时目录变化另用单品专项核实。
 
 新克隆用上面的 `version-source` 检查已提交的源码和设计。只改根首页或用户入口时，用 `python scripts/regression.py run --check delivery --evidence .ci-local/docs-01` 核对文档生成结果，并对照实际示例、工具说明和手册。首页检查核对命令链接与目录覆盖，不规定段落顺序、措辞和示例组合，也不要求源码首页与发行首页逐字相同。阅读效果按[规范 §6](../conventions.md#6-测试)对照认可的参照和实际渲染审阅。
 

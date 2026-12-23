@@ -15,7 +15,7 @@ internal static partial class CommandRuntime
 
     internal static Stream OpenResponseFile(string path) => OpenRegularInput(path, path, followLinks: true);
 
-    private static Stream OpenRegularInput(string nativePath, string displayPath, bool followLinks)
+    private static Stream OpenRegularInput(string nativePath, string displayPath, bool followLinks, int bufferSize = 4096)
     {
         SafeFileHandle handle = OpenValidated(nativePath, displayPath, directory: false, followLinks);
         try
@@ -32,7 +32,7 @@ internal static partial class CommandRuntime
                         throw new IOException("file is locked");
                 }
             }
-            return new FileStream(handle, FileAccess.Read);
+            return new FileStream(handle, FileAccess.Read, bufferSize);
         }
         catch { handle.Dispose(); throw; }
     }

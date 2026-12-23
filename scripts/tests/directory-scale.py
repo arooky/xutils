@@ -19,13 +19,14 @@ CASES = {
     "parallel": ("sizex", ["--jobs", "4"]),
     "empty": ("emptyx", []),
     "lines": ("linex", ["--extensions", "txt"]),
+    "lines-all": ("linex", []),
 }
 
 
 def prepare(root, count):
     """摘要按创建顺序记录相对名、类型和实际写入内容，不受随机根目录影响。"""
     signature = hashlib.sha256()
-    expected = dict(files=0, dirs=1, bytes=0, empty=[], text=[])
+    expected = dict(files=0, dirs=1, bytes=0, empty=[], paths=[])
 
     def create(path, data=None):
         signature.update(path.relative_to(root).as_posix().encode() + b"\0")
@@ -38,8 +39,7 @@ def prepare(root, count):
             signature.update(b"F" + len(data).to_bytes(8) + data)
             expected["files"] += 1
             expected["bytes"] += len(data)
-            if path.suffix == ".txt":
-                expected["text"].append(str(path.relative_to(root.parent)))
+            expected["paths"].append(str(path.relative_to(root.parent)))
             if not data:
                 expected["empty"].append((str(path.relative_to(root.parent)), "file"))
 
@@ -61,13 +61,14 @@ def prepare(root, count):
         create(path)
         for n in range(64):
             create(path / f"part-{n:02d}.txt", b"x\n\n")
-    expected["text"].sort()
+    expected["paths"].sort()
+    expected["text"] = [path for path in expected["paths"] if path.endswith(".txt")]
     expected["empty"].sort()
     expected["sha256"] = signature.hexdigest()
     return expected
 
 
-def validate(tool, envelope, fixture):
+def validate(tool, envelope, fixture, *, all_files=False):
     check(envelope["tool"] == tool and envelope["ok"] is True and envelope["error"] is None,
           f"{tool} 返回了错误")
     row = envelope["result"]
@@ -81,8 +82,8 @@ def validate(tool, envelope, fixture):
               and row["empty_files"] == len(items) - 128, "空项顺序、种类或计数错误")
     else:
         empty = {path for path, kind in fixture["empty"] if kind == "file"}
-        paths = fixture["text"]
-        written = len(paths) - len(empty)
+        paths = fixture["paths" if all_files else "text"]
+        written = sum(path not in empty for path in paths)
         check(not row["errors"] and [item["path"] for item in row["items"]] == paths
               and row["files"] == len(paths) and row["lines"] == written * 2
               and row["empty"] == row["nonempty"] == written and row["longest"] == 1,
@@ -105,9 +106,10 @@ def run(root, report, fixture, repeat):
                 prefix = f"{round_no + 1}-{name}-{label}"
                 report["current"] = dict(case=name, label=label, prefix=prefix, argv=[binary["path"], *args])
                 envelope, row = TIMER["measure"](root.parent, prefix, binary, args, 0)
-                result = validate(tool, envelope, fixture)
+                result = validate(tool, envelope, fixture, all_files=name == "lines-all")
                 # 串行和并行还须相互等价，包括文件系统实际报告的分配体积。
-                check(result == expected.setdefault(tool, result), f"{prefix} 结果有差异")
+                key = tool if tool == "sizex" else name
+                check(result == expected.setdefault(key, result), f"{prefix} 结果有差异")
                 check(row["ms"] > 0 and row["peak_bytes"] > 0, f"{prefix} 缺少资源读数")
                 report["samples"].append(dict(**report.pop("current"), **row, round=round_no + 1,
                                               streams={k: digest(root.parent / (prefix + "." + k))

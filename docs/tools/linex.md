@@ -1,6 +1,6 @@
 # linex — 文本行统计器
 
-> 版本：v0.7.1 · 技术栈：C#/.NET · 修订：2026-12-22 · 路径清单的设计记录
+> 版本：v0.7.2 · 技术栈：C#/.NET · 修订：2026-12-23 · 路径清单的设计记录
 
 [日常用法与示例](../user/tools/linex.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -12,6 +12,14 @@
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 </details>
+
+## v0.7.2 批量目录扫描
+
+在含有多层子目录的目录中运行 `linex --extensions txt --json .`。每次展开目录只枚举一遍，先读本层文件，再按子目录名称的 Ordinal 降序深度优先进入子树。重复传入目录仍会复查。最终文件明细按显示路径的 Ordinal 升序输出，行命中再按行号排序。每个输入目录内，遍历错误按发现顺序列在文件读取错误之前，后者按路径升序排列。
+
+- [.NET 的目录枚举](https://learn.microsoft.com/dotnet/api/system.io.directory.enumeratefilesystementries?view=net-10.0)允许逐项取名，重新遍历会再次查询目录。可在 PowerShell 中用 `[IO.Directory]::EnumerateFileSystemEntries('.')` 核对本层名称。目录不存在或禁止列出时会抛出异常。Linex 需要固定次序，并避免把枚举中途失败的目录当作完整输入，因此每层取完名称后才处理，复用同一列表的尾段排序并保留待访问的子目录。仍按原顺序复查各项属性，包括扩展名不匹配的项。文件与祖先目录仍核验实际句柄。扫描期间的变化可能导致跳过或错误，不提供文件系统快照。
+- 同一次调用的普通文件复用读取缓冲区。每份文本独立判断 UTF-8、BOM、二进制前缀、换行和命中。统计完成后，报告接管明细列表，JSON 用[源生成的流式序列化](https://learn.microsoft.com/dotnet/api/system.text.json.jsonserializer.serialize?view=net-10.0)分块交给原标准输出。内存仍随未访问的目录项、祖先深度、去重键、统计明细、错误和命中数增长。文本与 JSON 保留相同的报告范围。
+- 验收对照同机同构建类型的三轮完整结果及分配量，覆盖至少 5 万同级文件、扩展名全部排除、独立小文件、深层和多空目录。核对权限不足、目录变动、链接与硬链接、重复输入、管道、坏编码和部分失败。耗时与内存分别报告，不新增文件数上限。
 
 ## v0.7.1 路径去重与分块统计
 
@@ -96,7 +104,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.7.1`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.7.2`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -364,14 +372,14 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.7.1`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.7.2`）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -401,7 +409,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -441,7 +449,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -479,7 +487,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -521,7 +529,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "linex",
   "ok": false,
   "result": {
@@ -635,7 +643,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.1`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.2`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 

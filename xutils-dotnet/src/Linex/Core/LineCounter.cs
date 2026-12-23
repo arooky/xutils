@@ -18,7 +18,7 @@ internal readonly record struct LineStats(
 internal readonly record struct Utf8Count(LineStats Stats, TextMetrics? Metrics);
 
 /// <summary>一份文本一个计数器。只保留跨块状态和确实需要输出的命中，不保留行正文。</summary>
-internal sealed class LineCounter(string source, int? longerThan, bool textMetrics)
+internal ref struct LineCounter(string source, int? longerThan, bool textMetrics)
 {
     private int lines, empty, longest, length;
     private int b040, b4180, b81120, b121;

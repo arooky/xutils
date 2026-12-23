@@ -45,18 +45,18 @@ internal sealed record LineReport(
     long Nonempty,
     int Longest,
     string? LongestPath,
-    FileStat[] Items,
-    SkipError[] Errors,
+    IReadOnlyList<FileStat> Items,
+    IReadOnlyList<SkipError> Errors,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     int? LongerThan = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    LongLineHit[]? Hits = null,
+    IReadOnlyList<LongLineHit>? Hits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     HistogramCounts? Histogram = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     TextMetrics? Metrics = null)
 {
-    internal bool Ok => Errors.Length == 0;
+    internal bool Ok => Errors.Count == 0;
 
     /// <summary>-q 人类轨：四个整数；启用文本量度时在其后追加 bytes scalars words。</summary>
     internal string ToQuietLine()
@@ -123,7 +123,7 @@ internal sealed record LineReport(
     /// <summary>--longer-than 人类轨：每行 path:line length。</summary>
     internal string ToLongerThanHuman()
     {
-        if (Hits is null || Hits.Length == 0)
+        if (Hits is null || Hits.Count == 0)
         {
             return "";
         }
@@ -145,7 +145,7 @@ internal sealed record LineReport(
     /// <summary>--longer-than -q：每行 path:line。</summary>
     internal string ToLongerThanQuiet()
     {
-        if (Hits is null || Hits.Length == 0)
+        if (Hits is null || Hits.Count == 0)
         {
             return "";
         }

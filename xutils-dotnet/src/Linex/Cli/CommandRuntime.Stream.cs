@@ -6,12 +6,27 @@ namespace Linex;
 
 internal static partial class CommandRuntime
 {
+    private const int BlockSize = 64 * 1024;
+
+    // 一次调用串行读取。只共享原始字节的存储，计数器和有效字节范围属于单份文本。
+    private sealed class FileBatch : IDisposable
+    {
+        private byte[]? buffer;
+        internal byte[] Buffer => buffer ??= ArrayPool<byte>.Shared.Rent(BlockSize);
+        internal HashSet<string> Seen { get; } = new(PathComparer);
+        internal List<string> Entries { get; } = [];
+
+        public void Dispose()
+        {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
     /// <summary>只读取一次。前缀探测按原始偏移计数，跨块暂存的 UTF-8 字节不重复探测。</summary>
     internal static Utf8Count? CountStream(Stream input, string path, bool checkBinary,
-        int? longerThan, List<LongLineHit>? hits, bool textMetrics)
+        int? longerThan, List<LongLineHit>? hits, bool textMetrics, byte[]? sharedBuffer = null)
     {
-        const int blockSize = 64 * 1024;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(blockSize);
+        byte[] buffer = sharedBuffer ?? ArrayPool<byte>.Shared.Rent(BlockSize);
         try
         {
             var counter = new LineCounter(path, longerThan, textMetrics);
@@ -19,7 +34,7 @@ internal static partial class CommandRuntime
             int prefix = checkBinary ? 8192 : 0;
             bool binary = false;
             int read;
-            while ((read = input.Read(buffer, remaining, blockSize - remaining)) != 0)
+            while ((read = input.Read(buffer, remaining, BlockSize - remaining)) != 0)
             {
                 if (prefix > 0)
                 {
@@ -37,7 +52,7 @@ internal static partial class CommandRuntime
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            if (sharedBuffer is null) ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
     }
 
