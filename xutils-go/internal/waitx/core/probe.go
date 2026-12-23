@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -213,32 +214,41 @@ func probeHTTPAuth(ctx context.Context, rawURL, contains string, expect []int, i
 		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: redactHTTPText(err.Error())}
 	}
 	defer resp.Body.Close()
-	window, readErr := readContentWindow(resp.Body)
-	if readErr != nil && !errors.Is(readErr, io.EOF) {
-		return ProbeResult{OK: false, Message: readErr.Error(), Detail: fmt.Sprintf("status %d", resp.StatusCode)}
-	}
+	return inspectHTTPResponse(resp, contains, expect, user)
+}
+
+func inspectHTTPResponse(resp *http.Response, contains string, expect []int, user string) ProbeResult {
+	msg := fmt.Sprintf("status %d", resp.StatusCode)
 	authNote := ""
 	if user != "" {
 		authNote = " basic user " + user
 	}
 	if !statusMatches(resp.StatusCode, expect) {
-		return ProbeResult{
-			OK:      false,
-			Message: fmt.Sprintf("status %d", resp.StatusCode),
-			Verbose: fmt.Sprintf("status %d%s", resp.StatusCode, authNote),
-			Detail:  fmt.Sprintf("status %d body %d bytes", resp.StatusCode, len(window)),
+		return ProbeResult{Message: msg, Verbose: msg + authNote, Detail: msg + " body skipped"}
+	}
+
+	// 状态符合时仍需读到正常 EOF。未读完的正文既不能证明就绪，也不能证明缺少子串。
+	var window []byte
+	var size int64
+	var err error
+	if contains == "" {
+		size, err = io.Copy(io.Discard, resp.Body)
+	} else {
+		window, err = readContentWindow(resp.Body)
+	}
+	if err != nil {
+		return ProbeResult{Message: redactHTTPText(err.Error()), Detail: msg, incomplete: true}
+	}
+	var detail string
+	if contains == "" {
+		detail = fmt.Sprintf("%s body %d bytes", msg, size)
+	} else {
+		detail = fmt.Sprintf("%s window %d bytes", msg, len(window))
+		if !bytes.Contains(window, []byte(contains)) {
+			return ProbeResult{Message: "missing substring", Verbose: "missing substring" + authNote, Detail: detail}
 		}
 	}
-	if contains != "" && !bytes.Contains(window, []byte(contains)) {
-		return ProbeResult{
-			OK:      false,
-			Message: "missing substring",
-			Verbose: "missing substring" + authNote,
-			Detail:  fmt.Sprintf("status %d window %d bytes", resp.StatusCode, len(window)),
-		}
-	}
-	msg := fmt.Sprintf("status %d", resp.StatusCode)
-	return ProbeResult{OK: true, Message: msg, Verbose: msg + authNote, Detail: fmt.Sprintf("%s window %d bytes", msg, len(window))}
+	return ProbeResult{OK: true, Message: msg, Verbose: msg + authNote, Detail: detail}
 }
 
 func statusMatches(code int, expect []int) bool {
@@ -254,23 +264,39 @@ func statusMatches(code int, expect []int) bool {
 }
 
 func readContentWindow(r io.Reader) ([]byte, error) {
-	buf := make([]byte, 0, 32*1024)
-	tmp := make([]byte, 32*1024)
+	// 小响应按需扩容。填满窗口后直接覆盖最老的字节，避免每读一块都复制整个窗口。
+	buf := make([]byte, 32*1024)
+	pos := 0
+	full := false
 	for {
-		n, err := r.Read(tmp)
-		if n > 0 {
-			buf = append(buf, tmp[:n]...)
-			if len(buf) > contentWindow {
-				buf = append([]byte(nil), buf[len(buf)-contentWindow:]...)
-			}
-		}
+		n, err := r.Read(buf[pos:])
+		pos += n
 		if err == io.EOF {
-			return buf, nil
+			break
 		}
 		if err != nil {
-			return buf, err
+			return nil, err
+		}
+		if pos == len(buf) {
+			if len(buf) == contentWindow {
+				pos, full = 0, true
+			} else {
+				grown := make([]byte, min(2*len(buf), contentWindow))
+				copy(grown, buf)
+				buf = grown
+			}
 		}
 	}
+	if !full {
+		return buf[:pos], nil
+	}
+	// EOF 时从 pos 起才是窗口开头。原地旋转一次，保留跨环的字面匹配。
+	if pos > 0 && pos < len(buf) {
+		slices.Reverse(buf[:pos])
+		slices.Reverse(buf[pos:])
+		slices.Reverse(buf)
+	}
+	return buf, nil
 }
 
 func shortenNetErr(err error) string {

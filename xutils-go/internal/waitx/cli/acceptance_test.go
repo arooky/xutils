@@ -52,20 +52,35 @@ func TestWaitxRuntimeHelper(t *testing.T) {
 		fmt.Println("child")
 	case "exit7":
 		os.Exit(7)
-	case "cancel":
+	case "cancel", "cancel-http":
 		if err := prepareWaitxSignalConsole(); err != nil {
 			t.Fatal(err)
 		}
-		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer pc.Close()
 		argv := []string{"--json", "--once", "--timeout", "15s"}
 		if args[2] == "invert" {
 			argv = append(argv, "--invert")
 		}
-		argv = append(argv, "udp", pc.LocalAddr().String(), "--", os.Args[0], "-test.run=^TestWaitxRuntimeHelper$", "--", "echo")
+		var pc net.PacketConn
+		httpStarted := make(chan struct{})
+		if args[0] == "cancel-http" {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, "ready")
+				w.(http.Flusher).Flush()
+				close(httpStarted)
+				<-r.Context().Done()
+			}))
+			defer srv.Close()
+			argv = append(argv, "--contains", "ready", "http", srv.URL)
+		} else {
+			var err error
+			pc, err = net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			argv = append(argv, "udp", pc.LocalAddr().String())
+		}
+		argv = append(argv, "--", os.Args[0], "-test.run=^TestWaitxRuntimeHelper$", "--", "echo")
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, args[1], argv...)
@@ -75,9 +90,17 @@ func TestWaitxRuntimeHelper(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		_ = pc.SetReadDeadline(time.Now().Add(2 * time.Second))
-		if _, _, err := pc.ReadFrom(make([]byte, 8)); err != nil {
-			t.Fatal(err)
+		if pc != nil {
+			_ = pc.SetReadDeadline(time.Now().Add(2 * time.Second))
+			if _, _, err := pc.ReadFrom(make([]byte, 8)); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			select {
+			case <-httpStarted:
+			case <-time.After(2 * time.Second):
+				t.Fatal("未收到 HTTP 探测")
+			}
 		}
 		started := time.Now()
 		want, err := sendWaitxSignal(cmd.Process, args[3])
@@ -453,17 +476,19 @@ func TestOptimizedBinaryAcceptance(t *testing.T) {
 	})
 	for _, sig := range waitxRuntimeSignals() {
 		for _, invert := range []string{"normal", "invert"} {
-			t.Run("cancel_"+sig+"_"+invert, func(t *testing.T) {
-				ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-				defer cancel()
-				cmd := exec.CommandContext(ctx, helper, "-test.run=^TestWaitxRuntimeHelper$", "--", "cancel", bin, invert, sig)
-				cmd.Env = append(os.Environ(), "WAITX_RUNTIME_HELPER=1")
-				out, err := cmd.CombinedOutput()
-				if err != nil {
-					t.Fatalf("隔离信号辅助进程：%v %s", err, out)
-				}
-				t.Log(string(out))
-			})
+			for _, mode := range []string{"cancel", "cancel-http"} {
+				t.Run(mode+"_"+sig+"_"+invert, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+					defer cancel()
+					cmd := exec.CommandContext(ctx, helper, "-test.run=^TestWaitxRuntimeHelper$", "--", mode, bin, invert, sig)
+					cmd.Env = append(os.Environ(), "WAITX_RUNTIME_HELPER=1")
+					out, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("隔离信号辅助进程：%v %s", err, out)
+					}
+					t.Log(string(out))
+				})
+			}
 		}
 	}
 }

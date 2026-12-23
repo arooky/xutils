@@ -431,6 +431,8 @@ func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
 	}
 	if kind == core.KindHTTP {
 		printFlagGroup(w, fs, "HTTP筛选", []string{"contains", "expect-status", "method", "header", "user", "insecure"})
+		fmt.Fprintln(w, "状态符合时 GET 要读完正文，--contains 只检查末尾 1 MiB。只查响应头可用 --method HEAD。")
+		fmt.Fprintln(w, "正文读取失败时，--invert 也不会启动后续命令。")
 		fmt.Fprintln(w, "账号密码仅用于请求，不写入结果；--insecure会跳过证书校验。")
 	}
 	fmt.Fprintln(w, "\n示例（--once只检查一次，不持续等待）：")

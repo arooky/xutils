@@ -1,8 +1,18 @@
 # waitx — 等到条件成立
 
-> 状态：v0.11.2 Linux 进程名与反向判断 · 技术栈：Go · 版本目标：0.11.2
+> 状态：v0.11.3 HTTP 响应完整性与正文窗口 · 技术栈：Go · 版本目标：0.11.3
 
 [日常用法与示例](../user/tools/waitx.md) · [源码版本核对](../workflow/version-index.md)
+
+## v0.11.3 HTTP 响应完整性与正文窗口
+
+用本机回环桩声明 15 字节的正文，只发 7 字节后断开。Windows curl 8.23.0 的 `curl URL` 会写出这 7 字节并返回 18，`curl -I URL` 改发 HEAD，收到响应头即返回 0。正常发送 503 和完整正文时，curl 默认也返回 0。Waitx 继续用状态码判断就绪，默认 GET 还要求正文正常读完。服务只提供长连接时，如支持 HEAD，可以显式用 `waitx --once --method HEAD http URL`。
+
+旧版读取超过 1 MiB 的正文后，每个新块都会触发整段窗口复制。现在状态不符即关闭响应，状态符合且未指定 `--contains` 时边读边丢弃，指定时循环覆盖尾部窗口，读完后最多重排一次。窗口上限沿用 1 MiB，传输长度不限。Go 的 [HTTP 客户端](https://pkg.go.dev/net/http#Client.Do)可能预读或在关闭后自行排空少量数据，不能据此推算网络流量。
+
+旧版会把正文中断误作反向条件成立。状态符合后，正文截断、自动解压失败或读取超时都不能证明条件为否。此时 `--once` 正反向均返回 1，等待模式继续重试，总时限到期返回 124，均不执行后续命令。未收到响应头时的连接失败、单次无应答，以及已确定的非期望状态仍可满足 `--invert`。
+
+验收使用回环服务核对状态码、HEAD、重定向、压缩、截断和持续发送的响应，检查取消、连接释放与后续命令次数。窗口用跨块、跨环、越界和尾部命中对照原始字节，并用 `BenchmarkHTTPContentWindow` 比较小正文与超过窗口数倍的正文分配量。
 
 ## v0.11.2 Linux 进程名与反向判断
 
@@ -28,7 +38,7 @@ Linux 的 `/proc/<pid>/comm` 在名字之后附加一个 LF。给受控进程命
 
 `waitx [--invert] --timeout 2s <类型> <目标> [-- 命令 [参数...]]` 对七种条件使用同一个总时限。每次探测前和判定就绪前都检查剩余时间。先处理已收到的取消信号，再判定总时限。恰好到期或已经超时都返回 124，即使最后一次正向探测成功、反向条件成立或文件刚达到稳定时长。文本模式只向 stderr 报告超时。JSON 的 `ok` 和 `result.satisfied` 均为 `false`，`error.code` 为 `timeout`，保留探测次数和最后一次消息，省略 `result.exec`。两种模式均不启动后续命令。
 
-单次网络探测超时只表示该次无应答。总时限还有余量时，`--invert` 仍可据此就绪。`--timeout 0` 取消总时限，`--once` 只判定一次，两者的单次时限见 §2.2。沿用串行探测、原有上下文和文件采样状态，阻塞的系统调用可能延迟返回。按时就绪后只执行一次命令，子进程独立于等待时限。
+单次网络探测无应答且总时限还有余量时，`--invert` 仍可据此就绪。HTTP 已收到期望状态后的正文读取超时属于观察不完整，不能据此就绪。`--timeout 0` 取消总时限，`--once` 只判定一次，两者的单次时限见 §2.2。沿用串行探测、原有上下文和文件采样状态，阻塞的系统调用可能延迟返回。按时就绪后只执行一次命令，子进程独立于等待时限。
 
 验收用注入时钟固定在截止前、截止时和截止后，核对退出码、结果与执行次数。实物用本地静默 UDP 对照单次超时与总超时，用回环 TCP、HTTP 和本地文件核对正常就绪，另验权限失败、稳定窗口、信号取消和运行时间长于等待时限的子进程。
 
@@ -135,7 +145,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.11.2` |
+| `-V, --version` | 版本，输出 `waitx 0.11.3` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -192,12 +202,13 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 - `--user <name:password>`：仅 `http`。以第一个 `:` 分割；用户名 trim 后必须非空。缺 `:` 或空用户 → 输入无效（退出码 **3**）。空密码合法。发出 `Authorization: Basic <base64(user:password)>`（UTF-8，标准库 `SetBasicAuth`）。与 `--header` 同现时先 Add 自定义头，再 `Set` Authorization，故 `--user` 覆盖同名头。
 - `--method` / `--header` / `--user` 仅对 `http` 合法；用于 `file` / `tcp` / `pid` / `unix` / `name` / `udp` → 用法错误（退出码 **2**）。
 - 不跟随重定向（3xx 除非出现在 `--expect-status` 否则不算满足）。
-- 默认期望状态码 200–299；`--expect-status` 存在时改为精确匹配列表。
-- `--contains`：响应体按 UTF-8 解释，窗口规则同 file（≤1 MiB 全文，否则尾部 1 MiB）。HEAD 通常无响应体，按空窗口匹配（I/O 事实，不特殊放行）。
+- 默认期望状态码 200–299，`--expect-status` 存在时改为精确匹配列表。状态不符即返回 `status N`，不等待正文。状态符合后，需读到正常 EOF 才能判定就绪或缺少子串。
+- `--contains` 按 UTF-8 字节做字面匹配。正文至多 1 MiB 时检查全文，更长时只检查最后 1 MiB。按 Go `net/http` 交付的正文计算，自动解压 gzip 时使用解压后的字节。HEAD 按空窗口匹配。
+- `-vv` 的 `body skipped` 表示状态不符，Waitx 未主动读取正文。读完后，未指定 `--contains` 时报告实际读取的正文字节数，指定时报告用于匹配的窗口长度。
 - TLS：默认用系统 CA；`--insecure` 仅对 `https://` 跳过校验。
 - 连接失败、TLS 失败、非期望状态码、body 不含子串：未满足。DNS 暂时失败同样未满足（与 tcp 一致）。401/403 按状态码规则判定（缺省非 2xx 即未满足）。
 - 不做请求体、非 GET/HEAD 方法。JSON / 人类轨 / `-v` 不得打印明文密码（可打 username；不得回显 `Authorization` 头或 base64 凭证）。HTTP 是 I/O；测试用 `httptest` 校验 Authorization 头，禁止公网门禁。桩要求 Basic 时：有 `--user` 且凭证正确 → 退出 **0**；无 `--user` 的 `--once` → 退出 **1**。
-- v0.9.1：每次探测 `Clone` 出独立 `http.Transport`。成功、状态不符、缺子串、读失败、拨号失败等**所有返回路径**都必须 `CloseIdleConnections`，不得把该次 keep-alive 空闲连接留到进程退出。先读完并关闭响应体，再关空闲连接。回收测试只用 `httptest` localhost，禁止公网。
+- 每次探测 `Clone` 出独立 `http.Transport`。成功、状态不符、缺子串、读失败、拨号失败等**所有返回路径**都必须 `CloseIdleConnections`，不得把该次 keep-alive 空闲连接留到进程退出。收到响应时先关闭响应体，再关空闲连接。回收测试只用 `httptest` localhost，禁止公网。
 
 #### `pid <pid>` — 等到该 PID 不存在（v0.4）
 
@@ -273,7 +284,7 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 |------|-------------------------|------------------------------|
 | `file` | 路径不存在，**或**为 0 字节普通文件（空约定见下） | 路径存在且不是 0 字节普通文件（非空文件、目录、非普通文件） |
 | `tcp` | 连不上（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | TCP 三次握手成功 |
-| `http` | 非期望状态，或连接/TLS 失败，或 `--contains` 未命中（即正向探测不满足） | 正向探测满足（期望状态且可选子串命中） |
+| `http` | 非期望状态、连接或 TLS 失败、响应头超时，或完整正文的窗口未命中 | 正向探测满足，或已收到期望状态但正文读取失败 |
 | `pid` | 该 PID **存在**（`alive`；含权限不足仍视为存在） | 该 PID 不存在（`not found`） |
 | `unix` | 连不上（路径不存在、非套接字、拒绝、超时；与正向「未满足」同一集合） | AF_UNIX 流套接字 connect 成功 |
 | `name` | 可见进程的名字读取完整且 **零匹配**（`not found`） | 至少有一个匹配进程（`alive`） |
@@ -512,7 +523,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -536,7 +547,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -564,7 +575,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -591,7 +602,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -618,7 +629,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -651,7 +662,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -675,7 +686,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -699,7 +710,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -728,7 +739,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -755,7 +766,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -909,7 +920,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `linux-x64` / `osx-arm64` | `waitx` |
 
 - 历史版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `waitx 0.11.2`。
+- `-V/--version` 输出 `waitx 0.11.3`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 
