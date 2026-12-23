@@ -423,7 +423,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     if (report.kind == QueryKind::Maps) {
         const bool color = !opts.quiet && std::getenv("NO_COLOR") == nullptr && color_on(opts);
         for (const auto& rec : report.maps) {
-            out << core::escape_mapping_text(rec.path);
+            out << core::escape_table_text(rec.path);
             if (!opts.quiet) {
                 out << '\t';
                 if (color) out << "\x1b[32m";
@@ -522,10 +522,11 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         out << pid;
         if (with_name) {
             out << '\t';
+            const auto text = core::escape_table_text(name);
             if (color) {
-                out << "\x1b[32m" << name << "\x1b[0m";
+                out << "\x1b[32m" << text << "\x1b[0m";
             } else {
-                out << name;
+                out << text;
             }
         }
         if (with_addr) {

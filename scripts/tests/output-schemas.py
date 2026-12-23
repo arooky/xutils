@@ -1,6 +1,7 @@
 """以本机指定实物验证机器接口的格式、业务状态和错误输出。依赖支持 Draft 2020-12 的 jsonschema 4.x。"""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 import hashlib
 import json
@@ -70,6 +71,20 @@ def observe(executable, cwd):
             if proc.poll() is None:
                 proc.kill()
                 proc.communicate()
+
+
+@contextmanager
+def process_name():
+    """只修改本校验进程的 Linux comm。尾部的 CR、LF 均是名字本身的一部分。"""
+    comm = Path("/proc/self/comm")
+    previous = comm.read_bytes().removesuffix(b"\n")
+    name = f"px{os.getpid()}\r\n"
+    try:
+        comm.write_bytes(name.encode())
+        check(comm.read_bytes() == name.encode() + b"\n", "未能构造特殊进程名")
+        yield name
+    finally:
+        comm.write_bytes(previous)
 
 
 def contract(tool, executable, schemas, cwd):
@@ -561,6 +576,11 @@ def contract(tool, executable, schemas, cwd):
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             port = str(listener.getsockname()[1])
+            if sys.platform == "linux":
+                with process_name() as name:
+                    items = run("--json", "port", port)["result"]["listeners"]
+                    check(any(x["pid"] == os.getpid() and x["name"] == name for x in items),
+                          "端口归属必须保留内核换行符之前的进程原名")
             plain = run("--json", "port", port)
             check("diagnostics" not in plain, "默认无诊断")
             evidence = run("--json", "--explain", "port", port)

@@ -223,6 +223,7 @@
 
 [用法](docs/user/tools/ownx.md) · [完整参考](docs/tools/ownx.md)
 
+- **[0.12.2](docs/tools/ownx.md#v0122-linux-进程名与文本列)** Linux 查询端口归属时只移除内核追加的一次换行。JSON 保留进程名末尾原有的回车和换行。
 - **[0.12.1](docs/tools/ownx.md#v0121-linux-端口查询按需查找持有者)** Linux 查询 TCP 或 UDP 端口时，没有匹配项就跳过进程文件描述符扫描。共享同一套接字的多个进程仍会分别列出。
 - **0.12.0** `--explain` 解释占用结论、可见依据和无法归属的记录，文本说明写入标准错误。
 - **0.11.0** `--diagnostics` 说明查询范围、匹配情况和读取限制。文本说明写入标准错误，JSON 增加顶层 `diagnostics`。未找到匹配项仍可能有人占用资源。诊断不提升权限，退出码不变。`--completion` 支持 Bash、Zsh 和 PowerShell，补全时不查询进程或服务。

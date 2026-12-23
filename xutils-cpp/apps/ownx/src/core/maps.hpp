@@ -25,7 +25,7 @@ struct MapsData {
 bool parse_mapping_line(std::string_view line, MappingRecord& record, bool& keep);
 MapsData read_mapping_stream(std::istream& input);
 std::string mapping_address(std::uint64_t value);
-std::string escape_mapping_text(std::string_view text);
+std::string escape_table_text(std::string_view text);
 void sort_mappings(std::vector<MappingRecord>& maps);
 
 // Windows 区域遍历的窄测试缝；生产与错误路径测试共用此推进/失败逻辑。

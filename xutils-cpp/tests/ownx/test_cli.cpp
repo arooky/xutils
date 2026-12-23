@@ -39,6 +39,9 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <poll.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #endif
 
 namespace {
@@ -1768,6 +1771,35 @@ TEST_CASE("ownx port 非法端口退出 3") {
 }
 
 #if defined(__linux__)
+TEST_CASE("Linux 监听进程的 comm 保留末尾换行，文本行转义控制字符") {
+    std::array<char, 16> saved{};
+    REQUIRE(::prctl(PR_GET_NAME, saved.data(), 0L, 0L, 0L) == 0);
+    auto listener = bind_loopback();
+    REQUIRE(listener.ok);
+    const auto port = std::to_string(listener.port);
+    const std::string name = "job\t\\\r\n";
+    REQUIRE(::prctl(PR_SET_NAME, name.c_str(), 0L, 0L, 0L) == 0);
+    const auto machine = run_ownx({"--json", "port", port});
+    const auto text = run_ownx({"--no-color", "port", port});
+    const auto quiet = run_ownx({"-q", "port", port});
+    const auto restored = ::prctl(PR_SET_NAME, saved.data(), 0L, 0L, 0L);
+    close_loopback(listener);
+    REQUIRE(restored == 0);
+    REQUIRE(machine.exit_code == 0);
+    const auto json = nlohmann::json::parse(machine.out);
+    const auto& rows = json.at("result").at("listeners");
+    const auto self = std::find_if(rows.begin(), rows.end(), [](const auto& r) {
+        return r.at("pid") == current_pid();
+    });
+    REQUIRE(self != rows.end());
+    CHECK(self->at("name") == name);
+    REQUIRE(text.exit_code == 0);
+    CHECK(text.out.find(std::to_string(current_pid()) + "\tjob\\x09\\\\\\x0d\\x0a\n") != std::string::npos);
+    REQUIRE(quiet.exit_code == 0);
+    CHECK(quiet.out.find(std::to_string(current_pid()) + "\n") != std::string::npos);
+    CHECK(quiet.out.find("job") == std::string::npos);
+}
+
 TEST_CASE("file 只对可见范围下结论，拒绝权限不能抹掉可信持有者") {
     namespace fs = std::filesystem;
     const auto root = fs::temp_directory_path() / ("ownx-fd-" + std::to_string(getpid()));

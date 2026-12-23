@@ -22,7 +22,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'ownx 0.12.1' -and $r.StdErr.Length -eq 0 }
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'ownx 0.12.2' -and $r.StdErr.Length -eq 0 }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -86,7 +86,7 @@ if ($needOwnx) {
                 -Validate { param($r)
                     $o = $r.StdOut | ConvertFrom-Json
                     $d = $o.diagnostics
-                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.12.1' -and
+                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.12.2' -and
                         $o.result.port -eq $ownxPort -and $o.result.listeners.pid -contains $PID -and
                         $d.observation -ceq 'observed' -and $d.scope -ceq 'tcp_listeners' -and
                         $d.limited -is [bool] -and (

@@ -102,7 +102,7 @@ TEST_CASE("maps JSON 精度、空模型与人类轨安全转义同源") {
     CHECK(err.str().find("map_count=1") != std::string::npos);
     opts.quiet = true; out.str(""); err.str(""); write_query(out, err, model, opts);
     CHECK(out.str() == "/a\\x09\\x0a\\x1b\\\\中文\n"); CHECK(err.str().empty());
-    CHECK(escape_mapping_text("\xc2\x9b\xe2\x80\xa8") == "\\u009b\\u2028");
+    CHECK(escape_table_text("\xc2\x9b\xe2\x80\xa8") == "\\u009b\\u2028");
     model.maps.clear(); model.exit_code = 1; model.error = ErrorInfo{"no_mapping", "无映射"};
     opts.json = true; out.str(""); write_query(out, err, model, opts);
     const auto empty = nlohmann::json::parse(out.str());

@@ -83,7 +83,7 @@ std::string mapping_address(std::uint64_t value) {
     return "0x" + std::string(buf.data(), end);
 }
 
-std::string escape_mapping_text(std::string_view text) {
+std::string escape_table_text(std::string_view text) {
     std::string out;
     constexpr char hex[] = "0123456789abcdef";
     for (std::size_t i = 0; i < text.size(); ++i) {

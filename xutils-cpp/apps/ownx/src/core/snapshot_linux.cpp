@@ -70,7 +70,8 @@ std::string read_comm(std::uint32_t pid, const std::string& proc_root = "/proc")
     std::ostringstream ss;
     ss << in.rdbuf();
     std::string s = ss.str();
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+    // procfs 仅追加一个 LF。名字本身末尾的 CR、LF 也是有效字节。
+    if (!s.empty() && s.back() == '\n') {
         s.pop_back();
     }
     return s;
