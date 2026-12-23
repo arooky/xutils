@@ -35,11 +35,11 @@
 
 [ResponseFileInput](../../xutils-dotnet/shared/XUtils.Cli/ResponseFileInput.cs) 已隔离普通文件打开及非普通对象拒绝。Gitrecent、Gitwhy、Jsoncheck、Kvx、Newerx、Runx 由产品适配器调用，保留本地异常与错误呈现。六工具专项记录该边界原有的验证范围。
 
-[Gitrecent](../../xutils-dotnet/src/Gitrecent/Cli/ResponseFileCache.cs)、[Gitwhy](../../xutils-dotnet/src/Gitwhy/Cli/ResponseFileCache.cs)、[Runx](../../xutils-dotnet/src/Runx/Cli/ResponseFileCache.cs) 已出现相近的替换缓存、内容缓存与显式栈。若修复深层展开、重复读取或循环检测，三者可能因同一原因变化。下一步只评估本次解析内的展开和缓存，不把业务参数绑定、命令定位或异常文案移入公共层。
+Diffline、Gitrecent、Gitwhy、Jsoncheck、Kvx、Newerx、Runx 只在本次解析内复用[响应文件展开和计量](../../xutils-dotnet/shared/XUtils.Cli/ResponseExpansion.cs)。七个项目各自显式链接这份源码。共享程序集不编译它，也不引入命令行解析库。文件打开、业务绑定、字面量、参数终止符与错误呈现仍由各工具决定。
 
-反例见 [Timex](../../xutils-dotnet/src/Timex/Cli/ResponseFileCache.cs) 的原始替换委托与冻结状态、[Linex](../../xutils-dotnet/src/Linex/Cli/ResponseFileCache.cs) 的产品打开入口。按文件字面身份缓存、按平台忽略大小写、遇别名合并路径会产生不同读取次数。不能把重复引用当成循环，也不能用全局缓存让后续调用看到前次内容。
+Unix 打开时保留目录链接、普通文件和 `..` 的顺序。同一文件的不同路径写法可能分别读取。缓存命中仍计入累计限额，活动引用链才用于判断循环。普通重复引用、冻结后的重新绑定和新一次命令解析分别检查。Gitrecent 同一条 1,500 层链引用两次应只读 1,500 个文件，同时累计 3,000 次引用。
 
-提取条件是三个候选分别对照现有实现。固定嵌套、重复、循环、大小写别名、引用空格、首行 BOM、文件缺失、被替换和非普通文件。逐项比较分词、错误定位、读取次数、解析后是否再次打开及原生 AOT 输出。Gitrecent 另保留两次引用同一条 1500 层链时实际读取 1500 次、最终限制生效且不误判循环的断言。见[响应输入测试](../../scripts/tests/response-input.Tests.py)与[增量复核](skip-audit.md)。
+[Timex](../../xutils-dotnet/src/Timex/Cli/ResponseFileCache.cs) 使用原始替换委托与冻结状态，[Linex](../../xutils-dotnet/src/Linex/Cli/ResponseFileCache.cs) 使用自己的打开入口，两者未接入此次展开逻辑。用[响应文件实物检查](../../scripts/tests/response-input.Tests.py)对照常用参数、失败原因、原始路径、缓存重用和各项上限。原有打开器的独立检查仍保留。
 
 ## 4. Git 子进程
 

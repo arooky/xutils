@@ -21,7 +21,7 @@ public class KeyDiffTests
         Assert.Empty(result.StdErr);
         using var document = JsonDocument.Parse(result.StdOut);
         JsonElement envelope = document.RootElement.Clone();
-        Assert.Equal("0.11.1", envelope.GetProperty("version").GetString());
+        Assert.Equal("0.11.2", envelope.GetProperty("version").GetString());
         Assert.Equal("diff", envelope.GetProperty("command").GetString());
         Assert.Equal(expected == 0, envelope.GetProperty("ok").GetBoolean());
         return envelope;

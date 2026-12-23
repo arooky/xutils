@@ -190,7 +190,7 @@ public class ManCliTests
         CliResult r = KvxCli.Run("man");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.StartsWith(".TH KVX", r.StdOut);
-        Assert.Contains("kvx 0.11.1", r.StdOut);
+        Assert.Contains("kvx 0.11.2", r.StdOut);
     }
 
     [Fact]

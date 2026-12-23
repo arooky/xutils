@@ -277,7 +277,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.8.1\n", r.StdOut);
+        Assert.Equal("gitwhy 0.8.2\n", r.StdOut);
     }
 
     [Theory]
@@ -342,7 +342,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.8.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.2", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);

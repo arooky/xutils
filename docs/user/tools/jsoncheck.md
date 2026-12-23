@@ -154,3 +154,9 @@ jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
 定位错误时区分 JSON 语法错误与节点不存在。逐行独立的 JSON 数据应明确选择 JSONL 输入。
 
 [完整参数、结果与退出码](../../tools/jsoncheck.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)
+
+## 用文件传入参数
+
+将参数写入 `args.rsp`，在命令行用 `@args.rsp` 读取。嵌套的文件名也从当前工作目录查找。Unix 先进入链接指向的目录再处理 `..`。`--` 后以 `@` 开头的命令行参数仍是要检查的 JSON 文件路径。
+
+一次命令的响应文件合计最多 8 MiB、65,536 个分词、4,096 次引用。重复引用也计入，超限返回 2。遇到限制时可去掉重复引用、缩短清单或分批运行。

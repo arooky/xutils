@@ -24,8 +24,8 @@ def query(name,args,code,check=lambda q:True):
  rows.append(dict(name=name,args=args,cwd=str(repo),exit=q.returncode,expected=code,stdout_base64=base64.b64encode(q.stdout).decode(),stderr_base64=base64.b64encode(q.stderr).decode(),passed=bool(passed)));save();return q
 
 def model(q):
- x=json.loads(q.stdout);return x['ok'] and x['tool']=='gitwhy' and x['version']=='0.8.1' and not q.stderr
-query('版本',['-V'],0,lambda q:q.stdout.decode().strip()=='gitwhy 0.8.1' and not q.stderr)
+ x=json.loads(q.stdout);return x['ok'] and x['tool']=='gitwhy' and x['version']=='0.8.2' and not q.stderr
+query('版本',['-V'],0,lambda q:q.stdout.decode().strip()=='gitwhy 0.8.2' and not q.stderr)
 query('根帮助',['-h'],0,lambda q:'示例:' in q.stdout.decode() and '--completion' in q.stdout.decode() and '退出码:' not in q.stdout.decode() and not q.stderr)
 for name,args in [('最后变更',['README.md']),('JSON',['--json','README.md']),('follow',['--follow','README.md']),('line',['--line','1','README.md']),('history',['--history','2','README.md']),('lines',['--lines','1:2','README.md']),('revision',['--revision','HEAD','--line','1','README.md'])]:
  query('帮助例-'+name,args,0,lambda q:bool(q.stdout) and not q.stderr)
@@ -53,7 +53,7 @@ for name in ['args.rsp','history.rsp','bom.rsp','literal.rsp']:query('响应-'+n
 for name,args,code in [('循环',['@cycle.rsp'],2),('缺失响应',['@missing.rsp'],2),('目录响应',['@.'],2),('缺路径',[],2),('多路径',['gitwhy','README.md'],2),('未知选项',['--bogus','--','gitwhy'],2),('行号',['--line','0','gitwhy'],3),('区间',['--lines','2:1','gitwhy'],3),('互斥',['--line','1','--lines','1:2','gitwhy'],2),('工件混路径',['--man','gitwhy'],2),('补全混业务',['--completion','bash','--json'],2),('man false',['--man=false'],2),('非法shell',['--completion','fish'],2),('无历史',['--json','missing.txt'],4),('附加bool不是路径',['--stat=gitwhy'],2)]:
  query('负例-'+name,args,code)
 for shell in ['bash','zsh','pwsh']:query('工件-'+shell,['--completion',shell],0,lambda q:bool(q.stdout) and not q.stderr)
-query('手册',['--man'],0,lambda q:'.TH GITWHY' in q.stdout.decode() and '0.8.1' in q.stdout.decode() and not q.stderr)
+query('手册',['--man'],0,lambda q:'.TH GITWHY' in q.stdout.decode() and '0.8.2' in q.stdout.decode() and not q.stderr)
 q=query('非BMP人类',['中文 文件😀.txt'],0,lambda q:'合成作者😀' in q.stdout.decode('utf-8') and '初始中文😀' in q.stdout.decode('utf-8'))
 with (root/'human-output.bin').open('wb') as out:r=subprocess.run([str(exe),'中文 文件😀.txt'],cwd=repo,env=env,stdout=out,stderr=subprocess.PIPE,timeout=10)
 rows.append(dict(name='文件与管道精确字节',passed=r.returncode==0 and not r.stderr and (root/'human-output.bin').read_bytes()==q.stdout));save()

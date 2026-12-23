@@ -29,7 +29,7 @@ for command in ['', 'inspect','get','diff','check','completion','man']:
   # 用法中的kvx man与示例相同，重复执行安全。
   text=line.strip().split('#')[0].strip().split('>')[0].split('|')[0].strip();tokens=shlex.split(text)[1:]
   call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens and '--keys-only' not in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
-call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.11.1')
+call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.11.2')
 def key_result(c):
  result=json.loads(c.stdout)
  return not c.stderr and result['ok'] is False and result['error']['code']=='not_identical' and result['result']==dict(keys_only=True,identical=False,only_left=['B'],only_right=[],duplicates=[dict(key='A',left_count=2,right_count=1)])

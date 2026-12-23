@@ -279,7 +279,7 @@ public partial class CliTests
 
         CliResult explicitJson = RunWithStdin("{\"a\":1}", "--json", "--input-format", "json", "-");
         Assert.Equal(ExitCodes.Ok, explicitJson.Exit);
-        Assert.Equal("0.14.0", Envelope(explicitJson.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.14.1", Envelope(explicitJson.StdOut).GetProperty("version").GetString());
         Assert.False(Envelope(explicitJson.StdOut).GetProperty("result").TryGetProperty("record_line", out _));
     }
 

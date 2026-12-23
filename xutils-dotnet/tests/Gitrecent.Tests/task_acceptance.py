@@ -40,7 +40,7 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.12.0' and v['result']['commit_count']==n
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.12.1' and v['result']['commit_count']==n
 help=run('帮助任务语言及21例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
 run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
 run('例2近7天JSON',['--days','7','--json'],check=count(3))

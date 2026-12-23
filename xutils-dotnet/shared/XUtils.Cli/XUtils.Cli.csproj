@@ -4,5 +4,9 @@
     <IsPackable>false</IsPackable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- 只有采用响应展开器的工具才显式编入此源码，公共程序集不引入 System.CommandLine。 -->
+    <Compile Remove="ResponseExpansion.cs" />
+  </ItemGroup>
   <ItemGroup><InternalsVisibleTo Include="XUtils.Cli.Tests" /></ItemGroup>
 </Project>

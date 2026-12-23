@@ -823,7 +823,7 @@ public partial class CliTests
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
         Assert.Equal(code, env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.1", env.GetProperty("version").GetString());
         Assert.DoesNotContain(Sentinel, r.StdOut);
         Assert.DoesNotContain(Sentinel, r.StdErr);
         Assert.Equal("", r.StdErr);

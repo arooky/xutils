@@ -19,6 +19,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="../../shared/XUtils.Cli/ResponseExpansion.cs" Link="Cli/ResponseExpansion.cs" />
     <ProjectReference Include="../../shared/XUtils.Cli/XUtils.Cli.csproj" />
     <PackageReference Include="System.CommandLine" Version="2.0.10" />
   </ItemGroup>
