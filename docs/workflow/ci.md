@@ -10,7 +10,7 @@
 
 ## 日常检查
 
-[ci.yml](../../.github/workflows/ci.yml) 在同一个 Linux 作业中运行。运行名称取 PR 标题，校验从基线到 PR 源提交的每条提交标题。范围由 [ci.py](../../scripts/ci.py) 和 [回归清单](../../scripts/regression-checks.json) 决定。
+[ci.yml](../../.github/workflows/ci.yml) 在同一个 Linux 作业中运行。运行名称取 PR 标题，校验从基线到 PR 源提交的每条提交标题。新增合并节点提示人工核对保留理由，排除平台临时生成的 PR 合并节点。范围由 [ci.py](../../scripts/ci.py) 和 [回归清单](../../scripts/regression-checks.json) 决定。
 
 - 普通说明文档检查改动页的本地文件链接。只改根 `README.md` 或 `docs/user/README.md` 时，额外运行 `delivery` 检查，不构建产品。该检查核对命令目录覆盖、手册链接和生成结果，不固定首页文案或示例组合。产品设计核对当前版本声明。首页阅读效果需审阅实际渲染，示例行为仍需在本地用可信实物验证。
 - 单工具选对应测试。共享库、依赖、构建入口和通用夹具按影响扩展。重命名同时看新旧路径。无法核实 PR 差异时直接报错，不扩大到三栈构建。

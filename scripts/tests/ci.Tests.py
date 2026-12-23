@@ -329,6 +329,16 @@ class Contract(unittest.TestCase):
             paths = diff(base, head)
             self.assertEqual(set(paths), {old, new})
             self.assertEqual(ci.affected_tools(paths), {'urlx', 'retryx'})
+            # PR 平台生成的临时合并结果用于选测，只有源分支自身的合并需要提示。
+            git('checkout', '-qb', 'preview', base)
+            git('merge', '--no-ff', '-qm', 'test(ci): 核对路径变更', head)
+            merged = git('rev-parse', 'HEAD')
+            with contextlib.redirect_stderr(io.StringIO()) as messages:
+                self.assertEqual(set(diff(base, merged)), {old, new})
+                self.assertEqual(messages.getvalue(), '')
+                ci.check_commits(base, merged)
+                self.assertIn(git('rev-parse', '--short', merged), messages.getvalue())
+            git('checkout', '-q', 'master')
             with self.assertRaisesRegex(ValueError, '基线'):
                 diff('b'*40, head)
             with self.assertRaisesRegex(ValueError, 'master'):
