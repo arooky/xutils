@@ -1,6 +1,6 @@
 # 开发导航
 
-只想使用工具，请从[用户入口](../user/README.md)或[按任务找工具](../user/tasks.md)开始。此页服务构建、修改和维护工作，历史资料继续留在原目录。
+使用命令请看[入门示例](../user/README.md)。准备修改代码时，先选择一个工具，确认它的用法、实现和测试位置。
 
 ## 从单个工具开始
 
@@ -16,40 +16,27 @@ python -B scripts/dev.py test whichx --dry-run
 
 普通推送没有 CI 入口。已有面向 master 的 PR 时，向其源分支推送会更新 PR，启用 Actions 后按差异选择检查。需要双平台候选时，按[手动候选说明](../workflow/ci.md#获取手动候选)核对来源与校验值。候选不会自动发布。
 
-## 推荐阅读顺序
+## 找到对应的设计和测试
 
-1. [CLI 规范](../conventions.md)：唯一规范事实源，先理解命令、双流、退出码、JSON、版本与隔离规则。
-2. [工具设计入口](../user/tasks.md)：选择具体工具后打开它的设计文档，确认已批准范围、限制和验收条件；新工具使用[设计模板](../templates/tool-design-template.md)。
-3. [版本与安装审计](../workflow/version-index.md)分别核实源码、标签、包和安装结果。
-4. [CI/CD 说明](../workflow/ci.md)与[工作流](../workflow/README.md)：了解本地与远端门禁、证据、独立分支/工作树及任务交接；分发包维护另见[分发说明](../workflow/distribution.md)。
+从[任务列表](../user/tasks.md)找到工具。`docs/user/tools/` 中的手册提供可操作的示例，`docs/tools/` 中的同名文件说明参数、输出、退出码和限制。新增工具可从[设计模板](../templates/tool-design-template.md)开始。
 
-已有工具继续做什么、何时停止，见[维护目标与停止条件](maintenance.md)：按完整能力包填写代表任务、默认输出与资源接受条件，区分修复、候选和交付阶段。
-
-维护评审先看三十款工具的分级及下一项证据和[共享实现评估](reuse-assessment.md)。核对机器行为可查[当前实物](output-schemas.md)、[旧版读者](schema-compat.md)和[测试跳过项](skip-audit.md)。
-
-逐工具代表任务、七维能力边界、终端证据与三栈组件维护责任，见 [CLI 外部契约覆盖索引](cli-contract-coverage.md)；支持能力、历史验收与待证事项分别记录。
-
-修改 .NET 工具前先按[工具链与依赖准备](dotnet-toolchain.md)选择固定 SDK/runtime、保持漏洞审计并准备任务内缓存；准备失败和定点恢复也从此入口查。
-
-修改 Go 工具、依赖或测试前，按 [Go race 与漏洞检查](go-quality.md)准备固定工具，在 Windows/Linux x64 运行本地门禁；查看 race 覆盖边界、模块级公告和实际 SKIP，不把本地通过写成 F10 云端通过。
+- 修改命令行为前，先核对 [CLI 规范](../conventions.md) 和[命令契约](cli-contract-coverage.md)。
+- 修改结构化输出时，核对 [JSON 示例与 Schema](output-schemas.md) 和[旧版读者兼容性](schema-compat.md)。
+- 修改公共实现前，确认[共享范围](reuse-assessment.md)，按[测试指南](testing.md)选择受影响的工具，并查看[跳过项](skip-audit.md)。
+- 准备交付时，核对[版本与安装结果](../workflow/version-index.md)，再看[合入方式](../workflow/README.md)和[发行步骤](../workflow/distribution.md)。
 
 ## 从哪里改起
 
 新克隆先检查源码版本。版本与标签、技能镜像、分发包、工具链和三栈实物的检查入口见[本地持续回归](testing.md)。
 
-- [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。
-- [Go 命令入口](../../xutils-go/cmd/)与[内部实现](../../xutils-go/internal/)：同一 module，按工具组织实现与测试。
-- [C++ 工具源码](../../xutils-cpp/apps/)、[测试](../../xutils-cpp/tests/)与[CMake 配置](../../xutils-cpp/CMakeLists.txt)：CMake/vcpkg 管理构建及依赖。
-- [辅助脚本](../../scripts/)与[样本生成器](../../samples/generate.ps1)：构建/验收入口和可重复夹具；不要把真实用户数据用于试验。
+| 技术栈 | 实现和测试 | 开发环境 |
+| --- | --- | --- |
+| C# | [源码](../../xutils-dotnet/src/) · [测试](../../xutils-dotnet/tests/) | [固定 SDK 与 Native AOT](dotnet-toolchain.md) |
+| Go | [命令](../../xutils-go/cmd/) · [实现和测试](../../xutils-go/internal/) | [测试、竞争检测和漏洞检查](go-quality.md) |
+| C++ | [应用](../../xutils-cpp/apps/) · [库](../../xutils-cpp/libs/) · [测试](../../xutils-cpp/tests/) | [CMake、vcpkg 与检测器](cpp-quality.md) |
 
-C++ 本地构建、完整 CTest、检测器和发布冒烟命令见 [C++ 本地质量门禁](cpp-quality.md)。
+[开发脚本](../../scripts/README.md)提供专项检查入口。需要文件样本时，可用[样本生成器](../../samples/generate.ps1)在独立目录创建，避免将实际用户数据带入测试。
 
-构建测试应按具体工具设计、现有[CI 配置](../../.github/workflows/ci.yml)和[门禁说明](../workflow/ci.md)选择对应栈与平台。C++ 默认 preset 为 Debug，验收 Release 时要显式设置构建配置；.NET 发布检查须包含 AOT，交叉编译不能代替目标平台执行。当前权威命令放在这些原入口，本页不再复制一份会漂移的构建清单。
+## 维护资料
 
-## 开发流程与资料分层
-
-接手前核查 Git 和工作树。把修复、回归、相关设计与示例一起交付。分支隔离、测试复用、合入和标签见[开发与合入](../workflow/README.md)。
-
-- **用户资料**：[使用入口](../user/README.md)、[任务导航](../user/tasks.md)、[安装更新](../user/install.md)、[工具更新记录](../../CHANGELOG.md)。
-- **开发依据**：[规范](../conventions.md)、[工具设计](../user/tasks.md)、[设计模板](../templates/tool-design-template.md)；不在导航页另造契约。
-- **维护与历史**：[工作流索引](../workflow/README.md)、批次记录、阶段评估。历史判断不自动等于当前产品状态。
+评估后续改动时可查工具现状和[维护目标](maintenance.md)。历史依据按批次和评审归档。

@@ -1,6 +1,16 @@
-# scripts 用途与维护入口
+# 开发脚本
 
-开发时先看[开发任务与可选 mise](../docs/development/mise.md)。可直接执行 `python -B scripts/dev.py check` 查看工具版本与路径。`build whichx --dry-run` 和 `test whichx --dry-run` 只展开命令。提交与协作见[开发与合入](../docs/workflow/README.md)。
+在仓库根目录运行。示例使用 Python 3.12 及以上版本，Linux 上可将 `python` 换成 `python3`。
+
+| 任务 | 从这里开始 |
+| --- | --- |
+| 查看工具链版本和路径 | `python -B scripts/dev.py check` |
+| 构建一个工具 | `python -B scripts/dev.py build whichx` |
+| 测试一个工具 | `python -B scripts/dev.py test whichx` |
+| 查看专项检查和所需输入 | `python -B scripts/regression.py list` |
+| 准备发行、预览或恢复中断的发布 | [发行步骤](../docs/workflow/distribution.md) |
+
+构建和测试命令加 `--dry-run` 可先检查调用计划。技术栈的准备步骤见[开发导航](../docs/development/README.md)。使用 mise 时见[任务说明](../docs/development/mise.md)。
 
 ## 检查根帮助中的第一条示例
 
@@ -33,7 +43,7 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 
 ## .NET 工具链入口
 
-人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)。轻量 `dotnet-checkout` 已登记到 repository/ci-contract；真实 SDK 版本生成守护属于独立 dotnet 集合，要求显式固定 host 和已存在的任务缓存输入，不自动下载 SDK、不替代产品矩阵。这里只改变本地登记，历史 F10 的远端失败和停止记录不变。以下文件也是本清单的一部分：
+[工具链说明](../docs/development/dotnet-toolchain.md)介绍如何准备固定版本和恢复缓存。`dotnet-checkout` 使用临时仓库验证检出与构建条件。涉及真实 SDK 的检查须指定已安装的 host 和独立缓存目录。
 
 | 路径 | 用途 | 依赖与副作用 |
 |---|---|---|
@@ -48,17 +58,17 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 |---|---|---|
 | `dev.py` | 按工具名或技术栈检查、构建与测试，转交打包和预览 | Python 3.12+。检查及构建测试的 `--dry-run` 不生成产物，执行时使用实际技术栈 |
 | `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 按变更选择，无需安装 mise 或产品工具链 |
-| `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，预览写全新目录并使用临时签名，生成过程不上传 |
-| `publish.py` | 处理审核后的正式发布 | `check` 离线核验，`draft` 准备草稿和附件，`finish` 提交公开手册并发布，`scoop` 更新清单，`site` 按需请求部署，`verify` 只读回验。见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
+| `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，使用 PowerShell 7 渲染文档，预览写全新目录并使用临时签名，生成过程不上传 |
+| `publish.py` | 处理审核后的正式发布 | `check` 离线核验，`draft` 准备草稿和附件，`finish` 发布并核对标签，`site` 部署软件源，`scoop` 核验在线文件后更新清单，`verify` 只读回验。见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
 | `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 单品打包、本机预览和正式发行均拒绝含开发路径的输入 |
 | `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
 | `openssl-runtime-paths.patch`、`tests/build-paths.Tests.py` | 隔离 OpenSSL 默认运行路径，检查原生程序与重链材料的构建配置 | 仅修改构建目录内的端口副本 |
 | `channels/reuse.py` | 按受信历史登记复用已发行的同版本单品 | 只用原件，不以相同版本替换内容 |
 | `tests/reuse.Tests.py` | 核对同版本复用和异常阻断 | 不发布 |
-| `channels/windows.py` | 从 Windows 便携目录生成单品 ZIP、Scoop bucket 及待审 WinGet 清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
-| `channels/linux.py` | 制作 Linux 单品压缩包、Debian 包和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
-| `candidate.py` | 下载指定运行的原始候选，正式签名前再核对 | 仅授权后只读访问私仓 Actions，测试使用模拟接口 |
-| `tests/delivery.Tests.py` | 核对两个首页、手册、交付输入和发布边界 | 按变更选择，使用临时材料和模拟远端 |
+| `channels/windows.py` | 为 Scoop 生成 ZIP 和 bucket 清单，另存 WinGet 待审清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
+| `channels/linux.py` | 制作 DEB 和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
+| `candidate.py` | 下载指定运行的原始候选，正式签名前再核对 | 仅授权后读取项目 Actions，测试使用模拟接口 |
+| `tests/delivery.Tests.py` | 核对文档链接、上传附件、渠道更新和中断恢复 | 按变更选择，使用临时材料和模拟远端 |
 | `tests/windows-channel.Tests.py` | Windows 清单、摘要和许可检查 | 日常 CI，使用临时文件 |
 | `tests/linux-channel.Tests.py` | Linux 输入、材料和签名选择检查 | 日常 CI，独立于 APT 实装 |
 | `tests/scoop-lifecycle.ps1` | 从本地预览验证 Scoop 生命周期 | Windows PowerShell 7.4+，使用 Scoop 副本与隔离目录 |

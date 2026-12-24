@@ -1,7 +1,5 @@
 # 本地持续回归
 
-Urlx 有界 fuzz 的轻量 `urlx-fuzz-contract` 登记到 repository；真实变异只属于显式 `urlx-fuzz` 集合或 `urlx-fuzz-native` ID，不进入 ci-contract。运行前提交并保持工作树干净，使用固定原生 Go 与独占缓存；Windows/Linux 分别运行，命令、预算、失败输入保全与重放见 [专项说明](urlx-fuzz.md)。有限变异与普通 seed、全模块 Go 质量门禁分别报告；F10 云端继续停止。
-
 从仓库根运行下列命令。入口使用 Python 3.12+，执行阶段还需要 Git。Windows 使用 `python`，Linux 可换为 `python3`。请选用本机原生 PowerShell 7，WSL 中用 Linux Git 能正常读取的 clone。完整版本检查需要本地 `master`、产品标签及历史提交；无需访问项目 Actions。
 
 ```text
@@ -41,6 +39,7 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 | dotnet | .NET 产品源码检出属性、公共构建输入、版本生成或工具链策略 | 真实 Git 检出与合成工程的 SDK 生成/增量/配置拒绝；显式提供固定 SDK host 和已存在的任务缓存目录，两平台各跑。不等于完整 solution、产品 AOT、smoke 或发布认证 |
 | go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
 | cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
+| urlx-fuzz | 对 Urlx 运行限时模糊测试 | 两个平台分别在干净工作树上使用固定版本的 Go 和独占缓存。`urlx-fuzz-native` 执行实际变异，`repository` 中的 `urlx-fuzz-contract` 只检查脚本行为。预算、失败样本和重放见[专项说明](urlx-fuzz.md) |
 | ci-contract | 候选或公共编排修改 | 版本、打包、篡改、路由、来源和渠道的工程回归。日常按依赖选取子集，见[检查范围](../workflow/ci.md) |
 
 共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
@@ -50,7 +49,7 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 | version-index | 修改版本来源或标签解析 | 当前 SHA 的 30 工具与附注标签 |
 | version-source、version-contract | 日常 CI 或源码/设计/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
 | daily-help-contract、daily-examples-contract、go-skip-audit-contract | 修改帮助检查器、首例执行器、首例清单或 Go 跳过审计 | 使用合成文本、进程结果和临时证据的自测；纳入 repository 与 ci-contract，不替代产品实跑 |
-| delivery、candidate、windows-channel、linux-channel、reuse、privacy | 修改渠道、公开材料或发行输入 | 本地核对来源、站点模板、签名、摘要、同版复用、故障恢复与路径扫描。Scoop 与 APT 的[实物升级验收](../workflow/distribution.md#隔离验证)另做 |
+| delivery、candidate、windows-channel、linux-channel、reuse、privacy | 修改渠道、公开材料或发行输入 | 本地核对来源、签名、站点快照、同版复用、故障恢复与路径扫描。Scoop 与 APT 的[实物升级验收](../workflow/distribution.md#隔离验证)另做 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
