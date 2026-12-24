@@ -1,20 +1,26 @@
-# urlx · 检查链接里的参数
+# urlx · 拆开网址查看路径和参数
 
-在本机拆分网址，不发起网络请求。未给出的分量可显示为空。
+把完整网址放在引号里，防止 Shell 将 `&` 当作控制符。下面的命令只解析字符串，不会访问网页。
 
-```sh
-urlx "https://user@example.com:8443/api?a=1#result"
+```console
+$ urlx 'https://example.org/docs?q=hello&lang=zh'
+scheme: https
+host: example.org
+port:
+path: /docs
+query:
+  q = hello
+  lang = zh
 ```
 
-## 查看查询参数
+这里没有显式指定端口，所以 `port` 为空。想从脚本中只取主机名，可以把结构化结果交给 [jsoncheck](jsoncheck.md)。
 
-想看地址、路径和查询参数时，可直接传入完整 URL。引号可以防止 shell 把 & 当作控制符。
-
-```sh
-urlx 'https://example.org/docs?q=hello&lang=zh'
+```console
+$ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result/host -
+"example.org"
 ```
 
-查看主机、路径和两个查询参数。此操作不会请求网页。
+查询参数可能带有令牌，复制到终端或分享结果前先移除敏感信息。
 
 ## 核对带转义的地址
 
@@ -57,9 +63,5 @@ if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($script -join "`n")) }
 ```
 
 输入 `urlx jo` 后按 Tab 补成 `join`。输入 `urlx join --norm` 后按 Tab 补成 `--normalize`。脚本不会拿 URL 或查询参数当候选。Shell 本身仍可能保存输入历史。
-
-## 使用提示
-
-URL 可能包含访问令牌。排错时用无敏感信息的示例，不要分享带真实凭据的链接。
 
 [完整参数、结果与退出码](../../tools/urlx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

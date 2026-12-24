@@ -1,12 +1,18 @@
-# kvx · 读取配置中的一个键
+# kvx · 查配置文件里的键和值
 
-在 `app.env` 中写入一行 `DB_HOST=localhost`。用示例文件练习，避免展示真实密码。
+要确认应用的配置文件里写了什么，先在 `app.env` 中保存一行 `DB_HOST=localhost`。不要拿真实密码做练习。
 
-```sh
-kvx get app.env DB_HOST
+```console
+$ kvx get app.env DB_HOST
+source   app.env
+key      DB_HOST
+exists   true
+value    localhost
 ```
 
-查询 DB_HOST 的值，结果应包含 localhost。
+同一个键有多次赋值时，`get` 显示最后一次。要确定进程实际继承了什么，再查 [envx](envx.md)。应用加载配置时还可能做变量替换。
+
+如果只想[比较两份配置的键](#对照两份配置只看键和重复次数)，用 `diff --keys-only` 避免暴露原值。部署前可以[按模板检查必需项](#部署前按模板检查)。
 
 ## 核对文件结构
 
@@ -14,7 +20,7 @@ kvx get app.env DB_HOST
 kvx inspect app.env
 ```
 
-先看键数和键名，再核对拼写和格式。加 `--json` 后，`result.count` 表示不同键的数量，`result.duplicate_count` 表示有重复赋值的键数。同一键出现多次时，`get` 取最后一次赋值。
+先看键数和键名，再核对拼写和格式。加 `--json` 后，`result.count` 表示不同键的数量，`result.duplicate_count` 表示有重复赋值的键数。
 
 用 `get --json` 查询时，缺键返回 1，`error.code` 为 `missing_key`，`result.exists` 为 false，`value` 和 `line` 都为 null。文件不存在则返回 4，`error.code` 为 `not_found`，整个 `result` 为 null。
 
@@ -68,16 +74,10 @@ kvx check --rules rules.json app.env --json
 
 `required` 是必填的键名数组，可以为空。`types` 只能限制已列出的键，类型和模板检查相同。两个布尔开关默认关闭。拒绝未知字段、重复字段、重复键和注释，规则无效返回 3。规则文件不能用 `-`，也不能同时使用模板、命令行类型或检查开关。`--format` 仅指定目标的格式，除 auto 外可用 `-` 作为目标。
 
-## 使用提示
-
-先用 inspect 确认键名再用 get 取值。分享结果前检查配置中是否含有秘密。
-
-遇到复杂配置时先确认支持的格式与限制。应用自己的变量替换规则可能与文件中的原文不同。
-
-[完整参数、结果与退出码](../../tools/kvx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)
-
 ## 用文件传入参数
 
 将参数写入 `args.rsp`，在命令行用 `@args.rsp` 读取。嵌套的文件名也从当前工作目录查找。Unix 先进入链接指向的目录再处理 `..`。命令行中 `--` 后的参数按字面传递。不要在响应文件里保存机密值。
 
 一次命令的响应文件合计最多 8 MiB、65,536 个分词、4,096 次引用。重复引用也计入，超限返回 2。遇到限制时可去掉重复引用、缩短清单或分批运行。
+
+[完整参数、结果与退出码](../../tools/kvx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

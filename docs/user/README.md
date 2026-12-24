@@ -49,4 +49,4 @@ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result
 
 [路径与文件](tasks.md#路径与文件) · [文本与配置](tasks.md#文本与配置) · [进程与网络](tasks.md#进程与网络) · [执行与环境检查](tasks.md#执行与环境检查) · [Git 查询](tasks.md#git-查询)
 
-遇到找不到命令、版本不符或中文乱码，请看[安装与排错](install.md#排错)。在源码仓库中还可运行[六个跨工具练习](task-chains.md)，需要 Python 3 和 Git。
+遇到找不到命令、版本不符或中文乱码，请看[安装与排错](install.md#排错)。想组合使用多个命令，可以从[六个跨工具练习](task-chains.md)任选一项。

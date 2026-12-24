@@ -1,145 +1,90 @@
 # 按任务找工具
 
+按手上的线索选择任务。点表格第一列的问题，打开对应手册，查看需要准备的文件、输出示例和常见问题。还没安装时，先看[安装指南](install.md)。
+
+[路径与文件](#路径与文件) · [文本与配置](#文本与配置) · [进程与网络](#进程与网络) · [执行与环境检查](#执行与环境检查) · [Git 查询](#git-查询)
+
+[读懂结果和退出码](#怎么读第一条结果) · [传递文件清单](#把文件清单交给另一个命令) · [检查中文管道](#检查中文管道) · [六个跨工具练习](task-chains.md)
+
 ## 刚安装，先试这三条
 
-在终端里逐条执行。只要对应的程序已在 PATH 中，就不需要下载示例文件、启动服务或进入源码目录。
+按已安装的工具任选一条。在 PowerShell 或 Bash 中运行，无需准备文件。
 
-| 想确认什么 | 可以直接执行 | 看哪里 |
-|---|---|---|
-| 会找到哪份程序 | `whichx whichx` | [whichx](tools/whichx.md) 给出在搜索路径中找到的程序位置。Shell 别名和函数另查。 |
-| 中文路径能否正确显示 | `pathx normalize 资料/临时/../说明.txt` | [pathx](tools/pathx.md) 去掉中间的临时目录，保留“资料”和“说明.txt”。分隔符依平台而定，不会创建文件。 |
-| 能否看懂地址中的参数 | `urlx 'https://example.org/docs?q=hello&lang=zh'` | [urlx](tools/urlx.md) 分开显示地址各部分。此操作不会发起连接。请用 PowerShell 或 POSIX Shell 保留单引号。 |
-
-遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。
-
-用命令的 `--version` 查看本机版本。想核对当前提交中 30 个工具各自的版本，可在仓库根目录运行 `python -B scripts/version-index.py --scope source`，详见[版本索引](../workflow/version-index.md)。更新内容见[变更记录](../../CHANGELOG.md)。
-
-## 需要多个工具时
-
-[六个可复现的跨工具练习](task-chains.md)覆盖提交前检查、构建产物、运行环境、磁盘增长、端口归属和部署配置。先用 `--version` 核对版本，旧安装可能不包含新增选项。
-
-暂存后又改了文件？`gitrecent --staged --files-only --existing -0` 交给 Linex 的是路径，读到的是磁盘上的新内容。要核对索引中的字节，用 `gitrecent --staged-content` 指定单个文件，见[只检查准备提交的内容](task-chains.md#只检查准备提交的内容)。
-
-## 从一条线索继续排查
-
-### 查看这次运行里哪个服务最常出现
-
-先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求标准输出每行是一个 JSON 对象，`msg` 和 `service` 都是字符串。记录和导出的日志可能包含敏感内容。下面用 Bash 将原始字节保存到新文件，每一步成功才运行下一步。
-
-```sh
-runx output record --stream stdout --raw > run.jsonl &&
-  jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/service --assert string:/msg run.jsonl &&
-  logx --input-format jsonl --stats --group-by service --top 5 --json run.jsonl
-```
-
-在 `result.stats.by_field` 中按出现次数查看 `groups`，`omitted` 是未展示的命中条数。字段检查通过后，Logx 仍可能因时间格式或级别类型错误返回 3。若日志还含数字 `status`，可以[按服务和状态码统计次数](task-chains.md#确认日志质量后再统计)，或[比较各服务的 503 占比](task-chains.md#各服务的请求中有多少返回-503)。
-
-### 区分模板缺项、环境未设置和运行环境变化
-
-假设模板和实际文件中都应有 XR_CONFIG，进程也应设置该变量。在私有新目录准备只含一行 `XR_CONFIG` 的 vars.txt。下列命令不会把配置文件载入进程。
-
-```sh
-kvx check --template template.env target.env --non-empty
-envx --check --non-empty XR_CONFIG
-driftx snapshot --scope env --env-state-only --vars-file vars.txt state.json
-driftx check --use-snapshot-scope state.json
-```
-
-前两条分别检查文件与进程。最后一条可在稍后执行。状态快照还会核对默认变量，忽略非空值之间的变化。文件名和变量名仍可见。
-
-### 从端口找到程序和父进程
-
-```sh
-ownx --diagnostics --json port 8080
-pidofx --parent --diagnostics --json python
-proctree --pid 1234 --ancestors
-```
-
-将端口换成你的本机端口。第二条使用第一条查到的名称，同名时对照 PID，再把第三条的数字换成相同 PID。如果读取状态为 unavailable，保留未知结论。进程可能在两次观察间结束，三条命令也不会停止进程。
-
-## 检查中文管道
-
-在 PowerShell 7 或 Bash 中运行下面这条命令。它只处理字符串，不会打开或创建文件。
-
-```sh
-pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
-```
-
-应能看到“资料”和“说明.txt”，中间的“临时”目录已经消去。开头两个短横线表示这段路径没有日志时间和级别。若上表中单独运行 `pathx` 时中文正常，经过管道后却看不到结果，先检查 Shell 的管道编码。末尾的 `-` 让 `logx` 从标准输入读取。
-
-## 怎么读第一条结果
-
-以下片段中的空格只用于分列。终端可能把同一行折成多行。需要在脚本里继续判断时，优先读取工具提供的 JSON 和进程退出码。
-
-| 看到的内容 | 如何判断 |
-|---|---|
-| [diffline](tools/diffline.md) 的 `identical false`、`changed 1`、`first 2` | 两份文本不同，有一行修改，首处差异在第 2 行。此时返回 1 表示比较结果。 |
-| [newerx](tools/newerx.md) 的 `newer first` | 第一个路径比第二个更新。相同或落在容差范围内会返回 1。 |
-| [runx](tools/runx.md) 的 `exit 0`、`stdout 29`、`stderr 0` | 子命令成功，标准输出有 29 字节，标准错误为空。两个流的数字表示字节数。 |
-| [logx](tools/logx.md) 的 `-  -  connection refused` | 匹配到这条日志，两个短横线分别表示没有解析出时间和级别。 |
-| [headx](tools/headx.md) 的 `Kind: zip` 与 `Magic: 50 4b …` | 按文件头识别为 ZIP，后面列出起始字节。要知道包是否完整还需单独校验。 |
-| [encx](tools/encx.md) 的 `Encoding: UTF-8`、`Newline: LF`、`BOM: -` | 文本识别为 UTF-8，使用 LF 换行，没有字节顺序标记。短文本的编码判断要结合来源。 |
-
-遇到空输出，先看退出码。在 PowerShell 用 `$LASTEXITCODE`，在 Bash 用 `$?`，都要紧接着上一个命令查看。例如 [emptyx](tools/emptyx.md) 找不到空文件时也会成功。进程或文件占用查询还需留意标准错误里的权限限制。
-
-## 从故障开始
-
-- **装了新版却仍显示旧版本**。先用 [whichx](tools/whichx.md) 确认命中位置，再用 [envx](tools/envx.md) 查搜索目录顺序。若之前保存过基线，可用 [driftx](tools/driftx.md) 核对变化。
-- **本机服务无法启动**。先用 [ownx](tools/ownx.md) 查监听进程，用 [proctree](tools/proctree.md) 追溯启动来源。服务启动后用 [portcheck](tools/portcheck.md) 检查端口能否连接。
-- **构建失败但终端输出已滚走**。下次先用 [runx](tools/runx.md) 保存执行记录。对保存的文本输出用 [logx](tools/logx.md) 缩小范围，再查 [gitrecent](tools/gitrecent.md) 了解近期变动。时间接近只能提供排查线索。
-- **两份看起来一样的文本哈希不同**。用 [encx](tools/encx.md) 核对编码和换行，用 [diffline](tools/diffline.md) 查发生变化的行，最后用 [hashx](tools/hashx.md) 比较原始内容。
-- **帮助里的 `samples/fixtures` 路径不存在**。这是源码仓库里的样本。直接按手册换成本机的[日志](tools/logx.md)、[普通文件](tools/hashx.md)、[压缩包](tools/headx.md)、[一对有时间差的文件](tools/newerx.md)或[目录](tools/recentx.md)。
+| 想确认什么 | 试一试 | 怎么看结果 |
+| --- | --- | --- |
+| [终端能找到刚安装的程序吗](tools/whichx.md) | `whichx whichx` | 显示按 PATH 找到的程序路径。PowerShell 还可能优先使用别名或函数 |
+| [中文路径能正常显示吗](tools/pathx.md) | `pathx normalize 资料/临时/../说明.txt` | 得到 `资料/说明.txt`，不会创建文件 |
+| [网址里带了哪些参数](tools/urlx.md) | `urlx 'https://example.org/docs?q=hello&lang=zh'` | 在 `query` 下看到 `q` 和 `lang`。只解析文字，不访问网页 |
 
 ## 路径与文件
 
-- [pathx](tools/pathx.md)：整理路径、切换路径形式或比较路径；多数命令只做词法处理。
-- [whichx](tools/whichx.md)：知道命令文件在哪里、是否被另一份安装遮蔽。
-- [sizex](tools/sizex.md)：统计文件或目录体积，找出占空间的大文件。
-- [emptyx](tools/emptyx.md)：列出零字节文件和空目录，不删除。首次试用可先按参考文档“准备演示目录”建一个含空文件、空目录和 `build/` 的临时目录，再用 `emptyx --kind file .`、`emptyx --kind dir --exclude build .` 实际寻找空项。
-- [recentx](tools/recentx.md)：找出按文件系统时间最近变化的文件。
-- [newerx](tools/newerx.md)：判断第一个文件或目录是否比第二个更新。
-- [hashx](tools/hashx.md)：用哈希比较内容、生成或核对清单、查找重复文件。
-- [headx](tools/headx.md)：识别文件头类型，查看支持格式的结构摘要。
-- [encx](tools/encx.md)：检查编码、BOM 与换行，或明确执行转换。
-- [watchfile](tools/watchfile.md)：监视已有文件或目录的变化，可触发命令。
+| 想做什么 | 从这里开始 | 你会看到什么 |
+| --- | --- | --- |
+| [找到刚才保存的文件](tools/recentx.md) | `recentx --type file --top 5 .` | 最近修改的五个文件，时间在前，路径在后 |
+| [找到占空间最大的文件](tools/sizex.md) | `sizex --top-files 3 .` | 目录总量和最大的三个文件。看实际分配空间可加 `--allocated` |
+| [列出空文件](tools/emptyx.md) | `emptyx --kind file .` | 零字节文件。找空目录时把 `file` 换成 `dir` |
+| [判断是否需要重新生成产物](tools/newerx.md) | `newerx input.txt output.txt` | 输入文件更新时返回 0。只比较时间 |
+| [等待下一次保存](tools/watchfile.md) | `watchfile . --once --timeout 8s` | 第一批变化。可在另一个终端修改文件 |
+| [整理包含 `..` 的路径](tools/pathx.md) | `pathx normalize draft/../report.csv` | 处理后的路径字符串。要确认文件实际指向哪里，用 `resolve` |
+| [核对下载文件与副本](tools/hashx.md) | `hashx compare before.txt copy.txt` | 内容相同时显示 `equal`。验证下载来源还需可信的摘要 |
+| [判断扩展名是否可信](tools/headx.md) | `headx demo.zip` | 根据文件头识别的格式和起始字节 |
 
 ## 文本与配置
 
-- [jsoncheck](tools/jsoncheck.md)：检查 JSON/JSONL 语法、读取节点或只读美化。
-- [linex](tools/linex.md)：统计行数、超长行及文本指标。
-- [diffline](tools/diffline.md)：比较两份文本的行级变化。
-- [kvx](tools/kvx.md)：只读查看、取值或比较简单配置。
-- [envx](tools/envx.md)：查询当前环境变量、配置值或 PATH 条目。
-- [logx](tools/logx.md)：筛选、合并、跟随文本或 JSONL 日志事件。
-- [urlx](tools/urlx.md)：分解与重建 URL、百分号编解码，不联网。
+| 想做什么 | 从这里开始 | 你会看到什么 |
+| --- | --- | --- |
+| [两份文件看起来一样，摘要却不同](tools/encx.md) | `encx notes.txt` | 编码、字节顺序标记和换行形式 |
+| [查第一处改动](tools/diffline.md) | `diffline before.txt after.txt` | 变化行数和首处差异 |
+| [查行数和最长行](tools/linex.md) | `linex notes.txt` | 总行数、空行数和最大行长 |
+| [从日志中找失败请求](tools/logx.md) | `logx --contains refused app.log` | 匹配的日志。还可按服务统计或持续跟踪 |
+| [检查 JSON 配置里的字段](tools/jsoncheck.md) | `jsoncheck --get /name config.json` | 指定位置的 JSON 值。校验整份文件可省略 `--get /name` |
+| [检查配置文件中有哪些键](tools/kvx.md) | `kvx inspect app.env` | 键名、数量和重复项。部署前可按模板检查 |
 
 ## 进程与网络
 
-- [proctree](tools/proctree.md)：按父子关系查看当前进程快照。
-- [pidofx](tools/pidofx.md)：按进程名查 PID 和可选进程信息。
-- [ownx](tools/ownx.md)：查询谁占用端口、文件或其他支持的资源，只读。
-- [portcheck](tools/portcheck.md)：探测明确指定的主机和端口是否可达。
-- [dnsx](tools/dnsx.md)：查询 DNS 记录，按需比较解析结果。
-- [waitx](tools/waitx.md)：等待文件、服务或进程条件成立。
+| 手上的线索 | 从这里开始 | 下一步 |
+| --- | --- | --- |
+| [端口被占用](tools/ownx.md) | `ownx 8080` | 查监听者的 PID 和名称 |
+| [已知进程名](tools/pidofx.md) | `pidofx --paths python` | 核对同名程序的 PID 和路径 |
+| [已知进程号](tools/proctree.md) | `proctree --pid 1234 --ancestors` | 沿父进程查启动来源。把 1234 换成实际 PID |
+| [服务是否能连通](tools/portcheck.md) | `portcheck 127.0.0.1:8080` | 检查自己服务的 TCP 连接和耗时 |
+| [域名解析到哪里](tools/dnsx.md) | `dnsx localhost` | 查看系统解析结果。可指定 DNS 服务器进一步核对 |
+| [链接中的参数或转义字符](tools/urlx.md) | `urlx 'https://example.org/docs?q=hello'` | 在本机查看主机、路径和查询参数 |
+
+查不到监听者时，先看权限提示和 `--diagnostics`。同一 PID 可能被重用，继续排查前请重新核对名称和路径。详见[从端口追溯启动来源](task-chains.md#核对本机监听)。
 
 ## 执行与环境检查
 
-- [runx](tools/runx.md)：运行一条命令并报告结果，可保存输出与记录。
-- [timex](tools/timex.md)：对命令计时，做多轮统计。
-- [retryx](tools/retryx.md)：对适合重复执行的命令按策略重试。
-- [exitx](tools/exitx.md)：解释退出状态，或运行命令后解释结果。
-- [driftx](tools/driftx.md)：保存选定环境快照、比较差异或检查偏移。
+| 想做什么 | 从这里开始 | 怎么选 |
+| --- | --- | --- |
+| [刚升级却仍在运行旧程序](tools/whichx.md) | `whichx -a git` | 按查找顺序核对所有候选路径 |
+| [检查进程是否继承了变量](tools/envx.md) | `envx --check PATH` | 只看是否设置或为空，避免输出变量原值 |
+| [核对两个环境的差异](tools/driftx.md) | `driftx check --scope path paths.json` | 先按手册保存一份 PATH 快照，稍后与当前环境对照 |
+| [保留一次运行的输出](tools/runx.md) | `runx --out run-demo -- git --version` | 将报告和两路输出写入新目录。使用不含敏感参数的命令 |
+| [量一次运行需要多久](tools/timex.md) | `timex -- git --version` | 查看耗时和退出码。预热也会执行程序 |
+| [等文件出现后继续](tools/waitx.md) | `waitx --timeout 2s file ready.txt` | 条件满足立即返回，超时返回 124 |
+| [让偶发失败的操作再试一次](tools/retryx.md) | `retryx --max-attempts 2 -- git --version` | 首次成功即停。只重试可安全重复的操作 |
+| [解释退出码](tools/exitx.md) | `exitx 124` | 查看常见含义，最终以原程序的约定为准 |
 
 ## Git 查询
 
-- [gitrecent](tools/gitrecent.md)：汇总一段时间或修订范围内的提交、作者与文件变化。
-- [gitwhy](tools/gitwhy.md)：查看某个路径或行是谁在哪个提交中改的。
+在有提交记录的仓库根目录运行。下面以已跟踪的 `README.md` 为例。
 
-## 几个容易混淆的选择
+| 想知道什么 | 从这里开始 | 怎么看结果 |
+| --- | --- | --- |
+| [最近提交了什么](tools/gitrecent.md) | `gitrecent --limit 5` | 先看提交、作者和文件数量，再读最近五条记录 |
+| [哪些提交改过这份文件](tools/gitrecent.md) | `gitrecent --limit 5 -- README.md` | 只看涉及这份文件的最近五条记录。文件名要放在 `--` 后面 |
+| [谁最后改了第一行](tools/gitwhy.md) | `gitwhy --revision HEAD --line 1 README.md` | 查看作者和提交说明。行号以 `HEAD` 中的文件为准 |
 
-文件占多少空间用 sizex，文本有多少行用 linex，空文件或空目录用 emptyx。文件系统最近变化用 recentx，Git 提交活动用 gitrecent，某路径或行的归属用 gitwhy。
+暂存后又改了文件时，用 `gitrecent --staged-content` 读取将要提交的内容。把暂存路径直接交给其他命令，它们通常读到磁盘上的新内容。见[只检查准备提交的内容](task-chains.md#只检查准备提交的内容)。
 
-命令路径用 whichx；PowerShell 的别名与函数还应使用 `Get-Command` 检查。某个端口能否连接用 portcheck，端口或文件由谁占用用 ownx。URL 字符串处理用 urlx，实际网络探测另选 portcheck、dnsx 或 waitx。
+## 怎么读第一条结果
+
+先看结果，再看退出码。PowerShell 用 `$LASTEXITCODE`，Bash 用 `$?`，都要紧接上一条命令读取。
+
+- **没有输出**　`emptyx` 没找到空文件或 `logx` 没匹配到日志时仍可成功。查询进程时还要检查权限和可见范围。
+- **退出码为 1**　`diffline` 比较完成且发现变化、`newerx` 判断第一个文件没有更新时都可能返回 1。脚本可结合 `--json` 的结果和错误码区分读取失败。
+- **路径不存在**　帮助中出现的 `samples/fixtures` 来自源码仓库。可换成本机文件，或按对应手册创建小样本。
 
 ## 把文件清单交给另一个命令
 
@@ -170,35 +115,42 @@ printf 'recentx=%s sizex=%s\n' "${codes[0]}" "${codes[1]}"
 
 两项都为 0 才能确认管道两端成功。扫描根目录不存在时，Recentx 返回 4，Sizex 仍可能成功读到空清单。
 
-## 从监听端口追到启动来源
+## 检查中文管道
 
-下面的命令分别查询本机 TCP 端口和进程名。将 8080 和 python 换成实际端口和程序名，按已有线索任选一个入口。
-
-```sh
-ownx --diagnostics --json port 8080
-pidofx --json --parent --diagnostics --paths python
-```
-
-[Ownx](tools/ownx.md) 的 `diagnostics.observation` 为 `not_observed` 表示这次没看到匹配项。`unknown` 表示无法确认。`limited` 为真时，已列出的结果可能不全。[Pidofx](tools/pidofx.md) 可用路径区分同名程序。`ppid_status` 为 `unavailable` 时，父进程号 0 只是占位值。
-
-核对程序名和路径后，把 1234 换成目标进程自己的 PID，用 [Proctree](tools/proctree.md) 查看祖先和子树。
+在 PowerShell 7 或 Bash 中运行下面这条命令。它只处理字符串，不会打开或创建文件。
 
 ```sh
-proctree --pid 1234 --ancestors --show path
+pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
 ```
 
-这些查询只读，各自采集当前快照。进程可能已退出，PID 也可能已被重用。遇到 `io_error` 时应重新查询，不能据此判定目标不存在。
+应能看到“资料”和“说明.txt”，中间的“临时”目录已经消去。开头两个短横线表示这段路径没有日志时间和级别。若单独运行 `pathx` 时中文正常，经过管道后却看不到结果，先检查 Shell 的管道编码。末尾的 `-` 让 `logx` 从标准输入读取。
 
-## 一个无需联网的例子
+## 继续排查
 
-以下 PowerShell 7 示例已在 Windows x64 实跑，只解析字符串：
+- [六个跨工具练习](task-chains.md)涵盖提交前检查、构建产物、环境变化、磁盘清理、端口归属和部署配置。
+- 用 `--version` 查看本机版本。升级前查[变更记录](../../CHANGELOG.md)和[安装与更新](install.md)。
 
-```powershell
-urlx 'https://example.com/docs?q=hello#intro'
+### 查看这次运行里哪个服务最常出现
+
+先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求标准输出每行是一个 JSON 对象，`msg` 和 `service` 都是字符串。记录和导出的日志可能包含敏感内容。下面用 Bash 将原始字节保存到新文件，每一步成功才运行下一步。
+
+```sh
+runx output record --stream stdout --raw > run.jsonl &&
+  jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/service --assert string:/msg run.jsonl &&
+  logx --input-format jsonl --stats --group-by service --top 5 --json run.jsonl
 ```
 
-它会拆出 URL 各部分，不连接示例域名。其他首次运行示例见[使用入口](README.md#第一次运行)。
+在 `result.stats.by_field` 中按出现次数查看 `groups`，`omitted` 是未展示的命中条数。字段检查通过后，Logx 仍可能因时间格式或级别类型错误返回 3。若日志还含数字 `status`，可以[按服务和状态码统计次数](task-chains.md#确认日志质量后再统计)，或[比较各服务的 503 占比](task-chains.md#各服务的请求中有多少返回-503)。
 
-encx 的转换、driftx 的快照保存会写文件；runx、timex、retryx 和带执行选项的 waitx/watchfile 会执行你指定的命令。使用前按各自帮助确认目标、输出位置及命令能否重复执行。
+### 区分模板缺项、环境未设置和运行环境变化
 
-`treex` 是单独维护的项目，不属于这 30 个工具；若已安装，可用 whichx 查询它的命令路径。
+假设模板和实际文件中都应有 XR_CONFIG，进程也应设置该变量。在私有新目录准备只含一行 `XR_CONFIG` 的 vars.txt。下列命令不会把配置文件载入进程。
+
+```sh
+kvx check --template template.env target.env --non-empty
+envx --check --non-empty XR_CONFIG
+driftx snapshot --scope env --env-state-only --vars-file vars.txt state.json
+driftx check --use-snapshot-scope state.json
+```
+
+前两条分别检查文件与进程。最后一条可在稍后执行。状态快照还会核对默认变量，忽略非空值之间的变化。文件名和变量名仍可见。

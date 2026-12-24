@@ -1,12 +1,23 @@
-# linex · 检查文本行数和行长
+# linex · 统计文本行数和最长行
 
-在 `notes.txt` 中写两行长短不同的文本。
+将下面两行保存到 `notes.txt`，不要额外添加空行。
 
-```sh
-linex notes.txt
+```text
+cat
+hello
 ```
 
-`lines` 为 2，`longest` 给出最大行长，`longest_in` 标明对应的文件。
+```console
+$ linex notes.txt
+files      1
+lines      2
+empty      0
+nonempty   2
+longest    5
+longest_in notes.txt
+```
+
+`lines` 包含空行。这里最长的一行是 `hello`，长度为 5。统计多个文件时，从 `longest_in` 可以找到相应文件。要查文件占多少空间，改用 [sizex](sizex.md)。
 
 ## 从工具输出中读取一组路径
 

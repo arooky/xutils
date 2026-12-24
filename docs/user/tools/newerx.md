@@ -1,20 +1,18 @@
-# newerx · 判断输入是否比产物新
+# newerx · 判断是否需要重新生成文件
 
-先写 `output.txt`，隔几秒再保存 `input.txt`。
+把输入文件放在前面，生成的产物放在后面。先保存 `output.txt`，隔几秒再保存 `input.txt`。
 
 ```sh
 newerx input.txt output.txt
 ```
 
-第一个文件更新时显示 `newer first` 并返回 0，适合用在需要重新构建的条件判断中。
+| 结果 | 退出码 | 如何处理 |
+| --- | --- | --- |
+| `newer first` | 0 | 输入更新时间更晚，可以触发构建 |
+| `newer second` | 1 | 产物更新时间更晚 |
+| 两边时间相同或相差在容差内 | 1 | 没有证据表明输入更新 |
 
-## 交换顺序核对时间
-
-```sh
-newerx --json output.txt input.txt
-```
-
-示例中的产物更早，这次比较返回 1。
+交换两条路径再运行 `newerx --json output.txt input.txt`，可以观察第二个文件更新时的结果。若两个文件系统的时间精度不同，可加 `--tolerance 1s`，将相差不超过一秒的时间视为相同。
 
 ## 找出目录树中最新的路径
 
@@ -33,14 +31,12 @@ newerx --recursive src build
 
 Linux 先进入链接指向的目录再处理 `..`。例如 `jump` 指向 `real/sub` 时，`newerx jump/../input other` 比较 `real/input` 与 `other`。直接指定链接作为比较对象返回 3，末尾加 `/` 也一样。普通文件末尾误加目录分隔符返回 4，删掉分隔符再试。
 
-将 `input.txt` 和 `output.txt` 换成自己的源文件和构建结果。加 `--tolerance 1s` 会将相差不超过一秒的两侧时间视为相同，返回 1。
-
 复制时保留的时间戳可能掩盖内容变化。需要比较内容时请使用 [diffline](diffline.md) 或 [hashx](hashx.md)。
-
-[完整参数、结果与退出码](../../tools/newerx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)
 
 ## 用文件传入参数
 
-将参数写入 `args.rsp`，在命令行用 `@args.rsp` 读取。嵌套的文件名也从当前工作目录查找。Unix 先进入链接指向的目录再处理 `..`。位置复核只重放成功结果，不重读文件，也不重复计费。被拒绝的替换不能在复核时再次展开。
+将参数写入 `args.rsp`，在命令行用 `@args.rsp` 读取。嵌套的文件名也从当前工作目录查找。Unix 先进入链接指向的目录再处理 `..`。
 
 一次命令的响应文件合计最多 8 MiB、65,536 个分词、4,096 次引用。重复引用也计入，超限返回 2。遇到限制时可去掉重复引用、缩短清单或分批运行。
+
+[完整参数、结果与退出码](../../tools/newerx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

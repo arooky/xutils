@@ -1,12 +1,21 @@
-# headx · 识别一个文件的实际格式
+# headx · 核对文件的实际格式
 
-准备一个带文件条目的 ZIP 压缩包 `demo.zip`。无需解压。
+下载的文件打不开时，先看文件开头的字节。下面用一个包含普通文件的 ZIP 包演示，无需解压。
 
 ```sh
 headx demo.zip
 ```
 
-`Kind` 取自文件内容，`Size` 是文件大小。只需要类型可用 `headx -q demo.zip`。遇到 `unknown` 时，用 `headx --hex 16 demo.zip` 查看开头的字节。 文件扩展名只能提供线索。
+查看 `Kind` 和 `Magic`。常见的 ZIP 文件以 `50 4b` 开头，`Kind` 显示 `zip`。如果文件名以 `.zip` 结尾，结果却是其他格式，请先核对下载来源。
+
+只需要类型时可以省略其他列。
+
+```console
+$ headx -q demo.zip
+zip
+```
+
+遇到 `unknown` 时，用 `headx --hex 16 demo.zip` 查看开头的 16 个字节。识别出格式后，还要单独验证整个文件是否完整。
 
 ## 从 NUL 清单批量识别
 
@@ -38,8 +47,6 @@ headx --entries --diagnose --json demo.zip
 
 查看 `result.files[0].zip.diagnostic.status`。`empty` 表示确认目录为空，`complete` 表示已列完目录项。`invalid` 表示读到的目录结构有矛盾，`incomplete` 表示输入不足，`unsupported` 表示遇到不支持的结构。`limited` 会在 `reason` 和 `limit` 中说明触及哪项上限。若标准输入只读到 64 KiB 前缀，可以改传文件路径。识别 ZIP 成功仍返回 0，脚本应另查目录状态。
 
-## 使用提示
-
-结构摘要有读取范围限制。仅识别出文件头，不能保证整个压缩包都能解压。
+结构摘要有读取范围限制。核对整个文件的摘要可用 [hashx](hashx.md)。
 
 [完整参数、结果与退出码](../../tools/headx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)
