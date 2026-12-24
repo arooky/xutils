@@ -22,7 +22,7 @@ class ReuseTests(unittest.TestCase):
         base = Path(tmp.name)
         self.root, self.out, self.site = base / 'payload', base / 'out', base / 'prior'
         self.out.mkdir()
-        self.config = dict(publisher='arooky', repo='arooky/xutils-releases', site_url='https://example.invalid/xutils', license='MIT',
+        self.config = dict(publisher='arooky', repo='arooky/xutils', site_url='https://example.invalid/xutils', license='MIT',
                            suite_version='2026.12.14', descriptions={'dnsx': 'DNS', 'logx': '日志'})
         self.names = reuse._names('dnsx', '1.0.0')
         self.payload(b'new')
@@ -49,7 +49,7 @@ class ReuseTests(unittest.TestCase):
 
     def prior(self, *, corrupt_deb=False):
         self.payload(b'old')
-        win, tar, deb = [self.site / n for n in self.names]
+        win, deb = [self.site / n for n in self.names]
         windows.generate(self.root / reuse.WIN, self.site.parent / 'original', self.config)
         win.parent.mkdir(parents=True)
         with zipfile.ZipFile(self.site.parent / 'original/site' / self.names[0]) as original:
@@ -60,7 +60,6 @@ class ReuseTests(unittest.TestCase):
         base = self.root / reuse.LINUX
         row = p.loads((base / 'versions.json').read_bytes())['tools'][0]
         body, docs = linux.files_for(base, row)
-        linux.archive(tar, row, body, docs)
         deb.parent.mkdir(parents=True)
         linux.deb(deb.parent, self.config, 'xutils-dnsx', '1.0.0-1', docs,
                   executable=b'wrong' if corrupt_deb else body)
@@ -72,7 +71,8 @@ class ReuseTests(unittest.TestCase):
 
     def registry(self, dnsx='1.0.0', logx='0.9.0', date='2026.12.13'):
         meta = f'apt/pool/main/x/xutils-all_{date}-1_all.deb'
-        keys = [*reuse._names('dnsx', dnsx), *reuse._names('logx', logx), meta]
+        keys = [*reuse._names('dnsx', dnsx), *reuse._names('logx', logx), meta,
+                f'downloads/xutils-all/{date}/windows-x64.zip']
         return dict(version=date, fingerprint='A' * 40, files={key: p.sha(key.encode()) for key in keys})
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
@@ -80,14 +80,12 @@ class ReuseTests(unittest.TestCase):
         registry = self.prior()
         release = self.registry()
         release['files'].update(registry)
-        # dnsx 原样复用，logx 更新。前一版的归档从发行附件取得，deb 从软件源取得。
-        releases = 'https://github.com/arooky/xutils-releases/releases/download/'
+        # dnsx 原样复用，logx 更新。两个渠道都从软件源读取受审原件。
         site = self.config['site_url'] + '/'
-        keep = {'apt/pool/main/x/xutils-all_2026.12.13-1_all.deb', 'apt/pool/main/x/xutils-logx_0.9.0-1_amd64.deb'}
+        keep = release['files'].keys() - registry.keys()
         objects = {site + name: name.encode() for name in keep}
-        objects[site + self.names[2]] = (self.site / self.names[2]).read_bytes()
-        for name in self.names[:2]:
-            objects[releases + 'xutils-v2026.12.13/dnsx-1.0.0-' + Path(name).name] = (self.site / name).read_bytes()
+        for name in self.names:
+            objects[site + name] = (self.site / name).read_bytes()
         fetch = Mock(side_effect=lambda url, digest: objects[url])
         retained = reuse.prepare(self.root, self.out, self.config, release, fetch)
         self.assertCountEqual([call.args for call in fetch.call_args_list],
@@ -117,7 +115,7 @@ class ReuseTests(unittest.TestCase):
         digest = registry[self.names[0]]
         bucket = p.loads((self.out / 'repo/bucket/dnsx.json').read_bytes())
         self.assertEqual(bucket['architecture']['64bit']['hash'], digest)
-        self.assertEqual(bucket['architecture']['64bit']['url'], releases + 'xutils-v2026.12.14/dnsx-1.0.0-windows-x64.zip')
+        self.assertEqual(bucket['architecture']['64bit']['url'], site + self.names[0])
         self.assertIn(digest.upper(), next((self.out / 'winget').rglob('*.dnsx.yaml')).read_text('utf8'))
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
@@ -132,13 +130,13 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual((self.root / reuse.WIN / 'bin/dnsx.exe').read_bytes(), b'new')
         self.assertFalse((self.root / 'reused.json').exists())
 
-    def test_numeric_upgrade_fetches_only_replaced_debs(self):
+    def test_numeric_upgrade_fetches_only_replaced_packages(self):
         self.payload(b'new', version='1.10.0')
         registry = self.registry(dnsx='1.9.0', date='2026.9.30')
         fetch = Mock(side_effect=lambda url, digest: url.removeprefix(self.config['site_url'] + '/').encode())
         retained = reuse.prepare(self.root, self.out, self.config, registry, fetch)
-        self.assertEqual(retained, {k: v for k, v in registry['files'].items() if k.endswith('.deb')})
-        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual(retained, registry['files'])
+        self.assertEqual(fetch.call_count, 6)
         self.assertFalse((self.root / 'reused.json').exists())
 
     def test_invalid_history_rejected_before_fetch(self):
@@ -148,7 +146,7 @@ class ReuseTests(unittest.TestCase):
         invalid = [
             None, files, dict(valid, extra=None), dict(valid, fingerprint='a' * 40),
             dict(valid, files={**files, self.names[0]: 'bad'}),
-            dict(valid, files=missing), dict(valid, files={**files, 'downloads/xutils-all/2026.12.13/windows-x64.zip': '0'*64}),
+            dict(valid, files=missing), dict(valid, files={**files, 'downloads/xutils-all/2026.12.12/windows-x64.zip': '0'*64}),
             dict(valid, files={**missing, 'apt/pool/main/x/xutils-logx_0.8.0-1_amd64.deb': '0'*64}),
             dict(valid, files={**missing, 'downloads/dnsx/1.1.0/linux-x64.tar.gz': '0'*64}),
             dict(valid, files={**missing, 'downloads/dnsx/../linux-x64.tar.gz': '0'*64}),
@@ -184,7 +182,7 @@ class ReuseTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
     def test_deb_disagreement_does_not_modify_payload(self):
-        with self.assertRaisesRegex(ValueError, 'deb 与 Linux'):
+        with self.assertRaisesRegex(ValueError, '来源、身份或程序摘要'):
             self.restore(self.prior(corrupt_deb=True))
         self.assertEqual((self.root / 'win-x64/bin/dnsx.exe').read_bytes(), b'new')
 

@@ -1,5 +1,4 @@
-<details>
-<summary>首次安装时添加 APT 软件源</summary>
+# 添加 xutils APT 软件源
 
 需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。先从独立可信渠道确认 xutils APT 主密钥的完整指纹为 `@FINGERPRINT@`。无法确认时请停止。
 
@@ -47,5 +46,3 @@ EOF
 ```
 
 如命令报错，请停止安装，检查网络、系统时间和 xutils APT 主密钥指纹。写入中断时，公钥可能已就位。若仅最后的 `apt update` 失败，两份文件都已写入，排除故障后只需重试更新。请先核对已有文件的来源和内容，不要直接覆盖或跳过签名检查。
-
-</details>

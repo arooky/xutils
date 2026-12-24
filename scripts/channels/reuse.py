@@ -19,7 +19,7 @@ def _names(tool, version):
     if not re.fullmatch('[a-z][a-z0-9]{1,30}', tool) or not re.fullmatch(p.SEMVER, version):
         raise ValueError('复用工具名或版本不合法')
     base = f'downloads/{tool}/{version}/'
-    return (base + 'windows-x64.zip', base + 'linux-x64.tar.gz',
+    return (base + 'windows-x64.zip',
             f'apt/pool/main/x/xutils-{tool}_{version}-1_amd64.deb')
 
 
@@ -69,20 +69,20 @@ def _archive(raw, names, *, windows_zip=False, deb=False):
     return result
 
 
-def _check_deb(path, row, files):
+def _deb_files(path, row, names):
     tool = row['tool']
     name = 'xutils-' + tool
     control = _archive(linux.run('dpkg-deb', '--ctrl-tarfile', path), {'control'}, deb=True)
     fields = linux.control_fields(control['control'].decode('utf-8').rstrip('\n'))
     if (fields['Package'], fields['Version'], fields['Architecture']) != (name, row['version'] + '-1', 'amd64'):
         raise ValueError('复用 deb 工具、版本或架构不符')
-    expected = {}
-    for key, data in files.items():
+    paths = {}
+    for key in names:
         target = 'copyright' if key == 'LICENSE' else key
         dest = 'usr/' + key if key == row['executable'] else f'usr/share/doc/{name}/{target}'
-        expected[dest] = data
-    if _archive(linux.run('dpkg-deb', '--fsys-tarfile', path), expected, deb=True) != expected:
-        raise ValueError('复用 deb 与 Linux 单品内容不符')
+        paths[dest] = key
+    raw = _archive(linux.run('dpkg-deb', '--fsys-tarfile', path), paths, deb=True)
+    return {paths[key]: value for key, value in raw.items()}
 
 
 def _single(payload, rid, row):
@@ -154,27 +154,28 @@ def _suite_date(version):
 
 
 def prepare(payload_root, output, config, registry, fetch):
-    """先核对上一版完整清单。复用同版单品，仅暂存被替换的 deb 供旧索引下载。"""
+    """先核对上一版完整清单。复用同版单品，保留上一版被替换的包供旧索引下载。"""
     if (not isinstance(registry, dict) or set(registry) != {'version', 'fingerprint', 'files'}
             or not isinstance(registry['fingerprint'], str) or not re.fullmatch('[A-F0-9]{40}', registry['fingerprint'])):
         raise ValueError('上一版登记格式或签名指纹无效')
     last, files = registry['version'], registry['files']
     if _suite_date(last) >= _suite_date(config['suite_version']):
         raise ValueError('新套件日期必须晚于上一版')
-    if not isinstance(files, dict) or len(files) != 3 * len(config['descriptions']) + 1:
+    if not isinstance(files, dict) or len(files) != 2 * len(config['descriptions']) + 2:
         raise ValueError('上一版登记未精确覆盖每个单品和元包')
     versions = {}
     for name, digest in files.items():
         if not isinstance(name, str) or not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
             raise ValueError('上一版文件名或摘要无效')
-        if name.startswith('downloads/') and name.count('/') == 3:
+        if name.startswith('downloads/') and name.count('/') == 3 and not name.startswith('downloads/xutils-all/'):
             _, tool, version, _ = name.split('/')
             if versions.setdefault(tool, version) != version:
                 raise ValueError('上一版登记包含同一工具的多个版本')
     if versions.keys() != config['descriptions'].keys():
         raise ValueError('上一版工具集与当前配置不一致')
     meta = f'apt/pool/main/x/xutils-all_{last}-1_all.deb'
-    expected, keep = {meta}, {meta}
+    scoop = f'downloads/xutils-all/{last}/windows-x64.zip'
+    expected, keep = {meta, scoop}, {meta, scoop}
     for row in _manifests(payload_root, config)[WIN]['tools']:
         tool, version = row['tool'], row['version']
         old = versions[tool]
@@ -183,24 +184,17 @@ def prepare(payload_root, output, config, registry, fetch):
         if tuple(map(int, version.split('.'))) < tuple(map(int, old.split('.'))):
             raise ValueError(f'{tool} 版本不能从 {old} 回退到 {version}')
         if version != old:
-            keep.add(names[2])
+            keep.update(names)
     if expected != files.keys():
         raise ValueError('上一版登记存在缺失、多余或错版文件')
 
-    previous = dict(config, suite_version=last)
-
     def download(name, digest):
-        if name.startswith('downloads/'):
-            _, tool, version, suffix = name.split('/')
-            url = windows.asset_url(previous, tool, version, suffix)
-        else:
-            url = config['site_url'] + '/' + name
-        return fetch(url, digest)
+        return fetch(config['site_url'] + '/' + name, digest)
 
     retained = {name: files[name] for name in sorted(keep)}
     target = p.no_links(payload_root / 'retained')
     if target.exists():
-        raise ValueError('旧版 deb 保留目录必须是新目录')
+        raise ValueError('旧版软件包保留目录必须是新目录')
     with TemporaryDirectory(dir=payload_root) as tmp:
         for name, digest in retained.items():
             _save(Path(tmp) / 'retained' / name, _checked(download, name, digest))
@@ -210,7 +204,7 @@ def prepare(payload_root, output, config, registry, fetch):
 
 
 def restore(payload_root, output, config, registry, fetch):
-    """只处理当前版本的三件完整登记。全部核验通过后再替换载荷。"""
+    """只处理同一版本的 Scoop 包和 DEB。全部核验通过后再替换载荷。"""
     if not registry:
         return
     docs = _manifests(payload_root, config)
@@ -233,11 +227,12 @@ def restore(payload_root, output, config, registry, fetch):
                 data = _checked(fetch, name, digest)
                 _save(cache / name, data)
                 hashes[name] = digest
-            for rid, name in zip((WIN, LINUX), names[:2]):
+            for rid, name in zip((WIN, LINUX), names):
                 current = docs[rid]['tools'][i]
                 expected = _single(payload_root / rid, rid, current)
                 try:
-                    files = _archive((cache / name).read_bytes(), expected, windows_zip=rid == WIN)
+                    files = (_archive((cache / name).read_bytes(), expected, windows_zip=True) if rid == WIN
+                             else _deb_files(cache / name, current, expected))
                 except ValueError as error:
                     raise ValueError(f'{tool} {version} 的 {rid} 原件与本次材料不符，'
                                      f'请核对原件或对实际变更升版。{error}') from error
@@ -246,8 +241,6 @@ def restore(payload_root, output, config, registry, fetch):
                     raise ValueError('复用单品项目许可不符')
                 if rid == WIN:
                     _bind_dlls(dlls, files)
-                else:
-                    _check_deb(cache / names[2], old, files)
                 for key, data in files.items():
                     if key.startswith(('bin/', 'materials/')):
                         _file(payload_root / rid / key)

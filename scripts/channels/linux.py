@@ -1,4 +1,4 @@
-"""从已验证的 Linux 便携目录制作单品压缩包、Debian 包及签名 APT 仓库。"""
+"""从已验证的 Linux 便携目录制作 Debian 包及签名 APT 仓库。"""
 import argparse
 from email.utils import formatdate
 import gzip
@@ -11,7 +11,6 @@ import re
 import runpy
 import stat
 import subprocess
-import tarfile
 from tempfile import TemporaryDirectory
 import zlib
 
@@ -70,12 +69,12 @@ def files_for(payload, row):
             'versions.json': (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode(),
             'README.zh-CN.md': f"""# {tool} {row['version']}（Linux x64）
 
-核对下载包的 SHA256 后完整解压。在解压目录中运行以下命令。
+用 APT 安装后，在终端运行以下命令。
 
-    ./bin/{tool} --version
-    ./bin/{tool} --help
+    {tool} --version
+    {tool} --help
 
-{git_note}系统要求、第三方来源和许可见 {base}/。项目许可见 LICENSE。
+{git_note}系统要求、第三方来源和许可见 {base}/。项目许可见 copyright。
 versions.json 记录可执行文件和原发布包的来源及哈希。
 """.encode()}
     licenses = json.loads((materials / 'third-party.json').read_bytes())
@@ -96,17 +95,6 @@ versions.json 记录可执行文件和原发布包的来源及哈希。
         if hashlib.sha256(docs[base + '/' + item['file']]).hexdigest() != item['sha256']:
             raise ValueError(f'{tool} 许可原件哈希不符')
     return executable, docs
-
-
-def archive(target, row, executable, docs):
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open('xb') as stream, gzip.GzipFile(filename='', mode='wb', fileobj=stream, mtime=0) as gz:
-        with tarfile.open(fileobj=gz, mode='w|') as tar:
-            for name, data in {row['executable']: executable, **docs}.items():
-                entry = tarfile.TarInfo(name)
-                entry.mode = 0o755 if name == row['executable'] else 0o644
-                entry.size = len(data)
-                tar.addfile(entry, io.BytesIO(data))
 
 
 def runtime_dependencies(root, tool, docs):
@@ -317,7 +305,6 @@ def generate(payload: Path, out: Path, config: dict, *, before_sign=None) -> Non
     for row in rows:
         tool, version = row['tool'], row['version']
         executable, docs = files_for(payload, row)
-        archive(site / 'downloads' / tool / version / 'linux-x64.tar.gz', row, executable, docs)
         deb(pool, config, 'xutils-' + tool, version + '-1', docs, executable=executable)
     deb(pool, config, 'xutils-all', config['suite_version'] + '-1',
         {'LICENSE': (payload / 'LICENSE').read_bytes()}, depends=suite_dependencies(versions))

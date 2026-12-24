@@ -95,7 +95,7 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(self.select(["xutils-dotnet/src/Pathx/Program.cs"]), ["version-source"])
         self.assertEqual(self.select(["xutils-go/internal/cliio/io.go", "xutils-cpp/apps/hashx/src/main.cpp"]),
                          ["version-source", "cli-versions"])
-        self.assertEqual(self.select(["docs/user/install.md", "docs/distribution/README.md.in",
+        self.assertEqual(self.select(["docs/user/install.md", "docs/distribution/index.html.in",
                                       "docs/user/tools/linex.md", "docs/schemas/linex-output.schema.json"]), ["delivery"])
         self.assertEqual(self.select(["scripts/tests/dev.Tests.py", "mise.toml"]), ["dev"])
         self.assertEqual(self.select(["scripts/tests/candidate.Tests.py"]), ["candidate"])
@@ -112,7 +112,6 @@ class CiSelection(unittest.TestCase):
             "scripts/go-quality.json": "go-parser dev", "xutils-cpp/vcpkg.json": "cpp-contract",
             "scripts/version-index.py": "version-contract version-source cli-versions-self verify-download",
             "scripts/tests/portable-release.Tests.py": "portable-release package-index verify-download",
-            "docs/distribution/pages.yml.in": "candidate delivery",
             "scripts/openssl-runtime-paths.patch": "build-paths privacy",
             "scripts/channels/privacy.py": "build-paths privacy ci-contract delivery",
         }.items():

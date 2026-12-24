@@ -50,9 +50,9 @@ fi
 
 python3 -I -B - "$scripts" "$payload" "$site" "$repo" "$previous" <<'PY'
 from pathlib import Path
-import json, os, re, sys, tarfile, tomllib
+import json, os, re, sys, tomllib
 sys.path.insert(0, sys.argv[1])
-from channels import linux
+from channels import linux, reuse
 
 scripts, payload, site, repo, previous = map(Path, sys.argv[1:])
 catalog = tomllib.loads((scripts.parent / 'distribution.toml').read_text('utf-8'))
@@ -77,16 +77,9 @@ for row in rows:
     needed = json.loads(docs[f'materials/{tool}/dependencies.json'])['needed']
     dynamic = linux.run('readelf', '-dW', payload / row['executable']).decode()
     assert sorted(re.findall(r'\(NEEDED\)\s+Shared library: \[(.*?)\]', dynamic)) == sorted(needed), tool
-    if (site.parent / 'assets').is_dir():
-        path = site.parent / 'assets' / f"{tool}-{row['version']}-linux-x64.tar.gz"
-    else:
-        path = site / 'downloads' / tool / row['version'] / 'linux-x64.tar.gz'
-    with tarfile.open(path) as tar:
-        expected = {row['executable']: binary, **docs}
-        assert tar.getnames() == list(expected)
-        for entry in tar:
-            assert entry.isfile() and entry.mode == (0o755 if entry.name == row['executable'] else 0o644)
-            assert tar.extractfile(entry).read() == expected[entry.name]
+    path = repo / 'pool/main/x' / f"xutils-{tool}_{row['version']}-1_amd64.deb"
+    expected = {row['executable']: binary, **docs}
+    assert reuse._deb_files(path, row, expected) == expected, tool
 
 # 优先使用已核验的旧版程序和许可。没有原件时只验证本地合成包的升级事务。
 old_rows = {r['tool']: r for r in linux.validate(previous, config)} if sys.argv[5] else {}
@@ -192,4 +185,4 @@ grep -qi 'Hash Sum mismatch' log/package-error || { cat log/package-error; exit 
 sed -i 's/^Label: xutils$/Label: forged-index/' "$repo/dists/stable/InRelease"
 if apt_test update >log/signature-error 2>&1; then exit 1; fi
 grep -Eiq 'signature|BADSIG' log/signature-error || { cat log/signature-error; exit 1; }
-echo '已通过 30 份 tar.gz、ELF 依赖、31 个 deb、两份签名、单品及套件升级、保留指定命令、卸载和篡改拒绝。'
+echo '已通过 30 个程序的 ELF 依赖、31 个 deb、两份签名、单品及套件升级、保留指定命令、卸载和篡改拒绝。'

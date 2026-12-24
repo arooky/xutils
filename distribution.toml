@@ -1,8 +1,7 @@
-# 公开仓库和源码仓库分开。工具版本由源码提供。
-source_repo = "arooky/xutils"
+# 正式发行与候选使用同一仓库。工具版本来自源码。
+repo = "arooky/xutils"
 source_id = 1475782594
 owner_id = 89308775
-repo = "arooky/xutils-releases"
 license = "MIT"
 about = "30 个可单独安装的 Windows 和 Linux 命令行工具，用于查文件、读日志、排查进程和开发环境。"
 

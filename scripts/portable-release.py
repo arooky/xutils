@@ -33,7 +33,9 @@ def public_text(name, data):
         if evidence.secret_values(value):
             raise ValueError('公开清单含敏感字段')
         text = package.encoded(value).decode()
-    if not text.strip() or '\0' in text or PRIVATE.search(text) or evidence.SECRET_PATTERN.search(text):
+    # Markdown 里单独展示的反斜杠转义符不含主机名，完整 UNC 路径仍须拦截。
+    paths = text.replace(r'`\\`', ' ') if name.endswith('.md') else text
+    if not text.strip() or '\0' in text or PRIVATE.search(paths) or evidence.SECRET_PATTERN.search(text):
         raise ValueError('公开材料为空或含私有路径、疑似凭据')
 
 

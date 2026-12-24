@@ -607,8 +607,10 @@
         "windows",
         "linux"
       ],
-      "prerequisite": "Python 3.12 及以上",
-      "tools": [],
+      "prerequisite": "Python 3.12 及以上和 PowerShell 7",
+      "tools": [
+        "pwsh"
+      ],
       "inputs": {},
       "argv": [
         "{python}",

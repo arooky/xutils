@@ -27,8 +27,6 @@ ROOT = ci.ROOT
 RELINK = "materials/encx/relink/"
 TOOLS = ci.versions.TOOLS
 SITE_LIMIT = 950_000_000
-SCHEMA_FILES = {f"{name}-output.schema.json" for name in ("diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex")}
-SCHEMA_FILES.add("jsoncheck-rules.schema.json")
 
 
 def configuration(version):
@@ -211,16 +209,11 @@ def suite(root, out, version):
 
 
 def single_files(versions, suite_version):
-    """同一版单品在历史登记中的逻辑路径与本次分发位置。"""
-    paths = {}
-    for name, version in sorted(versions.items()):
-        win, tar, deb = reuse._names(name, version)
-        for logical in (win, tar):
-            paths[logical] = f"assets/{name}-{version}-{Path(logical).name}"
-        paths[deb] = "site/" + deb
-    meta = f"apt/pool/main/x/xutils-all_{suite_version}-1_all.deb"
-    paths[meta] = "site/" + meta
-    return paths
+    """软件源只存放 Scoop 和 APT 所需的文件。"""
+    names = {path for name, v in versions.items() for path in reuse._names(name, v)}
+    names.add(f"apt/pool/main/x/xutils-all_{suite_version}-1_all.deb")
+    names.add(f"downloads/xutils-all/{suite_version}/windows-x64.zip")
+    return {name: "site/" + name for name in sorted(names)}
 
 
 def snapshot(site, output):
@@ -228,7 +221,7 @@ def snapshot(site, output):
     total = 0
     with tarfile.open(output, "x", format=tarfile.USTAR_FORMAT) as archive:
         for name, path in files(site):
-            if name != "index.html" and not name.startswith("apt/"):
+            if name not in ("index.html", "registry.json") and not name.startswith(("apt/", "downloads/")):
                 raise ValueError(f"站点不应包含 {name}")
             info = tarfile.TarInfo(p.safe_name(name))
             info.size = path.stat().st_size
@@ -244,56 +237,40 @@ def attachments(target, version, fingerprint):
     site, assets = target / "site", target / "assets"
     versions = {t: ci.source_version(t) for t in TOOLS}
     locations = single_files(versions, version)
-    # 生成渠道清单、完成同版复用后，再将单品从私有暂存目录移到正式附件。
-    for name, dest in locations.items():
-        if dest.startswith("assets/"):
-            (site / name).rename(target / dest)
-    meta = site / "downloads/xutils-all" / version / "windows-x64.zip"
-    meta.rename(assets / f"xutils-all-{version}-windows-x64.zip")
-    for folder in sorted((site / "downloads").rglob("*"), reverse=True):
-        folder.rmdir()
-    (site / "downloads").rmdir()
+    if {f.name for f in assets.iterdir()} != {f"xutils-{version}-{suffix}" for suffix in
+                                             ("windows-x64.zip", "linux-x64.tar.gz")}:
+        raise ValueError("发行附件只能包含两份整套便携包和校验清单")
     records = {name: p.sha((target / path).read_bytes()) for name, path in locations.items()}
-    save(target / "repo/registry.json", p.encoded(dict(version=version, fingerprint=fingerprint, files=records)))
-    size = snapshot(site, assets / f"xutils-{version}-apt-amd64.tar")
+    save(site / "registry.json", p.encoded(dict(version=version, fingerprint=fingerprint, files=records)))
+    size = snapshot(site, target / "site.tar")
     save(assets / "SHA256SUMS", checksums(assets))
     return size
 
 
-def install_guide(config, repo, fingerprint):
-    guide = (ROOT / "docs/user/install.md").read_text("utf-8")
-    guide = re.sub(r"<!-- private:start -->\n.*?<!-- private:end -->\n", "", guide, flags=re.S)
-    if fingerprint is not None and not re.fullmatch("[A-F0-9]{40}", fingerprint):
-        raise ValueError("安装指南需要完整的公钥指纹")
+def apt_guide(config, fingerprint):
     if fingerprint is None:
-        guide = guide.replace("# 安装 xutils\n", "# 安装 xutils\n\n> 本地预览。软件源和下载地址尚未开放。\n")
-        apt = "正式签名后，此处将提供添加 APT 软件源的命令和公钥指纹。"
-    else:
-        source = (ROOT / "docs/distribution/apt.md.in").read_text("utf-8")
-        apt = (source.replace("@SITE@", config["site_url"]).replace("@SOURCES@", linux.apt_source(config).rstrip())
-               .replace("@FINGERPRINT@", fingerprint))
-    parts = {
-        "scoop": f"```powershell\nscoop bucket add xutils {repo}.git\n```\n",
-        "apt": apt.rstrip(),
-        "downloads": f"[下载整套工具]({repo}/releases/latest) · [按命令下载]({config['site_url']}/)\n",
-    }
-    for marker, value in parts.items():
-        key = "<!-- " + marker + " -->"
-        if guide.count(key) != 1:
-            raise ValueError("安装指南缺少唯一的插入位置 " + marker)
-        guide = guide.replace(key, value)
-    if "<!--" in guide or re.search(r"@[A-Z]+@", guide):
-        raise ValueError("安装指南残留未处理的标记")
-    return re.sub(r"\n{3,}", "\n\n", guide).rstrip() + "\n"
+        return "本地预览不提供添加软件源的命令。请勿信任临时测试密钥。"
+    if not re.fullmatch("[A-F0-9]{40}", fingerprint):
+        raise ValueError("安装指南需要完整的公钥指纹")
+    source = (ROOT / "docs/distribution/apt.md.in").read_text("utf-8")
+    return (source.replace("@SITE@", config["site_url"]).replace("@SOURCES@", linux.apt_source(config).rstrip())
+            .replace("@FINGERPRINT@", fingerprint))
 
 
-def schema_strings(value):
+def schema_strings(value, *, properties=False):
     if isinstance(value, dict):
         if "$ref" in value and not value["$ref"].startswith("#"):
             raise ValueError("公开 Schema 不允许依赖外部文件")
         for key, item in value.items():
+            # 属性名可用于描述敏感字段的类型，不能附带示例或默认值。
+            if (key.lower() in verify.portable.evidence.SECRET_KEYS
+                    and not (properties and item == {"type": "string"})):
+                raise ValueError("公开 Schema 含敏感字段")
             yield key
-            yield from schema_strings(item)
+            if key == "pattern" and isinstance(item, str):
+                # 时间格式里的 \d\d:\d\d 是正则数字占位，不能把 d:\ 误判为盘符。
+                item = re.sub(r"\\d(?=:\\d)", "[0-9]", item)
+            yield from schema_strings(item, properties=key == "properties")
     elif isinstance(value, list):
         for item in value:
             yield from schema_strings(item)
@@ -301,30 +278,41 @@ def schema_strings(value):
         yield value
 
 
-def public_manuals(repo):
-    for name in sorted(TOOLS):
-        path = ROOT / f"docs/user/tools/{name}.md"
-        text = path.read_text(encoding="utf-8").rstrip()
-        text = text.replace(f"[完整参数、结果与退出码](../../tools/{name}.md)", f"参数见 `{name} --help`")
-        if name == "jsoncheck":
-            text = text.replace("[错误码](../../tools/jsoncheck.md)", "`jsoncheck --help` 中的退出码")
-        text = text.replace("[按任务找工具](../tasks.md)", "[全部命令](../README.md#命令一览)")
-        text = text.replace("../install.md", "../INSTALL.md").replace("../../schemas/", "../schemas/")
-        allowed = {f"{t}.md" for t in TOOLS} | {"../README.md#命令一览", "../INSTALL.md"}
-        allowed.update(f"../schemas/{filename}" for filename in SCHEMA_FILES)
-        if set(re.findall(r"\]\(([^)]+)\)", text)) - allowed:
-            raise ValueError(f"手册含未公开的链接 {name}")
-        verify.portable.public_text(path.name, text.encode())
-        save(repo / "tools" / path.name, text + "\n")
-    for filename in sorted(SCHEMA_FILES):
-        path = ROOT / "docs/schemas" / filename
-        data = path.read_bytes()
-        doc = p.loads(data)
-        if verify.portable.evidence.secret_values(doc):
-            raise ValueError("公开 Schema 含敏感字段")
-        # 在解码后检查所有键和值。正则的 JSON 转义反斜杠并非网络路径。
+def check_public_sources():
+    """直接核对公开的源文件，不再复制出第二套手册。"""
+    for path in (ROOT / "docs/user").rglob("*.md"):
+        verify.portable.public_text(path.name, path.read_bytes())
+    for path in (ROOT / "docs/schemas").glob("*.json"):
+        doc = p.loads(path.read_bytes())
         verify.portable.public_text("schema.txt", "\n".join(schema_strings(doc)).encode())
-        save(repo / "schemas" / path.name, data)
+
+
+def markdown_prose(page):
+    """检查页面导航时跳过注释和代码围栏内的示例。"""
+    page = re.sub(r'<!--.*?(?:-->|\Z)', '', page, flags=re.S)
+    prose, fence = [], None
+    for line in page.splitlines():
+        if fence:
+            if re.fullmatch(r' {0,3}' + re.escape(fence[0]) + r'{' + str(len(fence)) + r',}\s*', line):
+                fence = None
+            continue
+        opening = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
+        if opening and (opening[1][0] != '`' or '`' not in opening[2]):
+            fence = opening[1]
+        else:
+            prose.append(line)
+    return '\n'.join(prose)
+
+
+def heading_ids(page):
+    # 手册内使用 Markdown 井号标题。
+    return {re.sub(r"[^\w -]", "", title).lower().replace(" ", "-")
+            for title in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+?)\s*$", markdown_prose(page), re.M)}
+
+
+def page_text(text, config):
+    return (text.replace("@REPO@", "https://github.com/" + config["repo"])
+            .replace("@SITE@", config["site_url"]).replace("@VERSION@", config["suite_version"]))
 
 
 def release_notes(config, update):
@@ -333,52 +321,88 @@ def release_notes(config, update):
     path = folder / (f"updates/{version}.md" if update else "changes.md")
     if not path.is_file() or not (changes := path.read_text("utf-8").strip()):
         raise ValueError(f"请补充本次面向用户的更新说明 {path.name}")
-    if update and "首个公开版本" in changes:
+    changes = page_text(changes, config)
+    first = folder / "changes.md"
+    if update and first.is_file() and changes.split() == page_text(first.read_text("utf-8"), config).split():
         raise ValueError("更新说明不能沿用首发文案")
     return changes + "\n"
 
 
+def render_markdown(pages):
+    # 使用 PowerShell 7 自带的 Markdig。在标准输入传递文档，不将正文作为脚本执行。
+    script = """
+$ErrorActionPreference = 'Stop'
+$null = ConvertFrom-Markdown -InputObject 'x'
+$b = [Markdig.MarkdownPipelineBuilder]::new()
+$null = [Markdig.MarkdownExtensions]::UseAutoIdentifiers($b,[Markdig.Extensions.AutoIdentifiers.AutoIdentifierOptions]::GitHub)
+$null = [Markdig.MarkdownExtensions]::UsePipeTables($b, $null)
+$parser = $b.Build()
+$pages = [Console]::In.ReadToEnd() | ConvertFrom-Json -AsHashtable
+foreach ($key in @($pages.Keys)) { $pages[$key] = [Markdig.Markdown]::ToHtml($pages[$key], $parser, $null) }
+[Console]::Write(($pages | ConvertTo-Json -Compress))
+"""
+    return json.loads(subprocess.check_output(
+        ["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+        input=json.dumps(pages).encode(), timeout=40))
+
+
+def html_page(title, body):
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<title>{title}</title><style>
+body{{font:16px/1.7 system-ui,sans-serif;max-width:940px;padding:1rem 5%;margin:auto;color:#202935}}
+a{{color:#065fbc}} h1,h2{{line-height:1.4;margin:1.4em 0 .5em}} h2,section{{border-top:1px solid #d5dce3;padding-top:1em}}
+nav{{display:flex;gap:1.2rem;flex-wrap:wrap;margin-bottom:1rem}} section{{margin-top:2rem}}
+code,pre{{background:#f4f6f8;border-radius:.35rem;padding:.12em .3em;overflow-wrap:anywhere}}
+pre{{padding:1rem;overflow:auto}}table{{display:block;max-width:100%;overflow:auto;border-collapse:collapse}}
+th,td{{text-align:left;border:1px solid #d5dce3;padding:.4rem .8rem}}tr:nth-child(even){{background:#f8fafc}}
+</style><main>{body}</main></html>"""
+
+
 def manuals(output, config, fingerprint, *, update=False):
-    version, site = config["suite_version"], config["site_url"]
-    repo = "https://github.com/" + config["repo"]
-    public_manuals(output / "repo")
-    rows, directory = [], []
-    manual_url = f"{repo}/blob/xutils-v{version}/"
-    for title, group in config["tools"].items():
-        entries = []
-        for name, description in group.items():
-            v = ci.source_version(name)
-            win = windows.asset_url(config, name, v, "windows-x64.zip")
-            tar = windows.asset_url(config, name, v, "linux-x64.tar.gz")
-            entries.append(f'[`{name}`](tools/{name}.md "{description}")')
-            rows.append(f'<tr><th scope="row"><a href="{manual_url}tools/{name}.md">{name}</a>'
-                        f'<small>{v}</small></th><td>{html.escape(description)}</td>'
-                        f'<td><a href="{win}" aria-label="{name} Windows ZIP">Windows</a>'
-                        f'<a href="{tar}" aria-label="{name} Linux tar.gz">Linux</a></td></tr>')
-        directory.append(f"| {title} | {' '.join(entries)} |")
-    templates = ROOT / "docs/distribution"
-    readme = (templates / "README.md.in").read_text("utf-8").replace("@COMMANDS@", "\n".join(directory))
-    index = (templates / "index.html.in").read_text("utf-8").replace("@ROWS@", "\n".join(rows))
+    version = config["suite_version"]
+    notes = release_notes(config, update)
+    check_public_sources()
+    pages = {"home": (ROOT / "README.md").read_text("utf-8"),
+             "install": (ROOT / "docs/user/install.md").read_text("utf-8"),
+             "notes": notes, "apt": apt_guide(config, fingerprint)}
+    index = page_text((ROOT / "docs/distribution/index.html.in").read_text("utf-8"), config)
     for marker, suffix in [("@WIN_SIZE@", "windows-x64.zip"), ("@LINUX_SIZE@", "linux-x64.tar.gz")]:
         archive = output / "assets" / f"xutils-{version}-{suffix}"
         index = index.replace(marker, f" · {archive.stat().st_size / 1_000_000:.1f} MB" if archive.is_file() else "")
-    docs = {"repo/README.md": readme, "repo/INSTALL.md": install_guide(config, repo, fingerprint),
-            "site/index.html": index, "RELEASE.md": release_notes(config, update)}
-    for name, text in docs.items():
-        text = text.replace("@REPO@", repo).replace("@SITE@", site).replace("@VERSION@", version)
+    for name, text in {**pages, "index": index}.items():
         if re.search(r"@[A-Z_]+@", text):
             raise ValueError(f"文档仍含模板标记 {name}")
-        verify.portable.public_text(name, text.encode())
-        save(output / name, text)
-    save(output / "repo/LICENSE", (ROOT / "LICENSE").read_bytes())
-    if fingerprint is None:
-        # 单独保留能在文件管理器里直接打开的离线入口。绝不进入公开仓库、站点或附件。
-        local = (output / "site/index.html").read_text("utf-8")
-        local = (local.replace(f"{repo}/releases/download/xutils-v{version}/", "assets/")
-                 .replace(manual_url, "repo/")
-                 .replace(f"{repo}/releases/tag/xutils-v{version}", "RELEASE.md")
-                 .replace("</header>", "</header><p>本机预览，文件尚未发行。</p>"))
-        save(output / "预览.html", local)
+        verify.portable.public_text(name + ".md", text.encode())
+    rendered = render_markdown(pages)
+    save(output / "RELEASE.md", notes)
+    save(output / "site/index.html", index)
+    save(output / "site/apt/index.html", html_page("添加 xutils 软件源", rendered["apt"]))
+    # 阅读副本只进入审核目录，源码仓的文档不在发布过程中重写。
+    base = f'https://github.com/{config["repo"]}/blob/xutils-v{version}/'
+    def local_links(page, prefix):
+        def resolve(m):
+            url = m[1]
+            if url.startswith(config["site_url"] + "/apt/"):
+                return 'href="site/apt/index.html"'
+            if url.startswith(("https:", "http:", "#")):
+                return m[0]
+            if url.startswith("docs/user/install.md"):
+                return 'href="#' + (url.partition("#")[2] or "install") + '"'
+            return f'href="{base}{prefix}{url}"'
+        return re.sub('href="([^"]+)"', resolve, page)
+
+    archives = sorted(x.name for x in (output / "assets").glob("*"))
+    # 校验清单在站点快照完成后才写入。单独预览文案时不创建空链接。
+    files = "".join(f'<li><a href="assets/{html.escape(name)}">{html.escape(name)}</a></li>'
+                    for name in archives + (["SHA256SUMS"] if archives else []))
+    review = f"""<nav><a href="#home">项目首页</a><a href="#install">安装与更新</a>
+<a href="#release">发行说明与附件</a><a href="site/index.html">下载页</a></nav>
+<section id="home">{local_links(rendered["home"], "")}</section>
+<section id="install">{local_links(rendered["install"], "docs/user/")}</section>
+<section id="release"><h1>xutils {version}</h1>{rendered["notes"]}<h2>上传附件</h2><ul>{files}</ul></section>"""
+    save(output / "预览.html", html_page("xutils 发行审核", review))
 
 
 def production_input(root):
@@ -393,7 +417,16 @@ def production_input(root):
 
 
 def check_retained(path):
-    # 供旧 APT 索引取回的上一版 deb 不在当前双平台目录中，也要在签名前检查。
+    # 旧清单仍可能引用上一版原件，重新核对待保留的程序和重链材料。
+    if path.suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            if sum(item.file_size for item in archive.infolist()) > p.LIMIT:
+                raise ValueError("保留包过大")
+            for item in archive.infolist():
+                name = p.safe_name(item.filename)
+                if name.startswith("bin/") or name.startswith(RELINK) and name.endswith((".obj", ".lib")):
+                    privacy.check_binary(archive.read(item), name)
+        return
     raw = linux.run("dpkg-deb", "--fsys-tarfile", path)
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
         for item in archive:
@@ -432,8 +465,7 @@ def assemble(args):
         retained = {}
         if registry_hash:
             import publish
-            raw = publish.download("https://raw.githubusercontent.com/" + config["repo"] +
-                                   "/main/registry.json", registry_hash)
+            raw = publish.download(config["site_url"] + "/registry.json", registry_hash)
             registry = p.loads(raw)
             if args.production and registry["fingerprint"] != os.environ.get("XUTILS_APT_FINGERPRINT", "").upper():
                 raise ValueError("APT 公钥变更须单独安排轮换")
@@ -449,7 +481,7 @@ def assemble(args):
             linux.generate(root / "linux-x64", target, config, before_sign=callback)
             fingerprint = os.environ["XUTILS_APT_FINGERPRINT"].upper()
         manuals(target, config, fingerprint if args.production else None, update=bool(registry_hash))
-        # 新索引只列当前 31 包。上一版有变化的文件留给还持有旧索引的用户。
+        # 两个渠道都保留上一版被替换的文件，避免旧清单立即失效。
         for name, digest in retained.items():
             data = (root / "retained" / name).read_bytes()
             if p.sha(data) != digest:
@@ -473,8 +505,8 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--date", required=True, help="套件日期，例如 2026.12.13")
     parser.add_argument("--sha256", required=True, help="独立核对过的内部 SHA256SUMS 文件摘要")
-    parser.add_argument("--registry-sha256", default="", help="后续发行从分发仓库校验并复用历史单品")
-    parser.add_argument("--run", help="正式签名前只读核实的私仓手动候选编号")
+    parser.add_argument("--registry-sha256", default="", help="后续发行从软件源校验并复用历史单品")
+    parser.add_argument("--run", help="正式签名前只读核实的手动候选编号")
     parser.add_argument("--production", action="store_true", help="仅受控本地环境可用正式密钥签名，不发布")
     args = parser.parse_args()
     if os.name == "nt":

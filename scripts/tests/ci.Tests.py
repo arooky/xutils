@@ -895,12 +895,12 @@ class PipelinePlanning(unittest.TestCase):
         import tomllib
         cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
         good = dict(id=cfg['source_id'], owner=dict(id=cfg['owner_id']),
-                    full_name=cfg['source_repo'], private=True, fork=False)
+                    full_name=cfg['repo'], private=True, fork=False)
         with (changed_environment(GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/master',
                                   CERTIFICATION='candidate', GITHUB_EVENT_PATH='fixture',
                                   GITHUB_OUTPUT=None, GITHUB_RUN_ATTEMPT='1'),
               patch.object(ci, 'contract_checks') as checks, patch('builtins.print')):
-            for changes in ({'id': 1}, {'owner':{'id':1}}, {'fork':True}, {'private':False}, {'full_name':'copy/x'}):
+            for changes in ({'id': 1}, {'owner':{'id':1}}, {'fork':True}, {'private':None}, {'full_name':'copy/x'}):
                 with patch.object(ci, 'read', return_value={'repository': good | changes}), self.assertRaises(ValueError):
                     ci.main(['route', '--check'])
             with patch.object(ci, 'read', return_value={'repository':good}):
@@ -909,6 +909,9 @@ class PipelinePlanning(unittest.TestCase):
                 checks.assert_not_called()
                 ci.main(['route', '--check'])
                 self.assertTrue(checks.call_args.args[0]['full'])
+            with patch.object(ci, 'read', return_value={'repository':good | {'private':False}}):
+                ci.main(['route', '--check'])
+                self.assertEqual(checks.call_count, 2)
 
     def test_contract_report_missing_or_skipped_check_is_fatal(self):
         with (tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)),

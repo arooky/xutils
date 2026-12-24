@@ -829,7 +829,12 @@ def finish_bundle(bundle, rows, current, historical):
     for name in scripts:
         shutil.copyfile(ROOT/'scripts'/name, bundle/name)
     shutil.copyfile(ROOT/'LICENSE', bundle/'LICENSE')
-    (bundle/'README.zh-CN.md').write_text('# F10 CI 候选分发\n\n当前源码原生构建包与历史源码重建升级夹具分目录。索引绑定实际build SHA与包hash；校验和不代替可信来源。包内附实际依赖、许可和系统前提。消费入口：python consume-distribution.py --bundle <本目录绝对路径> --work <全新私有目录绝对路径> --output <报告绝对路径>。不修改持久PATH或本机安装。\n', encoding='utf-8')
+    (bundle/'README.zh-CN.md').write_text(
+        '# 双平台候选包\n\n当前版本与用于验证升级的旧版本分目录存放。索引记录构建提交和文件摘要。'
+        '请先核实来源，再查阅包内的依赖、许可和系统要求。\n\n'
+        '在候选包根目录执行以下命令。使用新的工作目录和报告路径。验证过程不会修改永久 PATH 或本机安装。\n\n'
+        '```text\npython consume-distribution.py --bundle <本目录绝对路径> --work <新目录> --output <报告路径>\n```\n',
+        encoding='utf-8')
     companions = {n:p.sha((bundle/n).read_bytes()) for n in (*scripts, 'LICENSE', 'README.zh-CN.md')}
     index = dict(format=1, artifacts=rows, verifierSha256=companions['release-package.py'], companions=companions,
                  currentPackages=current, historicalFixtures=historical)
@@ -1382,10 +1387,10 @@ def main(argv=None):
                 import tomllib
                 cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
                 repo = document['repository']
-                if (repo['full_name'] != cfg['source_repo'] or repo['id'] != cfg['source_id'] or
-                        repo['owner']['id'] != cfg['owner_id'] or repo['private'] is not True or repo['fork'] or
+                if (repo['full_name'] != cfg['repo'] or repo['id'] != cfg['source_id'] or
+                        repo['owner']['id'] != cfg['owner_id'] or type(repo['private']) is not bool or repo['fork'] or
                         os.environ['GITHUB_RUN_ATTEMPT'] != '1'):
-                    raise ValueError('请从私有主仓 master 发起新的手动候选，不能混用重跑工件')
+                    raise ValueError('请从项目仓库 master 发起新的手动候选，不能混用重跑工件')
             contract_checks(value, paths)
         if args.command == 'route' and os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:

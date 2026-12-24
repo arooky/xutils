@@ -1,49 +1,85 @@
 # xutils
 
-xutils 包含 30 个命令行工具，用于查找文件、分析日志、排查进程和检查开发环境。每个命令都能单独安装，也能用管道组合。
+xutils 是一组用于 Windows 和 Linux 的命令行工具。你可以用它查找文件、分析日志、定位占用端口的进程，也可以把多条命令接成一条管道。30 个命令都能单独安装，提供中文帮助和 JSON 输出。
 
 ## 用法
 
-**查看下载目录里最近修改的 10 个文件及其大小**
+整理路径时，`pathx` 只处理输入的文字，文件可以还不存在。
 
-```sh
-recentx --type file --top 10 -0 "$HOME/Downloads" | sizex --read0 -
+```console
+$ pathx normalize 'draft/../report.csv'
+report.csv
 ```
 
-`recentx` 按修改时间选出文件，`sizex` 逐个显示大小和路径。示例适用于 Bash 或 PowerShell 7.4 及以上版本。也可用 `.` 查询当前目录。
+从网址中取出主机名。`urlx` 在本地解析网址，`jsoncheck` 从结果中读取指定字段。
 
-| 想查什么 | 命令 |
+```console
+$ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result/host -
+"example.org"
+```
+
+| 想做什么 | 运行 |
 | --- | --- |
-| 哪个进程在监听本机的 TCP 8080 端口 | `ownx 8080` |
-| 谁启动了 `proctree` | `proctree --name proctree --ancestors` |
-| 退出码 124 是什么意思 | `exitx 124` |
+| 查出哪个进程在监听 TCP 8080 | `ownx 8080` |
+| 找到当前目录中最近修改的 5 个文件 | `recentx --type file --top 5 .` |
+| 查看当前仓库最近 5 次提交 | `gitrecent --limit 5` |
 
-用 `--help` 查看参数和示例。脚本可以用 `ownx --json port 8080` 读取查询结果。查询未命中时返回 `1`，关键数据无权读取时返回 `5`。可加 `--diagnostics` 核对查询范围。
+各命令的参数和示例见 `--help`。
 
 ## 安装
 
-公开下载和软件源尚未开放。已有便携包时，先[校验并完整解压](docs/user/install.md#便携包)。在解压目录中运行所装的命令，下面以 `whichx` 为例。
+日常使用推荐通过包管理器安装和更新。第一次使用先按系统添加软件源。只需要一个命令时，指定它的包名即可。
 
-| 系统 | 查看版本 | 安装与更新 |
+| 系统 | 只安装 `ownx` | 安装整套 |
 | --- | --- | --- |
-| Windows 11 x64 | `.\bin\whichx.exe --version` | [Scoop](docs/user/install.md#windows) |
-| Ubuntu 24.04、26.04 x64 | `./bin/whichx --version` | [APT](docs/user/install.md#ubuntu) |
+| [Windows（Scoop）](docs/user/install.md#windows) | `scoop install xutils/ownx` | `scoop install xutils/xutils-all` |
+| [Linux（APT）](docs/user/install.md#linux) | `sudo apt install xutils-ownx` | `sudo apt install xutils-all` |
+
+要运行上面的网址示例，分别安装 `urlx` 和 `jsoncheck`。Windows 的包名以 `xutils/` 开头，Linux 的包名以 `xutils-` 开头。
+
+临时使用或离线运行，可以在 [Releases](https://github.com/arooky/xutils/releases/latest) 选择 Windows x64 的 ZIP 或 Linux x64 的 tar.gz。按[便携包说明](docs/user/install.md#便携包)校验并解压，从 `bin` 目录运行。系统要求、更新和卸载见[安装指南](docs/user/install.md)。
 
 ## 命令一览
 
-点命令名查看用法、示例和限制。
-
-| 用途 | 命令 |
+| 命令 | 用途 |
 | --- | --- |
-| 查找文件、比较时间和大小 | [`recentx`](docs/user/tools/recentx.md "按时间查找最近改动的文件") [`sizex`](docs/user/tools/sizex.md "统计文件和目录大小，按需查看磁盘占用") [`emptyx`](docs/user/tools/emptyx.md "列出空目录和零字节文件") [`newerx`](docs/user/tools/newerx.md "比较两个文件或目录的修改时间") [`watchfile`](docs/user/tools/watchfile.md "监视文件变化，可在变化后运行命令") |
-| 识别文件类型、校验内容 | [`headx`](docs/user/tools/headx.md "根据文件头识别文件类型") [`hashx`](docs/user/tools/hashx.md "计算文件哈希，核对文件和目录清单") [`encx`](docs/user/tools/encx.md "识别或转换文本编码和换行符") |
-| 比较文本、统计行数、筛选日志 | [`diffline`](docs/user/tools/diffline.md "逐行比较两份文本，汇总差异") [`linex`](docs/user/tools/linex.md "统计行数、行长和文本大小") [`logx`](docs/user/tools/logx.md "筛选、合并和跟踪日志，按时间或字段统计") |
-| 检查配置和开发环境 | [`jsoncheck`](docs/user/tools/jsoncheck.md "校验 JSON 或 JSONL，按路径取值和比较结构") [`kvx`](docs/user/tools/kvx.md "读取和比较配置，检查缺失、重复和类型错误") [`envx`](docs/user/tools/envx.md "查询环境变量和 PATH 条目") [`driftx`](docs/user/tools/driftx.md "检查环境要求，比较两次环境快照") [`pathx`](docs/user/tools/pathx.md "整理、转换和比较路径，按需解析实际文件位置") [`whichx`](docs/user/tools/whichx.md "按 PATH 查找程序，核对同名文件的优先顺序") |
-| 查询进程和资源占用 | [`ownx`](docs/user/tools/ownx.md "查找占用端口等资源的进程") [`pidofx`](docs/user/tools/pidofx.md "按进程名查找 PID") [`proctree`](docs/user/tools/proctree.md "查看进程树，追溯父进程") |
-| 解析网址、查询 DNS 和检查端口 | [`urlx`](docs/user/tools/urlx.md "在本机拆分、编解码和重建网址") [`dnsx`](docs/user/tools/dnsx.md "查询 DNS 记录，比较解析结果") [`portcheck`](docs/user/tools/portcheck.md "检查指定的 TCP 或 UDP 目标是否可达") |
-| 运行命令、计时、等待和重试 | [`runx`](docs/user/tools/runx.md "记录命令输出和退出状态，比较两次运行结果") [`timex`](docs/user/tools/timex.md "测量命令运行时间，汇总多次测量结果") [`waitx`](docs/user/tools/waitx.md "等待文件、服务或进程满足指定条件") [`retryx`](docs/user/tools/retryx.md "按间隔或退避策略重试失败的命令") [`exitx`](docs/user/tools/exitx.md "解释退出码，或运行命令后解释其退出状态") |
-| 查看 Git 历史和代码归属 | [`gitrecent`](docs/user/tools/gitrecent.md "汇总近期提交，查看变更涉及的作者和文件") [`gitwhy`](docs/user/tools/gitwhy.md "查找改动过某个文件或某行代码的提交") |
+| `recentx` | 按时间查找最近改动的文件 |
+| `sizex` | 统计文件和目录大小，按需查看磁盘占用 |
+| `emptyx` | 列出空目录和零字节文件 |
+| `newerx` | 比较两个文件或目录的修改时间 |
+| `watchfile` | 监视文件变化，可在变化后运行命令 |
+| `headx` | 根据文件头识别文件类型 |
+| `hashx` | 计算文件哈希，核对文件和目录清单 |
+| `encx` | 识别或转换文本编码和换行符 |
+| `diffline` | 逐行比较两份文本，汇总差异 |
+| `linex` | 统计行数、行长和文本大小 |
+| `logx` | 筛选、合并和跟踪日志，按时间或字段统计 |
+| `jsoncheck` | 校验 JSON 或 JSONL，按路径取值和比较结构 |
+| `kvx` | 读取和比较配置，检查缺失、重复和类型错误 |
+| `envx` | 查询环境变量和 PATH 条目 |
+| `driftx` | 检查环境要求，比较两次环境快照 |
+| `pathx` | 整理、转换和比较路径，按需解析实际文件位置 |
+| `whichx` | 按 PATH 查找程序，核对同名文件的优先顺序 |
+| `ownx` | 查找占用端口等资源的进程 |
+| `pidofx` | 按进程名查找 PID |
+| `proctree` | 查看进程树，追溯父进程 |
+| `urlx` | 在本机拆分、编解码和重建网址 |
+| `dnsx` | 查询 DNS 记录，比较解析结果 |
+| `portcheck` | 检查指定的 TCP 或 UDP 目标是否可达 |
+| `runx` | 记录命令输出和退出状态，比较两次运行结果 |
+| `timex` | 测量命令运行时间，汇总多次测量结果 |
+| `waitx` | 等待文件、服务或进程满足指定条件 |
+| `retryx` | 按间隔或退避策略重试失败的命令 |
+| `exitx` | 解释退出码，或运行命令后解释其退出状态 |
+| `gitrecent` | 汇总近期提交，查看变更涉及的作者和文件 |
+| `gitwhy` | 查找改动过某个文件或某行代码的提交 |
 
-## 开发
+## 参与开发
 
-构建与测试见[开发指南](docs/development/README.md)。
+报告问题时，请附上操作系统、工具版本、能复现问题的最短命令和预期结果。示例里的路径、日志和令牌请先脱敏。
+
+修改命令前，先查阅对应的[工具设计](docs/tools/)。在仓库根目录运行 `python -B scripts/dev.py check` 检查开发环境，再按[构建与测试说明](docs/development/README.md)验证改动。修复缺陷时，请一并提供能重现问题的测试。
+
+## 许可
+
+xutils 采用 [MIT 许可](LICENSE)。随包提供的第三方组件各自适用原许可，许可文本和来源随工具一同分发。

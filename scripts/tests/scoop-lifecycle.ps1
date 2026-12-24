@@ -136,15 +136,14 @@ function Copy-LocalManifest([string]$Name, [switch]$Old, [switch]$BadHash) {
         $arch.Count -ne 2 -or !$arch.url -or !$arch.hash -or $version -notmatch '^\d+\.\d+\.\d+$') {
         throw "$Name 包含未授权的安装指令或结构异常"
     }
-    $suite = (Get-Content -LiteralPath "$source\repo\bucket\xutils-all.json" -Raw | ConvertFrom-Json).version
     $asset = "$Name-$version-windows-x64.zip"
-    if ($arch.url -isnot [string] -or $arch.hash -isnot [string] -or $suite -notmatch '^\d+\.\d+\.\d+$' -or
-        $arch.url -cnotmatch '^https://github\.com/[a-zA-Z0-9-]+/[\w.-]+/releases/download/' -or
-        !$arch.url.EndsWith("/releases/download/xutils-v$suite/$asset", [StringComparison]::Ordinal)) {
-        throw "$Name 下载地址未绑定套件发行版及附件版本"
+    $relative = "downloads/$Name/$version/windows-x64.zip"
+    if ($arch.url -isnot [string] -or $arch.hash -isnot [string] -or
+        $arch.url -cne "https://arooky.github.io/xutils/$relative") {
+        throw "$Name 下载地址与软件源和工具版本不符"
     }
     $zip = Join-Path "$root\assets" $asset
-    Copy-Item -LiteralPath "$source\assets\$asset" -Destination $zip
+    Copy-Item -LiteralPath (Join-Path "$source\site" $relative) -Destination $zip
     if ($arch.hash -ne (Get-FileHash -LiteralPath $zip).Hash) { throw "$Name 本地 SHA256 不匹配" }
     $arch.url = ([Uri]$zip).AbsoluteUri
     if ($BadHash) { $arch.hash = '0' * 64 }

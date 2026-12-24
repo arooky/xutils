@@ -35,7 +35,7 @@ python -B scripts/dev.py test whichx --dry-run
 
 ## 从哪里改起
 
-新克隆先检查源码版本。维护首页时核对实际示例、命令目录和手册。版本与标签、技能镜像、分发包、工具链和三栈实物的检查入口见[本地持续回归](testing.md)。
+新克隆先检查源码版本。版本与标签、技能镜像、分发包、工具链和三栈实物的检查入口见[本地持续回归](testing.md)。
 
 - [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。
 - [Go 命令入口](../../xutils-go/cmd/)与[内部实现](../../xutils-go/internal/)：同一 module，按工具组织实现与测试。

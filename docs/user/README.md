@@ -2,9 +2,7 @@
 
 xutils 包含 30 个独立命令，可以按需安装，也可以整套安装。直接调用工具名，无需在前面加 `xutils`。
 
-[按任务找工具](tasks.md) · [Windows 安装](install.md#windows) · [Ubuntu 安装](install.md#ubuntu) · [便携包](install.md#便携包) · [更新与卸载](install.md)
-
-> 首次公开发行前，公开下载和软件源尚未开放。已有离线包时，先按便携包说明核对文件，再把解压目录中的 `bin` 加到当前终端的 `PATH`。
+[按任务找工具](tasks.md) · [Windows 安装](install.md#windows) · [Linux 安装](install.md#linux) · [便携包](install.md#便携包) · [更新与卸载](install.md)
 
 ## 第一次运行
 

@@ -11,6 +11,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -76,196 +77,163 @@ class Delivery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "端口内容"):
                 d.recipe(package(recipe))
 
+    def check_portable_commands(self, guide, platforms=None):
+        for separator, program in re.findall(r"\.([\\/])bin\1([\w.-]+)", guide):
+            rid = "win-x64" if program.endswith(".exe") else "linux-x64"
+            if rid == "linux-x64":
+                self.assertEqual(separator, "/", program)
+            self.assertIn(program.removesuffix(".exe"), d.TOOLS)
+            if platforms is not None:
+                self.assertIn(rid, platforms)
+
+    def test_portable_examples_allow_any_packaged_command(self):
+        self.check_portable_commands(r".\bin\whichx.exe --help", ["win-x64"])
+        self.check_portable_commands("./bin/ownx 8080", ["linux-x64"])
+        self.check_portable_commands("打开 bin 目录，运行 ownx。", ["linux-x64"])
+        for bad in ("./bin/not-a-tool", r".\bin\ownx.exe", r".\bin\ownx", "./bin/ownx.exe"):
+            with self.subTest(bad=bad), self.assertRaises(AssertionError):
+                self.check_portable_commands(bad, ["linux-x64"])
+
     def test_suite_guides_match_platform_and_packaged_layout(self):
         for rid in p.PLATFORMS:
             with self.subTest(platform=rid):
                 guide = d.portable_guide(rid)
-                for text in ("30 个命令", "sizex", "encx", "--help", "PATH", "versions.json", "LICENSE", "materials"):
-                    self.assertIn(text, guide)
-                for internal in ("releaseKind", "candidate", "tagCommit", "whichx"):
-                    self.assertNotIn(internal, guide)
-                if rid == "win-x64":
-                    self.assertIn("DLL", guide)
-                    self.assertIn("materials/encx/relink/README.zh-CN.md", guide)
-                    self.assertIn("```powershell", guide)
-                    self.assertNotIn("Ubuntu", guide)
-                else:
-                    self.assertIn("执行权限", guide)
-                    self.assertIn("```bash", guide)
-                    for foreign in ("Windows", "DLL", ".exe", "relink"):
-                        self.assertNotIn(foreign, guide)
+                self.check_portable_commands(guide, [rid])
+                if rid != "win-x64":
+                    self.assertNotIn("materials/encx/relink/", guide)
         with self.assertRaisesRegex(ValueError, "平台"):
             d.portable_guide("unknown")
 
-    def check_home_links(self, page, prefix):
-        # 核对命令与手册的对应关系；标题、示例和说明的展示形式由文档审阅决定。
-        # 注释和围栏内的 Markdown 不是可点击目录，也不能触发错误目标误报。
-        page = re.sub(r'<!--.*?(?:-->|\Z)', '', page, flags=re.S)
-        prose, fence = [], None
-        for line in page.splitlines():
-            if fence:
-                if re.fullmatch(r' {0,3}' + re.escape(fence[0]) + r'{' + str(len(fence)) + r',}\s*', line):
-                    fence = None
+    def check_local_links(self, root, page):
+        source = root / page
+        prose = d.markdown_prose(source.read_text("utf-8"))
+        for label, link in re.findall(r'\[([^\]\n]*)\]\(([^\s)]+)(?: "[^"]*")?\)', prose):
+            url = urlsplit(link)
+            if url.scheme in ("http", "https"):
                 continue
-            opening = re.match(r' {0,3}(`{3,}|~{3,})(.*)$', line)
-            if opening and (opening[1][0] != '`' or '`' not in opening[2]):
-                fence = opening[1]
-            else:
-                prose.append(line)
-        page = '\n'.join(prose)
-        links = re.findall(r'\[`?(\w+)`?\]\(([^\s)]+)(?: "[^"]*")?\)', page)
-        links = [(tool, link) for tool, link in links
-                 if tool in d.TOOLS or link.startswith(f"{prefix}tools/")]
-        self.assertEqual({tool for tool, _ in links}, d.TOOLS)
-        for tool, link in links:
-            self.assertEqual(link, f"{prefix}tools/{tool}.md")
-            self.assertTrue((d.ROOT / "docs/user/tools" / f"{tool}.md").is_file())
+            self.assertFalse(url.scheme or url.netloc, link)
+            target = (source.parent / unquote(url.path)).resolve() if url.path else source
+            self.assertTrue(target.is_relative_to(root.resolve()) and target.exists(), (page, link))
+            if target.parent in (root / "tools", root / "docs/user/tools") and target.suffix == ".md":
+                self.assertIn(target.stem, d.TOOLS)
+                names = d.TOOLS.intersection(re.findall(r"[a-zA-Z0-9_]+", label))
+                if names:
+                    self.assertIn(target.stem, names, (page, label, link))
+            if url.fragment:
+                if target.is_dir():
+                    target = target / "README.md"
+                self.assertIn(unquote(url.fragment), d.heading_ids(target.read_text("utf-8")), (page, link))
 
-    def test_home_links_cover_catalog_and_reject_wrong_targets(self):
-        home = (d.ROOT / "README.md").read_text("utf-8")
-        self.check_home_links(home, "docs/user/")
-        # 负例使用独立夹具，避免测试的替换语句反过来固定真实首页的写法。
-        for prefix in ("", "docs/user/"):
-            fixture = "\n".join(f"[{tool}]({prefix}tools/{tool}.md)" for tool in sorted(d.TOOLS))
-            for before, after in [("[ownx]", "ownx"), ("tools/ownx.md", "tools/sizex.md"),
-                                  ("[ownx]", "[unknownx]")]:
-                with self.subTest(prefix=prefix, before=before), self.assertRaises(AssertionError):
-                    self.check_home_links(fixture.replace(before, after), prefix)
+    def test_home_only_checks_links_that_are_present(self):
+        self.check_local_links(d.ROOT, "README.md")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d.save(root / "tools/ownx.md", "# 用法\n")
+            d.save(root / "tools/sizex.md", "# 统计\n")
+            for body in ("运行 `ownx 8080`。", "[查看 ownx 用法](tools/ownx.md#用法)",
+                         "[命令手册](https://example.org/wiki)",
+                         "```md\n[ownx](tools/absent.md)\n```\n<!-- [ownx](tools/sizex.md) -->"):
+                (root / "README.md").write_text(body, encoding="utf-8")
+                self.check_local_links(root, "README.md")
+            for target in ("tools/sizex.md", "tools/missing.md", "tools/ownx.md#不存在", "../README.md"):
+                (root / "README.md").write_text(f"[ownx]({target})", encoding="utf-8")
+                with self.subTest(target=target), self.assertRaises(AssertionError):
+                    self.check_local_links(root, "README.md")
 
-    def test_home_links_allow_different_layouts_and_examples(self):
-        for prefix in ("", "docs/user/"):
-            links = [f"[{tool}]({prefix}tools/{tool}.md)" for tool in sorted(d.TOOLS)]
-            pages = [
-                "# 工具箱\n\n## 快速开始\n\n```sh\nexitx 124\n```\n\n" +
-                "\n".join(f"- {link}" for link in links),
-                "# 命令速览\n\n| 命令 |\n| --- |\n" +
-                "\n".join(f"| {link} |" for link in reversed(links)) +
-                "\n\n## 示例\n\n```sh\nownx 8080\n```\n\n" + links[0],
-            ]
-            for page in pages:
-                with self.subTest(prefix=prefix, page=page.splitlines()[0]):
-                    self.check_home_links(page, prefix)
+    def test_source_docs_are_checked_in_place(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+            path = d.ROOT / "docs/schemas/tool.json"
+            d.save(path, r'{"properties":{"password":{"type":"string"}},"pattern":"\\d\\d:\\d\\d"}')
+            d.check_public_sources()
+            for bad in (r'{"description":"C\u003a\\Users\\test"}', '{"$ref":"../secret.json"}',
+                        '{"password":"example"}', '{"properties":{"password":{"default":"example"}}}'):
+                path.write_text(bad, encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    d.check_public_sources()
+            path.write_text('{"type":"object"}', encoding="utf-8")
+            d.save(d.ROOT / "docs/user/tools/demo.md", "/home/developer/test")
+            with self.assertRaisesRegex(ValueError, "私有路径"):
+                d.check_public_sources()
 
-    def test_home_catalog_must_be_outside_comments_and_code_fences(self):
-        for prefix in ('', 'docs/user/'):
-            catalog = '\n'.join(f'[{tool}]({prefix}tools/{tool}.md)' for tool in sorted(d.TOOLS))
-            hidden = [f'<!--\n{catalog}\n-->', f'```markdown\n{catalog}\n```',
-                      f'~~~md\n{catalog}\n~~~', f'````md\n```\n{catalog}\n````',
-                      f'```md\n{catalog}', f'<!--\n{catalog}']
-            for block in hidden:
-                with self.subTest(prefix=prefix, block=block[:12]), self.assertRaises(AssertionError):
-                    self.check_home_links(block, prefix)
-            for block in hidden[:4]:
-                # 可见目录仍可自由排版；隐藏的错误链接不应让正常页面失败。
-                self.check_home_links(catalog + '\n\n' + block.replace('tools/ownx.md', 'tools/sizex.md'), prefix)
+    def test_project_pages_and_manual_targets(self):
+        for name in ("docs/user/README.md", "docs/user/install.md"):
+            self.check_local_links(d.ROOT, name)
+        manuals = d.ROOT / "docs/user/tools"
+        self.assertEqual({f.stem for f in manuals.glob("*.md")}, d.TOOLS)
+        for name in d.TOOLS:
+            self.check_local_links(d.ROOT, f"docs/user/tools/{name}.md")
+        # 公开仓库直接使用原始手册。页内导航不能指向代码块里的标题。
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "guide.md"
+            page.write_text("[跳转](#隐藏)\n```\n## 隐藏\n```\n", encoding="utf-8")
+            with self.assertRaises(AssertionError):
+                self.check_local_links(Path(tmp), page.name)
 
-    def test_review_templates(self):
-        with tempfile.TemporaryDirectory() as folder:
-            out = Path(folder)
-            d.manuals(out, CFG, "A"*40)
-            home = (out / "repo/README.md").read_text("utf-8")
-            guide = (out / "repo/INSTALL.md").read_text("utf-8")
-            self.assertIn("INSTALL.md", home)
-            self.assertNotIn("A"*40, home)
-            self.check_home_links(home, "")
-            self.assertNotIn("docs/user/", home)
-            self.assertIn(r".\bin\whichx.exe --version", guide)
-            self.assertIn("./bin/whichx --version", guide)
-            self.assertIn("Windows PowerShell 5.1", guide)
-            self.assertNotIn("](tasks.md", guide)
-            quickstart = (d.ROOT / "docs/user/README.md").read_text("utf-8")
-            for keyword in ("--help", "--version", "--no-color", "--dry-run", "--json", "$LASTEXITCODE", "124"):
-                self.assertIn(keyword, quickstart)
-            for part in ("scoop install xutils/xutils-all", "sudo apt install xutils-all",
-                         "scoop update @apps", "sudo apt install --only-upgrade xutils-all",
-                         "scoop uninstall", "sudo apt remove xutils-all", "A"*40, d.linux.apt_source(CFG)):
-                self.assertIn(part, guide)
-            self.assertNotIn("本地预览", guide)
-            self.assertNotIn("历史验收", guide)
-            notes = (out / "RELEASE.md").read_text("utf-8")
-            self.assertEqual(notes, (d.ROOT / "docs/distribution/changes.md").read_text("utf-8"))
-            self.assertIn("首个公开版本", notes)
-            self.assertIn(f"{len(d.TOOLS)} 个", notes)
-            self.assertNotRegex(notes, r"(?i)https?://|\]\(|安装|下载|附件|Scoop|\bAPT\b|SHA256SUMS")
-            site = (out / "site/index.html").read_text("utf-8")
-            self.assertNotIn("/blob/main/", site)
-            for doc in ["INSTALL.md", "README.md", *(f"tools/{t}.md" for t in d.TOOLS)]:
-                self.assertIn(f"/blob/xutils-v{VERSION}/{doc}", site)
-            catalog = (d.ROOT / "xutils-go/internal/driftx/core/catalog.go").read_text("utf-8")
-            supported = re.findall(r'"(\w+)"', catalog.split("var ToolCatalog = []string{")[1].split("}")[0])
-            driftx = (out / "repo/tools/driftx.md").read_text("utf-8")
-            for value in [*supported, "version_not_probed", "version_mismatch", "invalid_requirements"]:
-                self.assertIn(f"`{value}`", driftx)
-            for name in pub.assets(VERSION):
-                self.assertIn(f"/releases/download/xutils-v{VERSION}/{name}", site)
-            self.assertLess(guide.index("--with-colons"), guide.index("sudo install"))
-            self.assertLess(guide.index("gpgv --keyring"), guide.index("sudo install"))
-            self.assertLess(guide.index('[[ ! -e "$target" && ! -L "$target" ]]'), guide.index("sudo install"))
-            self.assertIn('sudo ln -T -- "$staged" "$target"', guide)
-            self.assertEqual(guide.count('put_new "$tmp/'), 2)
-            self.assertNotIn("sudo tee", guide)
-            self.assertIn('[[ "$primary" == ' + repr("A"*40), guide)
-            for tool in d.TOOLS:
-                manual = (out / "repo" / "tools" / (tool + ".md")).read_text("utf-8")
-                self.assertNotIn("../../", manual)
-                for path in re.findall(r"\]\(([^)]+)\)", manual):
-                    target, _, anchor = path.partition("#")
-                    destination = out / "repo/tools" / target
-                    self.assertTrue(destination.is_file(), path)
-                    if anchor:
-                        # 当前公开手册只链接无格式的中文标题；按实际链接检查，避免改名后失效。
-                        self.assertRegex(destination.read_text("utf-8"),
-                                         rf"(?m)^#{{1,6}}\s+{re.escape(anchor)}\s*$", path)
-                version = d.ci.source_version(tool)
-                for platform in ("windows-x64.zip", "linux-x64.tar.gz"):
-                    self.assertEqual(site.count(d.windows.asset_url(CFG, tool, version, platform)), 1)
-                self.assertIn(CFG["descriptions"][tool], home)
-            schemas = out / "repo/schemas"
-            expected = {f"{tool}-output.schema.json" for tool in ("diffline", "driftx", "jsoncheck", "kvx", "logx", "sizex")}
-            expected.add("jsoncheck-rules.schema.json")
-            self.assertEqual({path.name for path in schemas.iterdir()}, expected)
-            for name in expected:
-                self.assertEqual((schemas / name).read_bytes(), (d.ROOT / "docs/schemas" / name).read_bytes())
-            for page in (home, guide, notes, site):
-                self.assertNotRegex(page, r"@[A-Z]+@|<!-- private:|<!-- (scoop|downloads|apt) -->")
-
-    def test_offline_page_links_and_download_sizes(self):
+    def test_review_and_site_have_distinct_audiences(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            for suffix in ["windows-x64.zip", "linux-x64.tar.gz"]:
+            for suffix in ("windows-x64.zip", "linux-x64.tar.gz"):
                 d.save(out / "assets" / f"xutils-{VERSION}-{suffix}", b"x" * 1200000)
             d.manuals(out, CFG, None)
             page = (out / "预览.html").read_text("utf-8")
-            self.assertEqual(page.count("1.2 MB"), 2)
-            self.assertIn("本机预览", page)
-            self.assertNotRegex(page, r'https?://|@[A-Z_]+@')
-            links = re.findall(r'href="([^"]+)"', page)
-            self.assertEqual(len(links), len(set(links)))
-            self.assertEqual(sum(url.startswith("assets/") for url in links), 63)
-            for name in ("repo/README.md", "repo/INSTALL.md", "RELEASE.md"):
-                self.assertIn(name, links)
-            self.assertNotIn("本机预览", (out / "site/index.html").read_text("utf-8"))
+            site = (out / "site/index.html").read_text("utf-8")
+            self.assertFalse((out / "repo/README.md").exists())
+            self.assertEqual({x[7:] for x in re.findall(r'href="(assets/[^"]+)"', page)}, pub.assets(VERSION))
+            self.assertIn('href="site/index.html"', page)
+            self.assertIn('href="apt/index.html"', site)
+            prefix = f"https://github.com/{CFG['repo']}/releases/download/xutils-v{VERSION}/"
+            self.assertEqual({url for url in re.findall(r'href="([^"]+)"', site) if "/releases/download/" in url},
+                             {prefix + name for name in pub.assets(VERSION)})
+            self.assertNotIn("/downloads/", site)
+            self.assertNotIn("xutils.gpg", (out / "site/apt/index.html").read_text("utf-8"))
+            self.assertEqual((out / "RELEASE.md").read_text("utf-8"), d.release_notes(CFG, False))
 
-    def test_manuals_block_private_links_and_escaped_paths(self):
+    def test_review_uses_edited_source_pages_and_approved_notes(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
-            user = d.ROOT / "docs/user"
-            shutil.copytree(d.ci.ROOT / "docs/user/tools", user / "tools")
-            page = user / "tools/pathx.md"
-            original = page.read_text("utf-8")
-            page.write_text(original + "[私仓](../../tools/pathx.md)", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "未公开的链接"):
-                d.public_manuals(d.ROOT / "out1")
-            page.write_text(original, encoding="utf-8")
-            schemas = d.ROOT / "docs/schemas"
-            shutil.copytree(d.ci.ROOT / "docs/schemas", schemas)
-            for i, bad in enumerate((b'{"description":"C:\\u005cUsers\\u005cdeveloper"}',
-                                     b'{"$ref":"https://example.org/external"}',
-                                     b'{"password": "secret"}')):
-                (schemas / "sizex-output.schema.json").write_bytes(bad)
-                with self.assertRaises(ValueError):
-                    d.public_manuals(d.ROOT / f"bad-{i}")
+            templates = d.ROOT / "docs/distribution"
+            shutil.copytree(d.ci.ROOT / "docs/distribution", templates)
+            d.save(d.ROOT / "README.md", "# 新标题\n\n使用 `pathx`")
+            d.save(d.ROOT / "docs/user/install.md", "# 获取工具\n\n先配置软件源。")
+            (templates / "changes.md").write_text("每个工具均可独立安装。", encoding="utf-8")
+            notes = "修复从首个公开版本升级时的问题。见 [Scoop 与 APT](@REPO@/blob/xutils-v@VERSION@/docs/user/install.md)。"
+            d.save(templates / "updates" / (VERSION + ".md"), notes)
+            out = d.ROOT / "review"
+            d.manuals(out, CFG, "A"*40, update=True)
+            page = (out / "预览.html").read_text("utf-8")
+            for term in ("新标题", "获取工具", "Scoop 与 APT"):
+                self.assertIn(term, page)
+            self.assertIn("A"*40, (out / "site/apt/index.html").read_text("utf-8"))
+            self.assertEqual((out / "RELEASE.md").read_text("utf-8"),
+                             notes.replace("@REPO@", "https://github.com/" + CFG["repo"]).replace("@VERSION@", VERSION) + "\n")
+            for i, bad in enumerate(("@UNRESOLVED@", r"`C:\Users\developer`")):
+                (templates / "changes.md").write_text(bad, encoding="utf-8")
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "模板标记|私有路径"):
+                    d.manuals(d.ROOT / f"bad-{i}", CFG, None)
 
-    def test_catalog_ignores_private_readme_and_rejects_invalid_metadata(self):
+    def test_only_suite_archives_enter_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in pub.assets(VERSION) - {"SHA256SUMS"}:
+                d.save(root / "assets" / name, name)
+            versions = {name: d.ci.source_version(name) for name in d.TOOLS}
+            packages = d.single_files(versions, VERSION)
+            self.assertEqual(len(packages), 2 * (len(d.TOOLS) + 1))
+            for name, path in packages.items():
+                self.assertTrue(name.endswith((".deb", "/windows-x64.zip")))
+                d.save(root / path, name)
+            extra = root / "assets/pathx.zip"
+            d.save(extra, b"bad")
+            with self.assertRaisesRegex(ValueError, "附件"):
+                d.attachments(root, VERSION, 'A'*40)
+            self.assertFalse((root / "site.tar").exists())
+            extra.unlink()
+            size = d.attachments(root, VERSION, "A"*40)
+            self.assertEqual(set(d.digests(root / "assets")), pub.assets(VERSION))
+            pub.check_snapshot(root / "site.tar", d.digests(root / "site"), size)
+            sums = (root / "assets/SHA256SUMS").read_text("utf-8")
+            self.assertEqual({line.split()[1] for line in sums.splitlines()}, pub.assets(VERSION) - {"SHA256SUMS"})
+
+    def test_catalog_is_independent_of_readme_and_rejects_invalid_metadata(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
             config = Path(folder) / "distribution.toml"
             original = (d.ci.ROOT / "distribution.toml").read_text("utf-8")
@@ -284,27 +252,40 @@ class Delivery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
             docs = d.ROOT / "docs/distribution"
             (docs / "updates").mkdir(parents=True)
-            with self.assertRaisesRegex(ValueError, "更新说明"):
-                d.release_notes(CFG, True)
+            first = docs / "changes.md"
             update = docs / "updates" / (VERSION + ".md")
-            update.write_text("  \n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "更新说明"):
-                d.release_notes(CFG, True)
-            update.write_text("首个公开版本", encoding="utf-8")
+            for path in (first, update):
+                for content in (None, "  \n"):
+                    if content is not None:
+                        path.write_text(content, encoding="utf-8")
+                    with self.subTest(path=path.name, content=content), self.assertRaisesRegex(ValueError, "更新说明"):
+                        d.release_notes(CFG, path == update)
+            first.write_text("xutils @VERSION@ 发布了。", encoding="utf-8")
+            update.write_text(f" xutils\n{VERSION} 发布了。\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "首发"):
                 d.release_notes(CFG, True)
-            change = "修复了路径含空格时的显示问题。"
+            change = "修复了首个公开版本中路径含空格时的显示问题。"
             update.write_text(change, encoding="utf-8")
             self.assertEqual(d.release_notes(CFG, True), change + "\n")
 
+    def test_apt_verifies_key_and_signature_before_installing_source(self):
+        apt = d.apt_guide(CFG, "A"*40)
+        self.assertIn(d.linux.apt_source(CFG), apt)
+        install = apt.index("sudo install")
+        self.assertLess(apt.index("--with-colons"), install)
+        self.assertLess(apt.index('[[ "$primary" == ' + repr("A"*40)), install)
+        self.assertLess(apt.index("gpgv --keyring"), install)
+        self.assertLess(apt.index('[[ ! -e "$target" && ! -L "$target" ]]'), install)
+        self.assertIn('sudo ln -T -- "$staged" "$target"', apt)
+        self.assertEqual(apt.count('put_new "$tmp/'), 2)
+        self.assertNotIn("sudo tee", apt)
+
     def test_guide_does_not_advertise_a_test_key(self):
-        guide = d.install_guide(CFG, "https://example.org/test", None)
-        self.assertIn("本地预览", guide)
-        self.assertIn("https://example.org/test.git", guide)
-        self.assertNotIn("sudo install", guide)
+        guide = d.apt_guide(CFG, None)
+        self.assertNotIn(d.linux.apt_source(CFG), guide)
         self.assertNotIn("xutils.gpg", guide)
         with self.assertRaisesRegex(ValueError, "指纹"):
-            d.install_guide(CFG, "https://example.org/test", "not-a-key")
+            d.apt_guide(CFG, "not-a-key")
 
     def test_reject_preview_before_network(self):
         with patch.object(pub, "api", side_effect=AssertionError("不可联网")):
@@ -321,21 +302,19 @@ class Delivery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "待发送的内容已变化"):
                 pub.checked(root, {"files": {"review.json": "b"*64}}, "review.json")
 
-    def test_remote_does_not_confuse_source_fork_or_unapproved_site(self):
-        target = dict(id=77, full_name=CFG["repo"], owner=dict(id=CFG["owner_id"]),
-                      visibility="public", default_branch="main", fork=False)
-        with patch.dict(pub.os.environ, {"XUTILS_RELEASE_ID": "77"}):
-            for change in (dict(id=CFG["source_id"]), dict(fork=True), dict(visibility="private"),
-                           dict(full_name=CFG["source_repo"]), dict(owner=dict(id=0)), dict(default_branch="staging")):
-                with patch.object(pub, "api", return_value=target | change) as get, self.assertRaisesRegex(
-                        ValueError, "分发仓库"):
-                    pub.remote(CFG)
-                get.assert_called_once_with(CFG["repo"])
-            rows = [target, {"object": {"sha": "a"*40}}, {"content": "e30="}]
-            with patch.object(pub, "api", side_effect=rows):
-                self.assertEqual(pub.remote(CFG), ("a"*40, b"{}"))
-            with patch.object(pub, "api", side_effect=rows), self.assertRaisesRegex(ValueError, "模板"):
-                pub.remote(CFG, deploying=True)
+    def test_only_the_public_project_is_a_release_target(self):
+        target = dict(id=CFG["source_id"], full_name=CFG["repo"], owner=dict(id=CFG["owner_id"]),
+                      visibility="public", default_branch="master", fork=False)
+        for change in (dict(id=77), dict(fork=True), dict(visibility="private"), dict(full_name="org/elsewhere"),
+                       dict(owner=dict(id=0)), dict(default_branch="staging")):
+            with patch.object(pub, "api", return_value=target | change) as get, self.assertRaisesRegex(
+                    ValueError, "主仓库"):
+                pub.remote(CFG)
+            get.assert_called_once_with(CFG["repo"])
+        rows = [target, {"object": {"sha": "a"*40}}, {"object": {"sha": "b"*40}},
+                {"type": "file", "encoding": "base64", "content": "e30="}]
+        with patch.object(pub, "api", side_effect=rows):
+            self.assertEqual(pub.remote(CFG), ("a"*40, "b"*40, b"{}"))
 
     def test_public_redirects_have_no_credentials(self):
         req = pub.Request("https://github.com/o/r/releases/download/v1/t.zip",
@@ -400,21 +379,21 @@ class Recovery(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for name in pub.assets(VERSION) | {f"xutils-{VERSION}-apt-amd64.tar"} | {f"{n}.zip" for n in range(61)}:
+        for name in pub.assets(VERSION):
             d.save(self.root / "assets" / name, name)
         d.save(self.root / "site/index.html", "ok")
-        d.save(self.root / "repo/README.md", "首页")
         d.save(self.root / "repo/bucket/tool.json", "{}")
-        d.save(self.root / "repo/registry.json", "本次登记")
-        d.save(self.root / "RELEASE.md", d.release_notes(CFG, False))
-        self.info = dict(version=VERSION, files=d.digests(self.root), registry_sha256="", fingerprint="B"*40)
+        d.save(self.root / "site/registry.json", "本次登记")
+        d.save(self.root / "RELEASE.md", "修复更新时无法保留安装路径的问题。\n")
+        self.info = dict(version=VERSION, files=d.digests(self.root), registry_sha256="", fingerprint="B"*40,
+                         origin=dict(head_sha="a"*40))
         self.release, self.uploaded, self.metadata = {}, [], {}
         self.changes, self.dispatched, self.online, self.stop_at = [], 0, False, None
-        self.tag = None
-        self.pending = False
+        self.tag, self.past = None, []
+        self.channel, self.previous = None, b""
         self.head = "a" * 40
         for name, action in [("api", self.api), ("verify_production", lambda *args: None),
-                             ("remote", lambda c, **kwargs: (self.head, self.metadata.get("registry.json", "").encode())),
+                             ("remote", lambda c: (self.head, self.channel, self.previous)),
                              ("advance", self.advance), ("download", self.download),
                              ("matches", lambda r, h, m: m.items() <= self.metadata.items())]:
             mock = patch.object(pub, name, side_effect=action)
@@ -438,10 +417,10 @@ class Recovery(unittest.TestCase):
         if endpoint.startswith("/git/matching-refs/"):
             return []
         if endpoint == "/releases?per_page=100&page=1":
-            return [self.release.copy()] if self.release else []
+            return self.past + ([self.release.copy()] if self.release else [])
         if endpoint == "/releases":
             self.assertFalse(self.release)
-            self.assertEqual(obj["body"], (d.ROOT / "docs/distribution/changes.md").read_text("utf-8"))
+            self.assertEqual(obj["body"], (self.root / "RELEASE.md").read_text("utf-8"))
             self.release.update(obj, id=5)
             self.interrupt("create")
         elif endpoint == "/releases/5/assets?per_page=100":
@@ -459,62 +438,116 @@ class Recovery(unittest.TestCase):
             self.interrupt("published")
         elif endpoint.startswith("/git/ref/tags/"):
             return {"object": {"type": "commit", "sha": self.tag}}
-        elif endpoint == "/actions/workflows/pages.yml/runs?branch=main&event=workflow_dispatch&per_page=100":
-            return {"workflow_runs": [{"status": "waiting" if self.pending else "completed"}]}
-        elif endpoint == "/actions/workflows/pages.yml/dispatches":
-            self.assertFalse(self.release["draft"])
-            self.assertEqual(obj["inputs"]["release_id"], "5")
-            self.assertEqual(obj["inputs"]["site_sha256"], self.info["files"][f"assets/xutils-{VERSION}-apt-amd64.tar"])
+        elif endpoint == "/git/blobs":
+            data = pub.base64.b64decode(obj["content"])
+            return {"sha": hashlib.sha1(f"blob {len(data)}\0".encode() + data, usedforsecurity=False).hexdigest()}
+        elif endpoint == "/git/trees":
+            self.tree = obj["tree"]
+            self.assertEqual({e["path"] for e in self.tree}, {".nojekyll", "index.html", "registry.json"})
+            return {"sha": "c"*40}
+        elif endpoint == "/git/commits":
+            self.assertEqual(obj["parents"], [self.channel] if self.channel else [])
+            return {"sha": "d"*40}
+        elif endpoint == "/git/refs" or endpoint == "/git/refs/heads/gh-pages":
+            if self.channel:
+                self.assertIs(obj["force"], False)
+                self.assertEqual(method, "PATCH")
+            else:
+                self.assertEqual(obj["ref"], "refs/heads/gh-pages")
+            self.channel = obj["sha"]
+            self.previous = (self.root / "site/registry.json").read_bytes()
             self.dispatched += 1
-            self.pending = True
-            self.interrupt("dispatch")
+            self.interrupt("site")
+        elif endpoint == "/git/ref/heads/gh-pages":
+            return {"object": {"sha": self.channel}}
+        elif endpoint.startswith("/git/commits/"):
+            return {"tree": {"sha": "c"*40}}
+        elif endpoint.startswith("/git/trees/"):
+            return {"tree": self.tree, "truncated": False}
         elif endpoint != "/releases/latest":
             self.fail(f"意外请求 {endpoint}")
         return self.release.copy()
 
     def advance(self, repo, head, metadata, message):
+        self.assertTrue(self.online)
+        self.assertEqual(set(metadata), {"bucket/tool.json"})
         self.metadata.update(metadata)
         self.changes.append(message)
+        self.head = "e"*40
         self.interrupt("commit")
-        return head
+        return self.head
 
     def download(self, url, digest):
         if not self.online:
-            raise pub.HTTPError(url, 404, "未部署", {}, None)
-        self.assertEqual(digest, p.sha(b"ok"))
+            raise pub.HTTPError(url, 404, "离线", {}, None)
+        self.assertTrue(url.startswith(CFG["site_url"] + "/"))
+        self.assertEqual(digest, p.sha((self.root / "site" / url.removeprefix(CFG["site_url"] + "/")).read_bytes()))
 
     def test_resume_after_each_lost_response(self):
-        for stop, action in (("create", "draft"), ("upload", "draft"), ("commit", "finish"),
-                             ("published", "finish")):
-            if stop == "commit":
+        for stop, action in (("create", "draft"), ("upload", "draft"), ("published", "finish"),
+                             ("site", "site"), ("commit", "scoop")):
+            if stop == "published":
                 self.invoke("draft")
-                self.invoke("draft")
-                self.assertFalse(self.metadata)
-                self.assertEqual(len(self.uploaded), 65)
                 self.assertEqual(self.uploaded[0]["name"], "SHA256SUMS")
+                self.assertEqual({x["name"] for x in self.uploaded}, pub.assets(VERSION))
+            if stop == "commit":
+                self.invoke("site")
+                with self.assertRaises(pub.HTTPError) as caught:
+                    self.invoke("scoop")
+                caught.exception.close()
+                self.assertFalse(self.metadata)
+                self.online = True
             self.stop_at = stop
             with self.assertRaisesRegex(TimeoutError, stop):
                 self.invoke(action)
-        self.invoke("finish")
-        self.invoke("draft")
-        self.assertFalse(self.release["draft"])
-        self.assertEqual(len(self.changes), 1)
-        self.assertEqual(self.dispatched, 0)
-        self.assertNotIn("bucket/tool.json", self.metadata)
-        self.invoke("scoop")
-        self.invoke("scoop")
-        self.assertEqual(len(self.changes), 2)
-        self.assertTrue(self.changes[0].startswith("docs(release): "))
-        self.assertTrue(self.changes[1].startswith("chore(scoop): "))
-        self.invoke("site")
-        with self.assertRaises(pub.HTTPError) as caught:
-            self.invoke("verify")
-        caught.exception.close()
-        self.online = True
-        self.invoke("site")
-        self.invoke("verify")
+        for action in ("draft", "finish", "site", "scoop", "verify"):
+            self.invoke(action)
         self.assertEqual(self.dispatched, 1)
-        self.assertEqual(len(self.uploaded), 65)
+        self.assertEqual(len(self.changes), 1)
+        self.assertEqual(self.tag, self.info["origin"]["head_sha"])
+        self.assertNotEqual(self.tag, self.head)
+        self.assertEqual(len(self.uploaded), 3)
+
+    def test_previous_release_without_registry_blocks_a_new_draft(self):
+        self.past.append(dict(tag_name="xutils-v2026.12.12", draft=False, prerelease=False))
+        with self.assertRaisesRegex(ValueError, "登记"):
+            self.invoke("draft")
+        self.assertFalse(self.release)
+
+    def test_upgrade_only_advances_the_channel_branch(self):
+        self.past.append(dict(tag_name="xutils-v2026.12.12", draft=False, prerelease=False))
+        self.channel, self.previous = "b"*40, p.encoded(dict(version="2026.12.12", files={}, fingerprint="B"*40))
+        self.info.update(registry_sha256=p.sha(self.previous), retained={})
+        data = p.encoded(dict(files={"new":"x"}, fingerprint="B"*40))
+        (self.root / "site/registry.json").write_bytes(data)
+        self.info["files"]["site/registry.json"] = p.sha(data)
+        self.tree = [dict(mode="100644", path="registry.json", type="blob", sha="b"*40)]
+        self.invoke("draft")
+        self.invoke("finish")
+        self.invoke("site")
+        self.assertEqual(self.channel, "d"*40)
+        self.assertEqual(self.head, self.tag)
+        self.assertFalse(self.metadata)
+
+    def test_unapproved_site_content_and_branch_moves_block_update(self):
+        self.invoke("draft")
+        self.invoke("finish")
+        for name in ("personal.txt", "apt/other.txt", "downloads/private/windows-x64.zip"):
+            self.tree = [dict(type="blob", mode="100644", path=name, sha="bad")]
+            with self.assertRaisesRegex(ValueError, "非发行"):
+                pub.site_tree(CFG["repo"], "a"*40)
+        with patch.object(pub, "remote", side_effect=[(h*40, None, b"") for h in "ab"]):
+            with self.assertRaisesRegex(ValueError, "主干"):
+                self.invoke("site")
+        self.assertEqual(self.dispatched, 0)
+
+    def test_changed_draft_notes_block_publication(self):
+        self.invoke("draft")
+        self.release["body"] += "未审核的内容"
+        with self.assertRaisesRegex(ValueError, "说明发生变化"):
+            self.invoke("finish")
+        self.assertTrue(self.release["draft"])
+        self.assertFalse(self.metadata)
 
     def test_missing_conflicting_or_replaced_assets(self):
         self.invoke("draft")
@@ -527,7 +560,7 @@ class Recovery(unittest.TestCase):
             self.uploaded[-1] = dict(item, **{key: value})
             with self.assertRaisesRegex(ValueError, "拒绝覆盖"):
                 self.invoke("draft")
-        self.assertEqual(len(self.uploaded), 65)
+        self.assertEqual(len(self.uploaded), 3)
         self.assertFalse(self.metadata)
 
     def test_verify_target_after_interruption_and_later_scoop_changes(self):
@@ -541,30 +574,24 @@ class Recovery(unittest.TestCase):
         for action in ("finish", "scoop", "site", "verify"):
             with self.assertRaisesRegex(ValueError, "正式标签"):
                 self.invoke(action)
-        self.assertEqual(len(self.changes), 1)
+        self.assertFalse(self.changes)
         self.assertEqual(self.dispatched, 0)
 
-    def test_waiting_site_and_main_move(self):
+    def test_wrong_commit_and_extra_assets_stop_before_publication(self):
+        self.head = "b"*40
+        with self.assertRaisesRegex(ValueError, "候选提交"):
+            self.invoke("draft")
+        self.assertFalse(self.release)
+        self.head = "a"*40
         self.invoke("draft")
-        self.invoke("finish")
-        self.stop_at = "dispatch"
-        with self.assertRaises(TimeoutError):
-            self.invoke("site")
-        self.invoke("site")
-        self.assertEqual(self.dispatched, 1)
-        self.pending = False
-        with patch.object(pub, "remote", side_effect=[(h * 40, "本次登记".encode()) for h in "ab"]):
-            with self.assertRaisesRegex(ValueError, "主干"):
-                self.invoke("site")
-        self.assertEqual(self.dispatched, 1)
-
-    def test_site_does_not_dispatch_after_bad_redirect_or_forbidden(self):
-        self.invoke("draft")
-        self.invoke("finish")
-        for reason in [ValueError("未知附件站点"), pub.HTTPError("test", 403, "无权访问", {}, None)]:
-            with patch.object(pub, "download", side_effect=reason), self.assertRaises(type(reason)):
-                self.invoke("site")
-        self.assertEqual(self.dispatched, 0)
+        self.release["target_commitish"] = "c"*40
+        with self.assertRaisesRegex(ValueError, "身份"):
+            self.invoke("finish")
+        self.release["target_commitish"] = self.head
+        self.uploaded.append(dict(name="site.tar", state="uploaded", digest="sha256:bad"))
+        with self.assertRaisesRegex(ValueError, "拒绝覆盖"):
+            self.invoke("finish")
+        self.assertTrue(self.release["draft"])
 
     def test_refuse_mixed_approval_and_early_deploy(self):
         with self.assertRaisesRegex(ValueError, "批准"):

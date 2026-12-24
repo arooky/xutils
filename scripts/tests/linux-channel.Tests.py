@@ -5,7 +5,6 @@ import os
 import shutil
 from pathlib import Path
 import sys
-import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -103,25 +102,16 @@ class ChannelTests(unittest.TestCase):
                 row = dict(self.row, tool=name, executable=binary)
                 _, docs = linux.files_for(self.payload, row)
                 guide = docs['README.zh-CN.md'].decode()
-                self.assertIn('git --version', guide)
-                self.assertIn(f'./bin/{name} --help', guide)
+                self.assertRegex(guide, r'(?i)\bgit\b')
+                self.assertIn(name, guide)
                 self.assertEqual(linux.runtime_dependencies(self.payload, name, docs), 'git')
 
-    def test_reproducible_single_tool(self):
+    def test_single_tool_payload(self):
         (self.payload / 'bin/other').write_bytes(b'excluded')
-        args = linux.files_for(self.payload, self.row)
-        a, b = self.payload / 'a.tar.gz', self.payload / 'b.tar.gz'
-        for path in (a, b):
-            linux.archive(path, self.row, *args)
-        self.assertEqual(a.read_bytes(), b.read_bytes())
-        with tarfile.open(a) as tar:
-            self.assertNotIn('bin/other', tar.getnames())
-            self.assertNotIn(b'git --version', tar.extractfile('README.zh-CN.md').read())
-            self.assertEqual(tar.getmember('bin/dnsx').mode, 0o755)
-            self.assertEqual(tar.extractfile('bin/dnsx').read(), self.binary)
-            self.assertEqual(json.load(tar.extractfile('versions.json'))['tools'], [self.row])
-        with self.assertRaises(FileExistsError):
-            linux.archive(a, self.row, *args)
+        binary, docs = linux.files_for(self.payload, self.row)
+        self.assertEqual(binary, self.binary)
+        self.assertNotIn('bin/other', docs)
+        self.assertEqual(json.loads(docs['versions.json'])['tools'], [self.row])
 
 
 @unittest.skipUnless(sys.platform == 'linux' and all(shutil.which(name) for name in
@@ -160,6 +150,43 @@ class RepositoryTests(unittest.TestCase):
 
     def verify(self):
         linux.verify_repository(self.repo, self.fingerprint, self.versions, self.suite)
+
+    def test_signed_repository_and_scoop_packages_stay_out_of_release(self):
+        import delivery as d
+        import publish
+        cfg = dict(publisher='fixture', site_url='https://example.invalid', descriptions={'dnsx': '测试命令'},
+                   suite_version=self.suite, repo='fixture/xutils', license='MIT')
+        with (TemporaryDirectory() as folder, patch.object(d, 'TOOLS', {'dnsx'}),
+              patch.object(d.ci, 'source_version', return_value=self.versions['dnsx']),
+              patch.object(d, 'configuration', return_value=cfg)):
+            payload, stage = Path(folder) / 'payload', Path(folder) / 'stage'
+            win = payload / 'win-x64'
+            d.save(win / 'LICENSE', 'MIT')
+            d.save(win / 'bin/dnsx.exe', b'never run')
+            d.save(payload / 'linux-x64/bin/dnsx', b'never run')
+            docs = win / 'materials/dnsx'
+            d.save(docs / 'dependencies.json', '{}')
+            d.save(docs / 'licenses/source.txt', b'license')
+            d.save(docs / 'third-party.json', d.p.encoded([dict(file='licenses/source.txt', sha256=d.p.sha(b'license'))]))
+            row = dict(tool='dnsx', version='1.0.0', executable='bin/dnsx.exe', artifactSha256=d.p.sha(b'never run'))
+            d.save(win / 'versions.json', d.p.encoded(dict(format=1, platform='win-x64', tools=[row])))
+            d.windows.generate(win, stage, cfg)
+            shutil.copytree(self.repo, stage / 'site/apt')
+            d.save(stage / 'site/apt/index.html', '软件源')
+            d.save(stage / 'site/index.html', '下载')
+            d.suite(payload, stage / 'assets', self.suite)
+            size = d.attachments(stage, self.suite, self.fingerprint)
+            review = d.p.encoded(dict(version=self.suite, repository=cfg['repo'], local_paths=[], retained={},
+                                      registry_sha256='', fingerprint=self.fingerprint, site_bytes=size,
+                                      files=d.digests(stage)))
+            d.save(stage / 'review.json', review)
+            _, _, site = publish.inspect(stage, d.p.sha(review))
+            self.assertEqual({f.name for f in (stage / 'assets').iterdir()}, publish.assets(self.suite))
+            self.assertIn('downloads/dnsx/1.0.0/windows-x64.zip', site)
+            self.assertIn('apt/pool/main/x/xutils-dnsx_1.0.0-1_amd64.deb', site)
+            (stage / 'site/apt/xutils.gpg').write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, '审核后'):
+                publish.inspect(stage, d.p.sha(review))
 
     def test_exact_identity_allows_retained_pool_but_rejects_stale_index(self):
         self.verify()

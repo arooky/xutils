@@ -141,6 +141,14 @@ class PortableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'NativeAOT'):
             portable.check_licenses(dict(tool='whichx'), payload, b'MIT\n')
 
+    def test_markdown_escape_is_not_a_network_path(self):
+        portable.public_text('manual.md', r'反斜杠显示为 `\\`。'.encode())
+        for path in (r'`\\server\share`', r'\\server\share', r'`\\?\C:\Users\test`', r'/home/test/file'):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                portable.public_text('manual.md', (r'`\\` ' + path).encode())
+        with self.assertRaises(ValueError):
+            portable.public_text('plain.txt', rb'`\\`')
+
     def test_reject_unlicensed_and_private_material(self):
         with self.assertRaisesRegex(ValueError, '第三方许可'):
             portable.check_licenses({}, {'LICENSE': b'MIT', 'dependencies.json': b'{}',

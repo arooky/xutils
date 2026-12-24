@@ -1,14 +1,10 @@
 # 安装 xutils
 
-[Windows · Scoop](#windows) · [Ubuntu · APT](#ubuntu) · [便携包](#便携包) · [排错](#排错)
+[Windows · Scoop](#windows) · [Linux · APT](#linux) · [便携包](#便携包) · [排错](#排错)
 
 只用一两个命令就按名称安装。需要全部 30 个命令时，安装 `xutils-all`。临时试用、离线使用或不想添加软件源，可以选[便携包](#便携包)。更新和卸载时沿用安装时的渠道。
 
 安装后直接用命令名查看帮助和版本。例如，装了 `recentx` 就运行 `recentx --help` 和 `recentx --version`。下文的命令名请按实际安装的工具替换。套件用日期标记版本，各工具单独编号。
-
-<!-- private:start -->
-> 首次公开发行前，下载和软件源尚未开放。以下命令供查阅，已有离线包可直接看[便携包](#便携包)。
-<!-- private:end -->
 
 ## Windows
 
@@ -16,12 +12,11 @@
 
 先在 PowerShell 中运行 `scoop bucket list`。套件依赖按 `xutils/工具名` 查找，所以软件源须命名为 `xutils`。已有同名源时，核对仓库地址。来源相同可跳过添加步骤，来源不同先停止，避免从其他源安装同名工具。
 
-没有同名源时，按下方说明添加。
+没有同名源时运行以下命令。
 
-<!-- scoop -->
-<!-- private:start -->
-首次公开发行后，发行仓库的安装指南会给出添加命令。
-<!-- private:end -->
+```powershell
+scoop bucket add xutils https://github.com/arooky/xutils.git
+```
 
 **安装**　任选一种。命令前的 `xutils/` 指定软件源。若已装过同名程序，先用 `scoop list recentx` 核对来源，再用 `Get-Command recentx -All` 检查实际路径。
 
@@ -56,14 +51,11 @@ $remove
 
 核对名单后，在同一窗口运行 `if ($remove.Count) { scoop uninstall @remove }`。带状态标记和全局安装的程序仍需单独处理。
 
-## Ubuntu
+## Linux
 
-适用于 Ubuntu 24.04 和 26.04（amd64）。用 `dpkg --print-architecture` 确认架构。包名带 `xutils-` 前缀，命令名不带。已配置过软件源时，先核对现有源和密钥，避免覆盖其他配置。
+APT 提供 amd64 软件包，以下步骤以 Ubuntu 24.04 和 26.04 为例。用 `dpkg --print-architecture` 确认架构。包名带 `xutils-` 前缀，运行时直接使用工具名。
 
-<!-- apt -->
-<!-- private:start -->
-正式签名后，这里会提供添加 APT 软件源的命令和公钥指纹。
-<!-- private:end -->
+初次使用请按[添加 APT 软件源](https://arooky.github.io/xutils/apt/)核对公钥指纹、验证签名并更新索引。已有同名源时先确认来源。未使用 APT 的系统可选择[整套便携包](#便携包)，请先核对系统依赖。
 
 **安装**　首次添加软件源成功后，可用 `apt-cache policy xutils-recentx` 核对候选版本和来源。确认后，按需安装几个命令，或安装整套。
 
@@ -95,13 +87,12 @@ apt -s autoremove
 
 ## 便携包
 
-<!-- downloads -->
-| 需要什么 | Windows 11 x64 | Ubuntu amd64 |
-| --- | --- | --- |
-| 单个命令，以 whichx 为例 | `whichx-版本-windows-x64.zip` | `whichx-版本-linux-x64.tar.gz` |
-| 整套 30 个命令 | `xutils-日期-windows-x64.zip` | `xutils-日期-linux-x64.tar.gz` |
+从[同一版 Release](https://github.com/arooky/xutils/releases/latest)下载 `SHA256SUMS` 和对应系统的整套压缩包，放在同一个空目录中。只需要单个命令时，用 [Scoop](#windows) 或 [APT](#linux) 安装。
 
-`xutils-all` 小包只供 Scoop 使用，`xutils-日期-apt-amd64.tar` 是软件源快照。请从同一发行版下载对应的 `SHA256SUMS`，和压缩包放在同一个空目录中。校验可以发现文件损坏，请另行确认下载来源可信。
+| 平台 | 文件 |
+| --- | --- |
+| Windows x64 | `xutils-日期-windows-x64.zip` |
+| Linux x64 | `xutils-日期-linux-x64.tar.gz` |
 
 ### 校验 SHA256
 
@@ -119,7 +110,7 @@ if ($rows.Count -ne 1 -or $rows[0] -ne "$hash  $name") { throw 'SHA256 校验失
 "校验通过  $file"
 ```
 
-**Ubuntu · Bash**
+**Linux · Bash**
 
 ```bash
 (
@@ -133,18 +124,17 @@ if ($rows.Count -ne 1 -or $rows[0] -ne "$hash  $name") { throw 'SHA256 校验失
 
 ### 运行、更新和卸载
 
-校验通过后，每个包分别完整解压到空目录。Windows 请保留 `bin` 内的 DLL，避免混用其他版本的同名库。Ubuntu 请保留程序的执行权限。在解压目录里按随包的 `README.zh-CN.md` 试用，无需先改 PATH。
+校验通过后，将压缩包完整解压到空目录。Windows 请保留 `bin` 内的 DLL，避免混用其他版本的同名库。Linux 请保留程序的执行权限。在解压目录里按随包的 `README.zh-CN.md` 试用，无需先改 PATH。
 
-| 解压的包 | Windows · PowerShell | Ubuntu · Bash |
-| --- | --- | --- |
-| whichx 单品 | `.\bin\whichx.exe --version` | `./bin/whichx --version` |
-| 整套工具 | `.\bin\recentx.exe --help` | `./bin/recentx --help` |
+| Windows · PowerShell | Linux · Bash |
+| --- | --- |
+| `.\bin\recentx.exe --help` | `./bin/recentx --help` |
 
 保留包内的 `LICENSE`、`versions.json` 和 `materials`。各工具的依赖见 `materials/工具名/dependencies.json`，第三方许可和适用的重链材料也在对应目录中。运行工具无需安装开发用 SDK。
 
 - 想从任意位置运行命令，可将解压目录下的 `bin` 加入用户的 `PATH`。
 - 更新时先将新版解压到另一目录，试用后切换 `PATH`。需要回退时切回旧目录。
-- 卸载时移除自己添加的 `PATH` 项，确认目录中没有自己的文件后再删除解压目录。只想保留某个命令时，先下载并验证该命令的独立包，避免遗漏依赖。
+- 卸载时移除自己添加的 `PATH` 项，确认目录中没有自己的文件后再删除解压目录。
 
 `gitrecent` 和 `gitwhy` 需要 Git。
 
@@ -154,7 +144,7 @@ if ($rows.Count -ne 1 -or $rows[0] -ne "$hash  $name") { throw 'SHA256 校验失
 
 先用可信程序的绝对路径运行 `--version`，再检查当前终端查到的路径、别名和函数。下表以 `recentx` 为例。
 
-| Windows · PowerShell | Ubuntu · Bash |
+| Windows · PowerShell | Linux · Bash |
 | --- | --- |
 | `Get-Command recentx -All` | `type -a recentx` |
 
@@ -164,7 +154,7 @@ if ($rows.Count -ne 1 -or $rows[0] -ne "$hash  $name") { throw 'SHA256 校验失
 
 - 摘要不匹配、签名校验失败或无法确认公钥指纹时，停止安装并重新核实发行来源和版本。不要跳过验证。
 - Windows 提示缺少 `VCRUNTIME140` 或 `MSVCP140` 时，请安装 [Visual C++ x64 运行库](https://aka.ms/vs/17/release/vc_redist.x64.exe)。
-- Ubuntu 报 `GLIBC` 或 `GLIBCXX` 符号错误时，先核对系统版本、架构和包内的 `dependencies.json`，不要直接替换系统库。
+- Linux 报 `GLIBC` 或 `GLIBCXX` 符号错误时，先核对系统版本、架构和包内的 `dependencies.json`，不要直接替换系统库。
 
 ### 中文乱码或输入异常
 
@@ -178,7 +168,7 @@ pathx normalize '资料/../示例.txt'
 |---|---|
 | 直接运行，或运行后其他命令也开始乱码 | 打开新终端，分别在运行前后试上面的命令。部分旧版 C++ 工具在退出时会留下改变的控制台代码页。当前七个 C++ 工具在正常退出时会恢复代码页，强制结束程序仍可能跳过恢复。 |
 | 屏幕正常，管道下游或重定向文件异常 | 分别核对发送程序、Shell 和读取程序的编码。xutils 生成的文本使用 UTF-8，旧版 PowerShell 或接收程序可能再次转码。转发的子进程输出还取决于子进程。 |
-| 只有某个文件异常 | 按 [encx 手册](tools/encx.md)先只读查看文件编码、BOM 和换行，结合文件来源判断，再决定是否转换。 |
+| 只有某个文件异常 | 用 `encx 文件名` 检查编码、BOM 和换行。确认原始编码后再决定是否转换。 |
 
 可用 `--no-color` 排除颜色干扰。无需为排查修改系统默认代码页。反馈时请附程序路径、版本、Shell、可复现的脱敏输入、退出码，并分开提供标准输出与错误输出。
 
@@ -201,6 +191,3 @@ try {
 ```
 
 如果还要接其他工具，把上面 `try` 中的示例命令换成实际管道。注意 5.1 的 `>` 在这次实测中写出带 BOM 的 UTF-16LE 文件，即使管道中文已经恢复正常也一样。需要 UTF-8 文件时要单独指定写入编码。
-
-<!-- private:start -->
-在 PowerShell 7 上可先用[中文管道示例](tasks.md#检查中文管道)排查。

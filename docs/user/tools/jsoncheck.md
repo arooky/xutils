@@ -119,7 +119,7 @@ jsoncheck --input-format jsonl --quality --rules rules.json requests.jsonl && lo
 
 - 必填 `schema` 和 `assertions`。每个字符串沿用 `--assert` 写法，按顺序检查 1 至 256 个不同的指针，每个至多 64 段。空字符串检查根是否存在。`expect_type` 和 `duplicate_keys` 可省略，默认不限根类型、不开启全局重复键检查。此时指向重名成员仍算歧义。
 - 规则文件最多 64 KiB，可带一个开头 BOM。只能用一个本地普通文件，文件名以减号开头时写成 `./-rules.json` 这样的路径。不接受 stdin、未知或重复成员、注释、尾逗号、文件包含或引用。不得同时传 `--assert`、`--expect-type` 或 `--duplicate-keys`。样本数量在调用时设置。
-- 用法冲突返回 2，规则无效或超限返回 3，文件不存在返回 4，无法读取返回 5。规则失败时不会读取日志，`--json` 的 `result` 为 null。可查阅[规则格式](../../schemas/jsoncheck-rules.schema.json)和[错误码](../../tools/jsoncheck.md)。
+- 用法冲突返回 2，规则无效或超限返回 3，文件不存在返回 4，无法读取返回 5。规则失败时不会读取日志，`--json` 的 `result` 为 null。可查阅[规则格式](../../schemas/jsoncheck-rules.schema.json)和 `jsoncheck --help` 中的退出码。
 
 ## 比较升级前后的配置结构
 

@@ -1,4 +1,4 @@
-"""从指定的私仓候选运行下载双平台原件。只用 Actions 只读令牌，不触发工作流。"""
+"""从项目仓库的手动候选运行下载双平台原件。只用 Actions 只读令牌，不触发工作流。"""
 import argparse
 from datetime import datetime, timezone
 import io
@@ -97,8 +97,8 @@ def metadata(number, pinned):
             and valid_id(int(number)), "无效运行 ID")
     require(isinstance(pinned, str) and re.fullmatch("[0-9a-f]{64}", pinned), "缺少可信的 SHA256SUMS 摘要")
     cfg = tomllib.loads((ROOT / "distribution.toml").read_text("utf-8"))
-    repo, source, owner = cfg["source_repo"], cfg["source_id"], cfg["owner_id"]
-    require(valid_id(source) and valid_id(owner) and repo != cfg["repo"], "源码仓库配置无效")
+    repo, source, owner = cfg["repo"], cfg["source_id"], cfg["owner_id"]
+    require(valid_id(source) and valid_id(owner), "源码仓库配置无效")
     sha = source_commit()
     workflow = request(repo, "workflows/candidate.yml")
     run = request(repo, "runs/" + number)
@@ -110,8 +110,8 @@ def metadata(number, pinned):
             "仅接受当前主干首次运行即成功的手动候选")
     for origin in (run["repository"], run["head_repository"]):
         require(origin and origin["full_name"] == repo and same_id(origin["id"], source)
-                and same_id(origin["owner"]["id"], owner) and origin["private"] is True and origin["fork"] is False,
-                "候选必须来自指定的非派生私有仓库")
+                and same_id(origin["owner"]["id"], owner) and type(origin["private"]) is bool and origin["fork"] is False,
+                "候选必须来自指定的非派生项目仓库")
 
     artifacts = {}
     for rid in sorted(p.PLATFORMS):
