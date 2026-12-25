@@ -81,7 +81,7 @@ def recipe(data):
                 raise ValueError("端口材料疑似含凭据")
         # 固定基线 libiconv 1.18#3 经 ci.cpp_release_options 映射路径、去除静态库版本资源。
         # 只归一化 Git 检出行尾。原始端口不能替代实际参与构建的配方。
-        if p.sha(json.dumps(hashes, sort_keys=True).encode()) != "ff3f70489aa324350502f7ba160b602a7ea5d03a072945208214118489773b73":
+        if p.sha(json.dumps(hashes, sort_keys=True).encode()) != "c0b4569cfe30e64b803b4233a21cecd765b702c638fe5f4054d98f2681c6f2df":
             raise ValueError("端口内容与审核的补丁和配方不一致")
     return clean.getvalue()
 

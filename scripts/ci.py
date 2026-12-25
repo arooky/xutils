@@ -223,9 +223,20 @@ def cpp_release_options(source, build, vcpkg, triplet):
 
     # OpenSSL 的配置、引擎和模块路径是运行期搜索路径，不能使用临时安装前缀。
     # 仅修改编译进库的默认路径，不改变安装、包管理和查找构建依赖的目录。
-    overlay('openssl', [('    PATCHES\n', '    PATCHES\n        openssl-runtime-paths.patch\n'),
-                        ('    no-tests\n', '    no-tests\n    no-filenames\n')],
-            'set(ENV{_LINK_} "$ENV{_LINK_} /PDBALTPATH:%_PDB%")\n' if WIN else '')
+    edits = [('    PATCHES\n', '    PATCHES\n        openssl-runtime-paths.patch\n'),
+             ('    no-tests\n', '    no-tests\n    no-filenames\n')]
+    if WIN and not triplet.endswith('-static'):
+        # OpenSSL 把编译器命令写入版本字符串。只在生成版本信息时取文件名。
+        # DLL 的链接参数写进响应文件，避免 cmd 展开 %_PDB%。
+        windows = '    include("${CMAKE_CURRENT_LIST_DIR}/windows/portfile.cmake")'
+        edits.append((windows, r'''    cmake_path(GET VCPKG_DETECTED_CMAKE_C_COMPILER FILENAME compiler)
+    vcpkg_replace_string("${SOURCE_PATH}/crypto/build.info"
+        "$(CC) $(LIB_CFLAGS)" "${compiler} $(LIB_CFLAGS)")
+    vcpkg_replace_string("${SOURCE_PATH}/Configurations/windows-makefile.tmpl"
+        [=[$objs$target{ld_resp_delim}\$(LDOUTFLAG)$dll]=]
+        [=[/PDBALTPATH:%_PDB%$target{ld_resp_delim}$objs$target{ld_resp_delim}\$(LDOUTFLAG)$dll]=])
+''' + windows))
+    overlay('openssl', edits)
     patch = ROOT/'scripts/openssl-runtime-paths.patch'
     (ports/'openssl'/patch.name).write_bytes(patch.read_bytes().replace(b'\r\n', b'\n'))
 
@@ -245,8 +256,11 @@ foreach(dir IN ITEMS "${CURRENT_BUILDTREES_DIR}" "${real_dir}" "${CURRENT_INSTAL
 endforeach()
 '''
             overlay('cli11', [], prefix)
-            # 静态库没有 DLL 版本资源；cvtres 生成该资源时会写入链接器临时文件路径。
-            overlay('libiconv', [('vcpkg_install_make()', 'vcpkg_install_make(OPTIONS "OBJECTS_RES_yes=")')], prefix)
+            # make install 会重新构建资源对象，且不继承构建阶段的 OPTIONS。
+            # 在配置前排除静态库无需的 DLL 版本资源，避免 cvtres 写入绝对路径。
+            overlay('libiconv', [('vcpkg_configure_make(', '''vcpkg_replace_string("${SOURCE_PATH}/lib/Makefile.in"
+    "OBJECTS_RES_yes = libiconv.res.lo" "OBJECTS_RES_yes =")
+vcpkg_configure_make(''')], prefix)
     else:
         flags = [f'"-ffile-prefix-map={path}=./{name}"' for path, name in zip(roots, ('out', 'src'))]
     # CMake 的 MSVC 试编译默认是 /Zi，确定性对象只对真正的 Release 编译启用。

@@ -23,8 +23,10 @@ class BuildPaths(unittest.TestCase):
         self.source = Path(work.name).resolve()/'developer project'
         self.build = self.source/'out release'
         self.vcpkg = self.source/'tools'
-        self.recipes = {'openssl': 'vcpkg_from_github(\n    PATCHES\n)\n    no-tests\n',
-                        'libiconv': 'vcpkg_install_make()\n', 'cli11': 'vcpkg_cmake_install()\n'}
+        self.recipes = {'openssl': 'vcpkg_from_github(\n    PATCHES\n)\n    no-tests\n'
+                                   '    include("${CMAKE_CURRENT_LIST_DIR}/windows/portfile.cmake")\n',
+                        'libiconv': 'vcpkg_configure_make(\n)\nvcpkg_install_make()\n',
+                        'cli11': 'vcpkg_cmake_install()\n'}
         for port, recipe in self.recipes.items():
             path = self.vcpkg/'ports'/port/'portfile.cmake'
             path.parent.mkdir(parents=True)
@@ -56,11 +58,16 @@ class BuildPaths(unittest.TestCase):
             self.assertIn('CURRENT_BUILDTREES_DIR', port)
             self.assertIn('/experimental:deterministic', port)
             self.assertIn('/pathmap:', port)
-        self.assertIn('OBJECTS_RES_yes=', port)
+        self.assertLess(port.index('OBJECTS_RES_yes = libiconv.res.lo'), port.index('vcpkg_configure_make('))
+        self.assertIn('vcpkg_install_make()', port)
 
-    def test_windows_dll_embeds_only_pdb_filename(self):
+    def test_windows_dll_uses_compiler_basename_and_pdb_response_file(self):
         _, ports, openssl = self.options('x64-windows')
-        self.assertIn('/PDBALTPATH:%_PDB%', openssl)
+        self.assertNotIn('_LINK_', openssl)
+        self.assertIn('FILENAME compiler', openssl)
+        self.assertIn('"${compiler} $(LIB_CFLAGS)"', openssl)
+        self.assertLess(openssl.index('/PDBALTPATH:%_PDB%$target{ld_resp_delim}'),
+                        openssl.index('windows/portfile.cmake'))
         self.assertEqual([p.name for p in ports.iterdir()], ['openssl'])
 
     def test_linux_does_not_use_msvc_flags(self):
