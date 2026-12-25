@@ -16,6 +16,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import delivery as d
+import candidate
 import publish as pub
 
 p = d.p
@@ -24,6 +25,82 @@ CFG = d.configuration(VERSION)
 
 
 class Delivery(unittest.TestCase):
+    def test_prepare_uses_one_directory_and_rechecks_the_candidate_before_signing(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, XUTILS_APT_FINGERPRINT="A"*40):
+            work = Path(tmp).resolve()
+            args = SimpleNamespace(date=VERSION, out=work, sha256="a"*64, run="312", registry_sha256="",
+                                   portable=None, production=False)
+            portable = work / "candidate" / "portable"
+            origin = {"run_id": 312}
+            with (patch.object(candidate, "download", return_value=portable) as download,
+                  patch.object(candidate, "verify", return_value=origin) as verify,
+                  patch.object(d, "unpack", side_effect=ValueError("解包中断")) as unpack,
+                  patch.object(d.privacy, "inspect_payloads"), patch.object(d, "production_input"),
+                  patch.object(d, "suite"), patch.object(d.windows, "generate"),
+                  patch.object(d.linux, "generate"), patch.object(d, "signing") as sign,
+                  patch.object(d, "manuals"), patch.object(d, "attachments", return_value=123),
+                  patch("builtins.print")):
+                with self.assertRaisesRegex(ValueError, "解包中断"):
+                    d.assemble(args, prepare=True)
+                download.assert_called_once_with(work / "candidate", "312", args.sha256)
+                self.assertFalse((work / "preview").exists())
+                portable.mkdir(parents=True)
+                unpack.side_effect = None
+                d.assemble(args, prepare=True)
+                verify.assert_called_once_with(portable, "312", args.sha256)
+                first = (work / "preview/review.json").read_bytes()
+                self.assertFalse(p.loads(first)["production"])
+                with self.assertRaisesRegex(ValueError, "已存在"):
+                    d.assemble(args, prepare=True)
+                self.assertEqual(verify.call_count, 1)
+                args.production = True
+                verify.side_effect = ValueError("来源不符")
+                with self.assertRaisesRegex(ValueError, "来源不符"):
+                    d.assemble(args, prepare=True)
+                self.assertFalse((work / "stage").exists())
+                sign.assert_called_once_with(False)
+                verify.side_effect = None
+                d.assemble(args, prepare=True)
+                verify.assert_called_with(portable, "312", args.sha256)
+                self.assertEqual(verify.call_count, 3)
+                sign.assert_called_with(True)
+                self.assertEqual(p.loads((work / "stage/review.json").read_bytes())["origin"], origin)
+                self.assertEqual((work / "preview/review.json").read_bytes(), first)
+                self.assertEqual(download.call_count, 1)
+
+    def test_preview_does_not_fetch_and_prepare_rejects_missing_signing_input(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ),
+              patch.object(candidate, "download") as download,
+              patch.object(candidate, "verify") as verify, patch.object(pub, "download") as registry,
+              patch.object(d, "unpack", side_effect=ValueError("本地输入")) as unpack):
+            root = Path(tmp).resolve()
+            args = SimpleNamespace(date=VERSION, out=root / "out", sha256="b"*64, run=None, registry_sha256="",
+                                   portable=root / "portable", production=False)
+            with self.assertRaisesRegex(ValueError, "本地输入"):
+                d.assemble(args)
+            unpack.assert_called_once()
+            args.production, args.run, args.portable = True, "321", None
+            with self.assertRaisesRegex(ValueError, "未找到"):
+                d.assemble(args, prepare=True)
+            download.assert_not_called()
+            verify.assert_not_called()
+            registry.assert_not_called()
+
+    def test_check_is_offline_and_writes_need_explicit_confirmation(self):
+        options = ["publish.py", "--stage", ".", "--sha256", "a"*64]
+        approval = ["--approved", CFG["repo"] + "@" + VERSION]
+        with (patch.object(pub, "inspect", return_value=(dict(version=VERSION, production=True), CFG, {})),
+              patch.object(pub, "api", side_effect=AssertionError("禁止联网")),
+              patch.object(sys, "stderr", io.StringIO()), patch("builtins.print")):
+            with patch.object(sys, "argv", options + ["check"]):
+                pub.main()
+            with patch.object(sys, "argv", options + ["draft"]), self.assertRaisesRegex(ValueError, "批准"):
+                pub.main()
+            for action in ("finish", "channels"):
+                with patch.object(sys, "argv", options + approval + [action]), self.assertRaises(SystemExit):
+                    pub.main()
+            self.assertIn("--release-id", sys.stderr.getvalue())
+
     def test_identity_and_dates(self):
         self.assertEqual(30, len(CFG["descriptions"]))
         self.assertIn(CFG["publisher"], CFG["site_url"])
@@ -507,6 +584,46 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.tag, self.info["origin"]["head_sha"])
         self.assertNotEqual(self.tag, self.head)
         self.assertEqual(len(self.uploaded), 3)
+
+    def test_channels_stops_before_scoop_until_pages_is_ready(self):
+        self.invoke("draft")
+        with self.assertRaisesRegex(ValueError, "正式发行后"):
+            self.invoke("channels")
+        self.assertTrue(self.release["draft"])
+        self.invoke("finish")
+        with self.assertRaisesRegex(ValueError, "发行 ID"):
+            self.invoke("channels", release_id=17)
+        self.assertEqual(self.dispatched, 0)
+        with self.assertRaisesRegex(ValueError, "HTTP 404.*Pages"):
+            self.invoke("channels")
+        self.assertEqual(self.dispatched, 1)
+        with patch.object(pub, "download", side_effect=TimeoutError()):
+            with self.assertRaisesRegex(ValueError, "网络.*重试 channels"):
+                self.invoke("channels")
+        with patch.object(pub, "download", side_effect=pub.DigestMismatch("摘要不符")):
+            with self.assertRaisesRegex(ValueError, "摘要不符"):
+                self.invoke("channels")
+        self.assertFalse(self.changes)
+        self.online = True
+        with patch.object(pub, "remote", side_effect=[(h*40, self.channel, self.previous) for h in "ab"]):
+            with self.assertRaisesRegex(ValueError, "主干"):
+                self.invoke("channels")
+        self.assertFalse(self.changes)
+        self.invoke("channels")
+        self.invoke("channels")
+        self.assertEqual((self.dispatched, len(self.changes)), (1, 1))
+
+    def test_channels_recovers_after_each_write_without_republishing(self):
+        self.invoke("draft")
+        self.invoke("finish")
+        self.online = True
+        for action in ("site", "commit"):
+            self.stop_at = action
+            with self.assertRaisesRegex(TimeoutError, action):
+                self.invoke("channels")
+        self.invoke("channels")
+        self.assertEqual((self.dispatched, len(self.changes)), (1, 1))
+        self.assertEqual(self.tag, self.info["origin"]["head_sha"])
 
     def test_previous_release_without_registry_blocks_a_new_draft(self):
         self.past.append(dict(tag_name="xutils-v2026.12.12", draft=False, prerelease=False))

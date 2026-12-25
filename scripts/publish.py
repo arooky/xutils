@@ -9,7 +9,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
@@ -131,7 +131,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 def api(repo, endpoint="", obj=None, *, method=None, attachment=None):
     host = "api.github.com"
-    headers = {"Accept": "application/vnd.github+json", "Authorization": "Bearer " + os.environ["XUTILS_RELEASE_TOKEN"]}
+    token = os.environ.get("XUTILS_RELEASE_TOKEN")
+    require(token and not re.search(r"\s", token), "请通过 XUTILS_RELEASE_TOKEN 提供仅限当前仓库的发行令牌")
+    headers = {"Accept": "application/vnd.github+json", "Authorization": "Bearer " + token}
     payload = None
     if attachment:
         host = "uploads.github.com"
@@ -376,25 +378,45 @@ def submit(args, root, info, cfg, site):
         print("已发布", tag, "发行 ID", number, "registry_sha256", p.sha(registry))
         return
     require(api(repo, "/releases/latest")["id"] == number, "只允许为最新正式版本更新渠道")
-    if args.action == "site":
+    if args.action == "site" or (args.action == "channels" and not current):
         deploy_site(root, info, cfg, site, channel, number, head)
-        print("软件源提交已核对。待站点可用后运行 scoop，届时会先核对在线文件。")
-        return
+        if args.action == "site":
+            print("软件源提交已核对。待站点可用后运行 scoop，届时会先核对在线文件。")
+            return
+        if not channel:
+            print("已创建 gh-pages。首次部署请在 Pages 设置中选择此分支的根目录。")
+        # 首次写入分支和中断后重试走同一条路径，不假设 Pages 已经生效。
+        head, channel, previous = remote(cfg)
+        current = previous == registry
     require(current, "请先部署本版软件源")
-    verify_site(cfg["site_url"], site)
+    try:
+        verify_site(cfg["site_url"], site)
+    except (OSError, DigestMismatch) as error:
+        if args.action != "channels":
+            raise
+        detail = str(error) if isinstance(error, DigestMismatch) else "未能读取线上软件源"
+        if isinstance(error, HTTPError):
+            detail += f"，HTTP {error.code}"
+            error.close()
+        raise ValueError(f"{detail}。未写入 Scoop，请核对 Pages 部署与网络，确认站点生效后重试 channels") from None
     bucket = {path[5:]: checked(root, info, path).decode()
               for path in info["files"] if path.startswith("repo/bucket/")}
-    if args.action == "scoop" and not matches(repo, head, bucket):
+    if args.action in ("scoop", "channels") and not matches(repo, head, bucket):
         require(head == source and remote(cfg) == (head, channel, previous)
                 and api(repo, "/releases/latest")["id"] == number, "主干、软件源或发行已变化，停止更新 Scoop")
         head = advance(repo, head, bucket, f"chore(scoop): 更新 xutils {version} 的安装清单")
     require(matches(repo, head, bucket), "Scoop 尚未同步")
+    if args.action == "channels":
+        require(remote(cfg) == (head, channel, registry) and api(repo, "/releases/latest")["id"] == number,
+                "核对期间主干、软件源或最新发行发生变化，请核实后再试")
     print("正式附件、标签、Scoop 清单及在线软件源均已核对")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["check", "draft", "finish", "scoop", "site", "verify"])
+    parser.add_argument("action", choices=["check", "draft", "finish", "channels", "scoop", "site", "verify"],
+                        help="check 离线核验；draft 创建草稿，finish 正式发布，channels 部署软件源并同步 Scoop。"
+                             "site 和 scoop 可分步操作，verify 只读核对线上结果")
     parser.add_argument("--stage", required=True, type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--approved", help="经确认的 仓库名@套件日期")
@@ -405,8 +427,18 @@ def main():
     if args.action == "check":
         print("已离线核对", info["version"], len(site), "个站点文件，正式签名标志", info["production"])
         return
+    if args.action != "draft" and (not args.release_id or args.release_id < 1):
+        parser.error("请用 --release-id 指定已核准的草稿编号")
     submit(args, root, info, cfg, site)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except HTTPError as error:
+        error.close()
+        raise SystemExit(f"请求失败，HTTP {error.code}。请核对权限和远端状态，沿用原审核件重试当前步骤。") from None
+    except (URLError, ConnectionError, TimeoutError):
+        raise SystemExit("网络中断，远端操作可能已完成。请用原审核件重试当前步骤。") from None
+    except ValueError as error:
+        raise SystemExit(str(error)) from None

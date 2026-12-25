@@ -58,8 +58,8 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 |---|---|---|
 | `dev.py` | 按工具名或技术栈检查、构建与测试，转交打包和预览 | Python 3.12+。检查及构建测试的 `--dry-run` 不生成产物，执行时使用实际技术栈 |
 | `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 按变更选择，无需安装 mise 或产品工具链 |
-| `delivery.py` | 将已核验的内部候选转换为套件、单品、软件源和审核清单 | Linux 或 WSL，使用 PowerShell 7 渲染文档，预览写全新目录并使用临时签名，生成过程不上传 |
-| `publish.py` | 处理审核后的正式发布 | `check` 离线核验，`draft` 准备草稿和附件，`finish` 发布并核对标签，`site` 部署软件源，`scoop` 核验在线文件后更新清单，`verify` 只读回验。见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
+| `delivery.py` | 获取候选、预览和签名 | Linux 或 WSL。`prepare` 联网核对同轮工件并生成预览，正式签名沿用原参数加 `--production`。已有本地工件时按[离线演练](../docs/workflow/distribution.md#仅做离线演练)运行 `preview` |
+| `publish.py` | 核验和发布 | `check` 离线核验。`draft` 准备草稿与附件，`finish` 发布，`channels` 部署软件源并核对线上文件后更新 Scoop，`verify` 只读回验。分步操作和中断恢复见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
 | `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 单品打包、本机预览和正式发行均拒绝含开发路径的输入 |
 | `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
 | `openssl-runtime-paths.patch`、`tests/build-paths.Tests.py` | 隔离 OpenSSL 默认运行路径，检查原生程序与重链材料的构建配置 | 仅修改构建目录内的端口副本 |
@@ -67,7 +67,7 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 | `tests/reuse.Tests.py` | 核对同版本复用和异常阻断 | 不发布 |
 | `channels/windows.py` | 为 Scoop 生成 ZIP 和 bucket 清单，另存 WinGet 待审清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
 | `channels/linux.py` | 制作 DEB 和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
-| `candidate.py` | 下载指定运行的原始候选，正式签名前再核对 | 仅授权后读取项目 Actions，测试使用模拟接口 |
+| `candidate.py` | 供 `delivery.py prepare` 获取和复核原始候选 | 仅授权后读取项目 Actions，测试使用模拟接口 |
 | `tests/delivery.Tests.py` | 核对文档链接、上传附件、渠道更新和中断恢复 | 按变更选择，使用临时材料和模拟远端 |
 | `tests/windows-channel.Tests.py` | Windows 清单、摘要和许可检查 | 日常 CI，使用临时文件 |
 | `tests/linux-channel.Tests.py` | Linux 输入、材料和签名选择检查 | 日常 CI，独立于 APT 实装 |

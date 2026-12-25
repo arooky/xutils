@@ -16,6 +16,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
+from urllib.error import HTTPError, URLError
 import zipfile
 
 import ci
@@ -437,26 +438,36 @@ def check_retained(path):
                 privacy.check_binary(archive.extractfile(item).read(), name)
 
 
-def assemble(args):
+def assemble(args, *, prepare=False):
     config = configuration(args.date)
     if args.registry_sha256 and not re.fullmatch("[a-f0-9]{64}", args.registry_sha256):
         raise ValueError("历史登记摘要必须是 SHA256")
-    if bool(args.run) != args.production:
-        raise ValueError("正式签名必须指定手动候选运行编号，预览无需该参数")
-    origin = None
-    if args.production:
-        import candidate
-        origin = candidate.verify(args.portable, args.run, args.sha256)
-        # 获取候选的只读凭据不传给签名、打包或校验子进程。
-        os.environ.pop("XUTILS_ACTIONS_TOKEN", None)
-    output = args.out.absolute()
+    if bool(args.run) != (prepare or args.production):
+        raise ValueError("只有 prepare 和正式签名需要手动候选编号")
+    directory = p.no_links(args.out)
+    output = directory / ("stage" if args.production else "preview") if prepare else directory
     if output.exists() or output.is_symlink():
-        raise ValueError("目标必须是新目录")
+        raise ValueError(f"目标已存在，请使用新目录或继续核对原件 {output}")
+    origin = None
+    portable = directory / "candidate/portable" if prepare else args.portable
+    if prepare or args.production:
+        import candidate
+        if prepare and not portable.parent.exists():
+            if args.production:
+                raise ValueError("未找到要签名的候选，请先在同一目录运行 prepare 生成预览")
+            portable = candidate.download(portable.parent, args.run, args.sha256)
+        else:
+            # 预览中断后可复用下载原件。签名前始终用外部给定的编号和摘要重新核实来源。
+            verified = candidate.verify(portable, args.run, args.sha256)
+            if args.production:
+                origin = verified
+    # 获取候选的只读凭据不传给签名、打包或校验子进程。
+    os.environ.pop("XUTILS_ACTIONS_TOKEN", None)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory(dir=output.parent) as stage:
         root, target = Path(work), Path(stage) / "new"
         target.mkdir()
-        unpack(args.portable, root, args.sha256)
+        unpack(portable, root, args.sha256)
         privacy.inspect_payloads(root)
         if args.production:
             production_input(root)
@@ -500,18 +511,25 @@ def assemble(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preview"])
-    parser.add_argument("--portable", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("action", choices=["preview", "prepare"],
+                        help="preview 使用本机便携包，prepare 从指定运行下载或复核候选，需要联网")
+    parser.add_argument("--portable", type=Path, help="preview 的双平台内部便携包目录")
+    parser.add_argument("--out", type=Path, required=True,
+                        help="preview 的新输出目录，或 prepare 共用的工作目录")
     parser.add_argument("--date", required=True, help="套件日期，例如 2026.12.13")
     parser.add_argument("--sha256", required=True, help="独立核对过的内部 SHA256SUMS 文件摘要")
-    parser.add_argument("--registry-sha256", default="", help="后续发行从软件源校验并复用历史单品")
-    parser.add_argument("--run", help="正式签名前只读核实的手动候选编号")
+    parser.add_argument("--registry-sha256", default="", help="更新版使用，联网校验并复用软件源中的上一版单品")
+    parser.add_argument("--run", help="prepare 或正式签名使用的手动候选运行编号")
     parser.add_argument("--production", action="store_true", help="仅受控本地环境可用正式密钥签名，不发布")
     args = parser.parse_args()
+    if args.action == "prepare":
+        if not args.run or args.portable is not None:
+            parser.error("prepare 必须指定 --run，不能混用 --portable")
+    elif args.portable is None or bool(args.run) != args.production:
+        parser.error("preview 需要 --portable，只有正式签名才同时指定 --production 和 --run")
     if os.name == "nt":
-        if args.production or args.run:
-            raise ValueError("正式签名须在受控的 Linux 环境内运行")
+        if args.production or args.action == "prepare":
+            parser.error("请在 Linux 或 WSL 中直接运行 prepare，正式签名须在受控 Linux 本机运行")
         def wsl(path):
             return subprocess.check_output(["wsl.exe", "--exec", "wslpath", "-a", "-u",
                                             str(path.absolute())], text=True, timeout=20).strip()
@@ -519,8 +537,16 @@ def main():
                         "--portable", wsl(args.portable), "--out", wsl(args.out), "--date", args.date,
                         "--sha256", args.sha256, "--registry-sha256", args.registry_sha256], check=True, timeout=900)
     else:
-        assemble(args)
+        assemble(args, prepare=args.action == "prepare")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except HTTPError as error:
+        error.close()
+        raise SystemExit(f"读取上一版软件源失败，HTTP {error.code}。请核对站点和上一版登记。") from None
+    except (URLError, ConnectionError, TimeoutError):
+        raise SystemExit("读取上一版软件源失败，请检查网络后用原参数重试。") from None
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
