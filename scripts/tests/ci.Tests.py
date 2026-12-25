@@ -14,6 +14,7 @@ import time
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import patch
 
 sys.dont_write_bytecode = True
@@ -255,14 +256,20 @@ class Contract(unittest.TestCase):
                 self.assertNotIn('windowsProcessTimes', timing)
 
     def test_nativeaot_build_dependencies_are_explicit(self):
+        yaml_version = ET.parse(ci.DOTNET['kvx']).find('.//PackageReference[@Include="YamlDotNet"]').attrib['Version']
         for rid in ('win-x64', 'linux-x64'):
             for tool in ('whichx', 'kvx'):
                 names = {'System.CommandLine/2.0.10', 'Microsoft.DotNet.ILCompiler/10.0.15',
                          f'runtime.{rid}.Microsoft.DotNet.ILCompiler/10.0.15', 'Microsoft.NET.ILLink.Tasks/10.0.15'}
                 if tool == 'kvx':
-                    names.add('YamlDotNet/18.1.0')
+                    names.add('YamlDotNet/'+yaml_version)
                 actual = {name:dict(sha512='合成包hash') for name in names}
                 details = ci.net_package_roles(actual, tool, rid)
+                if tool == 'kvx':
+                    stale = dict(actual)
+                    stale['YamlDotNet/18.1.0'] = stale.pop('YamlDotNet/'+yaml_version)
+                    with self.assertRaises(ValueError):
+                        ci.net_package_roles(stale, tool, rid)
                 self.assertEqual(len(details['buildOnlyPackages']), 3)
                 self.assertEqual(len(details['distributedManagedPackages']), 2 if tool == 'kvx' else 1)
                 with self.assertRaises(ValueError):

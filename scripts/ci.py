@@ -35,6 +35,7 @@ HISTORY = {'whichx': ('0.6.5', 'cf0ae26bac8c6d80d90988e90a15412ed4f16890'),
 CPP = {'encx', 'hashx', 'headx', 'ownx', 'pidofx', 'proctree', 'watchfile'}
 DOTNET = {p.stem.lower(): p for p in (ROOT/'xutils-dotnet/src').glob('*/*.csproj')}
 GO = {p.name for p in (ROOT/'xutils-go/cmd').iterdir() if p.is_dir()}
+YAML_VERSION = '18.1.2'
 
 
 def module(name):
@@ -115,7 +116,7 @@ def check_startup_timing(seconds, timing, *, native_aot, performance_mode='stric
 
 
 def net_package_roles(actual, tool, rid):
-    managed = {'System.CommandLine/2.0.10'} | ({'YamlDotNet/18.1.0'} if tool == 'kvx' else set())
+    managed = {'System.CommandLine/2.0.10'} | ({f'YamlDotNet/{YAML_VERSION}'} if tool == 'kvx' else set())
     build = {'Microsoft.DotNet.ILCompiler/10.0.15', f'runtime.{rid}.Microsoft.DotNet.ILCompiler/10.0.15',
              'Microsoft.NET.ILLink.Tasks/10.0.15'}
     if set(actual) != managed | build:
@@ -559,8 +560,8 @@ class Build:
                      'https://raw.githubusercontent.com/dotnet/dotnet/f7d90799ce4ef09a0bb257852a57248d2a8fb8dd/LICENSE.TXT',
                      'ae48df11a335dc1a615f4f938b69cba73bcf4485c4f97af49b38efb0f216353b'))
         if tool == 'kvx':
-            items.append(self.downloaded_license('YamlDotNet', '18.1.0',
-                         'https://raw.githubusercontent.com/aaubry/YamlDotNet/748334a8fa7c227740018b284b71ad95cc6b7fc7/LICENSE.txt',
+            items.append(self.downloaded_license('YamlDotNet', YAML_VERSION,
+                         'https://raw.githubusercontent.com/aaubry/YamlDotNet/96e95091cd4f554fe0e6b5adfdd78032aed87272/LICENSE.txt',
                          'daea8b7f1b2bab48ea12ad50b0ce91634669d99d7dd0cb64aed8dffeeef69ed3'))
         return items, details
 
