@@ -140,6 +140,29 @@
       }
     },
     {
+      "id": "skills-mirror",
+      "group": "仓库事实",
+      "purpose": "六技能的 Cursor/Qoder 生成镜像漂移",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "当前工作树的六技能维护源与镜像",
+      "tools": [
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "pwsh",
+        "-NoProfile",
+        "-File",
+        "scripts/sync-agent-skills.ps1"
+      ],
+      "timeout_seconds": 90,
+      "trigger": "维护源或镜像变更",
+      "result": null
+    },
+    {
       "id": "release-package",
       "group": "合成回归",
       "purpose": "离线包校验与私有安装事务退化",
@@ -1177,6 +1200,7 @@
       "trigger": "修改仓库索引、回归登记/入口、工作流或基础脚本",
       "checks": [
         "version-index",
+        "skills-mirror",
         "release-package",
         "release-setup",
         "dotnet-preparation",

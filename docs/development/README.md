@@ -40,3 +40,5 @@ python -B scripts/dev.py test whichx --dry-run
 ## 维护资料
 
 评估后续改动时可查[维护目标](maintenance.md)。
+
+使用编码助手时可查 [AGENTS.md](../../AGENTS.md)。

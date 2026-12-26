@@ -50,6 +50,10 @@ obj/
 Thumbs.db
 .DS_Store
 
+# Qoder IDE 自动生成缓存与会话辅助快照（.qoder/rules/ 规则文件保持跟踪）
+.qoder/repowiki/
+.qoder/*-diff.txt
+.qoder/*.diff
 
 # 评审转储残留（会话中临时生成的 diff 转储文件，不提交）
 .tmp-*.diff

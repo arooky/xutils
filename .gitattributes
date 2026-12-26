@@ -1,4 +1,25 @@
+# 技能及同步脚本统一使用 LF，保证各平台的镜像一致。
+/.agents/skills/advance-tools/** text=auto eol=lf
+/.agents/skills/cli-contract-review/** text=auto eol=lf
+/.agents/skills/new-tool/** text=auto eol=lf
+/.agents/skills/release-tool/** text=auto eol=lf
+/.agents/skills/status-next/** text=auto eol=lf
+/.agents/skills/takeover-tool/** text=auto eol=lf
+/.cursor/skills/advance-tools/** text=auto eol=lf
+/.cursor/skills/cli-contract-review/** text=auto eol=lf
+/.cursor/skills/new-tool/** text=auto eol=lf
+/.cursor/skills/release-tool/** text=auto eol=lf
+/.cursor/skills/status-next/** text=auto eol=lf
+/.cursor/skills/takeover-tool/** text=auto eol=lf
+/.qoder/skills/advance-tools/** text=auto eol=lf
+/.qoder/skills/cli-contract-review/** text=auto eol=lf
+/.qoder/skills/new-tool/** text=auto eol=lf
+/.qoder/skills/release-tool/** text=auto eol=lf
+/.qoder/skills/status-next/** text=auto eol=lf
+/.qoder/skills/takeover-tool/** text=auto eol=lf
+/scripts/sync-agent-skills.ps1 text eol=lf
 /scripts/git-hooks/pre-push text eol=lf
+/scripts/tests/sync-agent-skills.Tests.ps1 text eol=lf
 /docs/workflow/** text=auto eol=lf
 # 工具链策略按原字节绑定；只固定这些构建输入，不改产品源码/夹具行尾。
 /global.json text eol=lf

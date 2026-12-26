@@ -335,3 +335,14 @@ src/<Tool>/
 4. `Docs/` 三处文档工件同步：`HelpText`、`CompletionScripts`、`ManPage`
 5. 命令面守护测试（completion / man）与命令级 golden 测试同步（§6）
 6. 若该命令支持 stdin 批处理，扩展批处理选项（如 `--read0`）的适用命令白名单
+
+## 15. 编辑器与项目技能
+
+[开发入口](../AGENTS.md)汇总命令契约和验证入口。涉及公共规则的变更先更新本规范，再核对开发入口、`.cursor/rules/` 和 `.qoder/rules/` 中对应的条款。使用这些编辑器或项目技能不是构建和测试的前提。
+
+六个技能只在明确点名时使用。只在 `.agents/skills/` 修改技能及其配置。Cursor 和 Qoder 的副本由同一脚本生成。修改技能后在仓库根目录执行以下命令，第二条命令只检查差异。
+
+```powershell
+pwsh -NoProfile -File scripts/sync-agent-skills.ps1 -Write
+pwsh -NoProfile -File scripts/sync-agent-skills.ps1
+```

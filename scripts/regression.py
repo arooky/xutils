@@ -140,6 +140,7 @@ def ci_checks(paths):
         "scripts/version-diff.py": "version-diff",
         "scripts/execution-boundaries.py": "execution-boundaries-contract",
         "scripts/urlx-fuzz.py": "urlx-fuzz-contract",
+        "scripts/sync-agent-skills.ps1": "skills-mirror",
         "scripts/tests/release-package.Tests.py": "release-package ci-contract",
         "scripts/tests/portable-release.Tests.py": "portable-release verify-download package-index version-diff",
         "scripts/check-portable.py": "portable-release verify-download ci-contract",
@@ -173,7 +174,9 @@ def ci_checks(paths):
             selected.add("delivery")
         elif path.startswith("docs/tools/") and path.endswith(".md"):
             selected.add("version-source")
-        elif path.endswith((".md", "/.gitignore", "/.gitkeep")) or path in (
+        elif path.startswith((".agents/skills/", ".cursor/skills/", ".qoder/skills/")):
+            selected.add("skills-mirror")
+        elif path.endswith((".md", "/.gitignore", "/.gitkeep")) or path.startswith((".cursor/rules/", ".qoder/rules/")) or path in (
                 ".gitignore", "ai-cli-inspira.pdf"):
             continue
         elif path.startswith(("xutils-dotnet/", "xutils-go/", "xutils-cpp/")):

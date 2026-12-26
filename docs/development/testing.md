@@ -9,10 +9,10 @@ python scripts/regression.py run --profile local-cli --evidence .ci-local/versio
 python scripts/regression.py run --profile local-interfaces --input products=/path/to/bin --evidence .ci-local/interfaces-01
 python scripts/regression.py run --check resource-baselines --input products=/path/to/bin --input baseline=/path/to/previous --evidence .ci-local/resources-01
 python scripts/regression.py run --check directory-scale --input products=/path/to/bin --input baseline=/path/to/previous --evidence .ci-local/directories-01
-python scripts/regression.py plan --check version-source
+python scripts/regression.py plan --check version-source skills-mirror
 python scripts/regression.py plan --profile cpp
 python scripts/regression.py plan --profile dotnet
-python scripts/regression.py run --check version-source --evidence .ci-local/source-01
+python scripts/regression.py run --check version-source skills-mirror --evidence .ci-local/source-01
 python scripts/regression.py verify --evidence .ci-local/source-01
 ```
 
@@ -48,6 +48,7 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 |---|---|---|
 | version-index | 修改版本来源或标签解析 | 当前 SHA 的 30 工具与附注标签 |
 | version-source、version-contract | 日常 CI 或源码/设计/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
+| skills-mirror | 修改六个技能或其生成镜像 | 默认只读的镜像一致性检查 |
 | daily-help-contract、daily-examples-contract、go-skip-audit-contract | 修改帮助检查器、首例执行器、首例清单或 Go 跳过审计 | 使用合成文本、进程结果和临时证据的自测；纳入 repository 与 ci-contract，不替代产品实跑 |
 | delivery、candidate、windows-channel、linux-channel、reuse、privacy | 修改渠道、公开材料或发行输入 | 本地核对来源、签名、站点快照、同版复用、故障恢复与路径扫描。Scoop 与 APT 的[实物升级验收](../workflow/distribution.md#隔离验证)另做 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
@@ -61,6 +62,8 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 | cpp-debug、cpp-release、cpp-sanitizers | 修改 C++ 源码、依赖、测试或构建 | 当前平台真实构建；最后一项仅 Linux。显式传入构建根、依赖目录和 Bash，见下方 |
 
 ## 结果与扩展
+
+技能镜像由同一维护源生成，可逐文件自动比较。修改规范时还需按 §15 检查 Cursor 和 Qoder 的规则摘要。脚本只比较两个编辑器各自的六个技能目录。
 
 `report.json` 记录开始前的 Git SHA、脏树状态、平台、执行顺序、每项实际 argv、原始退出码与六类计数。各 ID 子目录含 `stdout.bin`、`stderr.bin`；有登记子报告的通过项还记录结果文件和 SHA256。汇总 SHA256 另存 `report.sha256`。`verify` 读回汇总与已登记原件并重新计算哈希。保留失败轮次，复验另选新目录。
 
