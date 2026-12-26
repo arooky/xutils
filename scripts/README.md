@@ -78,6 +78,5 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 
 - 在 [回归清单](regression-checks.json) 中查命令、依赖和超时，或运行 `python -B scripts/regression.py list`。按[测试指南](../docs/development/testing.md)选范围。Go 的 [原生质量检查](../docs/development/go-quality.md) 和 C++ 的 [编译与检测器检查](../docs/development/cpp-quality.md) 有各自的平台前提。
 - [版本索引](../docs/workflow/version-index.md)核对已提交的源码。用 [version-diff.py](../docs/development/version-diff.md) 比较分发与安装记录。采集新快照会运行本机程序，须先确认来源。
-- [release-package.py](release-package.py) 同时供打包、候选消费和渠道校验导入。[binary-dependencies.py](binary-dependencies.py) 也供历史升级夹具和增量分发调用。修改共享接口后要覆盖调用者、消费过程和拒绝错误输入的路径。
+- [release-package.py](release-package.py) 同时供打包、候选消费和渠道校验导入。[binary-dependencies.py](binary-dependencies.py) 也供增量分发调用。修改共享接口后要覆盖调用者、消费过程和拒绝错误输入的路径。
 - .NET 的 `WindowsUtf8OutputTests.cs` 会调用 [tests](tests/) 中相应的 `*-utf8.Tests.ps1`。专项脚本还可能间接调用 `console-render-probe.py`。判断脚本是否仍在使用时，要查项目中的调用方。
-- 离线交付来源和恢复演练保留原仓批次信息。`rebuild-delivery.py` 与 `f11-manifest.py` 依赖当时的材料，`phase1-verify.py` 要求复现当时的故障。当前质量检查使用上面的回归清单。

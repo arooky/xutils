@@ -1,6 +1,6 @@
 # Urlx 三目标有界 fuzz
 
-仅复用 Go 内建 `FuzzParseNoPanic`、`FuzzCodecRoundTrip`、`FuzzSetPreservesUntouched`，不改变 Urlx 0.9.4 产品行为、版本或既有断言。普通 `go test` 执行 seed；本入口必须证明 baseline 完成、实际启动两个 worker、变异执行数超过 baseline。有限运行不代表全面覆盖、正确性或安全证明。
+用 Go 内建的模糊测试运行三个目标  `FuzzParseNoPanic`、`FuzzCodecRoundTrip`、`FuzzSetPreservesUntouched`。普通 `go test` 只运行种子用例。检查专项报告时，确认基线已完成、两个 worker 均已启动、变异执行数超过基线。结果只覆盖限时运行中触达的输入。
 
 ## 运行
 
@@ -22,7 +22,7 @@ python scripts/regression.py run --profile urlx-fuzz --input "go=$taskRoot/go/bi
 python scripts/regression.py verify --evidence "$run/regression-fuzz"
 ```
 
-该集合只覆盖本平台的轻量契约与三目标真实变异；全模块 test/vet/race、产品 CGO0/1 与含测试 govulncheck 仍须按 [Go 门禁](go-quality.md) 分别通过。`urlx-fuzz-contract` 进入 repository，真实变异不进入 repository 或 ci-contract；不恢复 F10 云端。
+该集合只覆盖本平台的轻量契约与三目标真实变异；全模块 test/vet/race、产品 CGO0/1 与含测试 govulncheck 仍须按 [Go 门禁](go-quality.md) 分别通过。`urlx-fuzz-contract` 进入 repository，真实变异不进入 repository 或 ci-contract。
 
 ## 冻结预算与失败边界
 
@@ -43,6 +43,6 @@ python scripts/tests/urlx-fuzz.Tests.py --go "$taskRoot/go/bin/go.exe" --cache "
 
 重放只运行一个确定性 `go test -run=^目标/文件名$`，不继续变异；非零、超时、后续来源变化或清理失败都返回非零。重放报告不作为真实变异通过报告。原SHA、输入路径/hash、原件登记、文件名与选择器全部校验后才复制；禁止把任意路径交给重放。
 
-证据目录的 `--case` 重放覆盖本轮新生成并登记的失败文件；已提交的 corpus/seed 从原受验SHA源码恢复，用普通 `go test -run=^目标/文件名$` 复现，驱动不会把它们重复登记为本轮新输入。
+证据目录的 `--case` 重放覆盖执行期间生成并登记的失败文件；已提交的 corpus/seed 从原受验SHA源码恢复，用普通 `go test -run=^目标/文件名$` 复现，驱动不会把它们重复登记为新输入。
 
 显式真实负控制使用独立合成模块：安全seed后进入变异得到故障，保全输入，在原SHA重放失败，再提交合成修复并以同一输入通过；另验证三目标变异正对照、错误固定版本、报告/原件缺失及篡改、超时与正常退出后代清理。合成故障不计为产品发现。产品如出现故障，先保留最小输入和重放证据，再按产品兼容修复身份处理，不能放松断言或用 workflow 隐去产品改动。

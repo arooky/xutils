@@ -35,7 +35,7 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 
 ## v0.5.2 日常帮助
 
-用本地源文件和构建结果演示时间比较，移除帮助对仓库样本的依赖。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+用本地源文件和构建结果演示时间比较，移除帮助对仓库样本的依赖。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## 本版任务与边界
 
@@ -53,11 +53,13 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 
 参考：[.NET按句柄mtime](https://learn.microsoft.com/dotnet/api/system.io.file.getlastwritetimeutc)、[Linux O_PATH/openat](https://man7.org/linux/man-pages/man2/open.2.html)、[Windows相对RootDirectory](https://learn.microsoft.com/windows/win32/api/ntdef/ns-ntdef-_object_attributes)、[NtOpenFile](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenfile)、[按句柄枚举](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)、[FILE_FULL_DIR_INFO](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_full_dir_info)。
 
-## 验收证据与平台限制
+## 平台限制
+
+路径回退无法提供相同的竞态保证。终端字形和排版取决于宿主，内存占用随目录树与响应参数规模增长。
 
 ## v0.5.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -486,7 +488,6 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 |------|------|------|------|------|------|
 | `xutils-dotnet/XUtils.slnx` | 改 | 不改 | 不改 | 不改 | v0.1 已挂入 Newerx 与 Newerx.Tests |
 | `scripts/smoke.ps1` | 改 | 改 | 改 | 改 | 只改 newerx 段：版本升到 0.4.0，并追加递归深层证据用例 |
-| `.github/workflows/release-dotnet.yml` | 改 | 不改 | 不改 | 不改 | `newerx-v*` 已覆盖 |
 | `README.md` | 改 | 改 | 改 | 改 | 只改 newerx 行 |
 | `docs/conventions.md` | 不改 | 不改 | 不改 | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | 不改 | 不改 | 不改 | `--help` 示例使用已有 `tree` 夹具 |
@@ -500,7 +501,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `newerx.exe` |
-| `linux-x64` / `osx-arm64` | `newerx` |
+| `linux-x64` | `newerx` |
 
 体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.4`。
 
@@ -528,4 +529,6 @@ v0.4 历史范围只交付 §2.0 的 v0.4.0 行（显式递归比较两棵目录
 
 ### v0.4.1 兼容维护冻结（2026-11-23）
 
-本轮仅修复 Windows CP936 下标准双流未遵守 UTF-8 的实证兼容缺陷。旧版私有控制台五项红回归0/5，原字节/哈希保全。Main 装配无BOM UTF8 stdout/stderr writer，退出finally恢复旧writer，leaveOpen保留底层标准句柄；不切换控制台代码页，不改stdin与mtime算法、CLI/JSON字段、退出码或平台承诺。全部当前版本来源、README、smoke同步0.4.1；保留旧0.4.0附注标签，新补丁仅完整双平台验收后打独立附注标签。新增持久标准流及指定AOT专项回归，五帮助例逐条执行；两轮当前会话self-review，完整solution与本机双平台AOT必需。
+v0.4.1 修复 Windows 控制台使用 CP936 时标准输出和标准错误未按 UTF-8 写入的问题。`Main` 为两个流设置无 BOM 的 UTF-8 写入器，退出时通过 `finally` 恢复原写入器。`leaveOpen` 保留底层标准句柄。控制台代码页、标准输入、时间戳比较、CLI 和 JSON 字段、退出码及支持平台均不变。
+
+回归覆盖标准流、五条帮助示例和 AOT 专项。在完整解决方案上运行测试，并在 Windows、Linux 原生环境核对 AOT 程序。

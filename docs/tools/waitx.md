@@ -48,7 +48,7 @@ Linux 的 `/proc/<pid>/comm` 在名字之后附加一个 LF。给受控进程命
 
 ## v0.10.2 依赖维护范围
 
-沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖。
 
 本工具 Windows/Linux 均实际链接 x/sys v0.49.0；x/net 与 x/text 只在共享模块图，不计为本工具运行依赖。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
@@ -123,7 +123,7 @@ waitx [选项] <kind> <target> -- 命令 [命令参数...]
 | v0.9（已发布） | http 探测：`--user <name:password>` 发出 `Authorization: Basic <base64>`；仅 GET/HEAD，无请求体；缺 `:` 或空用户 → **3**；其它 kind → **2**；可与 `--method` / `--header` / `--once` / `--invert` / `--` 组合；缺省不加则与 v0.8 完全一致 | 已实现、合入 master 并以 `waitx-v0.9.0` 打标签发布 |
 | v0.9.1（已合入） | 无新 flag | 只修 UDP 取消时阻塞 Read 立即返回，以及每次 HTTP Clone Transport 在所有返回路径关闭空闲连接；envelope `version` 为 `0.9.1` |
 | **v0.9.2（历史维护版）** | 无新 flag | 修复 `--user` 无冒号错误回显输入值，保持退出码 3；修复信号取消后被 invert 判为成功并执行后续命令，保持信号码 130/143；补齐两平台资源/错误/信号/优化产物验收，不覆盖旧标签 |
-| v0.10.0（本版） | 按类型帮助、三shell补全、执行取消与敏感信息保护 | 完整范围及验收见文末；实际交付状态以批次记录为准 |
+| v0.10.0（本版） | 按类型帮助、三shell补全、执行取消与敏感信息保护 | 完整范围及验收见文末 |
 | v1.0+（仅记录不实现） | 事件驱动文件监视、请求体 / 非 GET/HEAD、多目标并行、杀进程、按 PID 复用消歧、地址族旗标 | 见 §6 |
 
 </details>
@@ -897,7 +897,6 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 |------|--------|------|
 | `xutils-go/go.mod` | **不改** | 无新 module、无依赖变更 |
 | `scripts/smoke.ps1` | 改 | 只把 `--version` 期望改为 `waitx 0.9.1`；不改 `ValidateSet`、不追加用例 |
-| `.github/workflows/release-go.yml` | **不改** | `waitx-v*` 已是一条 glob，禁止再写重复项 |
 | `README.md` | 改 | 工具状态表 waitx 行升到 v0.9.1，说明补丁只修 UDP 取消与 HTTP 空闲连接 |
 | `docs/conventions.md` | 未改 | §5 `src/Waitx` 与 Go 线冲突仅在本文档指出 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 不抽共享进程库或 UDP 探测库 |
@@ -906,18 +905,17 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/waitx.exe ./cmd/waitx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/waitx     ./cmd/waitx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `waitx.exe` |
-| `linux-x64` / `osx-arm64` | `waitx` |
+| `linux-x64` | `waitx` |
 
 - 历史版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
 - `-V/--version` 输出 `waitx 0.11.3`。
@@ -934,6 +932,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 
 已复现v0.9.2执行阶段Ctrl+C被waitx接收却不传递给外部程序，原负例保留。执行阶段继续接收既有SIGINT/SIGTERM：Unix启动独立进程组，向组转发信号，最多1秒宽限后终止整组，并清理快速父退出后仍在组内的后代；Windows挂起启动→加入私有Job→恢复，任何隔离失败都终止尚未恢复的进程并报错。取消显式终止私有Job，不影响无关进程。取消使用既有130/143，正常子进程退出码仍透传；探测timeout不限制后续命令。
 
+正常成功结束不额外杀用户启动的后台服务；Windows Job正常结束仅关闭句柄，不设置KILL_ON_JOB_CLOSE，取消仍必须TerminateJob整树。独立脱离进程组/Job的进程不在可保证范围，不能把正常后台保留当作取消遗留允许。仅测试自建子孙与合成参数/秘密，不发信号给用户真实程序。
+
 验收为Windows/Linux全Go module test/vet、优化产物version/help/全部当前帮助例/两任务/原smoke，三shell实际消费，忽略信号的子孙/快速父退出/隔离或spawn失败/取消返回码/无关哨兵/参数原样传递/HTTP秘密不泄露等负例。仅统计测试数或纯文案不构成本包完成。
 
 URL中`http://name:password@host/`的认证密码原先出现在ready行和JSON目标中，本版只在显示层替换为`xxxxx`，请求仍使用原URL完成Basic认证。坏URL、缺冒号的请求头错误不回显输入值，避免合成秘密出现在错误/详细诊断。HTTP查询参数与一般内容不是自动识别的秘密，使用者仍应避免把凭据放入URL查询；`--user`仍不进入报告。回归覆盖普通、`-v`、`-vv`和JSON，以及失败/超时路径。
@@ -948,4 +948,4 @@ URL中`http://name:password@host/`的认证密码原先出现在ready行和JSON�
 
 记录器只用于waitx自身结果，不包裹外部命令的原stdout，不添加额外管道，不改变stdin、后台任务、参数与信号。Unix保留已有SIGPIPE/shell141惯例；本工具无私有历史spool，不为统一数字而修改SIGPIPE处理。保持0.10.0所有能力、帮助例、HTTP隐私、三shell补全与取消保证，不扩命令面或JSON schema，旧0.10.0标签/产物永久保留。
 
-验收使用真实os.Pipe关闭读端，覆盖Windows JSON成功/未就绪/用法/输入/解析/人读/quiet/版本/根与类型帮助/补全等分支，逐项验证非0及stderr错误诊断；Unix同矩阵验证SIGPIPE，不以假Writer替代OS行为。保留原样argv/stdin、正常后台、真实取消、HTTP密码、全部当前帮助例与三shell消费回归，两平台完整Go module test/vet、优化产物smoke与结果核对。
+验收使用真实os.Pipe关闭读端，覆盖Windows JSON成功/未就绪/用法/输入/解析/人读/quiet/版本/根与类型帮助/补全等分支，逐项验证非0及stderr错误诊断；Unix同矩阵验证SIGPIPE，不以假Writer替代OS行为。保留原样argv/stdin、正常后台、真实取消、HTTP密码、全部当前帮助例与三shell消费回归，两平台完整Go module test/vet、优化产物smoke。

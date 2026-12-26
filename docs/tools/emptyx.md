@@ -10,7 +10,6 @@
 <summary>早期方案和版本沿革</summary>
 
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
-> emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
 
 </details>
 
@@ -40,7 +39,7 @@ Unix 按文件系统顺序解析目录中的链接和其后的 `..`。例如 `li
 将命中项交给按 NUL 分隔路径的下游工具，文件名中的空格、制表符与换行都原样保留。用现有 pflag 和 Go 标准库实现，复用排序、去重后的 `EmptyReport.Items`，不增加依赖、不读取 stdin、不删除文件。默认显示、JSON 字段与退出码表不变。另修复目录链接根带尾分隔符时意外进入目标、Linux 文件名含反斜杠时深度虚高两处问题。
 
 - 对标 Ubuntu GNU findutils 4.10.0 本机实验。在只含空文件 `file` 的目录执行 `find . -empty -print0 | od -An -tx1` 得到 `2e 2f 66 69 6c 65 00`，缺失根报错并退出 1。沿用每项末尾的 NUL，保留 emptyx 自己的路径展示、排序和缺失根退出码 4。
-- Windows/Linux x64 验收覆盖尾分隔符链接、跟随、祖先环、权限、深度与排除、示例、零命中、参数冲突、部分失败和输出故障，逐字节核对路径清单。全量门禁与实物检查按任务卡执行。
+- Windows/Linux x64 验收覆盖尾分隔符链接、跟随、祖先环、权限、深度与排除、示例、零命中、参数冲突、部分失败和输出故障，逐字节核对路径清单。
 
 ## v0.4.5 日常使用
 
@@ -480,7 +479,6 @@ file	z.txt
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
 | `scripts/smoke/cases/emptyx.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
-| `.github/workflows/release-go.yml` | 不改 | `emptyx-v*` 已覆盖 |
 | `README.md` | 不改 | 首页按任务列出工具，版本见源码索引 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | v0.4.4 起根示例改用用户自建演示目录（§2.4.1），不再扫描 `tree` 夹具；跟随用例用临时 junction |
@@ -492,18 +490,17 @@ v0.4.1 只把 emptyx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、�
 
 ## 8. 发布配置（Go 线）
 
-下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。本次仅做 Windows/Linux 本地验收，不操作发行流程。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/emptyx.exe ./cmd/emptyx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/emptyx     ./cmd/emptyx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `emptyx.exe` |
-| `linux-x64` / `osx-arm64` | `emptyx` |
+| `linux-x64` | `emptyx` |
 
 - 源码版本 `0.5.3`。
 - `-V/--version` 输出 `emptyx 0.5.3`。
@@ -525,7 +522,7 @@ v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺�
 
 - Windows 用自建临时目录 ACL、Linux 用非 root 用户 chmod 构造“`Lstat` 成功、`ReadDir` 返回权限错误”的真实场景；只恢复自建目录权限。普通根、多根拒绝根、`-L` 根链接以及深层目录均覆盖核心结果与 CLI 人类/JSON 双轨。
 - 顶层失败不得泄露半成功报告；深层失败保留成功空项、`result.errors` 与退出码 1；默认不跟随和现有环检测继续回归。
-- 两平台在同一已提交代码上运行全 module `go test ./...`、`go vet ./...`、优化单文件构建、version/help、关键 CLI 和 emptyx smoke。权限用例或 smoke 的跳过不算本次验收通过；平台实跑、提交和日志由本批记录归档。
+- 两平台在同一已提交代码上运行全 module `go test ./...`、`go vet ./...`、优化单文件构建、version/help、关键 CLI 和 emptyx smoke。权限用例或 smoke 的跳过不算本次验收通过。
 - emptyx smoke 的目录链接夹具按平台使用 Windows junction 或 Unix symlink；清理先移除已核实的链接本身，再检查自建根目录归属，避免依赖 Windows `cmd.exe` 或跟随链接删除目标。
 
 ### 9.2 v0.4.4 验收范围

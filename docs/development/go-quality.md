@@ -1,8 +1,8 @@
 # Go race 与漏洞检查
 
-Urlx 既有三个目标的显式有界覆盖引导变异见 [Urlx fuzz](urlx-fuzz.md)。普通全模块测试只执行 fuzz seed；专项变异不替代本页 Windows/Linux 原生 test/vet/race 和漏洞门禁，不改变现有排除项、预算或云端停止约束。
+Urlx 既有三个目标的显式有界覆盖引导变异见 [Urlx fuzz](urlx-fuzz.md)。普通全模块测试只执行 fuzz seed；专项变异不替代本页 Windows/Linux 原生 test/vet/race 和漏洞门禁，不改变现有排除项和预算。
 
-修改 Go 源码、依赖、共享测试、夹具或本门禁时，在 Windows/Linux x64 分别运行下面的本地门禁。它覆盖单 module 中的 11 个工具；纯文档修改只检查文档。其他架构和操作系统尚未建立本门禁基线，不能用交叉编译代替实跑。F10 仍停止，本入口没有接入或触发云端。
+修改 Go 源码、依赖、共享测试、夹具或本门禁时，在 Windows/Linux x64 分别运行下面的本地门禁。它覆盖单 module 中的 11 个工具；纯文档修改只检查文档。其他架构和操作系统尚未建立本门禁基线，不能用交叉编译代替实跑。
 
 ## 门禁做什么
 
@@ -32,7 +32,7 @@ race 只覆盖实际执行的插桩代码。测试里 `go build` 启动的普通
 govulncheck 使用固定模块版本与 Go checksum database 校验，不使用 `@latest`。以下是 PowerShell 子进程准备示例（路径替换成自己的任务目录；只影响该进程）。Linux 使用相同环境变量，PATH 分隔符为 `:`：
 
 ```powershell
-$taskRoot = 'C:/src/xutils/.ci-local/my-go-task'
+$taskRoot = Join-Path (Get-Location) '.ci-local/my-go-task'
 $env:PATH = "$taskRoot/go/bin;" + $env:PATH
 $env:GOENV = 'off'
 $env:GOTOOLCHAIN = 'local'
@@ -49,7 +49,7 @@ go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 go version -m "$taskRoot/bin/govulncheck.exe"
 ```
 
-还需要 Python 3.11+、Git、PowerShell 7；本轮实际 Python 支持 `hashlib.file_digest`。官方服务访问属于准备/审计，业务用例仍使用本地夹具，不调用项目云端。固定版本变更须更新策略并复验，不为审计通过设置 `GOSUMDB=off`。
+还需要 Python 3.11+、Git、PowerShell 7。官方服务访问属于准备/审计，业务用例仍使用本地夹具，不调用项目云端。固定版本变更须更新策略并复验，不为审计通过设置 `GOSUMDB=off`。
 
 ## 运行与读取结果
 
@@ -88,24 +88,8 @@ python scripts/tests/go-quality.Tests.py --go "$taskRoot/go/bin/go.exe" --govuln
 
 无参数时用模拟子进程验证三处缺时间都只重做漏洞扫描、首轮原件可复核、超出共用时限或再次缺时间均失败，并注入可达发现、扫描器故障、源码和双流变化。提供全部五个路径时追加真实负控制，使用独立合成模块和本地合成 OSV 数据库，验证真实 race 能失败、正常对照能通过、扫描器退出 0 的可达发现仍被拒绝、数据库缺失被拒绝。合成公告仅用于本地测试。两类专项均不替代两端全模块和官方数据库实跑。
 
-## 首次基线与限制
+## 参考资料
 
-### 2026-12-12 双平台门禁更新
-
-Driftx 0.8 批次的首次双平台普通测试、vet 和 race 均通过，随后产品 CGO=0 扫描报告 [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)、[GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049)、[GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)、[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) 符号可达。按报告修复版固定 Go 1.27.5，并将 x/net 升至 v0.64.0。按该模块声明的下限同步 x/sys v0.50.0 与 x/text v0.44.0。保留不可达与可达发现分层、原审计源、负例及普通堆预算。旧实物仍以原构建为准，云端配置停用期间的历史版本不代表本地验收工具链。
-
-### 后续依赖维护
-
-2026-12-02 的依赖维护选择 `golang.org/x/net v0.62.0`、`golang.org/x/text v0.43.0`，并按 Go 最小版本选择更新 `golang.org/x/sys v0.49.0`。net v0.62.0 覆盖下列七项历史公告，同时要求 text v0.43.0 / sys v0.49.0；不使用 replace 或压低依赖下限绕过其模块声明。正式解析以当前 `go.mod` / `go.sum` 为准。
-
-当次记录的其他可用版本有 net v0.63.0 / text v0.44.0，本次限定为满足已知安全修复与依赖下限的升级。产品影响根据两平台实际包依赖和优化产物核实，升级后扫描、补丁标签和本地收尾见依赖维护批卡。下面的首次基线保留原日期和结果，不是升级后的扫描结论。
-
-### 2026-12-01 首次基线
-
-2026-12-01：Go module 共 49 个包、34 个含测试包，11 个产品入口，5 个第三方模块。未发现产品自身的 cgo 源码或 race 构建标签；仍需 CGO=1 才能运行 race。普通子程序构建分布在多个 CLI 测试中，不能把其黑盒覆盖并入 race 声明。
-
-官方数据库时间 `2026-11-24T15:56:00Z`：两平台产品 CGO0/1 与含测试扫描均记录 8 个模块级公告，导入包/可达函数级均为 0。`golang.org/x/text v0.40.0`：GO-2026-6629（修复 v0.41.0）；`golang.org/x/net v0.57.0`：GO-2026-6603/6610/6611/6612/6617（修复 v0.60.0）、6860/6866（修复 v0.62.0）。本轮建立门禁，不升级产品依赖或重发版本；依赖升级应另以影响范围完成产品回归和交付。
-
-原失败、适用性对照与最终结果见本批记录。工具固定版本不保证未来没有漏洞，真实竞态也可能因测试路径未触达而未被发现。
+漏洞数据库和执行路径都会变化，引用报告时要核对数据库时间、工具链版本和实际测试范围。
 
 协议依据：[Go race 文档](https://go.dev/doc/articles/race_detector)、[govulncheck](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)、[Go 漏洞检查](https://go.dev/doc/security/vuln/)。

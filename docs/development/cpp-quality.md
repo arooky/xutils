@@ -6,11 +6,12 @@
 
 需要原生 x64 CMake ≥3.25、Ninja、Python 3、PowerShell 7、Bash、Git 和 vcpkg。Windows 使用 MSVC x64 开发人员环境与 Git for Windows Bash；Linux 使用普通用户和 GCC 或 Clang，检测构建还要求该编译器的 ASan、UBSan 运行库。将 `VCPKG_ROOT` 指向已核实的 vcpkg 根目录。必要依赖由 vcpkg 按清单恢复、校验。缓存可用 `VCPKG_DOWNLOADS`、`VCPKG_BINARY_SOURCES` 指向任务私有路径，已有包缓存可作为只读源。`CMAKE_BUILD_PARALLEL_LEVEL` 控制并发。
 
-从仓库根选择当前任务的构建目录。同平台同编译器可共用 `--deps-dir`，各配置分开建树；更换平台、编译器、triplet 或基线时使用新目录。Windows 示例在 PowerShell 中运行，Bash 实际路径按本机安装指定。
+从仓库根选择当前任务的构建目录。同平台同编译器可共用 `--deps-dir`，各配置分开建树；更换平台、编译器、triplet 或基线时使用新目录。Windows 示例在 PowerShell 中运行，按 Git for Windows 的默认目录结构定位 Bash。若使用其他安装布局，将 `$bash` 设为对应的 `bash.exe` 路径。
 
 ```powershell
-python scripts/cpp-quality.py quality-debug --build-dir .ci-local/b-quality-debug --deps-dir .ci-local --bash D:/ScoopGlobal/apps/git/current/bin/bash.exe
-python scripts/cpp-quality.py release --build-dir .ci-local/b-release --deps-dir .ci-local --bash D:/ScoopGlobal/apps/git/current/bin/bash.exe
+$bash = (Resolve-Path -LiteralPath (Join-Path (git --exec-path) '../../../bin/bash.exe')).Path
+python scripts/cpp-quality.py quality-debug --build-dir .ci-local/b-quality-debug --deps-dir .ci-local --bash "$bash"
+python scripts/cpp-quality.py release --build-dir .ci-local/b-release --deps-dir .ci-local --bash "$bash"
 ```
 
 在 Linux 原生文件系统中的本任务 clone 运行以下命令。目录可替换为任务专属绝对路径。
@@ -33,7 +34,7 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 - ASan 使用运行库的进程诊断文件。GCC 组合运行库的 UBSan 有时只向 stderr 输出，因此检测可执行文件还通过运行库报告回调把位置、类型与消息追加到本次私有日志。回调只在检测配置链接。[运行库接口](https://github.com/llvm/llvm-project/blob/main/compiler-rt/lib/ubsan/ubsan_monitor.cpp)
 - 测试助手即使吞掉子进程状态，出现非预期诊断仍使质量入口失败。正常对照要求退出 0 且无错误输出；两个错误对照分别要求非零退出并核对堆边界和有符号溢出的具体报告。隔离负控制还用返回 0 的父进程验证报告可以单独触发门禁失败。
 - 普通 Release 执行 Hashx 已有 `acceptance.py --resource`，包括大输入、目录及五次峰值测量，逐次要求大于 0 且小于 96 MiB。所有功能 CTest 在普通与检测配置中照常运行。平台条件跳过从完整日志逐项披露。
-- 本机 Windows MSVC 支持 ASan，已在独立 x64 对照上验证。全产品 ASan+UBSan 的认证平台为 Linux。当前 Windows 全产品检测器与 Clang 组合均无本批认证。
+- 全产品的 ASan 与 UBSan 组合在 Linux 验证。Windows MSVC 的 ASan 仅验证过独立 x64 样本，不能推及 Windows 全产品或 Clang 构建。
 
 ## 普通 Release 冒烟
 
@@ -43,7 +44,7 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 
 ## Windows 控制台状态
 
-用[外部终端检查器](../../scripts/tests/dotnet-terminal-contract.py)直接执行本次普通 Release。该脚本的文件名沿用最早覆盖的技术栈。它使用独立隐藏窗口，可以检查其他原生程序。示例在仓库根用 PowerShell 7 运行，`$build` 指向普通 Release 目录，`$logs` 指向任务专属的新目录。
+用[外部终端检查器](../../scripts/tests/dotnet-terminal-contract.py)执行普通 Release 程序。它使用独立隐藏窗口，可以检查其他原生程序。示例在仓库根用 PowerShell 7 运行，`$build` 指向普通 Release 目录，`$logs` 指向任务专属的新目录。
 
 ```powershell
 $exe = (Resolve-Path -LiteralPath (Join-Path $build 'apps/encx/encx.exe')).Path

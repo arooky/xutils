@@ -1,6 +1,29 @@
 # 本仓库私有工作树（新克隆同样生效）
 /.worktrees/
 
+# 本地运行结果与私有记录
+/docs/workflow/batches/
+/docs/workflow/reviews/
+/docs/workflow/baseline.md
+/evidence/
+/reports/
+TestResults/
+test-results/
+*.trx
+*.log
+*.binlog
+*.dmp
+*.profraw
+*.profdata
+*.coverage
+*.coveragexml
+coverage.xml
+coverage.cobertura.xml
+junit.xml
+.pytest_cache/
+.coverage
+/mise.local.toml
+
 # 本地 CI 与 Python 缓存
 .ci-local/
 .ci-cache/

@@ -20,7 +20,7 @@ Retryx 收到中断或终止信号时，`--json` 保留完整结果，并在 `er
 
 ## v0.4.1 依赖维护范围
 
-沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖。
 
 本工具 Windows 实际链接 x/sys/windows v0.49.0；Linux 不链接这三项变化模块。共享模块图不等于产品运行依赖。
 > 负责人：xutils-go 线 · 日期：2026-11-24
@@ -598,30 +598,7 @@ xutils-go/
 
 ## 14. 发布
 
-### 14.1 单文件二进制与交叉编译
-
-- 发布形态：交叉编译单二进制，目标平台 `win-x64` / `linux-x64` / `osx-arm64`（conventions §7）。
-- 静态编译：`CGO_ENABLED=0`，产出无 C 运行时依赖的静态单文件。
-- 本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
-
-构建示例：
-
-```bash
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/retryx.exe ./cmd/retryx
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/retryx     ./cmd/retryx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
-```
-
-| 目标 | 产物命名 |
-|------|----------|
-| `win-x64` | `retryx.exe` |
-| `linux-x64` / `osx-arm64` | `retryx` |
-
-### 14.2 版本与标签
-
-- 源码版本 `0.4.3`。保留附注标签 `retryx-v0.4.1` 以及 `retryx-v0.4.0` 等历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `retryx 0.4.3`。
-- 本版不改 CI / workflow，本地标签不代表远端 Release。
+按[Go 质量检查](../development/go-quality.md)在 Windows x64 和 Linux x64 构建并验证。套件打包和单独安装见[发行说明](../workflow/distribution.md)。
 
 ## 15. 退出码表
 
@@ -646,7 +623,7 @@ v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗
 
 ### 15.1 v0.3.1 专属平台验收
 
-使用明确的 `RETRYX_TEST_BINARY` 绝对路径选择新构建的优化 dist 产物，既有命令级回归和 `TestArtifact_CompleteContract` 实跑该路径；纯函数、解析/颜色优先级单测仍直接调用待测函数。未设置时发布专属组明确 SKIP，不冒称已经验收产物。帮助五例保留全部 retryx 参数及默认值，仅以任务私有 helper 等价替换 curl/npm/脚本/false，验证同样的输出/退出语义，不访问真实业务服务，不声称执行原公网命令。Windows/Linux 全 module test/vet、CGO=0 优化构建与产物黑盒、真实信号/超时杀树、超长 stderr 及原 smoke 均须通过；Linux 另须 CGO=1 race。日志/真实执行与 macOS 未验限制见本批记录，不从交叉编译推定平台通过。
+使用明确的 `RETRYX_TEST_BINARY` 绝对路径选择新构建的优化 dist 产物，既有命令级回归和 `TestArtifact_CompleteContract` 实跑该路径；纯函数、解析/颜色优先级单测仍直接调用待测函数。未设置时发布专属组明确 SKIP，不冒称已经验收产物。帮助五例保留全部 retryx 参数及默认值，仅以任务私有 helper 等价替换 curl/npm/脚本/false，验证同样的输出/退出语义，不访问真实业务服务，不声称执行原公网命令。Windows/Linux 全 module test/vet、CGO=0 优化构建与产物黑盒、真实信号/超时杀树、超长 stderr 及原 smoke 均须通过；Linux 另须 CGO=1 race。
 
 ## v0.4.0 用户任务与资源安全设计（2026-11-24冻结）
 

@@ -38,7 +38,7 @@ Windows 下反斜杠表示路径分隔符。Unix 下 `x\y` 和 `x/y` 分属不�
 
 ## v0.6.2 日常帮助
 
-先展示追溯文件和指定行的命令，说明仓库与提交要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+先展示追溯文件和指定行的命令，说明仓库与提交要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.6 批准范围
 
@@ -54,7 +54,7 @@ Git进程退出及stdout/stderr排空共用原30秒期限；两路严格UTF8，�
 
 ## v0.6.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -643,9 +643,8 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 |------|------|------|
 | `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
 | `scripts/smoke.ps1` | 改 | 只改 gitwhy 段：`-V` 与 envelope `version` 对齐 `0.6.0`；用临时仓库而不是本仓库源码（不改其他工具用例） |
-| `README.md` | 改 ||
+
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
-| `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | **不**造 `.git` 夹具 |
 | gitrecent 源码 / 测试 | 不改 | 产品独立 |
@@ -657,7 +656,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `gitwhy.exe` |
-| `linux-x64` / `osx-arm64` | `gitwhy` |
+| `linux-x64` | `gitwhy` |
 
 体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.1`。
 

@@ -77,8 +77,8 @@ Linux 改用 `python3`、`mkdir -p` 和固定 SDK 的 `sdk/dotnet` 路径。`dot
 
 ## 升级与清理
 
-升级时同时核对 SDK 选择器、runtime、SDK 官方清单及现有 CI 版本的兼容性，重新生成官方 hash，运行策略测试、全 .NET Release 测试、受影响平台 AOT 与实物 smoke。若固定版本的变更与停止中的 F10 不兼容，先明确那个独立范围，不能借准备任务恢复云端。
+升级时同时核对 SDK 选择器、runtime、SDK 官方清单及现有 CI 版本的兼容性，重新生成官方 hash，运行策略测试、全 .NET Release 测试、受影响平台 AOT 与实物 smoke。
 
 任务结束先保存必要 logs、来源/校验记录、验收产物及失败原因，再确认进程退出、精确路径和归属标记，清理本任务工作目录及 `temporary-directory.json` 指向的独有 TEMP。SDK与包缓存可从固定来源再生，无需每次重复归档完整缓存；未知或共享内容保持原位。
 
-当前仅 Windows/Linux x64，第三方包仍保留各工程显式版本；本项未新增全仓 packages.lock.json，不声称离线可复现或冻结漏洞数据库。F10 云端继续停止，产品标签、分发包和本机工具安装均不随本准备策略更新。
+支持 Windows 和 Linux x64。各项目显式指定第三方依赖版本，没有仓库级 `packages.lock.json`。固定 SDK 和 runtime 后，恢复依赖仍受包源可用性影响，审计结果仍随漏洞数据库变化。

@@ -39,4 +39,4 @@ python -B scripts/dev.py test whichx --dry-run
 
 ## 维护资料
 
-评估后续改动时可查工具现状和[维护目标](maintenance.md)。历史依据按批次和评审归档。
+评估后续改动时可查[维护目标](maintenance.md)。

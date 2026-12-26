@@ -32,11 +32,11 @@ v0.6.1 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 
 - 打开进程表和首次枚举失败沿用原有 `permission_denied` 规则。Linux 每次 `readdir` 前清零 errno，返回空且 errno 为零才正常结束。Windows 在 `Process32NextW` 失败时立即取错误码，仅 `ERROR_NO_MORE_FILES` 视作结束。中途因权限不足（Linux EACCES 或 EPERM，Windows ERROR_ACCESS_DENIED 或 ERROR_PRIVILEGE_NOT_HELD）失败返回 5，其他中断返回 1 和 `io_error`。丢弃整拍数据，不能据此报告没有匹配、目标不存在或正常树。单个 PID 消失、可选字段不可读仍按原约定处理。一次查询和单次监控按该拍状态退出，连续监控输出该拍错误后仍可重试。
 - 默认文本树、仅 PID 的 `-q` 和没有附加列的 DOT 只需要进程表中的标识、父子关系与名称。Linux 的 stat 和 comm 仍须读取。Windows 不再为这些模式打开进程或查询会话。普通文本和 DOT 按 `--show` 的列请求路径、内存、用户。Linux 仅用户列需要 UID 和用户名查询。`-v` 补路径，`-q` 优先，不读取这些详情或构造 DOT。仅实际输出 DOT 或 JSON 时生成图。JSON 和 JSONL 始终尝试全部原有字段（包括 Linux 命令行、Windows 会话和 WOW64）和 `result.dot`，`-q` 不精简机器结果。此处描述 v0.6.3 的采集时点，当前行为见本文 v0.7.1。
-- 单次测试通过真实系统枚举获取可用节点后，在下一次取项时注入正常结束、权限失败和其他 I/O 失败。验证失败拍无残留节点、JSON 错误及监控恢复。另以真实自进程和调用次数对照默认、quiet、详细列、DOT 和 JSON。保留现有子进程、目录和真实 OS 回归。完整门禁见本地任务记录。不添加产品故障开关、持久配置或写进程操作。
+- 单次测试通过真实系统枚举获取可用节点后，在下一次取项时注入正常结束、权限失败和其他 I/O 失败。验证失败拍无残留节点、JSON 错误及监控恢复。另以真实自进程和调用次数对照默认、quiet、详细列、DOT 和 JSON。保留现有子进程、目录和真实 OS 回归。完整门禁见[本地任务记录]。不添加产品故障开关、持久配置或写进程操作。
 
 ## v0.6.2 日常用法
 
-从当前程序演示子树和父进程链，说明同名进程、快照与进程号的关系。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
+从当前程序演示子树和父进程链，说明同名进程、快照与进程号的关系。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。
 
 ## 0. v0.6.0 冻结范围
 
@@ -497,7 +497,6 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 - ❌ 不做从 stdin 读 PID 列表；不做位置参数 `pid-or-name`。
 - ❌ 不做 macOS 真实现（本版）。
 - ❌ 不抽取 `xutils-cpp/libs/`（不改 hashx/headx/encx/watchfile/pidofx/ownx 源码）。
-- ❌ 不改 `samples/generate.ps1`、`docs/conventions.md`、根 `CMakeLists.txt`、`vcpkg.json`、`release-cpp.yml`。
 - ❌ 不做动态进程补全、profile 自动安装或 AI 增强层。
 
 ## 7. 架构
@@ -587,7 +586,7 @@ xutils-cpp/
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `proctree.exe` |
-| `linux-x64` / `osx-arm64` | `proctree` |
+| `linux-x64` | `proctree` |
 
 ### 9.2 交叉点登记
 
@@ -597,7 +596,6 @@ xutils-cpp/
 | `xutils-cpp/tests/proctree/**` | 保留 RSS/duration/comm/环/孤儿/排序/depth 回归；新增中断和按需采集用例 |
 | `xutils-cpp/CMakeLists.txt` | **不改**（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | **不改** |
-| `.github/workflows/release-cpp.yml` | **不改**（`proctree-v*` 已覆盖） |
 | `scripts/smoke/cases/proctree.ps1` | 精简结果、字段状态与本工具版本串 `0.7.1` |
 | `scripts/tests/proctree-*` | 输出边界、两项任务、三 shell 实际消费者 |
 | `README.md` | proctree 行 0.7.1 实施状态与能力，不宣称远端发布 |

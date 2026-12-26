@@ -5,7 +5,7 @@
 [日常用法与示例](../user/tools/whichx.md) · [源码版本核对](../workflow/version-index.md)
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 追踪、指定环境和只读文件版本探测已实现。
+> 支持查找追踪、指定环境和只读文件版本探测。
 
 ## 现行契约
 
@@ -30,11 +30,11 @@ Linux 下，若当前目录的 `link` 指向 `real/child`，相对搜索项 `lin
 
 ## v0.7.3 日常帮助
 
-前置命令查询示例，参数错误时先给中文纠正建议。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+前置命令查询示例，参数错误时先给中文纠正建议。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.7.2 参数错误提示
 
-通用参数解析失败时保留原诊断，退出码仍为 2，stdout 为空。人类轨在 stderr 末尾追加一次中文用法提示。直接查询指向 whichx --help，显式子命令指向对应帮助，例如 whichx path --help。显式 --json 保持原有错误输出。本次验收
+通用参数解析失败时保留原诊断，退出码仍为 2，stdout 为空。人类轨在 stderr 末尾追加一次中文用法提示。直接查询指向 whichx --help，显式子命令指向对应帮助，例如 whichx path --help。显式 --json 保持原有错误输出。
 
 ## 1. 一句话定位
 
@@ -56,8 +56,8 @@ v0.7 默认日常查询采用 `whichx [options] <name>...`，成功只返回选�
 
 | 阶段 | 子命令 / 能力 | 说明 |
 |------|--------------|------|
-| **v0.1（第一版）** | `resolve`（含 stdin 批处理）· `path`（全量诊断 + `--missing` + `--duplicates`） | 最小可用集，即"第一版功能"+ 后续扩展中的两项 PATH 诊断 |
-| v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
+| **v0.1（第一版）** | `resolve`（含 stdin 批处理）· `path`（全量诊断 + `--missing` + `--duplicates`） | 程序解析和 PATH 诊断 |
+| v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | 跟踪解析步骤、指定环境和探测版本 |
 | v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
 | v0.4 | `completion` · `man` · Docs 三件套补全 · 命令面守护测试 · 测试结构重整 | 补齐 conventions §14.1 合规缺口（Docs/ 三件套）；为后续版本建立新增命令的完整轨道（六项联动修改面全走通） |
 | **v0.5（已发布）** | `resolve --stat`（候选文件元数据）· `resolve --hash`（SHA-256/64 内容指纹）· `resolve --relative`（相对 cwd 路径）· 全局 `-0/--zero`（NUL 结尾输出）· CliValidation 互斥校验 · Docs 三件套同步 · ToolVersion 0.5.0 | enrichment 三件套 + NUL 输出；零新增 NuGet 依赖；已实现、合入 master 并以 `whichx-v0.5.0` 打标签发布 |
@@ -96,7 +96,7 @@ whichx resolve dotnet -q       # → 仅输出 C:\Program Files\dotnet\dotnet.ex
 whichx resolve git --json      # → 标准 envelope（见 §4.1）
 ```
 
-人类轨输出：
+文本输出：
 
 ```
 Command: dotnet
@@ -741,7 +741,7 @@ dotnet publish src/Whichx -c Release -r osx-arm64
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `whichx.exe` |
-| `linux-x64` / `osx-arm64` | `whichx` |
+| `linux-x64` | `whichx` |
 
 体积与冷启动预算见 conventions §9.3（初估，待实测校准）。
 
@@ -751,7 +751,8 @@ dotnet publish src/Whichx -c Release -r osx-arm64
 - 核心逻辑纯函数化：PATH 原文、PATHEXT 原文、平台规则（分隔符/大小写/扩展名匹配）与文件探测接口**全部由调用方注入**，核心内不读环境变量、不直接触碰静态文件系统 API——从而可在任意平台单测全部平台规则（含 Unix 执行权限位在 Windows 上的模拟）
 - 命令级测试：xUnit，人类轨与 `--json` 轨双覆盖（手写 golden 字符串断言，对齐 pathx 实践）；`--help` 中每条示例均有对应测试（示例即契约）；`--help` 含退出码表（conventions §2）；Console 相关测试串行执行（conventions §6）
 - 必测跨平台用例：自定义 PATHEXT 声明序、Windows 大小写不敏感命中、`;` 与 `:` 拆分、Unix 执行权限位（有/无 x 位）、引号包裹的 PATH 目录项、重复/缺失目录判定、相对与空 PATH 项、Unicode 目录名、PATH 未设置
-- 发布：Native AOT 单文件（§8）；与未来项目的关系——whichx 几乎就是 driftx resolve 的独立前身
+- 涉及的系统机制：环境变量、PATH 搜索规则、PATHEXT、Shell 与操作系统的命令解析差异、符号链接、Scoop shim、Windows App Execution Alias
+- 发布：Native AOT 单文件（§8）
 
 ## v0.7.1 验收范围（2026-12-12）
 

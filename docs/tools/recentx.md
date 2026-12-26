@@ -28,7 +28,6 @@
 <summary>早期方案和版本沿革</summary>
 
 > 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。v0.4.1 是稳定化补丁。v0.5 新增 **`--group-by directory|extension`**，并完整保留布尔 `--group`。缺省仍不分组。不做 git、find 谓词。
-> recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
 
 </details>
 
@@ -618,7 +617,6 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
 | `scripts/smoke/cases/recentx.ps1` | 改 | 只改 recentx 段，核验版本、帮助、NUL 输出及组合冲突 |
-| `.github/workflows/release-go.yml` | 不改 | 标签白名单已有 `recentx-v*` |
 | `README.md` | 改 | 只改工具状态表 recentx 行 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | `--help` 示例与 smoke 使用已有 `tree` 夹具（含 `.cpp` / `.hpp` / `.md` / `app.tar.gz`） |
@@ -630,18 +628,17 @@ v0.4.1 只把 recentx 的版本串从 `0.4.0` 改为 `0.4.1`。v0.5 把版本串
 
 ## 8. 发布配置（Go 线）
 
-下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/recentx.exe ./cmd/recentx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/recentx     ./cmd/recentx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recentx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `recentx.exe` |
-| `linux-x64` / `osx-arm64` | `recentx` |
+| `linux-x64` | `recentx` |
 
 - 版本目标 `0.7.2`，保留既有版本。
 - `-V/--version` 输出 `recentx 0.7.2`。
@@ -665,4 +662,4 @@ v0.5 只交付 §2.0「v0.5」行：`--group-by directory|extension`，并保留
 
 本补丁恢复既定契约，不新增选项或分组键。非整数或超出整数范围的 `--top` 与越界值统一为 `3 / invalid_top`，缺值仍是 `2 / usage_error`。禁止 NUL 的路径按输入无效 `3 / invalid_input` 处理，不进入遍历。顶层链接即便附尾分隔符也不得跟随（`3 / not_a_directory`）。真实 SIGTERM 中止扫描返回既定的143，SIGINT仍为130，保留收到的信号而非固定按SIGINT返回。旧 `--group` JSON 不增加 `group_by`；显式 `--group-by`、时间字段与遍历部分失败口径保持既定设计。补丁 envelope / --version / 帮助版本为 `0.5.1`，旧 `recentx-v0.5.0` 标签保留。
 
-验收：Windows 与普通用户 Linux/WSL 全 module mod verify、test -json ./... -count=1、vet；CGO_ENABLED=0、-trimpath、-ldflags '-s -w' 的明确 dist 产物实跑八帮助例、双轨/quiet/verbose/颜色、时间实际设置读回、权限/链接/非普通文件与完整矩阵、原 smoke。纯选择测试精确覆盖三时间字段边界/未来/路径同序/全局top；Unix ctime 与实际stat一致，不任意赋值、不sleep赌先后；条件skip须保留读回原因，不以未执行为通过。macOS未实跑如实保留。本批事实/完整SHA/日志见 本批记录。
+验收：Windows 与普通用户 Linux/WSL 全 module mod verify、test -json ./... -count=1、vet；CGO_ENABLED=0、-trimpath、-ldflags '-s -w' 的明确 dist 产物实跑八帮助例、双轨/quiet/verbose/颜色、时间实际设置读回、权限/链接/非普通文件与完整矩阵、原 smoke。纯选择测试精确覆盖三时间字段边界/未来/路径同序/全局top；Unix ctime 与实际stat一致，不任意赋值、不sleep赌先后；条件skip须保留读回原因，不以未执行为通过。macOS未实跑如实保留。

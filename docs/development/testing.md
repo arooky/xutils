@@ -1,6 +1,6 @@
 # 本地持续回归
 
-从仓库根运行下列命令。入口使用 Python 3.12+，执行阶段还需要 Git。Windows 使用 `python`，Linux 可换为 `python3`。请选用本机原生 PowerShell 7，WSL 中用 Linux Git 能正常读取的 clone。完整版本检查需要本地 `master`、产品标签及历史提交；无需访问项目 Actions。
+从仓库根运行下列命令。将运行结果写入 `.ci-local/` 或仓库外的独立目录。提交测试用例和预期结果，不提交实测日志、验收报告或本机路径。入口使用 Python 3.12+，执行阶段还需要 Git。Windows 使用 `python`，Linux 可换为 `python3`。请选用本机原生 PowerShell 7，WSL 中用 Linux Git 能正常读取的 clone。完整版本检查需要本地 `master`、产品标签及历史提交；无需访问项目 Actions。
 
 ```text
 python scripts/regression.py list
@@ -35,14 +35,14 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 
 | 集合 | 明确适用的改动 | 必需范围与额外责任 |
 |---|---|---|
-| repository | 仓库索引、回归入口、工作流与基础脚本 | 核对源码和附注标签、镜像、安装事务、.NET 准备与 Git 检出、Go 解析、回归入口、C++ 驱动、备份和证据归档等。产品构建另验 |
+| repository | 仓库索引、回归入口、工作流与基础脚本 | 核对源码和附注标签、镜像、安装事务、.NET 准备与 Git 检出、Go 解析、回归入口、C++ 驱动。产品构建另验 |
 | dotnet | .NET 产品源码检出属性、公共构建输入、版本生成或工具链策略 | 真实 Git 检出与合成工程的 SDK 生成/增量/配置拒绝；显式提供固定 SDK host 和已存在的任务缓存目录，两平台各跑。不等于完整 solution、产品 AOT、smoke 或发布认证 |
 | go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
 | cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
 | urlx-fuzz | 对 Urlx 运行限时模糊测试 | 两个平台分别在干净工作树上使用固定版本的 Go 和独占缓存。`urlx-fuzz-native` 执行实际变异，`repository` 中的 `urlx-fuzz-contract` 只检查脚本行为。预算、失败样本和重放见[专项说明](urlx-fuzz.md) |
 | ci-contract | 候选或公共编排修改 | 版本、打包、篡改、路由、来源和渠道的工程回归。日常按依赖选取子集，见[检查范围](../workflow/ci.md) |
 
-共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
+共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，这些外部实物检查需分别运行。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
 
 | 检查 ID | 何时选择 | 实际证据 |
 |---|---|---|
@@ -53,7 +53,6 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
-| evidence-archive-contract、source-backup-contract | 修改有限证据格式或源码备份/恢复 | 旧F格式与维护taskId、路径/身份/hash拒绝、真实Git bundle及附注/多层/轻量标签离源恢复；Windows需正常硬链接/junction权限。纳入repository，不扩大ci-contract范围 |
 | dotnet-checkout | 修改 Git 属性、.NET 行尾输入或日常契约集合 | 真实 core.autocrlf=false/true 检出，逐字节保护源码 LF、CRLF/二进制和坏编码夹具；仅需 Git，不调用 SDK |
 | dotnet-build | 修改 .NET 公共构建输入、版本生成或固定工具链策略 | 显式固定 SDK 的真实生成、增量和无效配置；验证实际 SDK/runtime，保持审计 true/all/low。缺 host/缓存记 missing 并非零，SDK/配置/断言失败记 failed 并传播；不自动准备 SDK |
 | go-parser | 修改 Go 测试事件或漏洞分级 | 合成事件与失败传播的解析检查 |
@@ -100,7 +99,7 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 
 ### 核实 smoke 报告
 
-只传 `-Json` 时仍会写入固定的 `scripts/smoke-report.json`。运行前另存要留的旧文件，结束后立即保全本轮报告。提前退出可能没有新报告，先核对生成时间、工具、实物和夹具路径，避免误用上一轮结果。
+只传 `-Json` 时仍会写入固定的 `scripts/smoke-report.json`。运行前另存要留的旧文件，结束后立即保存新报告。提前退出可能没有新报告，先核对生成时间、工具、实物和夹具路径，避免误用上一轮结果。
 
 逐项对照预期用例和 `cases` 中的命令、退出码、双流及状态。脚本退出 0 仍可能包含 SKIP。必需用例缺失、失败或跳过都须查明原因并补验通过。非必需的跳过项单列原因和未覆盖范围。
 

@@ -17,9 +17,8 @@ v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 <details>
 <summary>早期方案和版本沿革</summary>
 
-> v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。驻留页 × 页大小超过 `uint64_t` 时换算返回空（JSON `null`），禁止无符号回绕。
+> 早期设计。v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。驻留页 × 页大小超过 `uint64_t` 时换算返回空（JSON `null`），禁止无符号回绕。
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。`--paths` 只附带路径字符串，`--started` 只附带启动时刻，`--memory` 只附带 RSS 字节，不组树。
-> CMake 根与 `release-cpp.yml` 的 `pidofx-v*` 已接入（§9.2）。本版不新增 vcpkg 依赖。Windows 另链系统自带 `psapi`（`GetProcessMemoryInfo`）。
 
 </details>
 
@@ -37,7 +36,7 @@ v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 
 ## v0.6.5 日常用法
 
-按名称查 PID 时说明名称可重复、空结果和快照时效，避免把同名进程当成同一实例。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
+按名称查 PID 时说明名称可重复、空结果和快照时效，避免把同名进程当成同一实例。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。
 
 ## 1. 一句话定位
 
@@ -87,7 +86,7 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 
 v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（无 `--command-line` 时不出现 `command_line` 键，无 `--parent` 时不出现 `ppid` 键，无 `--paths` 时不出现 `exe_path` 键，无 `--started` 时不出现 `started_at` 键，且**不出现 `rss_bytes` 键**）与 v0.5 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域，也不得把组树复制进本工具。
 
-v0.6.2 兼容：命令面、退出码及JSON字段形状保持，仅修复Linux comm末尾CR/LF被多裁剪的问题。末尾控制字符与普通字节同样精确匹配；不覆盖`pidofx-v0.6.1`。
+v0.6.2 保留 Linux 进程名末尾的 CR/LF，按字节精确匹配。命令、退出码和 JSON 结构不变。
 
 v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（envelope `version` 升为 `0.6.1`）。可表示的驻留页乘积不变。`page_size<=0`、解析失败，以及乘积超过 `uint64_t` 时 `rss_bytes` 仍为空 / JSON `null`，不改退出码。不覆盖 `pidofx-v0.6.0`。
 
@@ -728,7 +727,6 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 - ❌ 不做从 stdin 读名字列表。
 - ❌ 不做 macOS 真实现（v0.6）。
 - ❌ 不抽取 `xutils-cpp/libs/`（不改 hashx/headx/encx/proctree/watchfile/ownx 源码与行为）。不改 proctree / waitx。
-- ❌ 不改 `samples/generate.ps1`、`docs/conventions.md`、根 `xutils-cpp/CMakeLists.txt`、`vcpkg.json`、`.github/workflows/release-cpp.yml`。
 - ❌ 不做 man / shell 补全；不做 AI 增强层。
 
 ## 7. 架构
@@ -859,4 +857,4 @@ xutils-cpp/
 
 本补丁不新增命令或字段。成功查询、人读/JSON、quiet/verbose、帮助与版本输出在 C++ 流写入、短写或刷新失败，或底层 C 标准流刷新失败时返回 **1**。标准输出失败只向 stderr 尝试一次诊断，不向 stdout 追加第二份 JSON；stderr 自身失败不递归诊断。既有非零业务退出码（如用法 2、输入 3、资源 4、权限 5）保留原值，不因输出失败覆盖。Linux 默认 SIGPIPE 行为保持，信号终止不强制映射为 1。
 
-原红例为 Windows Release 成功查询（Pidofx 自查询；Ownx 自建 loopback 监听端口）及帮助/版本的真实无读端管道仍退出 0；受控失败、短写、抛错与仅刷新失败流同样复现。回归测试覆盖健康流、成功输出失败以及非零业务码保留；平台验收与证据见 本批记录。
+Windows 通过无读端管道验证查询、帮助和版本命令。另覆盖短写、抛错和刷新失败，保留已有的非零业务退出码。

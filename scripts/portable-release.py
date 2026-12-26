@@ -19,10 +19,32 @@ def local_script(name):
 
 package = local_script('release-package')
 TOOLS = local_script('version-index').TOOLS
-evidence = local_script('export-evidence')
 readme = local_script('check-portable').readme
 PRIVATE = re.compile(r'(?<!\w)[a-z]:[\\/]|\\\\|file:/+|/(?:home|Users|mnt|root|tmp|private|var/tmp)/|'
                      r'\.git/xutils-workflow/|\.codex[\\/]', re.I)
+SECRET_KEYS = {"token", "password", "passwd", "secret", "apikey", "api_key",
+               "api-key", "access_token", "access-token", "refresh_token", "refresh-token",
+               "authorization", "client_secret", "client-secret"}
+SECRET_PATTERN = re.compile(
+    r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|\bBearer\s+\S+|"
+    r"\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,}|"
+    r"AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9_-]{16,})|"
+    r"\b(?:token|password|passwd|secret|api[_-]?key|authorization|client[_-]?secret)"
+    r"\s*[:=]\s*[\"']?[^\s\"',;}]+|https?://[^/\s:@]+:[^/\s@]+@", re.I)
+
+
+def secret_values(value):
+    result = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key.lower() in SECRET_KEYS and item not in (None, "", False, [], {}):
+                # 非字符串字段也属于敏感字段；嵌套值不能绕过 JSON 检查。
+                result.append(str(item))
+            result.extend(secret_values(item))
+    elif isinstance(value, list):
+        for item in value:
+            result.extend(secret_values(item))
+    return result
 
 
 def public_text(name, data):
@@ -30,12 +52,12 @@ def public_text(name, data):
     if name.endswith('.json'):
         # 展开 JSON 转义，避免路径和敏感键藏在 Unicode 转义里。
         value = package.loads(data)
-        if evidence.secret_values(value):
+        if secret_values(value):
             raise ValueError('公开清单含敏感字段')
         text = package.encoded(value).decode()
     # Markdown 里单独展示的反斜杠转义符不含主机名，完整 UNC 路径仍须拦截。
     paths = text.replace(r'`\\`', ' ') if name.endswith('.md') else text
-    if not text.strip() or '\0' in text or PRIVATE.search(paths) or evidence.SECRET_PATTERN.search(text):
+    if not text.strip() or '\0' in text or PRIVATE.search(paths) or SECRET_PATTERN.search(text):
         raise ValueError('公开材料为空或含私有路径、疑似凭据')
 
 

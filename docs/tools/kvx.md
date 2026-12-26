@@ -1,6 +1,6 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 版本：v0.11.2 · 技术栈：C#/.NET · 修订：2026-12-23 · 规则检查任务
+> 版本：v0.11.2 · 技术栈：C#/.NET · 修订：2026-12-23
 
 [日常用法与示例](../user/tools/kvx.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -75,7 +75,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 
 ## v0.8.2 日常帮助
 
-先展示配置检查和读取键值的命令，说明输入准备。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+先展示配置检查和读取键值的命令，说明输入准备。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.8 终端、任务帮助与配置读取
 
@@ -107,7 +107,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 
 ## v0.8.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -773,7 +773,6 @@ YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用
 | `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
 | `README.md` | 无 | 本次依赖升级不改变首页用法 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
-| `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 
 不改 envx / jsoncheck 或其他工具行为与 golden。
@@ -785,7 +784,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `kvx.exe` |
-| `linux-x64` / `osx-arm64` | `kvx` |
+| `linux-x64` | `kvx` |
 
 体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.1`。不覆盖任何既有标签。本次仅升级既有的 YAML 解析依赖。
 

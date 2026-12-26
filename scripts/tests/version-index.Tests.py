@@ -72,7 +72,7 @@ class VersionTests(unittest.TestCase):
     def test_readme_and_historical_table_are_not_inputs(self):
         self.assertTrue(self.scoped_audit()['ok'])
         self.write('README.md', '## 示例\n\n| hashx | 示例 | v0.0.1 |\n')
-        self.write('docs/workflow/baseline.md', '历史记录')
+        self.write('CHANGELOG.md', '历史记录')
         self.commit()
         for scope in ('source', 'full'):
             report = self.scoped_audit(scope)

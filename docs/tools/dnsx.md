@@ -41,7 +41,7 @@
 
 ## v0.12.1 依赖维护范围
 
-沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖。
 
 本工具 Windows 实际链接 x/sys/windows v0.49.0；Linux 经 miekg/dns 链接 x/net v0.62.0 与 x/sys v0.49.0；x/text 只在共享模块图，不计为本工具运行依赖。
 
@@ -57,7 +57,7 @@ stdin保持全部校验通过才查询、顺序与重复项不变；同一小块
 
 溢写历史的JSON与人读长结果先完整写入私有阶段文件、Sync及读回校验，再发布；不把历史还原成完整slice或大字符串。准备期磁盘/读写/校验错误返回1/io_error，stdout不发布半份业务结果；已开始stdout发布后的断管只诊断，不追加第二份JSON。单条记录内存随该条实际大小变化，完整输出可能需要相应磁盘空间，不把64KiB称作全进程预算。Unix私有目录0700/文件0600，Windows仅当前用户与SYSTEM的受保护DACL，在敏感数据落盘前设置。所有退出路径关闭并清理本任务文件。
 
-尚未集成不称发布。业务测试只用localhost桩/合成输入，默认公网/系统解析器语义保持，无新依赖/协议/扫描/SDK。
+业务测试只使用本地 DNS 桩与合成输入，保留公网和系统解析器的默认查询语义。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：Go任务包 · 日期：2026-11-24
 
@@ -791,18 +791,17 @@ elapsed: 12ms
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/dnsx.exe ./cmd/dnsx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/dnsx     ./cmd/dnsx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `dnsx.exe` |
-| `linux-x64` / `osx-arm64` | `dnsx` |
+| `linux-x64` | `dnsx` |
 
 - 当前版本以 [core.Version](../../xutils-go/internal/dnsx/core/report.go) 为准。保留 `dnsx-v0.12.1`、`dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
 - `-V/--version` 输出 `dnsx 0.13.0`。
@@ -827,4 +826,4 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 
 下游保持管道打开却不读取时，继承的系统写不一定支持关闭/截止期取消。因此本独立CLI对stdout、stderr各只允许一个写协程持有最多256KiB私有块，取消停止主流程等待、清理私有存储并返回130/143，薄main的os.Exit结束整个本工具进程。中断提示仅在诊断写协程空闲时尝试提交，不等待下游；包括人读输出与stderr合流的管道。正常返回等待写协程结束，不关闭借用句柄；不修改父shell共享的O_NONBLOCK等状态，不依赖/proc。此为独立进程内部实现，不承诺任意长期驻留调用者的不可取消Writer。quiet同样先验证溢写历史完整性；暂存关闭/移除失败必须传播并诊断。
 
-现有miekg/dns与Go标准库不变。顺序存储/有界窗口是本工具内部实现，不引入SDK。先红在原CLI+本地桩、2GiB地址空间/2秒CPU隔离下复现容量panic；真实文件配额负例在同样隔离中验证资源失败1/零业务JSON/清理，quiet仍124。完整证据、实际门禁/跳过/未验证平台以20261124-dnsx-ux记录及父最终验收为准。
+现有miekg/dns与Go标准库不变。顺序存储/有界窗口是本工具内部实现，不引入SDK。先红在原CLI+本地桩、2GiB地址空间/2秒CPU隔离下复现容量panic；真实文件配额负例在同样隔离中验证资源失败1/零业务JSON/清理，quiet仍124。

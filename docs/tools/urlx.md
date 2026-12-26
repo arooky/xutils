@@ -24,7 +24,7 @@
 
 ## v0.9.4 依赖维护范围
 
-沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖。
 
 本工具 Windows/Linux 均实际链接 x/net/idna v0.62.0 与 x/text v0.43.0；x/sys 仅存在于共享模块图，不计为本工具运行依赖。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
@@ -733,7 +733,6 @@ https://example.com/search?q=xutils
 |------|------|------|
 | `xutils-go/go.mod` / `go.sum` | 不改 | 补全脚本和消费测试不引入新模块 |
 | `scripts/smoke/cases/urlx.ps1` | 改 | 版本和 JSON 均为 `0.10.0`，检查补全脚本。|
-| CI / 发布配置 | 不改 | 本轮仅本地验收；历史 `release-go.yml` 已不存在 |
 | `README.md` | 改 | 工具状态表 urlx 行升到 v0.10.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | 分解器 / 编解码 / join / set / IDNA / ToUnicode / normalize / stdin / `--set` 无夹具依赖 |
@@ -743,18 +742,17 @@ https://example.com/search?q=xutils
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/urlx.exe ./cmd/urlx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/urlx     ./cmd/urlx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `urlx.exe` |
-| `linux-x64` / `osx-arm64` | `urlx` |
+| `linux-x64` | `urlx` |
 
 - 目标版本 `0.11.0`，保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
 - `-V/--version` 输出 `urlx 0.11.0`。
@@ -778,8 +776,6 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 - 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode、join 相对路径、set 覆盖 query、parse `--set`、中文域名 IDNA、ToUnicode、`--normalize` 剥默认端口、stdin CRLF。
 - 保留 v0.1–v0.9 兼容性测试（本补丁仅将 `version` 身份同步为 `0.9.4`，其他 golden 数据保持）。v0.9.2 不新增 flag：未改动 query 原文保留；IPv6 剥默认端口保留方括号；人类轨错误与 `-v` 不打印明文密码，多 URL 诊断不再漏掉后一个 userinfo 密码。
 ## 10. v0.9.2 专属验收边界
-
-本节保留 v0.9.2 当时的依赖与验收记录；当前 v0.9.4 的依赖、补丁范围及证据见文首和本批记录。
 
 Go `net/url` 按 RFC 3986（含兼容偏差）及其 RFC 6874 zone 支持解析，`ResolveReference` 负责相对引用；不宣称 WHATWG 或完整标准认证。注册名继续采用 x/net v0.57.0 的 idna.Lookup（UTS #46 / IDNA2008），x/text v0.40.0；pflag v1.0.10，go.mod/go.sum 不改。URI 词法仍委托标准库，不自造解析器。
 

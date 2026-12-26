@@ -128,7 +128,7 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(self.select(None), self.full)
         for name in ("portable-release", "dev", "verify-download", "windows-channel", "linux-channel",
                      "delivery", "reuse", "build-paths", "privacy", "candidate", "package-index",
-                     "version-diff", "delivery-evidence", "distribution-delta"):
+                     "version-diff", "distribution-delta"):
             self.assertIn(name, self.full)
             self.assertIn(f"scripts/tests/{name}.Tests.py", self.checks[name]["argv"])
         for platform in ("win", "linux"):
@@ -140,15 +140,14 @@ class CiSelection(unittest.TestCase):
             self.assertEqual(self.checks[name]["inputs"], {})
             self.assertNotIn("scripts/regression.py", self.checks[name]["argv"])
 
-    def test_existing_evidence_checks_are_selected(self):
-        for name in ("version-diff", "delivery-evidence", "distribution-delta"):
+    def test_version_and_distribution_checks_are_selected(self):
+        for name in ("version-diff", "distribution-delta"):
             with self.subTest(check=name):
                 self.assertIn(name, self.select([f"scripts/tests/{name}.Tests.py"]))
         self.assertEqual(self.select(["scripts/version-diff.py"]), ["version-diff"])
         for path, expected in {
-            "scripts/delivery-evidence.py": {"delivery-evidence"},
-            "scripts/installed-status.py": {"version-contract", "delivery-evidence"},
-            "scripts/version-index.py": {"version-diff", "delivery-evidence"},
+            "scripts/installed-status.py": {"version-contract"},
+            "scripts/version-index.py": {"version-diff"},
             "scripts/package-index.py": {"version-diff"},
             "scripts/build-distribution.py": {"distribution-delta"},
             "scripts/consume-distribution.py": {"distribution-delta"},

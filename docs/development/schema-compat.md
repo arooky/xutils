@@ -25,7 +25,7 @@ schema=docs/schemas/jsoncheck-output.schema.json
 python -B scripts/tests/schema-compat.py "$schema" "$schema" --old-output old.json --new-output new.json --json
 ```
 
-本次用 Windows Jsoncheck 0.10.0 和 0.11.0 处理上述输入，两份结果均通过 0.10 Schema，`sample_pairs=1`。此处结构两边相同，结论只适用于这次调用。验证跨版本的完整契约仍需传入两份不同的 Schema。
+例如，用 Windows 版 Jsoncheck 0.10.0 和 0.11.0 处理上述输入，两份结果均通过 0.10 Schema，`sample_pairs=1`。此处结构两边相同，结论只适用于这次调用。验证跨版本的完整契约仍需传入两份不同的 Schema。
 
 可重复提供 `--old-output` 与 `--new-output`，按各自出现顺序一一对应。一个文件只放一个 UTF-8 JSON 值。JSONL 逐行另存后分别检查。先用各自未经改动的 Schema 验证两份样例，样例本身不符是输入错误。再让旧读者读取新样例。样例相符只说明本次观察通过，不能消除未证明的结构差异。报告只给出路径、规则和索引，不回显文件内容。
 
@@ -47,6 +47,24 @@ python -B scripts/tests/schema-compat.py "$schema" "$schema" --old-output old.js
 只有 0 和 1 的 `compatible` 是布尔值，其余机器结果为 null。结构风险和反例可同时出现，前者定位疑点，后者决定不兼容。最多显示 50 条结构疑点，`checks.structural_risks` 保留总数。缺少依赖应先准备开发环境。
 
 实物反例的 `code` 为 `sample`。当这份样例恰好只有一项拒绝原因，且根字段 `version` 的三段数字版本与读者要求的三段数字常量不符时，`reason` 为 `version_const`。其他情形为 `contract`，包括同时存在字段结构问题的样例。分类只说明这份样例。遇到真实反例时不再推导整个契约的包含关系。
+
+## 跨版本对照样例
+
+对同一份合成输入分别运行两个版本，分别保存标准输出、标准错误和退出码。表中只列出任务参数，按工具要求启用 JSON 输出。
+
+| 工具 | 调用与合成输入 |
+|---|---|
+| Emptyx | `--json .`，一个空文件和一个空目录 |
+| Recentx | `--json --since 2000-01-01T00:00:00Z .`，一个新文件 |
+| Sizex | `--json --read0 -`，标准输入为 `item` 后跟一个 NUL，文件内容为 `abc` |
+| Driftx | `diff --json --scope env left.json right.json`，两份相同的 v1 空快照 |
+| Logx | `--json --input-format jsonl --stats -`，两行合成日志 |
+| Ownx | `--json port PORT`，同一进程在回环地址临时监听的端口 |
+| Kvx | `check --template example.env --type PORT:integer --json target.env`，模板和目标分别取 80 和 42 |
+| Jsoncheck | `--json -`，标准输入为 `{"demo":1}` |
+| Runx | `--json --dry-run -- echo ok`，只预演 |
+
+先用对应版本的契约验证每份样例，再让旧读者读取新输出。样例通过只覆盖列出的调用。静态分析要求复核时，另查新增命令、事件流、失败分支、退出码与字段含义。递归引用必须实际校验样例，确认报告里的 `sample_pairs` 与输入对数一致。
 
 ## 分析边界
 

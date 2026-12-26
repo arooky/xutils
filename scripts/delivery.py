@@ -78,7 +78,7 @@ def recipe(data):
             hashes[entry.filename] = p.sha(content.replace("\r\n", "\n").encode())
             if entry.filename == "portfile.cmake" and ci.LIBICONV_SHA512 not in content:
                 raise ValueError("端口来源不符")
-            if verify.portable.evidence.SECRET_PATTERN.search(content):
+            if verify.portable.SECRET_PATTERN.search(content):
                 raise ValueError("端口材料疑似含凭据")
         # 固定基线 libiconv 1.18#3 经 ci.cpp_release_options 映射路径、去除静态库版本资源。
         # 只归一化 Git 检出行尾。原始端口不能替代实际参与构建的配方。
@@ -264,7 +264,7 @@ def schema_strings(value, *, properties=False):
             raise ValueError("公开 Schema 不允许依赖外部文件")
         for key, item in value.items():
             # 属性名可用于描述敏感字段的类型，不能附带示例或默认值。
-            if (key.lower() in verify.portable.evidence.SECRET_KEYS
+            if (key.lower() in verify.portable.SECRET_KEYS
                     and not (properties and item == {"type": "string"})):
                 raise ValueError("公开 Schema 含敏感字段")
             yield key

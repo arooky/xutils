@@ -37,11 +37,11 @@ Pathx 的 18 个命令以路径字符串为主。整理或转换时先看 [命�
 
 ## v0.8.5 日常帮助
 
-把整理和拆分路径的示例放在命令列表之前，使用中文栏目。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+把整理和拆分路径的示例放在命令列表之前，使用中文栏目。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.8.4 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 </details>
 
@@ -63,7 +63,7 @@ pathx <subcommand> [args] [flags]
 | 阶段 | 子命令 | 说明 |
 |------|--------|------|
 | **v0.1（已发布）** | `normalize` `absolute` `relative` `split` | 纯词法四命令 + stdin 批处理 + `--json`；已实现、测试并以 `pathx-v0.1.0` 发布（§10） |
-| **v0.2（已实现）** | `same` `resolve` `convert` `uri` `quote` `isabs` | "后续扩展"五命令 + 候选清单升格的 `isabs`；§2.3 为定稿规格，v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/` |
+| **v0.2（已实现）** | `same` `resolve` `convert` `uri` `quote` `isabs` | §2.3 为定稿规格，v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/` |
 | **v0.3（已发布）** | `basename` `completion` + 全局 `-0/--zero` + `relative --base` + 多平台 AOT 交付策略 | §2.4 为定稿规格（含裁决记录）；已实现、合入 master 并以 `pathx-v0.3.0` 打标签发布；发布策略见 §9.1；AI 增强层经用户决断**明确不做**（§6） |
 | **v0.4（已发布）** | `man` + 全局 `--read0` + 边界测试强化 + man 页发布产物 | §2.6 为定稿规格（含裁决记录）；`--read0` 兑现 v0.3 暂缓项，`man` 兑现此前推迟的 Man 文档项；边界测试必测清单见 §7；发布产物扩展见 §9.2 |
 | **v0.5（已发布）** | `join` + CanonicalRootKey UNC 边界修正 | §2.7 为定稿规格（含裁决记录）；`join` 对标 Node/Go/Python 的词法拼接；修正 server-only UNC 根尾分隔符的 `same`/`relative` 同一性判定（§2.3 裁决记录） |
@@ -1283,7 +1283,7 @@ v0.8 **新增 error.code `invalid_extension`**（仅 `change-extension`，退出
 
 ## 7. 实现与测试要点
 
-- 项目位置：`xutils-dotnet/src/Pathx/`（项目结构；测试在 `xutils-dotnet/tests/Pathx.Tests/`，公共库 `shared/XUtils.Cli/` 待第三个工具完成后才提取）
+- 项目位置：`xutils-dotnet/src/Pathx/`，测试在 `xutils-dotnet/tests/Pathx.Tests/`，公共库在 `xutils-dotnet/shared/XUtils.Cli/`。
 - 依赖预期：`System.CommandLine`（命令解析）、`System.Text.Json`（JSON 轨）；人类轨着色可选 `Spectre.Console`；**词法核心零额外依赖**——不直接依赖 `Path`/`Path.GetFullPath` 的平台相关行为，自建解析以保证任意平台处理任意风格路径
 - 词法核心纯函数化（`static` 纯方法，`string -> Result`），与 I/O、cwd、平台检测完全隔离，便于在任意平台单测全部路径风格
 - 命令级测试：xUnit，人类轨与 `--json` 轨双覆盖；当前实践为手写 golden 字符串断言（`Verify` snapshot 为推荐形态之一，两者均满足 conventions §6 双轨契约要求）；`--help` 中每条示例均有对应测试
@@ -1336,6 +1336,7 @@ v0.8 **新增 error.code `invalid_extension`**（仅 `change-extension`，退出
   - 无新增外部依赖
   - 必测：隐藏文件、多点名、尾点、无扩展、Unicode、根/UNC/盘符相对、混合分隔符、`--as unix` 反斜杠字面量、`./`/`../` 前缀不折叠、空 `--to` 的真实 argv、非法扩展名、stdin 空记录、`--read0`/`-0`/`--json` 组合、每条 `--help` 示例、命令面守护 17→18
 - 必测跨平台用例：正反斜杠混用、UNC、`\\?\` 前缀、Unicode（中文/空格/引号）路径、前导 `..`、根之上的 `..`、盘符大小写；v0.2 追加：§2.3 各命令边界用例清单逐条覆盖、互斥选项组合退出码 2、`--as` 适用矩阵逐命令验证
+- 跨平台行为：System.IO 与自建词法解析的差异、Unicode 文件名、平台路径差异、字符串解析、stdin/stdout、批处理、JSON 输出
 - 发布：Native AOT 单文件（`PublishAot`，win-x64 优先，见 §9），符合"非重装化"单文件目标
 
 ### 7.1 v0.4 边界测试强化必测清单（不改功能行为，仅声明必测项）
@@ -1410,7 +1411,7 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `pathx.exe` |
-| `linux-x64` / `osx-arm64` | `pathx` |
+| `linux-x64` | `pathx` |
 
 体积与冷启动预算见 conventions §9.3（初估，首次 AOT 发布后用实测校准）。
 
@@ -1422,7 +1423,6 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 
 **交付方式裁决：仓库提供 GitHub Actions workflow 文件 + 本地仅验证 win-x64**：
 
-- 仓库提供 `.github/workflows/release-dotnet.yml`，按 conventions §11.1 三平台矩阵骨架实例化，由 `<tool>-v*` 标签推送触发（如 `pathx-v0.3.0`），各 runner 上执行 `dotnet publish -r <rid>` + `--version`/`--help` 冒烟（conventions §11.2）后上传 Release 产物
 - **本版仅"提供配置，不在本地验证多平台产物"**：workflow 待仓库推送远端后生效；本地交付验证范围限 win-x64 AOT 发布 + 冒烟 + 体积预算对照（conventions §9.3）
 - 替选方案否决记录：本地 Docker/WSL 编译 linux-x64 可行但 osx-arm64 无解，且引入本机环境依赖，CI 矩阵一次覆盖三平台更简单；等待 .NET 官方交叉 AOT 无时间表，不作依赖
 - linux-x64 / osx-arm64 产物的冒烟验证（`--version`/`--help`）在 CI 对应 runner 上执行，不计入本地交付门禁
@@ -1431,19 +1431,17 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 
 **裁决：`pathx.1` 加入 GitHub Release 产物**。理由：成本极低（CI 各 runner 已持有刚冒烟验证过的二进制，一条重定向命令即得产物）；包管理器封装（Homebrew formula / deb 打包等场景）惯例从 Release 直接取 man 页而非运行二进制生成；与方案 b 不矛盾——单一事实来源仍在二进制内（`pathx man`），Release 中的 `pathx.1` 只是 CI 执行该命令的导出件，不存在第二份手维护源。
 
-`release-dotnet.yml` 变更（v0.4 实现阶段落地）：
-
 - 仅在 `linux-x64` job 上新增一步：`./publish/linux-x64/pathx man > dist/pathx.1`，随既有 `gh release upload` 一并上传——man 页内容平台无关（守护测试保证与命令面同源），三平台各传一份是冗余；选 linux runner 因 man 页的主消费场景在 Linux，且可顺带 `man -l` 可解析性冒烟（`groff` 预装）
 - 产物命名：`pathx.1`（不带版本号——安装目标文件名固定为 `man1/pathx.1`，版本信息在 `.TH` 行内）
 
 ## 附录：早期设计与变更记录
 
-以下为历史记录，不代表当前版本仍有这些待实现项。当前能力与限制以正文对应命令及版本验收记录为准。
+以下为历史记录，不代表当前版本仍有这些待实现项。当前能力与限制以正文对应命令为准。
 
 <details>
 <summary>早期方案和版本沿革</summary>
 
-> 第一版仅 normalize / absolute / relative / split，其余为后续扩展
+> 早期设计。第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
 > 变更记录：2026-07-30 **v0.2 定稿**——§2.3 六子命令（same / resolve / convert / uri / quote / isabs）由概述升格为定稿规格；候选清单五项全部裁决（均纳入，仅 `quote --raw` 的 cmd 组合部分否决）；§2.4 / §3 / §4 相应扩展；v0.1 已定稿契约无任何变更
 > 变更记录：2026-07-30 **v0.2 评审修复**——quote 元字符集扩大（powershell 补 `|` `<` `>` `*` `?`，cmd 补 `!`）；`--raw`（bash/powershell）含换行/回车改判 `unquotable`；auto 探测措辞由“尾部匹配”改为“整体匹配已知清单”（§2.3/§4.3）

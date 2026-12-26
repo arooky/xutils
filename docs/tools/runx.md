@@ -42,8 +42,6 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 
 ## v0.10.0 离线运行环境诊断
 
-当时的批次记录
-
 对照 [Driftx 的差异报告](../schemas/driftx-output.schema.json) 和 [Whichx 的命令查找报告](../schemas/whichx-output.schema.json)，解释两次执行的环境差异和命令选择。沿用 `compare`，两类输入可独立使用或合并。只读显式指定的本地记录和报告，不枚举环境、不调用其他工具、不执行记录内容，也不访问报告中列出的路径。
 
 ```sh
@@ -92,11 +90,11 @@ runx compare before after --which-before left.json --which-after right.json --js
 
 ## v0.7.5 日常帮助
 
-前置一次执行示例，解析失败时提示如何分隔命令参数。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+前置一次执行示例，解析失败时提示如何分隔命令参数。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.7.4 参数错误提示
 
-通用参数解析失败时保留原诊断，退出码仍为 2，stdout 为空。人类轨在 stderr 末尾追加一次中文用法提示。执行入口指向 runx --help，查看记录时指向 runx show --help。output 继续使用已有的专用提示。显式 --json 保持原有错误输出。本次验收
+通用参数解析失败时保留原诊断，退出码仍为 2，stdout 为空。人类轨在 stderr 末尾追加一次中文用法提示。执行入口指向 runx --help，查看记录时指向 runx show --help。output 继续使用已有的专用提示。显式 --json 保持原有错误输出。
 
 ## v0.7.3 记录大小修复
 
@@ -104,7 +102,7 @@ runx compare before after --which-before left.json --which-after right.json --js
 
 Windows 与 Linux x64 均验证恰好到限、超出一字节、多字节及 JSON 转义、原记录保全和双轨输出。Linux 另用单个可实际传递的长参数验证。记录格式仍为 v1，不新增选项或依赖。
 
-## v0.7.1 已发布补丁范围（原批准）：输出写入安全
+## v0.7.1 已发布补丁范围：输出写入安全
 
 修复已有 `--out` 目录的 stdout/stderr 末段符号链接或硬链接可导致旁侧文件被截断的缺陷。普通捕获文件仍被覆盖，v1 记录、CLI、JSON 字段与退出码不变，当时的 envelope/版本为 0.7.1。
 
@@ -125,7 +123,7 @@ Windows 与 Linux x64 均验证恰好到限、超出一字节、多字节及 JSO
 
 范围内修复：响应参数循环/非普通输入有界拒绝，保持官方分词及BOM/注释/cwd嵌套规则；严格output记录子项按实际打开句柄确认普通文件及拒绝最终链接，show/tail原非strict语义保持。已有timeout/cancel覆盖子进程等待及双流排空；不新增无timeout的固定截止，不承诺终止任意已脱离登记树的daemon，不保证多文件记录的原子快照。
 
-根、show和output帮助各有真实任务例子；完整错误码/字段/限制在man与本设计。验收包括双平台完整Release测试及本机AOT、全部帮助例、指定AOT严格smoke、Windows真屏幕/混合路由、二进制捕获/raw与tee文本、双流失败/超时取消、记录同句柄资源边界/秘密负例、真实三shell及Linuxman。macOS/ARM与非BMPglyph不冒称已验收。具体结果和源码SHA由本批工作流记录和handoff绑定。
+根、show和output帮助各有真实任务例子；完整错误码/字段/限制在man与本设计。验收包括双平台完整Release测试及本机AOT、全部帮助例、指定AOT严格smoke、Windows真屏幕/混合路由、二进制捕获/raw与tee文本、双流失败/超时取消、记录同句柄资源边界/秘密负例、真实三shell及Linuxman。macOS/ARM与非BMPglyph不冒称已验收。
 
 中文 man 使用 groff 官方 `zh.tmac` 中文断行规则与左对齐排版；在 UTF-8 设备上保留正常自动换行，避免两端对齐中文长段的调整告警。
 
@@ -152,7 +150,7 @@ raw 仅可输出到管道或重定向，省略 limit 时从 offset 流式导出�
 
 ## v0.7.2 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -744,7 +742,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `runx.exe` |
-| `linux-x64` / `osx-arm64` | `runx` |
+| `linux-x64` | `runx` |
 
 体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.1`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
@@ -788,4 +786,3 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - 原子写：成功或失败后目录里都没有临时文件。启动失败不写 `run.json`
   - Windows 上 `show` 的目录同时接受 `/` 与 `\`。捕获含 CRLF 与 LF 时按原始字节计数，show 报告同一字节数
   - `runx -- show` 仍按执行路径找名为 show 的程序，不进入子命令
-- 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.5.0`，保留原有用例，并追加 `show` 往返以及退出码 4 与 3 的错误路径；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。

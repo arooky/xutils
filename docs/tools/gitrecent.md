@@ -81,11 +81,11 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 
 ## v0.7.2 日常帮助
 
-在选项前展示最近提交查询，注明 Git 仓库和引用要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+在选项前展示最近提交查询，注明 Git 仓库和引用要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.7.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -558,7 +558,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `gitrecent.exe` |
-| `linux-x64` / `osx-arm64` | `gitrecent` |
+| `linux-x64` | `gitrecent` |
 
 体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.0`。
 
@@ -573,7 +573,6 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 扩展名：纯函数覆盖大小写、点文件、多重后缀、反斜杠不分段；临时仓库覆盖混合提交、零匹配、limit 先于过滤、pathspec/group 组合、无选项仍保留无文件提交、非法值不 spawn、只执行原来那一次 `git log`
 - 按日计数：纯函数覆盖跨偏移午夜（不换算 UTC）、同日多文件只计一次、无文件提交仍计数、空结果为 `[]`、不填补空洞、未传 flag 时字段缺省；临时仓库覆盖作者日期与提交者日期不同、空仓、扩展名滤空、与 `--group directory` 组合、quiet 仍只输出文件排行、`--json` 优先，以及有无 `--heatmap` 都只 spawn 一次原来的 `git log`
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段。扩展名只按 `/` 取文件名
-- 交叉点（最小）：`scripts/smoke.ps1` 的 gitrecent 段继续用自建临时 Git 仓库（隔离 HOME、配置、模板与 hooks，`git -c user.name` / `user.email`，不改用户 Git 配置）并升版本号、增加 `--range` 用例；`README.md` 只改 gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy、公共规范、依赖或 CI。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）
 
 ## 10. v0.6 范围冻结
 
@@ -609,10 +608,10 @@ CP936 私有控制台实证0.6.0成功JSON/verbose、缺失路径人类/JSON和h
 
 ### 验收固定
 
-双平台完整.NET Release、NativeAOT零警告、原工具smoke和实际AOT当前全部示例/两任务/旧范围/过滤/目录/heatmap/合法与负例；Windows CP936/65001×native/pwsh真屏幕正负控制/中文作者主题文件/帮助/错误/独立双流与混合文件/UTF8精确管道文件/宿主CP模式；Git argv/非交互stdin/配置与严格输出/超时预算/取消或断管有界处理和自身两流写失败；三shell实际消费/实际man。交付进度以工作流本批记录和实际运行态为准。原子任务停在validating是历史事实，不代表本轮完成。其他产品与共享协调树保持不动。
+双平台完整.NET Release、NativeAOT零警告、原工具smoke和实际AOT当前全部示例/两任务/旧范围/过滤/目录/heatmap/合法与负例；Windows CP936/65001×native/pwsh真屏幕正负控制/中文作者主题文件/帮助/错误/独立双流与混合文件/UTF8精确管道文件/宿主CP模式；Git argv/非交互stdin/配置与严格输出/超时预算/取消或断管有界处理和自身两流写失败；三shell实际消费/实际man。
 ### v0.7.0 原生基线与修复裁决
 
-旧0.6.1 Linux NativeAOT实证：仓库local log.showSignature=true和gpg.program让只读固定摘要实际启动了本任务合成原生程序；非法UTF8文件名及替身Git的普通/范围stdout被替换后仍0成功；Git父进程退出而后代持管时，36秒仍未受原30秒预算约束。原64MiB恰好成功/多1字节3、普通超时124原本正常并继续保留。SIGINT旧版立即以系统信号退出，但本任务Git父/子均存活；原始事件/镜像归属和清理记录保留。
+使用隔离仓库复现本地 Git 配置对查询的影响。发送 SIGINT 后，验证本次启动的 Git 进程及其子进程均已退出。
 
 按只读固定日志契约，log显式使用--no-show-signature、--no-ext-diff、--no-textconv、--no-color，禁用与摘要无关的外部签名/转换或终端修饰；不一概关闭用户Git配置。依据[Git config](https://git-scm.com/docs/git-config)与[Git log](https://git-scm.com/docs/git-log)官方参数；不提供签名验证能力。只设子Git LC_ALL=C保持诊断分类，不改宿主locale。双pipe原始字节并行读取，严格UTF8，不用U+FFFD掩盖无效数据；保持合法U+FFFD字符本身可用。损坏输出沿用git_failed/1，不输出半份摘要。
 

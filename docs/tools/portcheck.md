@@ -11,7 +11,6 @@
 
 > 分期依据：v0.3.1 已发布（TCP / `--udp` / `--ipv4` / `--ipv6`）。v0.4 只做 **stdin 批处理**：唯一位置参数 `-` 时逐行读取用户显式写出的 `host:port`，串行探测。不传 `-` 时输出字节与 v0.3.1 相同（只升版本号）。禁止做端口范围、CIDR、默认端口表、banner、`--watch`、占用查询（ownx）、并发。不是扫描器。不改 dnsx / waitx。
 > v0.4.1 是兼容补丁：只收束 stdout / stderr 写失败的处理（§2.6），并补两条有成功结果的帮助示例；不新增 flag、result 字段或命令面。
-> portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
 
 </details>
 
@@ -528,33 +527,27 @@ v0.3 交付 `--udp`、v0.4 交付 stdin 批处理；二者不再列为非目标�
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
 | `scripts/smoke.ps1` | 改 | `--version` 升到 `0.3.0`；追加本机 UDP 应答桩 `--udp`。|
-| `.github/workflows/release-go.yml` | 不改 | `portcheck-v*` 已覆盖 |
 | `README.md` | 改 | 工具状态表 portcheck 行升到 v0.3.0（目录登记，不改已发布工具行为） |
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/portcheck` |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 不改 waitx / dnsx / ownx |
 
 v0.3.1 只把 `scripts/smoke.ps1` 里 portcheck 的 `-V` 与 `--json` `version`、以及 `README.md` 的 portcheck 行升到 `0.3.1`。不改 `go.mod`，不新增 smoke 用例。
 
-v0.4.0 交叉点：只改 `scripts/smoke.ps1` 的 portcheck 段（版本号 `0.4.0`、`--help` 含批处理示例、本机监听器 + 关闭端口的批处理用例、坏行零探测用例）与 `README.md` 的 portcheck 行。不改 `go.mod`、`release-go.yml`、`docs/conventions.md`、其它工具。
-
-v0.4.1 交叉点：只改 `scripts/smoke.ps1` 的 portcheck 段（版本号 `0.4.1`、`--help` 含成功路径示例、本机监听器单目标成功用例）、`README.md` 的 portcheck 行与 `docs/development/cli-contract-coverage.md` 里 portcheck 的片段。只引用 `internal/cliio`，不改它；不改 `go.mod`、`release-go.yml`、`docs/conventions.md`、其它工具。
-
 不改 waitx / retryx / sizex / dnsx / ownx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
 
-下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/portcheck.exe ./cmd/portcheck
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/portcheck     ./cmd/portcheck
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/portcheck
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `portcheck.exe` |
-| `linux-x64` / `osx-arm64` | `portcheck` |
+| `linux-x64` | `portcheck` |
 
 - 源码版本 `0.4.3`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
 - `-V/--version` 输出 `portcheck 0.4.3`。
@@ -583,7 +576,7 @@ v0.3 已交付 §2.0「v0.3」行：`--udp`。v0.3.1 不新增命令面，只收
 
 `release_contract_test.go` 使用localhost TCP/UDP服务器记录实际探测次数、应用字节和时间，覆盖双地址族/两种参数、全部帮助例、stdin完整预检、物理行号/BOM/换行/TrimSpace/坏输入、恰好/超过1MiB、串行保序重复、独立timeout、双轨和流抑制、真实断管及首行保留。Linux实发INT/TERM，Windows在专有隐藏控制台实发Ctrl+C；当前目标被取消不输出、后项目标零探测。UDP连接关闭内部因果由注入连接测试证明，真实进程另验证及时退出和后项零探测；不混称远端可直接观察UDP Close。颜色TTY选择和任意Reader错误优先使用注入证据，实际优化产物覆盖非TTY、NO_COLOR、--no-color与双流。
 
-全module test/vet、优化构建、专项、Linux race、双平台13条smoke及go mod verify均按本批任务卡为必需门禁；IPv6必须真实回环成功，不以IPv4替代。历史H6已有Windows/WSL全量门禁、Release批处理、13条smoke及信号/断管/race声明继续保留。实际SHA、平台、失败分类和证据见本批记录，macOS未实跑不宣称通过。
+按[Go 质量检查](../development/go-quality.md)核对优化构建、冒烟测试、信号、断管和并发行为。IPv6 必须使用真实 IPv6 回环连接。
 
 ### 9.2 0.4.1 输出写失败验收矩阵
 
@@ -617,5 +610,3 @@ v0.3 已交付 §2.0「v0.3」行：`--udp`。v0.3.1 不新增命令面，只收
 | 批处理断管、预检断管、信号、TCP/UDP、超时、错误优先级 | 既有 `release_contract_test.go` 等回归保持通过 | 同左，另含实发 INT / TERM 与批处理 SIGPIPE 接管 |
 
 断管时序固定方式：读端在子进程启动前关闭，或在探测包到达之后、应答放行之前关闭；两种方式下结果行都不可能已经成功写出。Windows 以「诊断行存在」、Linux 以「终止信号是 SIGPIPE」或 `/dev/full` 的诊断行证明失败确实发生在写结果时。
-
-修复前失败证据：同一批新测试配 v0.4.0（`5daddce7`）的 `cli.go` 实跑必须失败，日志随本批记录保全。macOS 未实跑，不宣称通过。

@@ -1213,8 +1213,7 @@ def check_docs(paths):
     from urllib.parse import unquote, urlsplit
     count = 0
     for path in paths or ():
-        if (not path.endswith(('.md', '.mdc')) or path.startswith(('docs/distribution/', 'docs/workflow/batches/',
-                                                                  'docs/workflow/reviews/'))):
+        if not path.endswith(('.md', '.mdc')) or path.startswith('docs/distribution/'):
             continue
         source = ROOT / path
         if not source.is_file() or source.is_symlink():

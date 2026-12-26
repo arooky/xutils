@@ -39,7 +39,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | 稳定时间适用于非单次、非反转的文件观察 |
 | [Watchfile](../schemas/watchfile-output.schema.json) | 每个事件一行 | 用本地临时文件触发一次事件，逐行验证 |
 
-测试逐项验证工具名、实物版本、业务退出码与输出结构，另外构造错误类型、遗漏字段、错用场景和矛盾状态。仅解析 stdout，stderr 保留诊断。每个 Schema 使用自身的定义，验证前拒绝外部引用。字段之间的计数关系、排序、文件变化、流转发和保密要求继续由行为测试验证。已有 [Whichx 试点](whichx-json-contract.md) 保持原入口。
+测试逐项验证工具名、实物版本、业务退出码与输出结构，另外构造错误类型、遗漏字段、错用场景和矛盾状态。仅解析 stdout，stderr 保留诊断。每个 Schema 使用自身的定义，验证前拒绝外部引用。字段之间的计数关系、排序、文件变化、流转发和保密要求继续由行为测试验证。Whichx 的独立用例见 [JSON 契约检查](whichx-json-contract.md)。
 
 ## 升级前后
 

@@ -1,6 +1,6 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 版本：v0.14.2 · 技术栈：C#/.NET · 修订：2026-12-23 · 质量汇总历史记录
+> 版本：v0.14.2 · 技术栈：C#/.NET · 修订：2026-12-23
 
 [日常用法与示例](../user/tools/jsoncheck.md) · [源码版本核对](../workflow/version-index.md)
 
@@ -111,11 +111,11 @@ v0.10 的普通校验开始使用 Utf8JsonReader 分块读取，当时保留未�
 
 ## v0.8.2 日常帮助
 
-前置校验和取值示例，说明输入文件和管道条件。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+前置校验和取值示例，说明输入文件和管道条件。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.8.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -842,7 +842,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `jsoncheck.exe` |
-| `linux-x64` / `osx-arm64` | `jsoncheck` |
+| `linux-x64` | `jsoncheck` |
 
 体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.14.0`。
 
@@ -901,11 +901,11 @@ v0.5 只交付 `--expect-type` 原文档根类型断言：六个小写取值、�
 
 ## v0.8.0 日常校验、脚本接入与终端输入输出
 
-本包两任务为校验文件/标准输入的JSON配置（含多文件），以及读取JSON Pointer节点/逐条JSONL校验。保持RFC8259官方System.Text.Json解析、严格UTF8、64层实现上限、JSON前导BOM接受/JSONL记录BOM拒绝、根类型/重复键/Pointer优先级、JSONL逐条增量并flush与错误后继续、现有最大退出码汇总。无Schema/JSONC/查询语言/写回、无新的输入大小或记录数量阈值；版本0.8.0；交付状态与验收证据见工作流记录。
+本包两任务为校验文件/标准输入的JSON配置（含多文件），以及读取JSON Pointer节点/逐条JSONL校验。保持RFC8259官方System.Text.Json解析、严格UTF8、64层实现上限、JSON前导BOM接受/JSONL记录BOM拒绝、根类型/重复键/Pointer优先级、JSONL逐条增量并flush与错误后继续、现有最大退出码汇总。无Schema/JSONC/查询语言/写回、无新的输入大小或记录数量阈值；版本0.8.0。
 
 ### 终端与输入
 
-历史0.7.1的console、捕获管道和文件问题已有独立红证据；详见对应工作流记录。入口最外层独占接入已验收XUtils.Cli.StandardStreams，stdout/stderr独立路由，真Windows终端Unicode，重定向/Unix无BOM UTF8；不修改宿主代码页或模式，断管停止输出并返回1，避免框架异常栈。
+入口最外层独占接入已验收XUtils.Cli.StandardStreams，stdout/stderr独立路由，真Windows终端Unicode，重定向/Unix无BOM UTF8；不修改宿主代码页或模式，断管停止输出并返回1，避免框架异常栈。
 
 重定向stdin保留原始字节：JSON整份读取后由同一严格UTF8检查，JSONL继续按LF原始字节增量分帧，不能用宽容StreamReader替换坏字节。真实Windows CONIN由共享Unicode reader读取，不再临时设置Console.InputEncoding/SetConsoleCP；JSON按UTF8表示送同一解析器，JSONL用标准UTF8 Encoder的有界文本流适配逐段送既有分帧器。跨256字符代理对保持，不能ReadToEnd后才处理第一条控制台JSONL。真实事件覆盖中文/长非BMP输入、EOF/CtrlC、JSONL未EOF先输出；二者不可用捕获管道冒称交互验收。默认取消行为保留，完整JSON未完成不造成功结果；JSONL已输出的完整记录不回滚。
 
@@ -921,7 +921,7 @@ v0.5 只交付 `--expect-type` 原文档根类型断言：六个小写取值、�
 
 ### 固定门禁
 
-双平台完整.NET Release、原生AOT零IL/编译警告、原工具smoke及实际AOT所有旧能力/两任务/当前帮助与man例/负例；WindowsCP936/65001×native/pwsh真实屏幕正负控制/独立stdout stderr/混合文件及UTF8精确管道/文件/原CP与模式；真CONIN短长输入/EOF/CtrlC/JSONL首记录增量；严格坏字节/BOM/NUL/CtrlZ与断管；普通文件/FIFO原子切换、权限/链接/长路径；三shell实际加载和man真实渲染。旧红报告保留，不将观察器限制或未执行项计通过。
+双平台完整.NET Release、原生AOT零IL/编译警告、原工具smoke及实际AOT所有旧能力/两任务/当前帮助与man例/负例；WindowsCP936/65001×native/pwsh真实屏幕正负控制/独立stdout stderr/混合文件及UTF8精确管道/文件/原CP与模式；真CONIN短长输入/EOF/CtrlC/JSONL首记录增量；严格坏字节/BOM/NUL/CtrlZ与断管；普通文件/FIFO原子切换、权限/链接/长路径；三shell实际加载和man真实渲染。
 ### v0.8.0 实证与实施核对
 
 旧安装0.7.1的CP936真屏幕帮助/中文文件结果/缺失错误正常，重定向结果已有UTF8，但帮助与缺失错误仍是CP936字节，严格UTF8失败；CP65001全部正常。原始坏字节与观察器严格解码失败均保留，不能将此说成旧Pathx同类屏幕乱码。真实CONIN连续采样另证：JSON值虽然正确，读取期间输入CP936被临时改65001，退出才还原；JSONL在CP936下中文取值/首记录增量失败。旧实施轮共享输出/真实Unicode输入已验证读取期间CP/模式不变；最新用例数量与绑定SHA见工作流验收manifest，非BMP glyph不由屏幕API证明。

@@ -10,7 +10,6 @@
 <summary>早期方案和版本沿革</summary>
 
 > 分期依据：v0.3 已发布（`last` 读 `LASTEXITCODE`）。v0.4 只做动词 **`exitx run -- <argv>`**：不经 shell spawn 该命令，取其退出码，再用现有解释表输出（与对显式数字调用同一数据模型；JSON `command=run`，含 `argv` 与 `code`）。exitx 自身退出码仍按解释规则：解释成功恒 **0**，子进程码只出现在 `result`（不透传；对齐 runx「真实码在 result」）。缺 `--` 或 argv 空 → **2**。找不到可执行文件 → **4**。可与 `--domain` 组合。不做 sqlite 域、HRESULT 百科、errno 全家桶。不要做成 runx（不计耗时、不计字节、不 `--out`/`--tee`）或 retryx。子进程是 I/O。不改 runx。v0.4.1 不新增 flag、不升 minor：把已进 master 的状态码边界、`last` 与 `run` 回归收成补丁。当时未定义的 Unix 信号终止自 v0.5.0 起见 §2.1.4。
-> exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `exitx-v*` 已覆盖。
 
 </details>
 
@@ -554,7 +553,6 @@ Windows NTSTATUS:
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag；`os/exec` 是标准库 |
 | `scripts/smoke.ps1` | 改 | `--version` 期望改为 `0.4.0`；追加 `exitx --json run -- cmd /c exit 1`。|
-| `.github/workflows/release-go.yml` | 不改 | `exitx-v*` 已覆盖 |
 | `README.md` | 改 | 工具状态表 exitx 行升到 v0.4.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | `run` 用 `cmd /c exit 1`，无新夹具 |
@@ -566,18 +564,17 @@ v0.4.1 只把 exitx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、�
 
 ## 8. 发布配置（Go 线）
 
-下方列出 `CGO_ENABLED=0` 的构建命令。交叉编译不能证明目标平台已通过原生验收或已公开发行。旧版 `release-go.yml` 已移除。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/exitx.exe ./cmd/exitx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/exitx     ./cmd/exitx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `exitx.exe` |
-| `linux-x64` / `osx-arm64` | `exitx` |
+| `linux-x64` | `exitx` |
 
 - 源码版本 `0.5.0`。保留附注标签 `exitx-v0.4.1`，不覆盖 `exitx-v0.4.0`。
 - `-V/--version` 输出 `exitx 0.5.0`。
@@ -606,4 +603,4 @@ v0.4 只交付动词 `exitx run --`。v0.4.1 不新增 flag、不升 minor，只
 
 产物组覆盖数字极值/非法/未知码、完整小表与字面128+n、稳定域过滤组合、last显式隔离环境、run真实spawn与原样argv/stdin/双流、人类/quiet/JSON、查找失败4和启动失败1、七帮助例。Windows真实子码高位验证uint32原值与int32视图；Linux 的正常退出码为 8 位，信号终止由独立测试验证。例6/7在Windows实跑cmd，在Linux使用自建helper exit 1等价验证；记录真实argv，不冒称执行cmd。smoke按平台实跑cmd或sh，沿用自身4/1错误分类，不套用retryx的127/126。
 
-两平台完整module verify/test/vet、指定dist构建与专属组、原smoke及其前后产物哈希绑定已提交SHA，原日志和条件skip逐项记录在本批任务归档；macOS未实跑。测试夹具只用合成数据，环境不读父shell内部状态。
+两平台完整module verify/test/vet、指定dist构建与专属组、原smoke及其前后产物哈希绑定已提交SHA。测试夹具只用合成数据，环境不读父shell内部状态。

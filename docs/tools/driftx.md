@@ -49,7 +49,7 @@ Unix 按原顺序访问目录组件。相对链接的目标从实际父目录继
 - `snapshot` 显式指定 `--env-state-only` 才写 v2，`--dry-run --json` 使用相同文档。该选项也可用于 `diff` 和 `check`，让旧快照中的变量仅按状态参与比较。显式使用时范围必须包含 env，否则用法错误 2。未显式选择范围时仍采集全部三类。
 - 仅隐藏 env 类原值。名称、状态、主机名、系统、架构和时间仍可见。选中 path 或 tools 时，PATH 条目、工具位置以及显式探测得到的版本首行仍可见，可能独立包含敏感信息。子进程也可能读取环境。需要限制这些信息时只选 `--scope env`。不修改既有快照，不提供加密或对其他输出的全文脱敏。
 - `diff` 任一输入为 v2，或 `check` 使用 v2 基线时，选中的 env 自动按状态比较。现场采集直接保留状态。混用 v1 时仅投影旧值的存在及空值状态，即使旧侧独有的记录也不输出原值。对比旧文档不会改变原文件。未选择 env 时不比较变量。诊断、详细模式和 JSON 共用同一报告。
-- Windows/Linux x64 验收使用合成探针和隔离进程，覆盖三态、名单差异、旧新双向比较、范围不同、无写盘预览、非法文档和输出失败。按本批记录执行本地门禁，无新增依赖或远端操作。
+- Windows/Linux x64 验收使用合成探针和隔离进程，覆盖三态、名单差异、旧新双向比较、范围不同、无写盘预览、非法文档和输出失败。
 
 ## v0.8.1 日常使用
 
@@ -81,7 +81,7 @@ snapshot、diff 和 check 均接受以下两个独立布尔开关。
 
 ## v0.7.1 依赖维护范围
 
-沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖。
 
 本工具 Windows/Linux 均实际链接 x/sys v0.49.0；x/net 与 x/text 只在共享模块图，不计为本工具运行依赖。
 
@@ -93,7 +93,7 @@ snapshot、diff 和 check 均接受以下两个独立布尔开关。
 
 版本探测总时限覆盖直接进程、子孙与管道排空。独立Unix进程组/Windows Job限定本次拥有的树；Windows挂起创建、先入Job再恢复，失败先终止尚未执行的子进程。超时终止拥有的树、关闭泄漏管道兜底，仍version=null并沿用警告与成功采集语义。辅助探测不能成为持久后台服务入口；取消细节依据实证和规范确定，不暗改其他工具正常结束契约。
 
-本工具stdout写失败返回1并只向stderr诊断，不输出第二份JSON；Unix保留SIGPIPE惯例。完整Windows/Linux全module test/vet、优化产物、任务/帮助例/三shell补全、权限/文件/进程/输出安全负例。原始失败及精确命令存20261124-driftx-ux运行目录。保留新文件默认与敏感原值契约，不新增SDK或改变全局规范。
+本工具stdout写失败返回1并只向stderr诊断，不输出第二份JSON；Unix保留SIGPIPE惯例。完整Windows/Linux全module test/vet、优化产物、任务/帮助例/三shell补全、权限/文件/进程/输出安全负例。保留新文件默认与敏感原值契约，不新增SDK或改变全局规范。
 
 0.7 明确取消行为：Unix SIGINT退出130、SIGTERM退出143；Windows Ctrl+C/Ctrl+Break均映射Interrupt退出130。取消版本采集时先结束自身进程组/Job及管道，不写快照、不修改check基线、不发布部分业务JSON，只向stderr诊断。此为本版新增明确行为；普通单工具1秒超时仍仅version=null，采集整体成功。探测正常结束也清理隔离后代；Unix不能防御主动setsid脱离进程组的恶意程序，但deadline仍关闭自己持有的管道以保证返回。Windows无法安全入Job时在恢复前终止子进程并报告该工具启动失败，绝不先运行后补隔离。
 
@@ -151,7 +151,7 @@ driftx verify [选项] <requirements.json>
 
 ### 2.0 当前能力
 
-verify 只读验证项目环境要求，检查工具、可选版本、变量状态和 PATH 成员。snapshot 保存快照、diff 比较快照、check 对照当前环境。范围为path/tools/env，支持额外工具和变量清单、显式版本探测。支持按动作帮助与独立 shell 补全。默认磁盘格式为 v1，变量状态快照使用 v2。历史交付与范围从工作流记录和Git历史恢复，不以历史补丁说明代替当前使用说明。
+verify 只读验证项目环境要求，检查工具、可选版本、变量状态和 PATH 成员。snapshot 保存快照、diff 比较快照、check 对照当前环境。范围为path/tools/env，支持额外工具和变量清单、显式版本探测。支持按动作帮助与独立 shell 补全。默认磁盘格式为 v1，变量状态快照使用 v2。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -730,22 +730,19 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 Driftx源码/测试/设计、补全PTY测试及smoke中本工具版本/当前帮助断言。最小`internal/cliio.ResultWriter`来自Waitx/Retryx/Driftx第三处相同写失败事实：只追踪首次错误/短写并阻止重复写，退出码和诊断由调用方负责；外部Writer契约测试验证。不管理flag、进程或业务，不回写已交付工具。
 
-本版同步当前版本、严格版本断言、README 与本工具 smoke。
-
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
+发布目标为 Windows x64 和 Linux x64。按[Go 质量检查](../development/go-quality.md)在目标平台验证。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/driftx.exe ./cmd/driftx
 CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/driftx     ./cmd/driftx
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/driftx     ./cmd/driftx
 ```
 
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `driftx.exe` |
-| `linux-x64` / `osx-arm64` | `driftx` |
+| `linux-x64` | `driftx` |
 
 - 当前版本 `0.11.2`，目标本地附注标签 `driftx-v0.11.2`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
 - `-V/--version` 输出 `driftx 0.11.2`。
@@ -767,8 +764,6 @@ Windows / Linux 的实际通过结论须以全量运行日志确认；未附运�
 `internal/driftx/cli/binary_acceptance*_test.go` 补充进程级验收；普通全量测试独立构建待测程序，专项通过 `DRIFTX_ACCEPT_BINARY` 显式指定本次 `dist/driftx.exe`（Windows）或 `dist/driftx`（Linux）的绝对路径，再执行 `go test -count=1 -v ./internal/driftx/...`。该环境键仅由测试读取，不是产品选项。验收日志逐进程记录产物路径、参数、工作目录、期望与实际退出码，单个命令上限 5 秒；完整模块 test/vet 仍是独立必需门禁。
 
 所有产品子进程使用清空后的合成环境；假工具验证显式探测与冻结 argv。11 条帮助示例逐条执行，使用临时同名文件及匹配 scope 的前置快照。专项同时覆盖语法与原始字节/去重前行数上限、错误优先级、双轨与静默、schema/scope、Linux 普通用户的特殊文件拒绝和权限。可注入探针的既有测试负责证明唯一采集、精确查询顺序、失败零采集，以及 Sync/原子替换故障时旧字节与临时文件清理；进程测试验证实际产物行为，两者联合取证。
-
-2026-11-23 批次与证据索引见专项记录。本节只增加可恢复验收方法，当时维持 0.6.0，不修改历史标签或 v1 schema；通过状态以该记录绑定的实际 SHA 和日志为准。
 
 ## 9. 实现与测试要点
 
@@ -807,4 +802,4 @@ check 固定参数 → 完整基线 → tools-file → vars-file → 唯一一�
 
 Go[os/exec](https://pkg.go.dev/os/exec)说明非文件Writer的Wait会等待复制管道；因此本版持有并排空管道，独立deadline负责关闭读端并终止拥有的组/Job，不把直接进程退出当成探测结束。Unix非阻塞打开后验证句柄类型，普通文件链接、UTF-8与原子替换契约保持。
 
-Windows原始DACL扩大、双平台600ms探测拖到5秒、Linux四种FIFO交换阻塞的先红日志保存在20261124-driftx-ux。测试仅合成值、独占文件与进程；真实取消同时保留无关哨兵。最终完成状态以父独立验收及本批记录为准，不以本设计预称通过。
+使用合成环境验证 Windows 写入后 DACL 不扩大、探测超时生效和 Linux 文件被换为 FIFO 时不会阻塞。取消测试只终止本次创建的子进程。

@@ -49,16 +49,17 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 
 工作区按原始完整前沿宽度、层数和脚本核算，仍限 64 MiB，无额外索引。重放仅复制上层可能使用的前驱区间。每层、每 64 条对角线及每 1024 行相等扫描检查取消。新增旧实现逐块差分、精确预算临界和高差异取消验收，耗时只记录实测，不承诺固定倍数。
 
+测试固定重复公共行、交叉公共行和移动半篇三类每侧 2000 行的完整差异块，对更小的非对称输入与旧版全轨迹算法逐块比较。另在重放期间触发取消，不依赖计时器命中。双版本实物对照由 `scripts/tests/diffline-resources.Tests.ps1` 执行。
 
 ## 历史兼容说明
 
 ### v0.6.2 日常帮助
 
-前置文本比较示例，标明输入准备和差异退出码。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+前置文本比较示例，标明输入准备和差异退出码。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ### v0.6.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -103,7 +104,7 @@ v0.5.0 兼容：不传 `-` 时，路径检查、比较规则、人类轨布局�
 
 v0.5.1 兼容：命令面、退出码表、JSON `result` 字段与错误码集合与 v0.5.0 相同，仅 envelope `version` 与 `-V` 为 `0.5.1`。v0.5.0 把两侧字节都读完才一起 `DecodeUtf8`，左侧非法 UTF-8 会被右侧 `not_found` 盖过；坏 UTF-8 普通文件与 stdin 组合时也会先等 stdin 关闭。本版恢复按侧解码：两个普通文件先左后右，每一侧读完立刻解码；只有一侧是 `-` 时，普通文件读取并解码成功后才读 stdin。因此仅含非法 UTF-8 的左文件配缺失的右文件返回 `invalid_encoding` / **3**，而不是 `not_found` / **4**。坏 UTF-8 普通文件在左右两种 stdin 位置上，都在 stdin 仍打开时返回 **3**，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍按原分类，在读取 stdin 或打开会阻塞的目标之前失败。左路径本身缺失时仍是 `not_found` / **4**，不提前解码右侧。双 `-` 仍在任何读取前返回 **2**。路径 token 预检、stdin 原始字节、结果 `left` / `right` 原样 `-`、文件类型防护、比较算法与正常比较输出不变。
 
-v0.5.2 兼容：私有 Windows CP936 子进程已实证成功 JSON、人类摘要、错误消息和帮助不是有效 UTF-8。仅将标准输出双流固定为无 BOM UTF-8，并在进程内调用结束后恢复 writer；不修改共享控制台 Input/Output 代码页，不设置 stdin 文本解码。Windows/Linux 必需全 solution Release、本机 Native AOT、指定产物完整契约矩阵与七帮助示例、原 smoke，另实跑 Windows 私有 CP936 正负例。旧失败与全部原始双流保留，macOS 本轮未实跑。源码、帮助、JSON、README 与 smoke 版本为0.5.2。
+v0.5.2 在 Windows CP936 控制台下分别核对 JSON、人类摘要和错误诊断。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -266,7 +267,6 @@ diffline --completion bash > diffline-completion.bash
 diffline --man > diffline.1
 ```
 
-
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
@@ -407,7 +407,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `diffline.exe` |
-| `linux-x64` / `osx-arm64` | `diffline` |
+| `linux-x64` | `diffline` |
 
 体积与冷启动预算见 conventions §9.3。构建时从 `Diffline.csproj` 的 `<Version>` 生成版本常量，供 `JsonOut.ToolVersion` 引用。
 
@@ -435,7 +435,6 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理。超时只终止测试自己启动的子进程
 - 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
 - 必测解码顺序：左文件仅含非法 UTF-8、右文件不存在时，真实子进程退出码 3（`invalid_encoding`），不是 4。左右两种 stdin 位置在 stdin 保持打开时，坏 UTF-8 普通文件已经返回 3，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍在读取 stdin 之前按原分类失败。左路径缺失配右侧坏 UTF-8 仍是 4
-- 交叉点（最小）：`scripts/smoke/cases/diffline.ps1` 核对 `--version` 和 JSON 中的版本 `0.6.5`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 已包含 Diffline。旧版 `release-dotnet.yml` 已移除。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
 
 ## 10. v0.5.2 范围冻结
 
@@ -451,14 +450,11 @@ Ctrl+C 取消读取/比较：退出 1、error.code=cancelled、result=null；人
 
 版本来源、帮助和 JSON 为0.5.3；完整既有契约、七帮助示例、双平台 Release 全 solution/AOT/原 smoke 必须通过。新增旧算法穷举/随机重复行差分、相同/少差异/高差异规模与分配预算、工作区边界、取消与较大高差异产物内存/耗时样本。引用：[Myers 原论文](https://neil.fraser.name/writing/diff/myers.pdf) 的最短路径/重算空间思想；[GNU diffutils 官方说明](https://www.gnu.org/s/diffutils/manual/html_node/Overview.html) 说明近似启发式可改变最短性，本版不用该取舍。无新依赖，维持 AOT 兼容。
 
-### 11.1 真实验收与限制
+### 11.1 内存与取消
 
+分别用无交集、重复公共行和交叉公共行验证快速路径与重算开销。进程峰值同时受输入、输出和运行时影响，算法预算只能约束算法自身的工作集。
 
-真实Windows Ctrl+C曾暴露同步stdin管道不响应CancellationToken，原失败保留；用可取消等待修复后计算中和stdin保持打开均在2秒内返回完整cancelled envelope。同步stdin底层读取可能仍在后台等待，进程退出终止后台线程；仅取消本命令等待，不改变控制台代码页。
-
-系统SDK10.0.402默认ILCompiler10.0.13触发NU1903（GHSA-p3jp-9v83-76w9），未关审计；正式产物复用官方SDK10.0.404/runtime10.0.15私有工具链，下载及SHA512证据由本批任务卡引用。MacOS本轮未实跑。
-
-
+取消测试覆盖正在计算和标准输入保持打开两种情况，要求在 2 秒内返回完整的取消结果。
 
 ## 12. v0.6.0 日常任务、帮助与标准流完整包
 
@@ -466,35 +462,12 @@ Ctrl+C 取消读取/比较：退出 1、error.code=cancelled、result=null；人
 
 新增独立平坦--completion <bash|zsh|pwsh>/--man，不抢名为completion/man的普通输入；组合路径/统计/--json/彼此时明确拒绝，帮助/版本正常短路。原物理--后的输入身份保留，包括@和减号路径，不按相同字符串集合猜归属；响应文件原有可用行为不凭依赖默认扩大宣传、不全面禁用。根帮助一句任务定位、单份短表、中文h/V和真实可运行例子；只简明说明0/1业务结果，通用错误码/字段/资源限制放完整man。三shell用成熟API，按两位置/单stdin/选项适用矩阵提出安全候选，不执行工具/候选或修改profile；实际原生shell消费验证。
 
+在 CP936 和 UTF-8 控制台分别验证帮助、中文路径、错误、输出分流和宿主模式恢复。Windows 控制台输入按事件判断是否需要 Unicode 投影。重定向与 Unix 终端继续读取原始字节。
 
-实际普通文件类型探测与再次FileStream打开存在窗口，先在AOT普通文件/FIFO、socket、链接原子交换保留红，再用同句柄非阻塞/NOFOLLOW类型核定读取，保留前置Windows路径检查、原错误优先级、共享读锁和取消等待；不以静态FIFO拒绝代替竞态。没有目录扫描，不引入祖先遍历框架。本工具内使用成熟系统API，不依赖Linex未集成分支或造CoreSDK。
+使用同一句柄非阻塞打开并核对文件类型，避免检查后重新打开时读到另一个对象。覆盖普通文件与 FIFO、套接字、链接的原子交换，保留 Windows 路径检查、错误优先级、共享读锁和取消等待。
 
+### 参数解析和输入边界
 
+首个文件可以与命令同名。覆盖物理 `--`、短选项组合和无值选项误带参数的情况，确认参数不会被误当成左右文件。用 `argument_acceptance.py` 对照实际程序和进程内解析。
 
-### 0.6 实物基线与首轮修复
-
-已验收F04 AOT14404766e49960baeb301f55d61f93ae71739e4d的生产与当前主干同源。Windows97项真实屏幕/输入74通过23失败：20项CP936中文屏幕损坏；短/1534/1535汉字末😀的CP936真实CONIN EOF返回invalid_encoding/3，CP65001正常，取消和宿主保护正常。Windows真实只写stdin旧返回invalid_path/3；stdout断管旧仍0，stderr断管旧仍4，合法中文/坏UTF8正负控制正常。观察器v1对result=null提前停止的原记录保留，v2只纠正该错误分类，不改期望。
-
-Linux左右两侧各普通文件/FIFO、socket、最终符号链接共六类原子切换均红：左FIFO首次/右FIFO第5次阻塞；左右socket误报permission_denied/5；左右链接分别第3次/首次读到合成不同目标并错误给出差异结果。仅本任务合成夹具，不读取真实用户文件，原红完整保留。修复在原前置路径/类型检查之后，用实际NOFOLLOW+NONBLOCK或Win OPEN_REPARSE_POINT打开并核定同一句柄，保留原FileShare.Read/Unix建议共享锁、取消和按侧解码。ENXIO明确非普通3，权限/缺失分类不放宽；不在此工具引入目录遍历框架。
-
-标准输出接主干成熟终端scope，原输出包装移除，不切换宿主CP/模式；IO失败必须报告1。stdin借用同一实际句柄，不以ConsoleStream静默EOF掩盖不可读错误；新增error.code=io_error、result=null、退出1，机器/人类轨仍走同一异常模型，不把读取失败宣称路径语法错误。输出断管在Main最外层映射1并给简洁恢复，禁默认框架打印CLR栈。F04算法、64MiB工作区、resource_limit/cancelled与正常差异1均不改。Windows本工具原167项163通过4Linux-only skip，算法核心没有差异。
-
-
-本包另实证SCL2.0.10的附加布尔值边界：`--json=wat right.txt`会把wat当左输入，若两个合成文件同文即返回0成功；公开ParseResult显示--json无值、wat绑定左位置。布尔flag本无任意字符串文件取值，这不是受支持的新输入格式。补一层基于真实Option<bool>名称/别名的附加值核验，仅允许true/false；保留SCL实际响应文件代理，不自己重读/分词，不改原有效独立true/false消费。物理--后的同名文件仍逐字保留；若原意是比较wat文件，用`--json wat right.txt`。已有响应文件合法调用和嵌套默认读取策略不变，错误用法在比较输入文件读取前返回usage/2。补全按实际布尔值绑定跳过独立true/false，不能误占左右文件位置；特殊同名文件可写./或--。
-
-
-
-Zsh观察器一版在ZLE捕获函数中调用外部base64，触发异步重绘插入输出，19项误报保留；改为原生printf NUL参数转储，私有PTY仅关闭输出OPOST以防换行路径被改写，宿主终端不变。相同AOT绿证明是观察器问题，非产品引用缺陷；不执行候选。Bash观察器对引用值base64编码，PowerShell用公开Parser，避免分行或手工去引号误判。三shell的两个输入槽位、独立true/false绑定、预处理可组合、文档独立、同名普通路径和特殊字符均实际消费。
-
-
-同根因再以原F04 AOT实证无值`--verbose=wat right.txt`及`-v=wat right.txt`也会读取wat并0成功；这两种附加用法并非已声明的verbose等级。护栏据真实Option元数据对无值选项拒绝附加取值，同时保留`-vv wat right.txt`和`--`后同名字面文件。原original-attached-option-baseline.json完整保留；不是仅修一个flag或按相同字符串集合猜位置。
-
-
-同根因覆盖短选项bundling：原F04 `-vv=wat`、`-vq=wat`、`-qwat`、`-vwat`配right.txt也全部错误读取wat并0成功，original-bundled-option-baseline.json保留。适配层用同一SCL公开ParseResult核对单个选项是否把附加内容下沉位置，不手写短选项分词；纯元数据探测明确关闭响应文件替换，不能额外读取配置。合法`-qfalse`、`-vq=false`、`-vqfalse`及`-vv`继续回归，物理--后的字面名称不做此核验。此后应重建并绑定新产物；e177全.NET/原AOT/资源/取消绿保留按影响范围复验，不能冒称新SHA运行旧产物。
-
-
-### 2026-11-25 返修范围与恢复入口
-
-冻结0.6 AOT已复现人类入口首个 `diffline` 被当根标识吞掉；`diffline.exe`、左右互换与 JSON 是正控制，不能用同内容夹具掩盖身份错误。Main 和纯元数据 probe 统一显式根标识，原物理 `--` 字面参数、短选项及布尔附加值护栏不删除。单测根名来自当前宿主；实际 AOT 独立驱动 `argument_acceptance.py` 使用固定工具名及不同内容，两种入口分别验收。
-
-原响应文件直接递归替换存在自环/互环崩溃或超时、目录异常返回一般失败，以及 Linux FIFO 阻塞。只修已证实边界：用 SCL 官方逐行分词保持引号、整行注释、BOM与 cwd 相对嵌套语义；每个规范化路径单次读取、显式活动栈拒绝循环；普通文件同句柄非阻塞核定，合法响应文件链接继续可用。业务文本仍拒绝最终链接，响应读取失败统一解析用法错误2，不更改设备 stdin 范围。共享读取/取消与 F04 核心算法不改变，新增缓存回读、循环、目录和实际特殊节点回归。
+响应文件允许指向普通文件的链接。使用同一文件句柄核对类型并读取，拒绝目录、特殊节点、递归引用和读取错误，返回 2。业务文本仍拒绝末级链接。分别覆盖左右文件、FIFO、套接字、响应文件缓存与循环引用。

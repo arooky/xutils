@@ -149,6 +149,13 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             portable.public_text('plain.txt', rb'`\\`')
 
+    def test_public_text_checks_nested_credentials_and_plain_text(self):
+        with self.assertRaisesRegex(ValueError, '敏感字段'):
+            portable.public_text('metadata.json', b'{"items":[{"Access_Token":123}]}')
+        with self.assertRaisesRegex(ValueError, '疑似凭据'):
+            portable.public_text('notes.md', b'Authorization: Bearer example')
+        portable.public_text('notes.md', b'Use the --password option.')
+
     def test_reject_unlicensed_and_private_material(self):
         with self.assertRaisesRegex(ValueError, '第三方许可'):
             portable.check_licenses({}, {'LICENSE': b'MIT', 'dependencies.json': b'{}',

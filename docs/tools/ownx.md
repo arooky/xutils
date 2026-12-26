@@ -15,7 +15,7 @@
 <details>
 <summary>早期方案和版本沿革</summary>
 
-> v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
+> 早期设计。v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
 > v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Windows `ownx dll` 在单 PID 模块枚举超时后、后台线程稍后结束时进程 HANDLE 无人关闭的问题。调用 `process_loaded_module_bounded` 后句柄所有权交给 worker；worker 在枚举返回后、发布完成状态前恰好 `CloseHandle` 一次。调用方无论 Hit / Miss / Timeout 都不再关闭。永久阻塞的枚举继续持有有效 HANDLE，不提前关闭。每 PID 约 200ms 超时、跳过语义、退出码与输出不变（envelope `version` 升为 `0.6.1`）。
 > v0.6.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Linux TCP 端口查询把同一 socket inode 收成一个 PID 的问题。`inode_to_pid` 改为该 inode 对应去重后的多个 PID；`ownx <port>` / `ownx port` 对共享监听 socket 的每个持有进程各生成一条记录，再沿用既有 pid / family / address 排序去重。Windows 端口枚举、UDP、file、dll、pid、service 路径不变，v0.6.1 的句柄所有权修复保持不变。envelope `version` 升为 `0.6.2`。
 > v0.7.0 新增 `ownx socket <pid>`：按进程查看可见 TCP/UDP 端点与 TCP 状态。旧 `ownx pid <pid>` 仍只查 TCP LISTEN，schema 不变。Linux `ownx udp <port>` 对同一 inode 展开全部可见且去重后的持有 PID。不做 kill / release / 全部打开文件 / systemd / macOS 后端。envelope `version` 为 `0.7.0`。
@@ -73,11 +73,11 @@ Linux 先读取 TCP 或 UDP 表。没有匹配记录时，不再遍历进程的�
 
 `ownx --completion bash`、`ownx --completion zsh`、`ownx --completion pwsh` 各自仅输出 UTF-8 脚本，可用等号传值。管理选项须单独使用，缺值、无效值、重复或与查询及其他选项混用均回复中文 stderr、空 stdout、退出 2。写出失败按 0.10.1 处理。`--` 后保留字面路径语义。脚本只提供固定命令、选项和 Shell 名，不运行 ownx 或输入的表达式，不查真实进程、端口、路径或服务。`--` 后不提供本工具候选，不改变用户配置。
 
-验收按本批任务执行。新增本机临时监听、无命中、可见和受限并存、关键错误、诊断分流和脚本生成回归。通过 `xutils-cpp/tests/ownx/completion.py` 让 Bash、Zsh、PowerShell 实际载入产物脚本，核对补全候选和不执行哨兵。无新产品依赖，不改发行配置。
+新增本机临时监听、无命中、可见和受限并存、关键错误、诊断分流和脚本生成回归。通过 `xutils-cpp/tests/ownx/completion.py` 让 Bash、Zsh、PowerShell 实际载入产物脚本，核对补全候选和不执行哨兵。无新产品依赖，不改发行配置。
 
 ## v0.10.4 日常用法
 
-先按本机 TCP 端口查监听者，区分监听、连通性和权限受限的文件占用查询。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
+先按本机 TCP 端口查监听者，区分监听、连通性和权限受限的文件占用查询。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。
 
 ## 1. 一句话定位
 
@@ -1232,7 +1232,7 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 ## 6. 非目标
 
 - ❌ 不杀进程、不释放句柄、不关闭套接字、不发送信号、不 `RmShutdown`、不卸载模块、不停/启服务。
-- ❌ 不做 explain / ancestry / release（后续扩展，§10）。
+- ❌ 不做 explain / ancestry / release（见 §10）。
 - ❌ 不做 Unix socket、SCTP。`ownx socket` 包含该进程可见的 TCP 状态（含 ESTABLISHED），但不是全机连接列表。
 - ❌ 不做 UDP `connect` / 发包探测（那是 portcheck `--udp`）。`ownx udp` 只读本机占用表，不是扫描器。
 - ❌ `ownx pid` 仍只输出 TCP LISTEN，不因 `files` 改口径。`ownx socket` 仍只输出 TCP/UDP 端点。`ownx files` 不列出 `socket:` / `pipe:` / `anon_inode:`，也不列出没有句柄的内存映射与 DLL 映像。不把 `cwd` / `maps` / `exe` 单独追加进 `files`。
@@ -1244,7 +1244,6 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 - ❌ 不做 macOS 真实现（v0.6）。
 - ❌ 不抽取 `xutils-cpp/libs/`（不改 hashx/headx/encx/proctree/watchfile/pidofx 源码与行为）。
 - ❌ 不改 `samples/generate.ps1`、`docs/conventions.md`。
-- ❌ 不必为新标签改 `release-cpp.yml` 的 `ownx-v*` glob。
 - ❌ 不做 man 或 AI 增强层，不安装补全。
 
 ## 7. 架构
@@ -1399,7 +1398,7 @@ xutils-cpp/
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `ownx.exe` |
-| `linux-x64` / `osx-arm64` | `ownx` |
+| `linux-x64` | `ownx` |
 
 ### 9.2 交叉点登记
 
@@ -1409,7 +1408,6 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | 不追加依赖 |
 | `xutils-cpp/apps/ownx` | VERSION 0.9.0；新增 `files`。不改既有子命令的行为与 JSON 形状，不改 v0.6.1 句柄所有权，不改其它工具，不链接 libsystemd，不把 ntdll 未文档化符号写进导入表 |
 | `xutils-cpp/tests/ownx` | 版本断言 0.9.0；保留既有测试。新增 readlink 分类、排序、`files` 命令级用例 |
-| `.github/workflows/release-cpp.yml` | **不改**（`ownx-v*` 已覆盖） |
 | `scripts/smoke.ps1` | 仅 ownx 段：`-V` 断言改为 `0.9.0`；两个平台追加 `files 0` 与持有临时文件的成功路径（ValidateSet 不改） |
 | `README.md` | 仅 ownx 行改为 v0.9.0，说明 `files <pid>` |
 | `samples/generate.ps1` | 不改 |
@@ -1468,7 +1466,7 @@ Linux x64 按 Linux proc_pid_maps(5) 解析五个固定字段（地址、权限�
 
 本补丁不新增命令或字段。成功查询、人读/JSON、quiet/verbose、帮助与版本输出在 C++ 流写入、短写或刷新失败，或底层 C 标准流刷新失败时返回 **1**。标准输出失败只向 stderr 尝试一次诊断，不向 stdout 追加第二份 JSON；stderr 自身失败不递归诊断。既有非零业务退出码（如用法 2、输入 3、资源 4、权限 5）保留原值，不因输出失败覆盖。Linux 默认 SIGPIPE 行为保持，信号终止不强制映射为 1。
 
-原红例为 Windows Release 成功查询（Pidofx 自查询；Ownx 自建 loopback 监听端口）及帮助/版本的真实无读端管道仍退出 0；受控失败、短写、抛错与仅刷新失败流同样复现。回归测试覆盖健康流、成功输出失败以及非零业务码保留；平台验收与证据见 本批记录。
+Windows 通过无读端管道验证查询、帮助和版本命令。另覆盖短写、抛错和刷新失败，保留已有的非零业务退出码。
 
 ## 帮助与有效查询示例补丁 0.10.2
 
@@ -1478,4 +1476,4 @@ Linux x64 按 Linux proc_pid_maps(5) 解析五个固定字段（地址、权限�
 
 `file/files` 帮助明确路径与 PID 的区别，并提供创建临时文件、保持打开、查询、关闭后删除的 PowerShell/POSIX 示例；只清理示例自行创建的资源。测试必须创建受控文件进程并验证目标路径及 PID，不能用不存在资源或 PID 0 冒充成功示例。已有不存在资源/PID 0 负例测试保留，但不再作为根帮助主示例。服务示例是有前提的查询（需已运行且可读的服务）；不自动启停服务。
 
-验收为 Windows/Linux 真实显式 Release 全 CTest、指定本次 BinariesRoot 的 Ownx smoke、新帮助示例及 0.10.1 输出失败回归；保留已有 skip 与所有失败证据。源码版本、fallback、测试、README/smoke 本工具片段同步，独立父复核后才本地集成与附注标签；不 push。详细证据见本批记录 `20261130-ownx-help`。
+在 Windows 和 Linux 使用 Release 构建运行 CTest 和冒烟测试，逐条核对帮助示例。

@@ -103,5 +103,3 @@ python3 -B scripts/delivery.py preview --portable "${portable:?}" --out "${previ
   --date "${suite_date:?}" --sha256 "${sums_sha256:?}"
 python3 -B scripts/publish.py check --stage "${preview:?}" --sha256 "${preview_sha256:?}"
 ```
-
-旧安装器、离线介质和跨版本复验见早期分发记录。

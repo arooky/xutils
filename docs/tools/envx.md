@@ -34,11 +34,11 @@
 
 ## v0.6.2 日常帮助
 
-先列出查询和拆分 PATH 的示例并改用中文栏目。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
+先列出查询和拆分 PATH 的示例并改用中文栏目。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。
 
 ## v0.6.1 兼容补丁
 
-普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+普通文件重定向及双流合写保留实际写入顺序。
 
 ## 1. 一句话定位
 
@@ -679,7 +679,6 @@ envx --file - FOO
 | `samples/generate.ps1` | 改 | 生成 `samples/fixtures/envx/.env` |
 | `README.md` | 改 | envx 行升到 v0.4.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
-| `.github/workflows/release-dotnet.yml` | 不改 | `envx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 
 不改 whichx / kvx / newerx 或其他工具行为与 golden。
@@ -697,7 +696,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | RID | 产物命名 |
 |-----|----------|
 | `win-x64` | `envx.exe` |
-| `linux-x64` / `osx-arm64` | `envx` |
+| `linux-x64` | `envx` |
 
 体积与冷启动预算见 conventions §9.3。构建时从 `Envx.csproj` 的 `<Version>` 生成版本常量，供 `JsonOut.ToolVersion` 引用。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
 
@@ -716,9 +715,9 @@ v0.4 只交付只读 `--file` KEY=VALUE 解析。v0.4.1 不新增 flag，只收�
 
 ## 11. v0.5.1 兼容维护与验收
 
-2026-11-22 实测旧 v0.5.0：U+2003 空行及其缩进注释错误返回 invalid_line/3，违背 §2.2 的 trim 规则；U+00A0、垂直制表与换页同根因。修复行首空白判定为 BCL char.IsWhiteSpace，值不 trim，坏行仍拒绝。不是扩展 dotenv 方言，不改变 export 的空格/TAB 规则、CLI/JSON 字段、退出码和平台承诺。运行时与 JSON 版本为0.5.1。
+v0.5.1 按 `char.IsWhiteSpace` 判断行首空白，覆盖 U+2003、U+00A0、垂直制表符和换页符。空行与缩进注释应跳过，保留值中的空白，坏行仍返回 `invalid_line` 和退出码 3。`export` 后的分隔符仍限于空格和 TAB。
 
-本版必须在 Windows win-x64 与 Linux linux-x64 普通用户完成全 solution Release、显式 Native AOT、version/help、全部七帮助例、严格 UTF-8/文件类型/权限/stdin/输出与合成敏感值黑盒及原 smoke。独立指定产物验收器：`python xutils-dotnet/tests/Envx.Tests/aot_acceptance.py <绝对AOT路径> --fixtures <私有目录> --report <报告路径>`。smoke 的普通构建与 AOT 分别记录实际路径和哈希；零 IL2xxx/IL3xxx、审计开启。旧红新绿、双平台日志和两轮同会话 self-review 见本批记录；macOS 未实跑如实保留。
+本版必须在 Windows win-x64 与 Linux linux-x64 普通用户完成全 solution Release、显式 Native AOT、version/help、全部七帮助例、严格 UTF-8/文件类型/权限/stdin/输出与合成敏感值黑盒及原 smoke。独立指定产物验收器：`python xutils-dotnet/tests/Envx.Tests/aot_acceptance.py <绝对AOT路径> --fixtures <私有目录> --report <报告路径>`。smoke 的普通构建与 AOT 分别记录实际路径和哈希；零 IL2xxx/IL3xxx、审计开启。
 
 ## v0.6.0 定稿：任务帮助、终端与脚本接入
 
@@ -750,4 +749,4 @@ v0.6.0 根帮助七条例子为`envx PATH`、`envx --split PATH`、`envx --file 
 
 Windows/Linux全.NET Release、原生AOT、原工具smoke、帮助例子、两任务/负例、三shell真实消费；Windows CP936/65001×native/pwsh stdout/stderr独立/混合重定向/UTF8精确字节与宿主保护，真实CONIN键盘事件、EOF/Ctrl+C。私有环境只传合成变量/必要系统启动变量，不读取或记录宿主秘密，不操作User/Machine；输入坏UTF8、BOM、空值、重复键、含NUL/换行数据和资源类型负例明确按既有方言验证。单一配置整表内存随实际输入/映射增长，本版不凭空设新大小阈值或承诺不受内存限制。
 
-非BMP屏幕观察器glyph限制继续明确，以UTF16后端和精确UTF8字节另证。共享SDK/私有zsh由父统一回收；父独立严格产物smoke入口dc9e2f7对齐版本后终验，本产品不混入未集成共享workflow。
+Windows 控制台的 UTF-16 输出和重定向字节分别验证。字节正确无法保证所有终端都能显示非 BMP 字形。

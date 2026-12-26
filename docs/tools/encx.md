@@ -17,6 +17,7 @@
 - 以转为系统路径前的原始 UTF-8 字节计。单项不含终止 NUL 最多 96 KiB，可以容纳 [Windows 扩展路径](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)约 32767 个 UTF-16 单元转为 UTF-8 时所需的空间（每单元至多 3 字节），也覆盖 [Linux PATH_MAX](https://github.com/torvalds/linux/blob/master/include/uapi/linux/limits.h)。系统和文件系统仍可拒绝更短的路径。
 - 整单含全部 NUL 最多 16 MiB（256 个 64 KiB 读块），最多 100000 项，重复项逐项计。16 MiB 可容纳 100000 个平均占用约 167 字节的记录，另限项数以防极短路径生成数百万个结果对象。上限仅约束清单输入，不含目录展开、文件内容及输出开销。超过任一上限返回 `invalid_path` / 3 和相应上限，`result=null`。按完整 NUL 记录拆批，每批独立核对结果与退出码。
 - 先检查用法和来源。普通文件在已校验的同一句柄上先查大小，超过整单上限直接拒绝。实际读取也累计计量，标准输入不必读到超限数据的结尾。沿用非法编码优先于空项的分类，末项先验 UTF-8 再判断是否缺 NUL。读取失败按 `io_error` / 1 处理，不把失败当空清单。不再同时分配全清单字节数组和路径数组。
+- 用 16,385 项重复路径对照普通 Release 构建的资源开销。每项路径 175 字节，另加一个 NUL 分隔符。
 - 验收核对单项、累计和项数恰到上限及超一，文件和标准输入跨块 UTF-8、空项、读取失败、畸形末项与重复路径。另用相同普通 Release 输入对照峰值工作集与读取量，区分成功路径和超限拒绝。
 
 ### v0.13.1 批量备份写入保护
@@ -40,13 +41,13 @@
 
 ## v0.12.2 日常用法
 
-区分只读检查和原地改写，说明短文本推断的不确定性及不符合预期时的退出码。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
+区分只读检查和原地改写，说明短文本推断的不确定性及不符合预期时的退出码。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。
 
 ## v0.12.1 用法错误与控制台状态
 
 Windows 在正常退出、帮助及参数错误时，先刷新标准流再恢复此前切换的输入与输出代码页。重定向的文本仍为 UTF-8，不对原始转换数据做二次编码。
 
-CLI11 参数解析失败时，普通诊断保留底层原因，补充中文修正提示和帮助入口。默认入口提示直接给出文件。生成补全或手册失败时仍只向 stderr 报错。机器错误内容和退出码不变。见本次验收。
+CLI11 参数解析失败时，普通诊断保留底层原因，补充中文修正提示和帮助入口。默认入口提示直接给出文件。生成补全或手册失败时仍只向 stderr 报错。机器错误内容和退出码不变。
 
 ## v0.12.0：默认只读检查与日常帮助
 
@@ -56,7 +57,7 @@ CLI11 参数解析失败时，普通诊断保留底层原因，补充中文修�
 
 根帮助只介绍用途、默认检查、几个独立操作和最常用例子；完整编码列表、具体转换限制、JSON字段和通用退出码放在对应子帮助或手册。检查/查找特有0/1含义在相应帮助解释。根和各操作至少两条真实例逐条测试，不依赖仓库samples路径才能理解；测试自行准备示例文件。补全同时覆盖默认文件和显式操作，同名/减号名/引用路径不得被误执行。
 
-本版不新增编码或自动检测范围，不改变exact往返、转换写回及F01文件保全契约，不增加交互确认或统一总命令。旧版 0.11.2 的交付记录保留在历史附录；本版验收前不宣称已交付。
+本版不新增编码或自动检测范围，不改变exact往返、转换写回及F01文件保全契约，不增加交互确认或统一总命令。
 
 本版安全补充：POSIX 文件读取采用 `O_NONBLOCK` 打开，并对同一打开句柄执行 `fstat` 后读取，消除预检查后路径被换成 FIFO 导致永久等待的窗口。普通文件的检测与转换结果不变，非普通文件仍按原 `io_error` / 1 拒绝；不承诺正在被其他进程写入的普通文件具有快照一致性。Linux 确定性链接包装回归在生产 `open` 前将普通文件换成 FIFO，必须及时返回失败；该测试不修改生产构建的系统调用。
 
@@ -738,7 +739,7 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 
 ### 8.3 smoke
 
-`scripts/smoke/tools.ps1` 已登记 `encx`。`scripts/smoke/cases/encx.ps1` 检查 `-V` 输出 `encx 0.13.2`。其余检查包括 inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.13.2`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。旧版 `release-cpp.yml` 已移除。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
+`scripts/smoke/tools.ps1` 已登记 `encx`。
 
 ## 9. 发布
 
@@ -751,7 +752,7 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 | 目标 | 产物命名 |
 |------|----------|
 | `win-x64` | `encx.exe` |
-| `linux-x64` / `osx-arm64` | `encx` |
+| `linux-x64` | `encx` |
 
 ### 9.2 交叉点登记
 
@@ -760,7 +761,6 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 | `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | convert 显式 CP932 / Windows-1252 及别名、固定 iconv 名、exact 往返与未分配字节守卫、输出/写回安全、帮助、man、三套补全与回归；版本 0.12.0。保留 ISO-8859-1 / Shift_JIS 与其它既有回归，不扩检测或其它命令白名单 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改（已有 libiconv） |
-| `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
 | `scripts/smoke.ps1` | 只改 encx 段：版本期望 0.12.0，并覆盖 CP932 / Windows-1252 显式转换、别名与未分配字节拒绝，保留 Shift_JIS 及既有检查。不改其它工具 |
 | `README.md` | 目录表 encx 行更新至本版实际验收状态 |
 | `docs/tools/encx.md` | 同步 v0.11 显式转换范围、后端限制、版本、示例、测试与发布门禁；保留 v0.10 历史记录 |

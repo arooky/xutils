@@ -1,6 +1,6 @@
-# Whichx JSON 契约试点
+# Whichx JSON 契约检查
 
-本试点将 Whichx 0.7 已有输出约定保存为 [JSON Schema 2020-12](../schemas/whichx-output.schema.json)，用于校验默认查询、显式 `resolve`、`path` 和 JSONL 单行。试点基于 0.7.0，无新增输出字段、运行时依赖或版本标签。0.7.1 和 0.7.2 沿用同一结构。
+用 [JSON Schema 2020-12](../schemas/whichx-output.schema.json) 校验 Whichx 的默认查询、显式 `resolve`、`path` 和 JSONL 单行输出。检查时同时核对程序版本、执行参数和退出码。
 
 ## 结构与业务边界
 
@@ -26,6 +26,6 @@ Schema 约束必需字段、类型、已定义枚举、成功/失败结构、未
 python scripts/dotnet-toolchain.py --work <私有工具链目录> run -- test xutils-dotnet/tests/Whichx.Tests/Whichx.Tests.csproj -c Release --filter FullyQualifiedName~JsonSchemaContractTests
 ```
 
-默认调用真实进程内 CLI，并使用统一的环境/Console 锁。设置子进程环境变量 `XUTILS_WHICHX_SCHEMA_EXE` 为本平台、绝对路径的 Whichx Native AOT 实物后，同一组测试改为启动该实物，使用自建 PATH 和候选文件，独立捕获双流和退出码；30 秒超时终止本次进程树。该变量只用于验收，不是产品配置。全 solution、双平台 AOT、smoke 和实际跳过记录见本批记录。
+默认调用真实进程内 CLI，并使用统一的环境/Console 锁。设置子进程环境变量 `XUTILS_WHICHX_SCHEMA_EXE` 为本平台、绝对路径的 Whichx Native AOT 实物后，同一组测试改为启动该实物，使用自建 PATH 和候选文件，独立捕获双流和退出码；30 秒超时终止本次进程树。该变量只用于验收，不是产品配置。
 
 修改 Schema 或输出模型时同时运行正负例。故意损坏的输出必须失败，合法扩展字段和后续 patch 版本样本必须成功；不能仅以“可解析为 JSON”代替契约验证。新增工具接入另按实际输出模型定范围，不直接复制 Whichx 的 JSONL 或错误语义。
