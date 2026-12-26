@@ -1,4 +1,4 @@
-# sizex · 找出目录里最大的文件
+# 用 sizex 找出目录里最大的文件
 
 磁盘快满时，先查一个目录的总量，再看哪些文件贡献最大。把 `demo` 换成要检查的目录。
 
@@ -64,5 +64,3 @@ if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($xutilsCompletion -join "`n"
 输入 `sizex --top-files 3 --top-by a` 后按 Tab 可补成 `allocated`。单独的 `--` 之后不再提示选项。补全脚本不会在按 Tab 时运行 sizex。
 
 要区分空目录和零字节文件，可用 [emptyx](emptyx.md) 进一步筛选。
-
-[完整参数、结果与退出码](../../tools/sizex.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

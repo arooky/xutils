@@ -1,4 +1,4 @@
-# diffline · 定位两份文本的首处差异
+# 用 diffline 定位两份文本的首处差异
 
 在 `before.txt` 里分两行写入 `alpha` 和 `beta`。复制为 `after.txt`，只将第二行改成 `gamma`。
 
@@ -40,5 +40,3 @@ diffline --json before.txt after.txt
 将参数写入 `args.rsp`，在命令行用 `@args.rsp` 读取。嵌套的文件名也从当前工作目录查找。Unix 先进入链接指向的目录再处理 `..`。要比较文件名本身以 `@` 开头的文件，请把 `@left.txt` 与 `@right.txt` 放在命令行的 `--` 后。
 
 一次命令的响应文件合计最多 8 MiB、65,536 个分词、4,096 次引用。重复引用也计入，超限返回 2。遇到限制时可去掉重复引用、缩短清单或分批运行。
-
-[完整参数、结果与退出码](../../tools/diffline.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

@@ -1,85 +1,137 @@
 # xutils
 
-xutils 是一组用于 Windows 和 Linux 的命令行工具。你可以用它查找文件、分析日志、定位占用端口的进程，也可以把多条命令接成一条管道。30 个命令都能单独安装，提供中文帮助和 JSON 输出。
+xutils 是一组用于文件处理、日志分析和系统诊断的命令行工具，支持 Windows 和 Linux。
 
-## 用法
-
-整理路径时，`pathx` 只处理输入的文字，文件可以还不存在。
+两台机器导出的 CSV 看起来一样。`encx` 显示了编码和换行符的差异。
 
 ```console
-$ pathx normalize 'draft/../report.csv'
-report.csv
+$ encx -q local.csv export.csv
+local.csv utf-8 lf
+export.csv utf-8-bom crlf
 ```
 
-从网址中取出主机名。`urlx` 在本地解析网址，`jsoncheck` 从结果中读取指定字段。
+定时导出时，可以让 `waitx` 等到文件大小和修改时间连续两秒不变，再调用 `encx` 检查。等待上限为 30 秒。
 
-```console
-$ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result/host -
-"example.org"
+```sh
+waitx -q file export.csv --stable-for 2s --timeout 30s -- encx -q export.csv
 ```
-
-| 想做什么 | 运行 |
-| --- | --- |
-| 查出哪个进程在监听 TCP 8080 | `ownx 8080` |
-| 找到当前目录中最近修改的 5 个文件 | `recentx --type file --top 5 .` |
-| 查看当前仓库最近 5 次提交 | `gitrecent --limit 5` |
-
-各命令的参数和示例见 `--help`。
 
 ## 安装
 
-日常使用推荐通过包管理器安装和更新。第一次使用先按系统添加软件源。只需要一个命令时，指定它的包名即可。
+### Windows
 
-| 系统 | 只安装 `ownx` | 安装整套 |
-| --- | --- | --- |
-| [Windows（Scoop）](docs/user/install.md#windows) | `scoop install xutils/ownx` | `scoop install xutils/xutils-all` |
-| [Linux（APT）](docs/user/install.md#linux) | `sudo apt install xutils-ownx` | `sudo apt install xutils-all` |
+在 PowerShell 中使用 Scoop。首次安装时先添加软件源。
 
-要运行上面的网址示例，分别安装 `urlx` 和 `jsoncheck`。Windows 的包名以 `xutils/` 开头，Linux 的包名以 `xutils-` 开头。
+```powershell
+scoop bucket add xutils https://github.com/arooky/xutils.git
+scoop install xutils/encx xutils/waitx
+```
 
-临时使用或离线运行，可以在 [Releases](https://github.com/arooky/xutils/releases/latest) 选择 Windows x64 的 ZIP 或 Linux x64 的 tar.gz。按[便携包说明](docs/user/install.md#便携包)校验并解压，从 `bin` 目录运行。系统要求、更新和卸载见[安装指南](docs/user/install.md)。
+安装整套工具用 `scoop install xutils/xutils-all`。
 
-## 命令一览
+### Linux
 
-| 命令 | 用途 |
+<details>
+<summary>首次安装时添加 xutils APT 软件源</summary>
+
+<!-- xutils:apt (scripts/dev.py sync-apt) -->
+
+适用于 amd64。需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。
+
+从独立可信渠道核对主密钥的完整指纹。无法确认时请停止。
+
+在 Bash 提示时粘贴核实过的 40 位十六进制指纹，不含空格。
+
+首次添加前，检查 `/etc/apt/sources.list` 和 `/etc/apt/sources.list.d/` 里的 `.list`、`.sources` 文件。若已有 `https://arooky.github.io/xutils/apt`，先核对地址和 `Signed-By`，避免重复添加。以下命令先验证主密钥和索引签名，写入时保留已有文件。
+
+```bash
+(
+  set -euo pipefail
+  read -r -p "xutils APT 主密钥指纹： " expected < /dev/tty
+  expected=${expected^^}
+  [[ "$expected" =~ ^[A-F0-9]{40}$ ]] || {
+    echo '需要完整的 40 位主密钥指纹。' >&2
+    exit 1
+  }
+  key=/etc/apt/keyrings/xutils.gpg
+  source_file=/etc/apt/sources.list.d/xutils.sources
+  for target in "$key" "$source_file"; do
+    [[ ! -e "$target" && ! -L "$target" ]] || {
+      printf '已有文件或链接，请先核对 %s\n' "$target" >&2
+      exit 1
+    }
+  done
+  tmp=$(mktemp -d)
+  trap 'rm -rf -- "$tmp"' EXIT
+  curl -fsSL --proto '=https' https://arooky.github.io/xutils/apt/xutils.gpg -o "$tmp/xutils.gpg"
+  primary=$(gpg --no-options --homedir "$tmp" --batch --with-colons --show-keys "$tmp/xutils.gpg" |
+    awk -F: '$1 == "pub" {n++; main=1} $1 == "sub" {main=0}
+      $1 == "fpr" && main {print $10; main=0}
+      END {if (n != 1) exit 1}')
+  [[ "$primary" == "$expected" ]] || {
+    echo '主密钥指纹不符，已停止安装。' >&2
+    exit 1
+  }
+  curl -fsSL --proto '=https' https://arooky.github.io/xutils/apt/dists/stable/InRelease -o "$tmp/InRelease"
+  gpgv --keyring "$tmp/xutils.gpg" "$tmp/InRelease"
+  cat > "$tmp/xutils.sources" <<'EOF'
+Types: deb
+URIs: https://arooky.github.io/xutils/apt
+Suites: stable
+Components: main
+Architectures: amd64
+Signed-By: /etc/apt/keyrings/xutils.gpg
+EOF
+  put_new() (
+    target=$2
+    staged=$(sudo mktemp -- "${target%/*}/.xutils.XXXXXXXXXX")
+    trap 'sudo rm -f -- "$staged"' EXIT
+    sudo install -m 0644 -- "$1" "$staged"
+    sudo ln -T -- "$staged" "$target"
+  )
+  sudo mkdir -p -- /etc/apt/keyrings /etc/apt/sources.list.d
+  put_new "$tmp/xutils.gpg" "$key"
+  put_new "$tmp/xutils.sources" "$source_file"
+  sudo apt update -o APT::Update::Error-Mode=any
+)
+```
+
+如命令报错，请停止安装，检查网络、系统时间和 xutils APT 主密钥指纹。写入中断时，公钥可能已就位。若仅最后的 `apt update` 失败，两份文件都已写入，排除故障后只需重试更新。请先核对已有文件的来源和内容，不要直接覆盖或跳过签名检查。
+
+<!-- /xutils:apt -->
+
+</details>
+
+```sh
+sudo apt install xutils-encx xutils-waitx
+```
+
+安装整套工具用 `sudo apt install xutils-all`。
+
+### 便携包
+
+[Releases](https://github.com/arooky/xutils/releases/latest) 提供 Windows 和 Linux 的 x64 便携包。系统要求与校验方法见[安装指南](docs/user/install.md)。
+
+## 命令
+
+用 `--help` 查看中文帮助和示例，用 `--json` 将结果交给脚本处理。
+
+| 用途 | 命令 |
 | --- | --- |
-| `recentx` | 按时间查找最近改动的文件 |
-| `sizex` | 统计文件和目录大小，按需查看磁盘占用 |
-| `emptyx` | 列出空目录和零字节文件 |
-| `newerx` | 比较两个文件或目录的修改时间 |
-| `watchfile` | 监视文件变化，可在变化后运行命令 |
-| `headx` | 根据文件头识别文件类型 |
-| `hashx` | 计算文件哈希，核对文件和目录清单 |
-| `encx` | 识别或转换文本编码和换行符 |
-| `diffline` | 逐行比较两份文本，汇总差异 |
-| `linex` | 统计行数、行长和文本大小 |
-| `logx` | 筛选、合并和跟踪日志，按时间或字段统计 |
-| `jsoncheck` | 校验 JSON 或 JSONL，按路径取值和比较结构 |
-| `kvx` | 读取和比较配置，检查缺失、重复和类型错误 |
-| `envx` | 查询环境变量和 PATH 条目 |
-| `driftx` | 检查环境要求，比较两次环境快照 |
-| `pathx` | 整理、转换和比较路径，按需解析实际文件位置 |
-| `whichx` | 按 PATH 查找程序，核对同名文件的优先顺序 |
-| `ownx` | 查找占用端口等资源的进程 |
-| `pidofx` | 按进程名查找 PID |
-| `proctree` | 查看进程树，追溯父进程 |
-| `urlx` | 在本机拆分、编解码和重建网址 |
-| `dnsx` | 查询 DNS 记录，比较解析结果 |
-| `portcheck` | 检查指定的 TCP 或 UDP 目标是否可达 |
-| `runx` | 记录命令输出和退出状态，比较两次运行结果 |
-| `timex` | 测量命令运行时间，汇总多次测量结果 |
-| `waitx` | 等待文件、服务或进程满足指定条件 |
-| `retryx` | 按间隔或退避策略重试失败的命令 |
-| `exitx` | 解释退出码，或运行命令后解释其退出状态 |
-| `gitrecent` | 汇总近期提交，查看变更涉及的作者和文件 |
-| `gitwhy` | 查找改动过某个文件或某行代码的提交 |
+| 文件与目录 | `recentx` 找最近改动的文件<br>`sizex` 统计大小和磁盘占用<br>`emptyx` 找空目录和空文件<br>`newerx` 比较修改时间<br>`watchfile` 监视文件变化 |
+| 文件内容 | `headx` 识别文件格式<br>`hashx` 校验文件和目录<br>`encx` 检查或转换编码与换行符 |
+| 文本与日志 | `diffline` 比较文本差异<br>`linex` 统计行数和行长<br>`logx` 筛选、跟踪和汇总日志 |
+| 配置与环境 | `jsoncheck` 校验 JSON、按路径取值<br>`kvx` 读取和比较配置<br>`envx` 查询环境变量<br>`driftx` 比较环境快照 |
+| 路径与程序 | `pathx` 拆分、转换和比较路径<br>`whichx` 查找程序并解释命中顺序 |
+| 进程 | `ownx` 查找占用端口或文件的进程<br>`pidofx` 按名称查进程号<br>`proctree` 追溯父子进程 |
+| 网络 | `urlx` 解析和编解码网址<br>`dnsx` 查询和比较 DNS 记录<br>`portcheck` 检测端口连通性 |
+| 运行命令 | `runx` 记录并比较运行结果<br>`timex` 计时<br>`waitx` 等待条件满足<br>`retryx` 在失败后重试<br>`exitx` 解释退出码 |
+| Git | `gitrecent` 汇总近期提交<br>`gitwhy` 追溯文件或某行代码的改动 |
 
 ## 参与开发
 
-报告问题时，请附上操作系统、工具版本、能复现问题的最短命令和预期结果。示例里的路径、日志和令牌请先脱敏。
-
-修改命令前，先查阅对应的[工具设计](docs/tools/)。在仓库根目录运行 `python -B scripts/dev.py check` 检查开发环境，再按[构建与测试说明](docs/development/README.md)验证改动。修复缺陷时，请一并提供能重现问题的测试。
+报告问题时，请附上系统、工具版本、复现命令、预期和实际结果。请先移除日志中的敏感信息。提交修复时，请带上能复现问题的测试。各工具的构建方式见[开发指南](docs/development/README.md)。
 
 ## 许可
 
-xutils 采用 [MIT 许可](LICENSE)。随包提供的第三方组件各自适用原许可，许可文本和来源随工具一同分发。
+xutils 采用 [MIT 许可](LICENSE)。第三方组件的许可文本随包提供。

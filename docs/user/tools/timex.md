@@ -1,4 +1,4 @@
-# timex · 测量命令耗时
+# 用 timex 测量命令耗时
 
 先用本机 Git 试一次。`--` 后面是被测程序及其参数。
 
@@ -39,5 +39,3 @@ timex --json --child-output-dir . -- git --version
 用 `timex --timeout 5s -- git --version` 限制单轮耗时。单轮到期返回 124，用户取消返回 1。启动前已检测到取消或到期时，当前轮不会启动。已启动的命令可能已经写入文件，重试前请先检查。
 
 `--timeout` 和 `--min-time` 的累计时长至少为 0.0001ms。更小的时长会返回 3，预热也不会执行。
-
-[完整参数、结果与退出码](../../tools/timex.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

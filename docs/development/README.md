@@ -1,6 +1,6 @@
-# 开发导航
+# 参与开发
 
-使用命令请看[入门示例](../user/README.md)。准备修改代码时，先选择一个工具，确认它的用法、实现和测试位置。
+修复问题时，请在变更中附上能复现问题的最小用例。修改参数、默认行为或输出时，同时调整命令帮助和相应的[使用说明](../user/README.md)。
 
 ## 从单个工具开始
 
@@ -13,8 +13,6 @@ python -B scripts/dev.py test whichx --dry-run
 ```
 
 [开发任务与可选 mise 配置](mise.md)说明如何从任意目录调用、选定单品或技术栈、构建全套及生成本地预览。使用 mise 时可把前缀 `python -B scripts/dev.py` 换成 `mise run`。项目只声明 Python 和 Go 版本及开发工作目录，.NET SDK 准备与 C++ 依赖仍使用各自原有入口。
-
-普通推送没有 CI 入口。已有面向 master 的 PR 时，向其源分支推送会更新 PR，启用 Actions 后按差异选择检查。需要双平台候选时，按[手动候选说明](../workflow/ci.md#获取手动候选)核对来源与校验值。候选不会自动发布。
 
 ## 找到对应的设计和测试
 
@@ -29,16 +27,14 @@ python -B scripts/dev.py test whichx --dry-run
 
 新克隆先检查源码版本。版本与标签、技能镜像、分发包、工具链和三栈实物的检查入口见[本地持续回归](testing.md)。
 
-| 技术栈 | 实现和测试 | 开发环境 |
-| --- | --- | --- |
-| C# | [源码](../../xutils-dotnet/src/) · [测试](../../xutils-dotnet/tests/) | [固定 SDK 与 Native AOT](dotnet-toolchain.md) |
-| Go | [命令](../../xutils-go/cmd/) · [实现和测试](../../xutils-go/internal/) | [测试、竞争检测和漏洞检查](go-quality.md) |
-| C++ | [应用](../../xutils-cpp/apps/) · [库](../../xutils-cpp/libs/) · [测试](../../xutils-cpp/tests/) | [CMake、vcpkg 与检测器](cpp-quality.md) |
+| 技术栈 | 项目 | 测试 | 开发环境 |
+| --- | --- | --- | --- |
+| C# | [xutils-dotnet](../../xutils-dotnet/) | [tests](../../xutils-dotnet/tests/) | [固定 SDK 与 Native AOT](dotnet-toolchain.md) |
+| Go | [xutils-go](../../xutils-go/) | [internal](../../xutils-go/internal/) | [测试、竞争检测和漏洞检查](go-quality.md) |
+| C++ | [xutils-cpp](../../xutils-cpp/) | [tests](../../xutils-cpp/tests/) | [CMake、vcpkg 与检测器](cpp-quality.md) |
 
 [开发脚本](../../scripts/README.md)提供专项检查入口。需要文件样本时，可用[样本生成器](../../samples/generate.ps1)在独立目录创建，避免将实际用户数据带入测试。
 
 ## 维护资料
 
-评估后续改动时可查[维护目标](maintenance.md)。
-
-使用编码助手时可查 [AGENTS.md](../../AGENTS.md)。
+评估后续改动时可查[维护目标](maintenance.md)。使用编码助手时可查 [AGENTS.md](../../AGENTS.md)。

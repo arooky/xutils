@@ -1,12 +1,19 @@
-# 添加 xutils APT 软件源
+适用于 amd64。需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。
 
-需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。先从独立可信渠道确认 xutils APT 主密钥的完整指纹为 `@FINGERPRINT@`。无法确认时请停止。
+从独立可信渠道核对主密钥的完整指纹。无法确认时请停止。
 
-首次添加前，检查 `/etc/apt/sources.list` 和 `/etc/apt/sources.list.d/` 里的 `.list`、`.sources` 文件。若已有 `@SITE@/apt`，先核对地址和 `Signed-By`，避免重复添加。下面的命令只检查两个写入目标是否存在，核对唯一主密钥和软件源签名后才写入。
+@KEY_HINT@
+
+首次添加前，检查 `/etc/apt/sources.list` 和 `/etc/apt/sources.list.d/` 里的 `.list`、`.sources` 文件。若已有 `@SITE@/apt`，先核对地址和 `Signed-By`，避免重复添加。以下命令先验证主密钥和索引签名，写入时保留已有文件。
 
 ```bash
 (
   set -euo pipefail
+  @EXPECTED@
+  [[ "$expected" =~ ^[A-F0-9]{40}$ ]] || {
+    echo '需要完整的 40 位主密钥指纹。' >&2
+    exit 1
+  }
   key=/etc/apt/keyrings/xutils.gpg
   source_file=/etc/apt/sources.list.d/xutils.sources
   for target in "$key" "$source_file"; do
@@ -22,7 +29,7 @@
     awk -F: '$1 == "pub" {n++; main=1} $1 == "sub" {main=0}
       $1 == "fpr" && main {print $10; main=0}
       END {if (n != 1) exit 1}')
-  [[ "$primary" == '@FINGERPRINT@' ]] || {
+  [[ "$primary" == "$expected" ]] || {
     echo '主密钥指纹不符，已停止安装。' >&2
     exit 1
   }

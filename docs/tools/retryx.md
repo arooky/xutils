@@ -2,8 +2,6 @@
 
 > 状态：v0.4.3 时长校验和取消报告补丁 · 技术栈：Go · 版本目标：0.4.3
 
-[日常用法与示例](../user/tools/retryx.md) · [源码版本核对](../workflow/version-index.md)
-
 ## v0.4.3 时长校验
 
 `--delay`、`--max-delay`、`--timeout`、`--timeout-total` 及其短选项按 §3.2 的默认值和 Go 时长语法处理。每次提供的值都必须有效。重复指定合法值时沿用最后一个。显式空串（含等号后留空和独立空参数）、纯空白、格式错误、溢出或负时长均在查找命令前返回 3，JSON 为 `invalid_input` 且 `result=null`。选项末尾缺值或紧跟分隔符 `--` 返回 2（`usage_error`）。分隔符后的参数原样传递。`--retry-on-stderr` 的空串仍表示关闭匹配。

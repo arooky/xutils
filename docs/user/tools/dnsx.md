@@ -1,4 +1,4 @@
-# dnsx · 核对域名解析结果
+# 用 dnsx 核对域名解析结果
 
 如果应用连接到了意外的地址，先查看当前系统给出的解析结果。用 `localhost` 试一下，也可以替换为自己的域名。
 
@@ -51,5 +51,3 @@ dnsx --server 127.0.0.1:5353 --type A --repeat 3 --timeout 1s --json demo.test
 单次查询收到完整应答但没有所选类型的记录时，退出 1。加上 `--json`，可以看到 `error.code` 为 `no_records`，`result.records` 为 `[]`。批量查询中对应的行也返回空数组。查询失败（`lookup_failed`）同样退出 1，请按错误码区分原因。查询超时（`timeout`）退出 124。
 
 `--repeat 2` 比较两次查询的记录集合。没有所选类型的记录（NODATA）和域名不存在（NXDOMAIN）都按空集合比较。两次都为空时，`result.match` 为 true，退出 0。此时 `result.records` 和每次尝试的 `records` 都是 `[]`。脚本请检查退出码和 `result.match`，不要用 `null` 判断是否匹配。
-
-[完整参数、结果与退出码](../../tools/dnsx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

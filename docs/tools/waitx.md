@@ -2,8 +2,6 @@
 
 > 状态：v0.11.3 HTTP 响应完整性与正文窗口 · 技术栈：Go · 版本目标：0.11.3
 
-[日常用法与示例](../user/tools/waitx.md) · [源码版本核对](../workflow/version-index.md)
-
 ## v0.11.3 HTTP 响应完整性与正文窗口
 
 用本机回环桩声明 15 字节的正文，只发 7 字节后断开。Windows curl 8.23.0 的 `curl URL` 会写出这 7 字节并返回 18，`curl -I URL` 改发 HEAD，收到响应头即返回 0。正常发送 503 和完整正文时，curl 默认也返回 0。Waitx 继续用状态码判断就绪，默认 GET 还要求正文正常读完。服务只提供长连接时，如支持 HEAD，可以显式用 `waitx --once --method HEAD http URL`。

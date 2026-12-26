@@ -1,52 +1,40 @@
-# 使用 xutils
+# 命令参考
 
-xutils 包含 30 个独立命令，可以按需安装，也可以整套安装。直接调用工具名，无需在前面加 `xutils`。
-
-[按任务找工具](tasks.md) · [Windows 安装](install.md#windows) · [Linux 安装](install.md#linux) · [便携包](install.md#便携包) · [更新与卸载](install.md)
-
-## 第一次运行
-
-在 Bash 或 PowerShell 7.4 及以上版本中，按已安装的工具任选一个例子。下面的命令都可以离线运行，无需准备文件。
-
-```sh
-pathx normalize 'draft/../report.csv'
-```
-
-[pathx](tools/pathx.md) 将 `draft/..` 这段往返路径消去，输出 `report.csv`。它只整理路径字符串，不会创建或重命名文件。
-
-```sh
-exitx 124
-```
-
-[exitx](tools/exitx.md) 列出 `124` 的常见含义，例如等待超时。查询本身成功，退出码为 `0`。
-
-## 从一条链接中提取主机名
-
-先看 [urlx](tools/urlx.md) 如何在本机拆分地址。单引号能防止 shell 把 `&` 当作控制符。这个命令不会访问网站。
-
-```sh
-urlx --json 'https://example.org/docs?q=hello&lang=zh'
-```
-
-在输出的 `result` 对象中找到 `host`。如果只想要主机名，把输出交给 [jsoncheck](tools/jsoncheck.md) 读取这个字段。
-
-```sh
-urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /result/host -
-```
-
-结果是 JSON 字符串 `"example.org"`，包含引号。末尾的 `-` 让 `jsoncheck` 从管道读入数据。实际地址中可能有账号或令牌，分享输出前请先核对。
+| 用途 | 命令 | 功能 |
+| --- | --- | --- |
+| 文件与目录 | [recentx](tools/recentx.md) | 找最近改动的文件 |
+|  | [sizex](tools/sizex.md) | 统计大小和磁盘占用 |
+|  | [emptyx](tools/emptyx.md) | 找空目录和空文件 |
+|  | [newerx](tools/newerx.md) | 比较修改时间 |
+|  | [watchfile](tools/watchfile.md) | 监视文件变化 |
+| 文件内容 | [headx](tools/headx.md) | 识别文件格式 |
+|  | [hashx](tools/hashx.md) | 校验文件和目录 |
+|  | [encx](tools/encx.md) | 检查或转换编码与换行符 |
+| 文本与日志 | [diffline](tools/diffline.md) | 比较文本差异 |
+|  | [linex](tools/linex.md) | 统计行数和行长 |
+|  | [logx](tools/logx.md) | 筛选、跟踪和汇总日志 |
+| 配置与环境 | [jsoncheck](tools/jsoncheck.md) | 校验 JSON、按路径取值 |
+|  | [kvx](tools/kvx.md) | 读取和比较配置 |
+|  | [envx](tools/envx.md) | 查询环境变量 |
+|  | [driftx](tools/driftx.md) | 比较环境快照 |
+| 路径与程序 | [pathx](tools/pathx.md) | 拆分、转换和比较路径 |
+|  | [whichx](tools/whichx.md) | 查找程序并解释命中顺序 |
+| 进程 | [ownx](tools/ownx.md) | 查找占用端口或文件的进程 |
+|  | [pidofx](tools/pidofx.md) | 按名称查进程号 |
+|  | [proctree](tools/proctree.md) | 追溯父子进程 |
+| 网络 | [urlx](tools/urlx.md) | 解析和编解码网址 |
+|  | [dnsx](tools/dnsx.md) | 查询和比较 DNS 记录 |
+|  | [portcheck](tools/portcheck.md) | 检测端口连通性 |
+| 运行命令 | [runx](tools/runx.md) | 记录并比较运行结果 |
+|  | [timex](tools/timex.md) | 计时 |
+|  | [waitx](tools/waitx.md) | 等待条件满足 |
+|  | [retryx](tools/retryx.md) | 在失败后重试 |
+|  | [exitx](tools/exitx.md) | 解释退出码 |
+| Git | [gitrecent](tools/gitrecent.md) | 汇总近期提交 |
+|  | [gitwhy](tools/gitwhy.md) | 追溯文件或某行代码的改动 |
 
 ## 放进脚本前
 
-- 用 `--version` 核对实际运行的工具版本，用 `--help` 看参数和示例。有子命令时，可继续查 `pathx normalize -h` 这样的分项帮助。完整内置手册的入口因工具而异，例如 `whichx man`、`pathx man`、`proctree --man`。
-- 用 `--json` 获取结构化结果。诊断信息写入标准错误，解析时请与标准输出分开。多条结果的格式见各工具手册。
-- 用 `--no-color` 禁用颜色。工具也会识别 `NO_COLOR` 和非终端输出。需要静默运行或预演时，先看该命令是否支持 `--quiet` 或 `--dry-run`。
-- 退出码 `0` 通常表示成功。`1` 的含义取决于命令，例如 [diffline](tools/diffline.md) 用它表示两份文本有差异。常见错误有 `2` 用法错误、`3` 输入无效、`4` 资源不存在、`5` 权限不足和 `124` 超时。其他取值请查对应工具手册和[退出码规范](../conventions.md#2-退出码)。
+结果写入标准输出，诊断信息写入标准错误。`--json` 返回结构化结果。管道末端的退出码不代表每个命令都成功。
 
-单条命令结束后，在 Bash 里立即读取 `$?`，在 PowerShell 里读取 `$LASTEXITCODE`。管道最后一条命令成功，上游仍可能失败。Bash 可在管道后立即用 `printf '%s\n' "${PIPESTATUS[@]}"` 依次查看每一段的退出码。
-
-## 常见任务
-
-[路径与文件](tasks.md#路径与文件) · [文本与配置](tasks.md#文本与配置) · [进程与网络](tasks.md#进程与网络) · [执行与环境检查](tasks.md#执行与环境检查) · [Git 查询](tasks.md#git-查询)
-
-遇到找不到命令、版本不符或中文乱码，请看[安装与排错](install.md#排错)。想组合使用多个命令，可以从[六个跨工具练习](task-chains.md)任选一项。
+退出码 `1` 也可以表示判断为否。例如 `diffline` 发现差异时返回 `1`。其他情况见[退出码约定](../conventions.md#2-退出码)。

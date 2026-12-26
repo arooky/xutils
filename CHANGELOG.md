@@ -1,10 +1,13 @@
 # 变更记录
 
-各命令独立编号。先用 `命令名 --version` 查看本机版本，再按工具查找，阅读比本机版本新的条目。每节从新到旧排列，版本号链接到对应的详细说明。
+## 首次公开发行
 
-这里记录源码中的变化。可安装的版本以所用软件源或[正式发行](https://github.com/arooky/xutils/releases)为准。安装与更新方法见[安装指南](docs/user/install.md)。
+Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xutils/releases) 提供。各命令独立编号，包内的 `versions.json` 列出对应版本。
 
-## 升级前先检查脚本
+<details>
+<summary>首发前的开发记录（按命令查阅）</summary>
+
+## 开发版本间的兼容性变化
 
 0.x 版本的参数、默认行为和输出可能变化。跨版本升级时，以下变化尤其容易影响自动化。
 
@@ -17,16 +20,7 @@
 | 用文件传入大量参数或路径 | `@参数文件` 和 `--files0-from` 的上限与失败退出码不同。请按所用工具的说明拆批 |
 | 从日志计算请求失败率 | [logx 0.17.0](#logx) 支持直接计算比例。预先过滤掉成功请求会改变分母 |
 
-## 按工具查找
-
-- 路径与文件　[pathx](#pathx) · [whichx](#whichx) · [emptyx](#emptyx) · [recentx](#recentx) · [sizex](#sizex) · [hashx](#hashx) · [headx](#headx) · [encx](#encx) · [newerx](#newerx) · [watchfile](#watchfile)
-- 文本与配置　[jsoncheck](#jsoncheck) · [linex](#linex) · [diffline](#diffline) · [envx](#envx) · [kvx](#kvx) · [logx](#logx) · [driftx](#driftx)
-- 进程与网络　[proctree](#proctree) · [pidofx](#pidofx) · [ownx](#ownx) · [portcheck](#portcheck) · [dnsx](#dnsx) · [urlx](#urlx)
-- 执行与 Git　[timex](#timex) · [retryx](#retryx) · [waitx](#waitx) · [exitx](#exitx) · [runx](#runx) · [gitrecent](#gitrecent) · [gitwhy](#gitwhy)
-
 ## pathx
-
-[使用手册](docs/user/tools/pathx.md) · [参数与行为](docs/tools/pathx.md)
 
 - **[0.8.7](docs/tools/pathx.md#v087-物理路径的目录边界)** 物理解析遇到 `普通文件/..` 时会报告路径无效。`is_symlink` 反映实际走到的末段。只想整理路径文字时请用 `normalize`。
 
@@ -41,8 +35,6 @@
 </details>
 
 ## whichx
-
-[使用手册](docs/user/tools/whichx.md) · [参数与行为](docs/tools/whichx.md)
 
 - **[0.7.5](docs/tools/whichx.md#v075-快照读取)** `--env` 读取环境快照时会检查并读取同一份文件，避免路径随后被替换。**快照连同 BOM 最多 8 MiB**，超限返回 3。过大的文件可只保留 `path` 和可选的 `pathext`。
 
@@ -59,8 +51,6 @@
 
 ## emptyx
 
-[使用手册](docs/user/tools/emptyx.md) · [参数与行为](docs/tools/emptyx.md)
-
 - **[0.5.3](docs/tools/emptyx.md#v053-普通目录分批扫描)** 扫描大目录时分批读取条目。如果读取中途失败，不会把无法确认内容的目录列为空目录。结果顺序和深度限制保持不变。
 
 <details>
@@ -76,8 +66,6 @@
 
 ## recentx
 
-[使用手册](docs/user/tools/recentx.md) · [参数与行为](docs/tools/recentx.md)
-
 - **[0.7.2](docs/tools/recentx.md#v072-分批扫描目录)** 在大目录中查询最近几项时占用的临时内存更少。时间相同的文件仍按原顺序排列，路径清单格式不变。
 
 <details>
@@ -92,8 +80,6 @@
 </details>
 
 ## sizex
-
-[使用手册](docs/user/tools/sizex.md) · [参数与行为](docs/tools/sizex.md)
 
 - **[0.9.4](docs/tools/sizex.md#v094-分批读取目录)** 扫描大目录时分批读取，正在读取和等候汇总的目录合计最多 64 个。即使增大 `--jobs`，榜单和错误记录的顺序也保持稳定。跟随链接并设置访问上限时，仍优先深入当前子目录。
 
@@ -112,8 +98,6 @@
 
 ## hashx
 
-[使用手册](docs/user/tools/hashx.md) · [参数与行为](docs/tools/hashx.md)
-
 - **[0.14.1](docs/tools/hashx.md#v0141-严格核对与清单完整性)** `verify --strict` 现在会拒绝缺失、不可读或只遍历了一部分的根目录。核对 JSON 清单时也会检查文件大小和计数。遇到失败，请先检查根目录、读取权限和清单是否完整。
 
 <details>
@@ -127,8 +111,6 @@
 </details>
 
 ## headx
-
-[使用手册](docs/user/tools/headx.md) · [参数与行为](docs/tools/headx.md)
 
 - **[0.16.1](docs/tools/headx.md#v0161-路径清单的读取上限)** `--files0-from` 分块读取文件名。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。清单过大时请沿 NUL 分隔符拆批，保留每条路径的结束符。
 
@@ -145,8 +127,6 @@
 
 ## encx
 
-[使用手册](docs/user/tools/encx.md) · [参数与行为](docs/tools/encx.md)
-
 - **[0.13.2](docs/tools/encx.md#v0132-路径清单的读取上限)** 检查和查找时，`--files0-from` 分块读取路径。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。请按完整的 NUL 记录分批处理。
 
 <details>
@@ -162,8 +142,6 @@
 
 ## newerx
 
-[使用手册](docs/user/tools/newerx.md) · [参数与行为](docs/tools/newerx.md)
-
 - **[0.5.4](docs/tools/newerx.md#v054-实际比较路径)** 在 Linux 按原始路径的目录顺序读取修改时间，避免在链接和 `..` 同时出现时选择了同名文件。普通文件不能充当上级目录。响应文件累计限制为 8 MiB、65,536 个分词和 4,096 次引用。超限返回 2，请分批传入。
 
 <details>
@@ -177,8 +155,6 @@
 </details>
 
 ## watchfile
-
-[使用手册](docs/user/tools/watchfile.md) · [参数与行为](docs/tools/watchfile.md)
 
 - **[0.8.7](docs/tools/watchfile.md#v087-连续变化和递归正文缓存)** 连续保存文件时，每批只保留最后一条事件和累计次数。递归监视用最多 32 MiB 保存差异快照。若 `diff_cache_limited` 为真且缺少旧内容，请缩小监视范围后再比较。
 
@@ -195,8 +171,6 @@
 </details>
 
 ## jsoncheck
-
-[使用手册](docs/user/tools/jsoncheck.md) · [参数与行为](docs/tools/jsoncheck.md)
 
 - **[0.14.2](docs/tools/jsoncheck.md)** 校验超长字符串、数字和 JSONL 记录时减少内存占用。仍能定位原始字节位置，逐行检查也能在坏行后继续。整份输入编码无效时可提前结束。需要连续存储的内容过大时返回 3，可将独立记录拆开检查。
 
@@ -218,8 +192,6 @@
 
 ## linex
 
-[使用手册](docs/user/tools/linex.md) · [参数与行为](docs/tools/linex.md)
-
 - **[0.7.2](docs/tools/linex.md#v072-批量目录扫描)** 统计大量文件时减少重复分配的内存，并分块写出 JSON。文件明细仍按原顺序排列，编码问题和读取错误仍归到对应文件。
 
 <details>
@@ -234,8 +206,6 @@
 </details>
 
 ## diffline
-
-[使用手册](docs/user/tools/diffline.md) · [参数与行为](docs/tools/diffline.md)
 
 - **[0.6.7](docs/tools/diffline.md)** 比较超长行、重复内容或差异较多的文件时，减少中间副本。仍逐行精确比较，差异块顺序不变。在输出前取消比较时，程序会返回完整的错误结果。
 
@@ -254,8 +224,6 @@
 
 ## envx
 
-[使用手册](docs/user/tools/envx.md) · [参数与行为](docs/tools/envx.md)
-
 - **[0.8.0](docs/tools/envx.md#v080-从名称清单检查进程环境)** `--check --names-from` 可以从文件或标准输入读取变量名。一次检查一组变量，只显示状态和汇总，不会输出变量值。
 
 <details>
@@ -269,8 +237,6 @@
 </details>
 
 ## kvx
-
-[使用手册](docs/user/tools/kvx.md) · [参数与行为](docs/tools/kvx.md)
 
 - **[0.11.2](docs/tools/kvx.md#v0112-响应文件路径与展开限制)** Unix 会按真实目录解析 `@参数文件` 路径中的 `..`。一次调用累计最多读取 8 MiB、展开 65,536 个参数片段、引用 4,096 次。**重复引用也计入，超限返回 2**。请减少重复引用或拆批执行。
 
@@ -289,8 +255,6 @@
 
 ## logx
 
-[使用手册](docs/user/tools/logx.md) · [参数与行为](docs/tools/logx.md)
-
 - **[0.17.0](docs/user/tools/logx.md#各服务有多少请求返回-503)** 统计静态 JSONL 日志时，在 `--stats --group-by service` 后加 `--ratio-field status=503`，可同时得到每个服务的 503 次数、总数和百分比。**要用全部请求作分母，请移除 `--field status=503`**。想按服务和状态组合排名则用 `--group-with status`，两个统计选项不能混用。
 
 <details>
@@ -307,8 +271,6 @@
 </details>
 
 ## driftx
-
-[使用手册](docs/user/tools/driftx.md) · [参数与行为](docs/tools/driftx.md)
 
 - **[0.11.2](docs/tools/driftx.md#v0112-快照实际写入目录)** 在 Linux 上用含目录链接和 `..` 的路径保存快照时，按真实目录解析末段相对链接，避免替换当前目录的同名文件。
 
@@ -328,8 +290,6 @@
 
 ## proctree
 
-[使用手册](docs/user/tools/proctree.md) · [参数与行为](docs/tools/proctree.md)
-
 - **[0.7.1](docs/tools/proctree.md#v071-按展示范围构树和读取详情)** 按名称或 PID 查看浅层进程树时，只构建所需层级，并只为显示的进程读取详情，减少查询开销。
 
 <details>
@@ -345,8 +305,6 @@
 
 ## pidofx
 
-[使用手册](docs/user/tools/pidofx.md) · [参数与行为](docs/tools/pidofx.md)
-
 - **[0.7.1](docs/tools/pidofx.md#v071-按命中进程读取附加信息)** 按名称或命令行筛选进程时，只为命中的进程查询路径、启动时间和内存信息。查询少量进程时读取的系统信息更少。
 
 <details>
@@ -360,8 +318,6 @@
 </details>
 
 ## ownx
-
-[使用手册](docs/user/tools/ownx.md) · [参数与行为](docs/tools/ownx.md)
 
 - **[0.12.2](docs/tools/ownx.md#v0122-linux-进程名与文本列)** Linux 下进程名末尾原有的回车或换行会在端口查询的 JSON 中完整保留。文本表使用转义形式，脚本需要原名时请读取 `name`。
 
@@ -379,8 +335,6 @@
 
 ## portcheck
 
-[使用手册](docs/user/tools/portcheck.md) · [参数与行为](docs/tools/portcheck.md)
-
 - **[0.4.3](docs/tools/portcheck.md#v043-输入预检和管道中断)** 批量连接前先检查目标清单。格式错误会报告首个坏行并返回 3。单行超过 1 MiB、总输入超过 16 MiB 或非空行超过 65,536 行时返回 1。以上情况均不会发起连接。等待管道输入时可以中断。
 
 <details>
@@ -392,8 +346,6 @@
 </details>
 
 ## dnsx
-
-[使用手册](docs/user/tools/dnsx.md) · [参数与行为](docs/tools/dnsx.md)
 
 - **[0.13.0](docs/tools/dnsx.md#v0130-重复查询状态)** 重复查询现在分别标记每次完成、失败、超时或尚未开始的状态，并汇总请求次数与完成次数。总时限耗尽仍返回 124，已经取得的记录会保留。
 
@@ -411,8 +363,6 @@
 
 ## urlx
 
-[使用手册](docs/user/tools/urlx.md) · [参数与行为](docs/tools/urlx.md)
-
 - **[0.11.0](docs/tools/urlx.md#v0110-区分解码字节与可显示文本)** `decode --json` 新增 `output_utf8`。如果为 `false`，说明字节无法完整表示为 UTF-8 文本，请从 `output_hex` 还原原始字节。文本模式仍直接输出原字节。
 
 <details>
@@ -426,8 +376,6 @@
 </details>
 
 ## timex
-
-[使用手册](docs/user/tools/timex.md) · [参数与行为](docs/tools/timex.md)
 
 - **[0.7.1](docs/tools/timex.md#22-工具选项)** 每轮开始前都会检查取消和超时状态。若 `--timeout` 或 `--min-time` 指定的正时长不足 0.0001 毫秒，程序返回 3，不再启动预热或正式计时。请提高时长或省略该选项。
 
@@ -443,8 +391,6 @@
 
 ## retryx
 
-[使用手册](docs/user/tools/retryx.md) · [参数与行为](docs/tools/retryx.md)
-
 - **[0.4.3](docs/tools/retryx.md#v043-时长校验)** `--delay`、`--max-delay`、`--timeout` 和 `--timeout-total` 显式传空串时，以前按零处理，现在返回 3 且不启动命令。需要零时长请写 `0`，要使用默认值请省略整个选项。缺少参数值返回 2，`--` 后的子命令参数仍原样传入。Retryx 收到取消信号后，JSON 的 `error.code` 为 [`interrupted`](docs/tools/retryx.md#v043-取消报告)。子命令自行返回 130 或 143 仍按重试策略处理。
 
 <details>
@@ -457,8 +403,6 @@
 </details>
 
 ## waitx
-
-[使用手册](docs/user/tools/waitx.md) · [参数与行为](docs/tools/waitx.md)
 
 - **[0.11.3](docs/tools/waitx.md#v0113-http-响应完整性与正文窗口)** HTTP 状态码符合预期后，若正文截断、读取超时或解压失败，反向等待不会再误触发后续命令。仅判断状态码时不再缓存正文，匹配正文时只保留末尾 1 MiB。
 
@@ -476,8 +420,6 @@
 
 ## exitx
 
-[使用手册](docs/user/tools/exitx.md) · [参数与行为](docs/tools/exitx.md)
-
 - **[0.5.0](docs/tools/exitx.md#v050-识别-unix-子进程的终止信号)** Unix 下，`run` 可以区分子进程主动返回退出码和收到终止信号。脚本请先检查 `result.signal`，有信号时不再依赖 `result.code`。数字查询、`last` 和 `run` 各自提供对应的 JSON 结构。
 
 <details>
@@ -489,8 +431,6 @@
 </details>
 
 ## runx
-
-[使用手册](docs/user/tools/runx.md) · [参数与行为](docs/tools/runx.md)
 
 - **[0.11.2](docs/tools/runx.md#v0112-按实际目录处理上级路径)** `--out` 现在会在启动命令前检查 `..` 之前的目录。若 `step` 缺失、是链接或普通文件，请将 `step/../run-demo` 改为实际要写入的目录。Linux 读取旧记录时按真实目录解析路径。响应文件累计最多 8 MiB、65,536 个参数片段和 4,096 次引用，超限返回 2，请拆批执行。
 
@@ -512,8 +452,6 @@
 
 ## gitrecent
 
-[使用手册](docs/user/tools/gitrecent.md) · [参数与行为](docs/tools/gitrecent.md)
-
 - **[0.12.1](docs/tools/gitrecent.md#v0121-响应文件路径与展开限制)** Unix 会按真实目录解析 `@参数文件` 路径中的 `..`。一次调用累计最多读取 8 MiB、展开 65,536 个参数片段、引用 4,096 次。**重复引用也计入，超限返回 2**。请减少重复引用或拆批执行。
 
 <details>
@@ -531,8 +469,6 @@
 </details>
 
 ## gitwhy
-
-[使用手册](docs/user/tools/gitwhy.md) · [参数与行为](docs/tools/gitwhy.md)
 
 - **[0.8.2](docs/tools/gitwhy.md#v082-响应文件路径与展开限制)** Unix 会按真实目录解析 `@参数文件` 路径中的 `..`。一次调用累计最多读取 8 MiB、展开 65,536 个参数片段、引用 4,096 次。**重复引用也计入，超限返回 2**。请减少重复引用或拆批执行。
 
@@ -553,3 +489,5 @@
 本页从 2026 年 12 月 2 日起持续整理。更早版本只收录能核实的变化，不能据此推断未列出的版本之间完全兼容。跨版本升级时，请同时查阅所用命令的手册。
 
 历史验证主要覆盖 Windows x64 和 Linux x64。系统要求和校验方式见[安装指南](docs/user/install.md)。
+
+</details>

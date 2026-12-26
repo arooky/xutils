@@ -1,4 +1,4 @@
-# recentx · 找回刚修改过的文件
+# 用 recentx 找回刚修改过的文件
 
 刚导出了一份报告，却记不清保存在哪个子目录？在可能包含它的目录运行下面的命令。
 
@@ -70,5 +70,3 @@ recentx --max-depth 0 --exclude '*.log' demo
 ## 使用提示
 
 复制、解压和构建都可能改变时间戳。需要确认代码提交时请用 [gitrecent](gitrecent.md)。
-
-[完整参数、结果与退出码](../../tools/recentx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

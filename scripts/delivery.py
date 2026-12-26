@@ -5,6 +5,7 @@ from datetime import date
 import gzip
 import hashlib
 import html
+from html.parser import HTMLParser
 import io
 import json
 import os
@@ -30,14 +31,12 @@ TOOLS = ci.versions.TOOLS
 SITE_LIMIT = 950_000_000
 
 
-def configuration(version):
+def project():
     conf = tomllib.loads((ROOT / "distribution.toml").read_text(encoding="utf-8"))
     owner, name = conf["repo"].split("/")
     if (not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9-]+", conf["repo"])
-            or conf["license"] != "MIT" or not re.fullmatch(p.SEMVER, version)
-            or len(version.split(".")[0]) != 4):
-        raise ValueError("无效发行身份或日期，请用不补零的 年.月.日")
-    date(*(int(i) for i in version.split(".")))
+            or conf["license"] != "MIT"):
+        raise ValueError("无效发行身份")
     groups = conf["tools"]
     descriptions = {}
     if not groups or not all(isinstance(group, dict) and group for group in groups.values()):
@@ -52,8 +51,14 @@ def configuration(version):
             descriptions[tool] = text
     if set(descriptions) != TOOLS or set(ci.DOTNET) | ci.CPP | ci.GO != TOOLS:
         raise ValueError("命令目录、版本索引与项目源码不符")
-    return dict(conf, publisher=owner, suite_version=version,
-                site_url=f"https://{owner}.github.io/{name}", descriptions=descriptions)
+    return dict(conf, publisher=owner, site_url=f"https://{owner}.github.io/{name}", descriptions=descriptions)
+
+
+def configuration(version):
+    if not re.fullmatch(p.SEMVER, version) or len(version.split(".")[0]) != 4:
+        raise ValueError("无效发行日期，请用不补零的 年.月.日")
+    date(*(int(i) for i in version.split(".")))
+    return dict(project(), suite_version=version)
 
 
 def save(path, value):
@@ -248,14 +253,53 @@ def attachments(target, version, fingerprint):
     return size
 
 
+def apt_instructions(config, fingerprint):
+    # 仓库页面不依赖某次签名。下载页只能使用本次正式签名的指纹。
+    source = (ROOT / "docs/distribution/apt.md.in").read_text("utf-8")
+    if fingerprint is None:
+        hint = "在 Bash 提示时粘贴核实过的 40 位十六进制指纹，不含空格。"
+        expected = 'read -r -p "xutils APT 主密钥指纹： " expected < /dev/tty\n  expected=${expected^^}'
+    else:
+        if not re.fullmatch("[A-F0-9]{40}", fingerprint):
+            raise ValueError("安装指南需要完整的公钥指纹")
+        hint = f"`{fingerprint}`"
+        expected = f"expected='{fingerprint}'"
+    return (source.replace("@SITE@", config["site_url"]).replace("@SOURCES@", linux.apt_source(config).rstrip())
+            .replace("@KEY_HINT@", hint).replace("@EXPECTED@", expected))
+
+
 def apt_guide(config, fingerprint):
     if fingerprint is None:
         return "本地预览不提供添加软件源的命令。请勿信任临时测试密钥。"
-    if not re.fullmatch("[A-F0-9]{40}", fingerprint):
-        raise ValueError("安装指南需要完整的公钥指纹")
-    source = (ROOT / "docs/distribution/apt.md.in").read_text("utf-8")
-    return (source.replace("@SITE@", config["site_url"]).replace("@SOURCES@", linux.apt_source(config).rstrip())
-            .replace("@FINGERPRINT@", fingerprint))
+    return apt_instructions(config, fingerprint)
+
+
+APT_START = "<!-- xutils:apt (scripts/dev.py sync-apt) -->"
+APT_END = "<!-- /xutils:apt -->"
+APT_PAGES = ("README.md", "docs/user/install.md")
+
+
+def inline_apt(page, body):
+    if page.count(APT_START) != 1 or page.count(APT_END) != 1 or page.index(APT_START) > page.index(APT_END):
+        raise ValueError("APT 配置区间缺失、重复或顺序有误")
+    before, rest = page.split(APT_START)
+    return before + APT_START + "\n\n" + body.strip() + "\n\n" + APT_END + rest.split(APT_END)[1]
+
+
+def sync_apt_docs(*, write=False):
+    """GitHub 直接显示两个 Markdown 文件。只同步标记内的安装步骤。"""
+    body = apt_instructions(project(), None)
+    changes = {}
+    for path in APT_PAGES:
+        file = ROOT / path
+        page = file.read_text("utf-8")
+        updated = inline_apt(page, body)
+        if updated != page:
+            changes[file] = updated
+    if changes and not write:
+        raise ValueError("APT 说明与模板不符，请运行 python -B scripts/dev.py sync-apt")
+    for file, updated in changes.items():
+        file.write_text(updated, encoding="utf-8")
 
 
 def schema_strings(value, *, properties=False):
@@ -311,6 +355,50 @@ def heading_ids(page):
             for title in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+?)\s*$", markdown_prose(page), re.M)}
 
 
+class PageLinks(HTMLParser):
+    """在渲染结果中检查相邻链接，保留句内引用、代码示例和分列的表格。"""
+    blocks = {"p", "div", "li", "td", "th", "tr", "pre", "section", "article", "br", "hr",
+              "h1", "h2", "h3", "h4", "h5", "h6", "summary", "details", "nav", "footer"}
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+        self.in_link = False
+        self.line = []
+
+    def finish_line(self):
+        text = "".join(self.line)
+        self.line.clear()
+        if (re.search(r"\0[\s·•‧⋅|｜丨/／\\>»→—–:：+\-]*\0", text)
+                or text.count("\0") > 1 and re.fullmatch(r"[\0\s、，,；;。]+", text)):
+            raise ValueError(f"{self.name} 出现成排导航链接，请在对应操作处写明用途")
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.blocks:
+            self.finish_line()
+        elif tag == "a" and "href" in dict(attrs):
+            self.line.append("\0")
+            self.in_link = True
+
+    def handle_endtag(self, tag):
+        if tag == "a":
+            self.in_link = False
+        elif tag in self.blocks:
+            self.finish_line()
+
+    def handle_data(self, data):
+        if not self.in_link:
+            self.line.append(data)
+
+
+def check_navigation(pages):
+    for name, body in pages.items():
+        parser = PageLinks(name)
+        parser.feed(body)
+        parser.close()
+        parser.finish_line()
+
+
 def page_text(text, config):
     return (text.replace("@REPO@", "https://github.com/" + config["repo"])
             .replace("@SITE@", config["site_url"]).replace("@VERSION@", config["suite_version"]))
@@ -361,6 +449,10 @@ th,td{{text-align:left;border:1px solid #d5dce3;padding:.4rem .8rem}}tr:nth-chil
 </style><main>{body}</main></html>"""
 
 
+def apt_page(body):
+    return html_page("添加 xutils 软件源", "<h1>添加 xutils APT 软件源</h1>" + body)
+
+
 def manuals(output, config, fingerprint, *, update=False):
     version = config["suite_version"]
     notes = release_notes(config, update)
@@ -371,22 +463,27 @@ def manuals(output, config, fingerprint, *, update=False):
     index = page_text((ROOT / "docs/distribution/index.html.in").read_text("utf-8"), config)
     for marker, suffix in [("@WIN_SIZE@", "windows-x64.zip"), ("@LINUX_SIZE@", "linux-x64.tar.gz")]:
         archive = output / "assets" / f"xutils-{version}-{suffix}"
-        index = index.replace(marker, f" · {archive.stat().st_size / 1_000_000:.1f} MB" if archive.is_file() else "")
+        index = index.replace(marker, f" ({archive.stat().st_size / 1_000_000:.1f} MB)" if archive.is_file() else "")
+    for key in ("home", "install"):
+        if APT_START in pages[key] or APT_END in pages[key]:
+            pages[key] = inline_apt(pages[key], pages["apt"])
+    rendered = render_markdown(pages)
+    if index.count("@APT_GUIDE@") != 1:
+        raise ValueError("下载页需要一份 APT 配置")
+    index = index.replace("@APT_GUIDE@", rendered["apt"])
+    check_navigation({**rendered, "index.html": index})
     for name, text in {**pages, "index": index}.items():
         if re.search(r"@[A-Z_]+@", text):
             raise ValueError(f"文档仍含模板标记 {name}")
         verify.portable.public_text(name + ".md", text.encode())
-    rendered = render_markdown(pages)
     save(output / "RELEASE.md", notes)
     save(output / "site/index.html", index)
-    save(output / "site/apt/index.html", html_page("添加 xutils 软件源", rendered["apt"]))
+    save(output / "site/apt/index.html", apt_page(rendered["apt"]))
     # 阅读副本只进入审核目录，源码仓的文档不在发布过程中重写。
     base = f'https://github.com/{config["repo"]}/blob/xutils-v{version}/'
     def local_links(page, prefix):
         def resolve(m):
             url = m[1]
-            if url.startswith(config["site_url"] + "/apt/"):
-                return 'href="site/apt/index.html"'
             if url.startswith(("https:", "http:", "#")):
                 return m[0]
             if url.startswith("docs/user/install.md"):
@@ -398,11 +495,9 @@ def manuals(output, config, fingerprint, *, update=False):
     # 校验清单在站点快照完成后才写入。单独预览文案时不创建空链接。
     files = "".join(f'<li><a href="assets/{html.escape(name)}">{html.escape(name)}</a></li>'
                     for name in archives + (["SHA256SUMS"] if archives else []))
-    review = f"""<nav><a href="#home">项目首页</a><a href="#install">安装与更新</a>
-<a href="#release">发行说明与附件</a><a href="site/index.html">下载页</a></nav>
-<section id="home">{local_links(rendered["home"], "")}</section>
+    review = f"""<section id="home">{local_links(rendered["home"], "")}</section>
 <section id="install">{local_links(rendered["install"], "docs/user/")}</section>
-<section id="release"><h1>xutils {version}</h1>{rendered["notes"]}<h2>上传附件</h2><ul>{files}</ul></section>"""
+<section id="release"><h1>xutils {version}</h1>{rendered["notes"]}<h2>上传附件</h2><ul>{files}</ul><p>在<a href="site/index.html">下载页</a>核对平台和附件。</p></section>"""
     save(output / "预览.html", html_page("xutils 发行审核", review))
 
 

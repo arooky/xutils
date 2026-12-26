@@ -1,4 +1,4 @@
-# encx · 排查乱码和换行差异
+# 用 encx 排查乱码和换行差异
 
 把“你好，世界”保存为 UTF-8 文件 `notes.txt`。先检查编码，再决定是否转码。下面的命令都不会改写文件。
 
@@ -45,5 +45,3 @@ encx newline demo --to lf --backup --dry-run
 默认检查不会改写文件。要转换时先看 `encx convert --help`，用副本和 `--dry-run` 核实源编码。
 
 看到参数错误时，直接用文件名做只读检查。文件名以减号开头或与操作同名时可用 `encx -- 文件名`。用 `encx --help` 查看操作列表。
-
-[完整参数、结果与退出码](../../tools/encx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

@@ -1,4 +1,4 @@
-# headx · 核对文件的实际格式
+# 用 headx 核对文件的实际格式
 
 下载的文件打不开时，先看文件开头的字节。下面用一个包含普通文件的 ZIP 包演示，无需解压。
 
@@ -48,5 +48,3 @@ headx --entries --diagnose --json demo.zip
 查看 `result.files[0].zip.diagnostic.status`。`empty` 表示确认目录为空，`complete` 表示已列完目录项。`invalid` 表示读到的目录结构有矛盾，`incomplete` 表示输入不足，`unsupported` 表示遇到不支持的结构。`limited` 会在 `reason` 和 `limit` 中说明触及哪项上限。若标准输入只读到 64 KiB 前缀，可以改传文件路径。识别 ZIP 成功仍返回 0，脚本应另查目录状态。
 
 结构摘要有读取范围限制。核对整个文件的摘要可用 [hashx](hashx.md)。
-
-[完整参数、结果与退出码](../../tools/headx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

@@ -2,8 +2,6 @@
 
 > 版本：v0.6.7 · 技术栈 C#/.NET · 修订于 2026-12-23
 
-[日常用法与示例](../user/tools/diffline.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。v0.5.1 只修复 v0.5.0 延后解码造成的错误优先级和 stdin 等待退化，不重做已完成的单侧 stdin，不新增 flag。
 

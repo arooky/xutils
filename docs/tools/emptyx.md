@@ -2,8 +2,6 @@
 
 > 状态：v0.5.3 普通目录分批扫描 · 技术栈：Go · 版本目标：0.5.3
 
-[日常用法与示例](../user/tools/emptyx.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 <details>

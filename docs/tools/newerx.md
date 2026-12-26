@@ -2,8 +2,6 @@
 
 > 版本：v0.5.4 · 技术栈：C#/.NET
 
-[日常用法与示例](../user/tools/newerx.md) · [源码版本核对](../workflow/version-index.md)
-
 ## v0.5.4 实际比较路径
 
 Linux 下，若 `jump` 指向 `real/sub`，`newerx jump/../input other` 比较的是 `real/input` 和 `other`。用 `stat -c %Y jump/../input other` 可分别看到这两个时间，`test jump/../input -nt other` 返回 0 表示第一项更新。对已存在的普通文件，尾部加 `/`、`/.` 或作中间目录时，`stat` 报错。Newerx 沿用目录组件无法解析时的 `not_found`，返回 4，不输出胜者。Windows 保留原有的系统完整路径规则，普通文件末尾指定目录分隔符也返回 4。

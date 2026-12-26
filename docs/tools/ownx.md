@@ -2,8 +2,6 @@
 
 > 状态：v0.12.2 Linux 进程名保真 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.12.2 · 日期：2026-12-23
 
-[日常用法与示例](../user/tools/ownx.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 现行契约

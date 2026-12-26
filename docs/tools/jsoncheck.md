@@ -2,8 +2,6 @@
 
 > 版本：v0.14.2 · 技术栈：C#/.NET · 修订：2026-12-23
 
-[日常用法与示例](../user/tools/jsoncheck.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## v0.14.2 长值、长行和首错

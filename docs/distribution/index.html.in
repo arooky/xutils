@@ -1,43 +1,36 @@
 <!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>安装 xutils · @VERSION@</title>
+<title>下载 xutils @VERSION@</title>
 <style>
-:root{--ink:#142f31;--sub:#4c6264;--bg:#f4f7f5;--card:white;--line:#ccd9d5;--accent:#006754;--code:#e7f3ed}
-*{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:16px/1.65 system-ui,sans-serif}
-main{max-width:980px;margin:auto;padding:24px clamp(18px,5vw,52px) 50px}header,footer{display:flex;align-items:center;gap:1.3em;flex-wrap:wrap}
-strong{font:700 1.45rem monospace;flex:1}a{color:var(--accent);text-underline-offset:.2em}
-h1{font-size:clamp(1.9rem,5vw,2.65rem);margin:2.5rem 0 .35rem;line-height:1.3}
-h2{font-size:1.4rem;margin:2.1rem 0 .4rem}h3{font-size:1.1rem;margin:0}
-p{margin:.4rem 0 1rem;color:var(--sub)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:16px}
-article{display:flex;flex-direction:column;padding:21px;border:1px solid var(--line);background:var(--card);border-radius:12px}
-code{background:var(--code);padding:.6rem .75rem;border-radius:6px;display:block;margin:0 0 1rem;overflow-wrap:anywhere}
-article a{margin-top:auto}a.download{display:block;text-decoration:none;font-weight:600;padding:.55em .9em;background:var(--accent);color:var(--card);border-radius:6px;text-align:center}
-a:hover{text-decoration:underline}footer{font-size:.92rem;margin-top:1.8rem;border-top:1px solid var(--line);padding-top:1em}
-@media(prefers-color-scheme:dark){:root{--ink:#effaf7;--sub:#b1cdc6;--bg:#111e1e;--card:#192d2b;--line:#38534f;--accent:#81e6c8;--code:#233d36}}
-</style></head>
-<body><main>
-<header><strong>xutils</strong><a href="@REPO@">项目首页</a><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></header>
-<h1>安装 xutils</h1>
-<p>按需安装单个命令，或一次装齐 30 个工具。日常使用推荐包管理器，方便随时更新。</p>
-<div class="cards">
-<article><h3>Windows · Scoop</h3><p>先添加 xutils 软件源，再按命令名安装。例如安装查询端口的 ownx。</p>
-<code>scoop install xutils/ownx</code>
-<a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md#windows">添加 Scoop 软件源与更新方法 →</a></article>
-<article><h3>Linux · APT</h3><p>软件包使用 xutils- 前缀，安装后直接运行 ownx。适用于 amd64。</p>
-<code>sudo apt install xutils-ownx</code>
-<a href="apt/index.html">核对公钥并添加 APT 软件源 →</a></article>
+:root{--ink:#142e31;--sub:#506568;--paper:#f3f6f4;--surface:#fff;--line:#ccd8d4;--teal:#00664f;--button:#00664f;--soft:#e4efea}
+*{box-sizing:border-box}body{margin:0;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;background:var(--paper);color:var(--ink)}main{width:min(900px,91%);margin:auto;padding:22px 0 32px}nav,.row,.file{display:flex;align-items:center;gap:18px;flex-wrap:wrap}nav{padding:0 0 18px;border-bottom:1px solid var(--line)}nav b{display:flex;align-items:center;gap:10px;margin-right:auto;font:700 23px ui-monospace,monospace;letter-spacing:-1px}nav b:before{content:">_";color:white;background:var(--button);border-radius:8px;padding:6px 8px;font-size:15px}a{color:var(--teal);text-underline-offset:4px;font-weight:550}nav a{font-size:14px;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible{outline:3px solid var(--teal);outline-offset:4px}h1{font-size:clamp(30px,4vw,40px);line-height:1.2;letter-spacing:-1px;margin:37px 0 8px}h2{font-size:21px;margin:0 0 12px}p{color:var(--sub);margin:0 0 18px}section{margin-top:28px}h3{font-size:19px;margin:0}article{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:0 22px}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.file{display:block;min-width:0;padding:21px}.file small{display:block;margin:6px 0 18px;color:var(--sub);font:13px/1.4 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.file a{display:flex;align-items:center;justify-content:center;gap:10px;background:var(--button);color:white;padding:10px;border-radius:7px;font-size:15px;text-decoration:none}.file a:hover{filter:brightness(1.13)}.file svg{width:18px}.sum{font-size:14px;margin-top:14px}.version{color:var(--teal);font:600 16px ui-monospace,monospace;white-space:nowrap;letter-spacing:0}
+@media(max-width:720px){.row{grid-template-columns:1fr}.file small{margin-bottom:12px}article{padding:0 15px}.file{padding:16px}nav{gap:12px}}
+@media(prefers-color-scheme:dark){:root{--paper:#101917;--surface:#182521;--line:#344a43;--ink:#eef8f3;--sub:#b5cbc2;--teal:#83dec3;--button:#006e56;--soft:#223731}}
+
+.pack{display:grid;grid-template-columns:134px minmax(0,1fr);align-items:start;padding:19px 0;gap:18px}
+.pack+.pack{border-top:1px solid var(--line)}.pack h3{font-size:16px;line-height:1.45}.pack small{color:var(--sub);font-size:13px}
+.pack pre{padding:11px 14px;background:var(--soft);border-radius:6px;overflow:auto;font:14px/1.62 ui-monospace,Consolas,monospace;margin:0;max-width:100%}.pack>div{min-width:0}.pack p,.pack summary{font-size:14px;margin:0 0 9px}.pack summary{cursor:pointer;color:var(--teal);font-weight:600}.pack details[open] p{margin:12px 0;overflow-wrap:anywhere}.pack details pre{font-size:13px}
+@media(max-width:620px){.pack{display:block}.pack h3{display:inline;margin-right:10px}.pack>div+div{margin-top:10px}.pack pre{font-size:12px}}
+</style></head><body><main>
+<nav><b>xutils</b><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav>
+<h1>下载 xutils <span class="version">@VERSION@</span></h1>
+<section><h2>包管理器</h2>
+<article>
+<div class="pack"><div><h3>Windows</h3><small>Scoop</small></div><div><p>首次安装时先在 PowerShell 中添加软件源。</p><pre><code>scoop bucket add xutils https://github.com/arooky/xutils.git
+scoop install xutils/xutils-all</code></pre></div></div>
+<div class="pack"><div><h3>Linux</h3><small>APT</small></div><div><details><summary>首次安装时配置 xutils 软件源</summary>
+@APT_GUIDE@
+</details><pre><code>sudo apt install xutils-all</code></pre></div></div>
+</article>
+<p class="sum">单个工具的包名和安装命令见<a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md">安装指南</a>。</p></section>
+<section><h2>便携包</h2>
+<div class="row">
+<article class="file"><h3>Windows x64</h3><small>xutils-@VERSION@-windows-x64.zip</small>
+<a href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-windows-x64.zip"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg>下载 ZIP@WIN_SIZE@</a></article>
+<article class="file"><h3>Linux x64</h3><small>xutils-@VERSION@-linux-x64.tar.gz</small>
+<a href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-linux-x64.tar.gz"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 13v4h14v-4"/></svg>下载 tar.gz@LINUX_SIZE@</a></article>
 </div>
-<h2>整套便携包 · @VERSION@</h2>
-<p>离线使用时，请同时下载 <a href="@REPO@/releases/download/xutils-v@VERSION@/SHA256SUMS">SHA256SUMS</a>，按<a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md#便携包">校验说明</a>核对后完整解压。</p>
-<div class="cards">
-<article><h3>Windows x64</h3><p>保留 bin 目录中的 DLL，在 PowerShell 中运行。</p>
-<a class="download" href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-windows-x64.zip">下载 ZIP@WIN_SIZE@</a></article>
-<article><h3>Linux x64</h3><p>解压时保留可执行权限。依赖要求见包内说明。</p>
-<a class="download" href="@REPO@/releases/download/xutils-v@VERSION@/xutils-@VERSION@-linux-x64.tar.gz">下载 tar.gz@LINUX_SIZE@</a></article>
-</div>
-<footer><a href="@REPO@/releases">历史版本</a><a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md#排错">安装排错</a><a href="@REPO@/blob/xutils-v@VERSION@/LICENSE">MIT 许可</a></footer>
+<p class="sum">解压前请按 <a href="@REPO@/releases/download/xutils-v@VERSION@/SHA256SUMS">SHA256SUMS</a> 中的摘要校验下载文件。</p></section>
 </main></body></html>

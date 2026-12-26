@@ -2,8 +2,6 @@
 
 > 版本：v0.7.1 · 技术栈：C#/.NET · 修订：2026-12-22
 
-[日常用法与示例](../user/tools/timex.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
 

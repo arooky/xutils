@@ -164,16 +164,18 @@ def ci_checks(paths):
         "scripts/tests/go-skip-audit.py": "go-skip-audit-contract",
         "scripts/channels/privacy.py": "privacy delivery ci-contract build-paths",
         "scripts/openssl-runtime-paths.patch": "build-paths privacy",
-        "README.md": "delivery", "docs/user/README.md": "delivery", "docs/user/install.md": "delivery",
+        "README.md": "delivery", "CHANGELOG.md": "delivery",
     }
     selected = set()
     for path in paths:
         if path in dependencies:
             selected.update(dependencies[path].split())
-        elif path.startswith(("docs/distribution/", "docs/user/tools/", "docs/schemas/")):
+        elif path.startswith(("docs/distribution/", "docs/schemas/")):
             selected.add("delivery")
-        elif path.startswith("docs/tools/") and path.endswith(".md"):
-            selected.add("version-source")
+        elif path.startswith("docs/") and path.endswith(".md"):
+            selected.add("delivery")
+            if path.startswith("docs/tools/"):
+                selected.add("version-source")
         elif path.startswith((".agents/skills/", ".cursor/skills/", ".qoder/skills/")):
             selected.add("skills-mirror")
         elif path.endswith((".md", "/.gitignore", "/.gitkeep")) or path.startswith((".cursor/rules/", ".qoder/rules/")) or path in (

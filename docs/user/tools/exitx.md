@@ -1,4 +1,4 @@
-# exitx · 读懂上一个命令的退出状态
+# 用 exitx 读懂上一个命令的退出状态
 
 命令结束后，趁下一条命令还没覆盖退出码，直接将它传给 `exitx`。按当前终端选一条。
 
@@ -35,5 +35,3 @@ exitx --json run -- sh -c 'exit 143'
 ```sh
 LASTEXITCODE=1 exitx --json last
 ```
-
-[完整参数、结果与退出码](../../tools/exitx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

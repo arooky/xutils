@@ -1,4 +1,4 @@
-# proctree · 查清一个程序由谁启动
+# 用 proctree 查清一个程序由谁启动
 
 只知道程序名时，可以先按名称查看。下面以查询程序自身为例，第二条还会向上显示启动它的程序。
 
@@ -58,5 +58,3 @@ proctree --name proctree --json --minimal --show memory --diagnostics
 ## 使用提示
 
 父进程可能已退出，单个进程的详情也可能因权限不足而缺失。若系统枚举中途失败，整次快照会被丢弃。读取中断与名称未匹配都可能返回 1，可看 stderr 或 JSON 的 `error.code` 区分 `io_error` 和 `no_match`。枚举权限不足返回 5。持续监控会在下一拍重新查询。
-
-[完整参数、结果与退出码](../../tools/proctree.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

@@ -2,8 +2,6 @@
 
 > 状态：v0.7.5 快照读取 · 技术栈：C#/.NET · 版本目标：0.7.5 · 修订：2026-12-23
 
-[日常用法与示例](../user/tools/whichx.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 支持查找追踪、指定环境和只读文件版本探测。
 

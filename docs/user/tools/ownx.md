@@ -1,4 +1,4 @@
-# ownx · 查出谁在监听端口
+# 用 ownx 查出谁在监听端口
 
 服务启动时报端口已被占用，可以直接查本机 TCP 监听者。把 8080 换成报错里的端口号。
 
@@ -85,5 +85,3 @@ completion_file=$(mktemp) && ownx --completion bash > "$completion_file" && cat 
 要查 UDP 端口，请用 `ownx udp 8080`，把 8080 换成要查的端口。
 
 端口监听与客户端能否连通是两个问题。查询本机归属用 ownx，检查连通性用 [portcheck](portcheck.md)。跨用户观察可能受限。Linux 上查询文件时，留意读取受限的提示。已有结果能证明看到了哪些持有者，空结果不能排除不可见的进程。
-
-[完整参数、结果与退出码](../../tools/ownx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

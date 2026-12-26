@@ -95,6 +95,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("check", help="只读核对工具登记、版本策略并显示环境")
+    commands.add_parser("sync-apt", help="从 APT 模板更新 README 和安装指南的首次配置步骤")
     commands.add_parser("package", help="生成便携包，参数见 package --help")
     commands.add_parser("preview", help="生成本地交付预览，参数见 preview --help")
     for action in ("build", "test", "build-all"):
@@ -106,6 +107,10 @@ def main(argv):
                 options.add("repository")
             cmd.add_argument("target", choices=sorted(options))
     args = parser.parse_args(argv)
+    if args.action == "sync-apt":
+        import delivery
+        delivery.sync_apt_docs(write=True)
+        return 0
     if args.action == "check":
         check()
         return 0

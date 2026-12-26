@@ -1,4 +1,4 @@
-# watchfile · 观察下一次文件变化
+# 用 watchfile 观察下一次文件变化
 
 开两个终端。先建好 `demo` 目录，在第一个终端运行下面的命令。
 
@@ -41,5 +41,3 @@ watchfile demo --recursive --diff --json --once --timeout 8s
 `--json --then` 的标准输出只保留逐行 JSON。命令的普通输出和诊断都写入标准错误，含 `--initial` 的首次执行。请分别读取两条流，合并它们会把命令输出混进 JSON。事件中的 `then_exit_code` 为 `null` 表示这一批没有执行命令。
 
 不同编辑器可能先写临时文件再重命名。一次保存可能产生多条事件。示例不执行后续命令。
-
-[完整参数、结果与退出码](../../tools/watchfile.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

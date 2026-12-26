@@ -246,6 +246,51 @@ class Delivery(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 self.check_local_links(Path(tmp), page.name)
 
+    def test_public_documents_have_no_navigation_rows(self):
+        paths = [d.ROOT / "README.md", d.ROOT / "CHANGELOG.md", *(d.ROOT / "docs").rglob("*.md")]
+        pages = {file.relative_to(d.ROOT).as_posix(): file.read_text("utf-8") for file in paths}
+        d.check_navigation(d.render_markdown(pages))
+
+    def test_navigation_checks_rendered_links_not_punctuation_or_link_counts(self):
+        raw = {
+            "安装": "[Windows](#win) · [Linux](#linux) · [便携包](#portable)",
+            "发行": "[查看全部命令](README.md) | [安装与校验](install.md)",
+            "手册": "[a][one] ／ **[b](two)**\n\n[one]: a.md",
+            "空白": "[甲](a)　[乙](b)",
+            "标点": "[甲](a)、[乙](b)",
+            "引用": "在[安装指南](a)查看要求，再从[发行页](b)下载。",
+            "示例": "`[甲](a) · [乙](b)`\n\n~~~md\n[甲](a) · [乙](b)\n~~~",
+            "分行": "- [甲](a)\n- [乙](b)\n\n| 系统 | 包 |\n|---|---|\n|[甲](a)|[乙](b)|",
+        }
+        pages = d.render_markdown(raw)
+        pages["HTML"] = '<a href="a">甲</a><span>&nbsp;&middot;&nbsp;</span><a href="b">乙</a>'
+        for key in ("安装", "发行", "手册", "空白", "标点", "HTML"):
+            with self.subTest(case=key), self.assertRaisesRegex(ValueError, "成排导航"):
+                d.check_navigation({key: pages.pop(key)})
+        d.check_navigation(pages)
+
+    def test_repository_apt_sections_match_the_template(self):
+        d.sync_apt_docs()
+        with tempfile.TemporaryDirectory() as temp, patch.object(d, "ROOT", Path(temp)):
+            shutil.copyfile(d.ci.ROOT / "distribution.toml", d.ROOT / "distribution.toml")
+            shutil.copytree(d.ci.ROOT / "docs/distribution", d.ROOT / "docs/distribution")
+            for page in d.APT_PAGES:
+                d.save(d.ROOT / page, "前文\n" + d.APT_START + "\n旧步骤\n" + d.APT_END + "\n后文")
+            with self.assertRaisesRegex(ValueError, "sync-apt"):
+                d.sync_apt_docs()
+            d.sync_apt_docs(write=True)
+            d.sync_apt_docs()
+            for page in d.APT_PAGES:
+                text = (d.ROOT / page).read_text("utf-8")
+                self.assertTrue(text.startswith("前文\n") and text.endswith("\n后文"))
+                self.assertIn(d.linux.apt_source(CFG), text)
+                self.assertLess(text.index("/dev/tty"), text.index("curl -fsSL"))
+                self.assertLess(text.index('[[ "$primary" == "$expected" ]]'), text.index("sudo install"))
+                self.assertNotIn("旧步骤", text)
+            for bad in ("", d.APT_END + d.APT_START, text + d.APT_START):
+                with self.assertRaisesRegex(ValueError, "区间"):
+                    d.inline_apt(bad, "更新")
+
     def test_review_and_site_have_distinct_audiences(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
@@ -257,7 +302,12 @@ class Delivery(unittest.TestCase):
             self.assertFalse((out / "repo/README.md").exists())
             self.assertEqual({x[7:] for x in re.findall(r'href="(assets/[^"]+)"', page)}, pub.assets(VERSION))
             self.assertIn('href="site/index.html"', page)
-            self.assertIn('href="apt/index.html"', site)
+            self.assertNotIn('href="apt/index.html"', site)
+            self.assertIn(d.apt_guide(CFG, None), site)
+            self.assertIn("(1.2 MB)", site)
+            for body in (page, site):
+                self.assertNotIn("xutils.gpg", body)
+                self.assertNotIn("@APT_GUIDE@", body)
             prefix = f"https://github.com/{CFG['repo']}/releases/download/xutils-v{VERSION}/"
             self.assertEqual({url for url in re.findall(r'href="([^"]+)"', site) if "/releases/download/" in url},
                              {prefix + name for name in pub.assets(VERSION)})
@@ -279,7 +329,10 @@ class Delivery(unittest.TestCase):
             page = (out / "预览.html").read_text("utf-8")
             for term in ("新标题", "获取工具", "Scoop 与 APT"):
                 self.assertIn(term, page)
-            self.assertIn("A"*40, (out / "site/apt/index.html").read_text("utf-8"))
+            guide = d.render_markdown({"apt": d.apt_guide(CFG, "A"*40)})["apt"]
+            self.assertIn("A"*40, guide)
+            for file in ("site/apt/index.html", "site/index.html"):
+                self.assertEqual((out / file).read_text("utf-8").count(guide), 1)
             self.assertEqual((out / "RELEASE.md").read_text("utf-8"),
                              notes.replace("@REPO@", "https://github.com/" + CFG["repo"]).replace("@VERSION@", VERSION) + "\n")
             for i, bad in enumerate(("@UNRESOLVED@", r"`C:\Users\developer`")):
@@ -350,7 +403,9 @@ class Delivery(unittest.TestCase):
         self.assertIn(d.linux.apt_source(CFG), apt)
         install = apt.index("sudo install")
         self.assertLess(apt.index("--with-colons"), install)
-        self.assertLess(apt.index('[[ "$primary" == ' + repr("A"*40)), install)
+        self.assertLess(apt.index("expected=" + repr("A"*40)), apt.index('[[ "$primary" == "$expected" ]]'))
+        self.assertLess(apt.index('[[ "$primary" == "$expected" ]]'), install)
+        self.assertNotIn("/dev/tty", apt)
         self.assertLess(apt.index("gpgv --keyring"), install)
         self.assertLess(apt.index('[[ ! -e "$target" && ! -L "$target" ]]'), install)
         self.assertIn('sudo ln -T -- "$staged" "$target"', apt)
@@ -363,6 +418,28 @@ class Delivery(unittest.TestCase):
         self.assertNotIn("xutils.gpg", guide)
         with self.assertRaisesRegex(ValueError, "指纹"):
             d.apt_guide(CFG, "not-a-key")
+
+    def test_signed_site_requires_the_approved_instructions_in_both_pages(self):
+        fingerprint = "B" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d.manuals(root, CFG, fingerprint)
+            index = root / "site/index.html"
+            guide = root / "site/apt/index.html"
+            original = {file: file.read_bytes() for file in (index, guide)}
+            info = dict(version=VERSION, production=True, local_paths=[], fingerprint=fingerprint,
+                        origin=dict(repository=CFG["repo"], run_id=1, head_sha="a"*40,
+                                    artifacts=dict.fromkeys(p.PLATFORMS)))
+            # 保持文件清单和页面一致，单独检验审核内容与正式指纹的绑定。
+            rendered = d.render_markdown({"apt": d.apt_guide(CFG, fingerprint)})
+            with (patch.object(d, "render_markdown", return_value=rendered),
+                  patch.object(pub.subprocess, "check_output", return_value=b"")):
+                pub.verify_production(root, dict(info, files=d.digests(root)), fingerprint)
+                for file in (index, guide):
+                    file.write_bytes(original[file].replace(fingerprint.encode(), b"C"*40))
+                    with self.subTest(file=file.name), self.assertRaisesRegex(ValueError, "指纹不匹配"):
+                        pub.verify_production(root, dict(info, files=d.digests(root)), fingerprint)
+                    file.write_bytes(original[file])
 
     def test_reject_preview_before_network(self):
         with patch.object(pub, "api", side_effect=AssertionError("不可联网")):

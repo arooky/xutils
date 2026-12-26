@@ -1,4 +1,4 @@
-# urlx · 拆开网址查看路径和参数
+# 用 urlx 拆开网址查看路径和参数
 
 把完整网址放在引号里，防止 Shell 将 `&` 当作控制符。下面的命令只解析字符串，不会访问网页。
 
@@ -63,5 +63,3 @@ if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($script -join "`n")) }
 ```
 
 输入 `urlx jo` 后按 Tab 补成 `join`。输入 `urlx join --norm` 后按 Tab 补成 `--normalize`。脚本不会拿 URL 或查询参数当候选。Shell 本身仍可能保存输入历史。
-
-[完整参数、结果与退出码](../../tools/urlx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

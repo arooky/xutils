@@ -120,7 +120,8 @@ def verify_production(root, info, fingerprint):
         require(b"xutils private test only" not in result, "不得使用本地预览密钥")
     guide = checked(root, info, "site/apt/index.html")
     rendered = d.render_markdown({"apt": d.apt_guide(cfg, fingerprint)})["apt"]
-    require(guide == d.html_page("添加 xutils 软件源", rendered).encode() and fingerprint.encode() in guide,
+    require(guide == d.apt_page(rendered).encode() and fingerprint.encode() in guide
+            and checked(root, info, "site/index.html").count(rendered.encode()) == 1,
             "安装指南与正式软件源或指纹不匹配")
 
 

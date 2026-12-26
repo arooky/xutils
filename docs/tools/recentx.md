@@ -20,8 +20,6 @@
 - 不可解析、起点不早于排他终点等情况返回 3 和 invalid_time_range。无效类型为 3 和 invalid_input。缺少选项值仍为 2。访问根目录前检查。零命中成功。仅在显式提供边界时，JSON result 的 since 和 until 分别回显规范化的含起点和不含终点，带实际偏移，格式为 RFC 3339 Nano。
 - 验收覆盖日期与时刻、时区、夏令时、起止相等与颠倒、相对窗口交集、深度和前 K 项、机器与 NUL 清单。
 
-[日常用法与示例](../user/tools/recentx.md) · [源码版本核对](../workflow/version-index.md)
-
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 <details>

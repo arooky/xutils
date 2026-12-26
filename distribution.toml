@@ -3,7 +3,6 @@ repo = "arooky/xutils"
 source_id = 1475782594
 owner_id = 89308775
 license = "MIT"
-about = "30 个可单独安装的 Windows 和 Linux 命令行工具，用于查文件、读日志、排查进程和开发环境。"
 
 [tools."查找文件、比较时间和大小"]
 recentx = "按时间查找最近改动的文件"

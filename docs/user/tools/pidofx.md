@@ -1,4 +1,4 @@
-# pidofx · 从程序名查进程号
+# 用 pidofx 从程序名查进程号
 
 不知道 PID 时，用程序名搜索。下面查询正在运行的 `pidofx` 自身，看到的数字就是进程号。
 
@@ -35,5 +35,3 @@ pidofx --json --parent --diagnostics pidofx
 ## 使用提示
 
 各条示例分别启动一个新进程，PID 通常不同。查看完整层级可用 [proctree](proctree.md)。
-
-[完整参数、结果与退出码](../../tools/pidofx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)
