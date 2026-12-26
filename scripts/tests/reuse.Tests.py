@@ -6,7 +6,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -47,7 +47,7 @@ class ReuseTests(unittest.TestCase):
             (base / 'versions.json').write_bytes(p.encoded(dict(format=1, platform=rid, tools=rows,
                                                                indexSha256='2' * 64)))
 
-    def prior(self, *, corrupt_deb=False):
+    def prior(self, *, corrupt_deb=False, depends=''):
         self.payload(b'old')
         win, deb = [self.site / n for n in self.names]
         windows.generate(self.root / reuse.WIN, self.site.parent / 'original', self.config)
@@ -61,8 +61,10 @@ class ReuseTests(unittest.TestCase):
         row = p.loads((base / 'versions.json').read_bytes())['tools'][0]
         body, docs = linux.files_for(base, row)
         deb.parent.mkdir(parents=True)
-        linux.deb(deb.parent, self.config, 'xutils-dnsx', '1.0.0-1', docs,
-                  executable=b'wrong' if corrupt_deb else body)
+        # 用短字节区分新旧程序，直接指定旧包依赖，仍由 dpkg-deb 制包。
+        with patch.object(linux, 'runtime_dependencies', return_value=depends):
+            linux.deb(deb.parent, self.config, 'xutils-dnsx', '1.0.0-1', docs,
+                      executable=b'wrong' if corrupt_deb else body)
         self.payload(b'new')
         return {n: p.sha((self.site / n).read_bytes()) for n in self.names}
 
@@ -77,7 +79,7 @@ class ReuseTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
     def test_reuse_one_tool_in_both_suites(self):
-        registry = self.prior()
+        registry = self.prior(depends='libc6 (>= 2.39), libstdc++6 (>= 14)')
         release = self.registry()
         release['files'].update(registry)
         # dnsx 原样复用，logx 更新。两个渠道都从软件源读取受审原件。
@@ -117,6 +119,14 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(bucket['architecture']['64bit']['hash'], digest)
         self.assertEqual(bucket['architecture']['64bit']['url'], site + self.names[0])
         self.assertIn(digest.upper(), next((self.out / 'winget').rglob('*.dnsx.yaml')).read_text('utf8'))
+
+    @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
+    def test_rejects_reused_deb_above_runtime_baseline(self):
+        registry = self.prior(depends='libc6 (>= 2.39), libstdc++6 (>= 15)')
+        with self.assertRaisesRegex(ValueError, r'dnsx.*libstdc\+\+6.*Ubuntu 24\.04'):
+            self.restore(registry)
+        self.assertEqual((self.root / reuse.LINUX / 'bin/dnsx').read_bytes(), b'new')
+        self.assertFalse((self.root / 'reused.json').exists())
 
     @unittest.skipUnless(shutil.which('dpkg-deb'), '需要 dpkg-deb')
     def test_same_version_license_set_changed(self):

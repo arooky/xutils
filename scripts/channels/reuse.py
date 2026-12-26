@@ -76,6 +76,7 @@ def _deb_files(path, row, names):
     fields = linux.control_fields(control['control'].decode('utf-8').rstrip('\n'))
     if (fields['Package'], fields['Version'], fields['Architecture']) != (name, row['version'] + '-1', 'amd64'):
         raise ValueError('复用 deb 工具、版本或架构不符')
+    linux.check_runtime_versions(tool, fields.get('Depends', ''))
     paths = {}
     for key in names:
         target = 'copyright' if key == 'LICENSE' else key

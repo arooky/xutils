@@ -93,10 +93,30 @@ class Contract(unittest.TestCase):
         with changed_environment(GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY='owner/repo', GITHUB_RUN_ID='123'):
             self.assertEqual(ci.execution_origin(), dict(execution='github-actions', runUrl='https://github.com/owner/repo/actions/runs/123'))
 
+    def test_linux_release_symbol_limits(self):
+        ci.d.check_ubuntu_2404('headx', ['GLIBCXX_3.4.9', 'GLIBCXX_3.4.33', 'GLIBC_2.39',
+                                         'CXXABI_1.3.15', 'GCC_14.0.0'])
+        for symbol in ('GLIBCXX_3.4.34', 'GLIBC_2.40', 'CXXABI_1.3.16', 'GCC_15.0.0'):
+            with self.subTest(symbol=symbol), self.assertRaisesRegex(ValueError, 'other.*'+symbol+'.*24.04'):
+                ci.d.check_ubuntu_2404('other', ['GLIBC_2.3', symbol])
+
+    def test_readelf_preserves_real_headx_requirement(self):
+        outputs = ['Machine: Advanced Micro Devices X86-64', '(NEEDED) Shared library: [libstdc++.so.6]',
+                   '  0x00a0:   Name: GLIBCXX_3.4.34  Flags: none  Version: 14', '']
+        with patch.object(ci.d.subprocess, 'run', side_effect=[
+                subprocess.CompletedProcess([], 0, out, '') for out in outputs]):
+            dep = ci.d.elf('headx')
+        self.assertEqual(dep['needed'], ['libstdc++.so.6'])
+        with self.assertRaisesRegex(ValueError, 'headx.*GLIBCXX_3.4.34'):
+            ci.d.check_ubuntu_2404('headx', dep['symbolVersions'])
+
     def test_workflow_routing_and_release_barrier(self):
         daily = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
         manual = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         setup = (ROOT/'.github/actions/toolchain/action.yml').read_text(encoding='utf-8')
+        for compiler in ('CC=gcc-13', 'CXX=g++-13'):
+            self.assertIn("'"+compiler.split('=')[1]+"'", setup)
+            self.assertLess(setup.index('"'+compiler+'" >> $env:GITHUB_ENV'), setup.index('ci.py cache-plan'))
         workflows = ROOT/'.github/workflows'
         self.assertEqual({p.name for p in workflows.iterdir() if p.suffix in ('.yml', '.yaml')},
                          {'ci.yml', 'candidate.yml'})
@@ -1057,7 +1077,7 @@ class StartupDiagnostics(unittest.TestCase):
                                        stdoutSha256=ci.p.sha(b''), stderrSha256=ci.p.sha(b'')))
             with patch.object(build, 'run', return_value='whichx 0.6.5'), \
                  patch.object(build, 'net_licenses', return_value=([], {})), \
-                 patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={}):
+                 patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={'symbolVersions': []}):
                 with self.assertRaisesRegex(ValueError, '超100ms预算'):
                     build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
 
@@ -1145,8 +1165,17 @@ class PerformanceModes(unittest.TestCase):
     def package(self, build, binary):
         # 仅模拟外部依赖采集与执行；真实执行Build.package、p.build及包读取，不能绕过性能路由。
         with patch.object(build, 'net_licenses', return_value=([], {})), \
-             patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={}):
+             patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={'symbolVersions': []}):
             build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+
+    @unittest.skipIf(ci.WIN, 'Linux 候选')
+    def test_packaging_rejects_incompatible_elf_before_writing_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build, binary = self.prepare(Path(tmp), None, 0.01)
+            with patch.object(ci.d, 'elf', return_value={'symbolVersions': ['GLIBCXX_3.4.34']}), \
+                 self.assertRaisesRegex(ValueError, 'whichx.*GLIBCXX_3.4.34'):
+                build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+            self.assertFalse(build.rows)
 
     def test_explicit_cli_mode_defaults_strict_and_workflow_opts_in(self):
         with patch.object(ci, 'Build') as build:

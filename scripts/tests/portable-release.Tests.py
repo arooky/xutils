@@ -22,7 +22,7 @@ def image(platform, dll=False):
     return b'MZ' + bytes(58) + (64).to_bytes(4, 'little') + b'PE\0\0\x64\x86' + bytes(16) + bytes([0, 32 if dll else 0])
 
 
-def make_bundle(bundle, conflict=False, tools=portable.TOOLS):
+def make_bundle(bundle, conflict=False, tools=portable.TOOLS, headx_symbols=()):
     bundle.mkdir()
     license_data = (ROOT/'LICENSE').read_bytes()
     companions = {'LICENSE': license_data, 'release-package.py': b'raise RuntimeError()'}
@@ -45,7 +45,7 @@ def make_bundle(bundle, conflict=False, tools=portable.TOOLS):
                 license_name = 'licenses/openssl.txt'
                 record = dict(component='openssl', version='1', file=license_name,
                               sha256=p.sha(b'license'), source='https://example.org')
-                dependencies = {}
+                dependencies = {} if platform == 'win-x64' else dict(symbolVersions=headx_symbols if tool == 'headx' else [])
                 payload = {exe: raw, 'LICENSE': license_data, 'README.zh-CN.md': b'old',
                            'provenance.json': p.encoded(proof), license_name: b'license',
                            'third-party.json': p.encoded([record])}
@@ -72,6 +72,12 @@ class PortableTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.bundle = Path(temporary.name)/'bundle'
         self.output = self.bundle.parent/'out'
+
+    def test_incompatible_bundle_cannot_be_repacked(self):
+        make_bundle(self.bundle, headx_symbols=['GLIBCXX_3.4.34'])
+        with self.assertRaisesRegex(ValueError, 'headx.*GLIBCXX_3.4.34'):
+            portable.build(self.bundle, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_complete_deterministic(self):
         index = make_bundle(self.bundle)

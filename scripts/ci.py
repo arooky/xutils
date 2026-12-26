@@ -637,6 +637,8 @@ class Build:
         if historic and version != HISTORY[tool][0]:
             raise ValueError('历史源码版本不符')
         dependencies = d.pe(binary) if WIN else d.elf(binary)
+        if not WIN:
+            d.check_ubuntu_2404(tool, dependencies['symbolVersions'])
         dependencies.pop('commands', None)
         dependencies.update(validatedSystem=platform.platform(),
                             declaredSupportBaseline='仅本次原生执行环境通过；所列PE导入/ELF ABI是必要条件，不是旧系统认证',
@@ -770,7 +772,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
             self.toolchains['cxx'] = dict(stdout=stdout, stderr=self.last_stderr)
             self.toolchains['windowsSdkVersion'] = os.environ.get('WindowsSDKVersion')
         else:
-            self.toolchains['cxx'] = self.run(['c++', '--version'])
+            self.toolchains['cxx'] = self.run([os.environ.get('CXX') or 'c++', '--version'])
         self.run(['pwsh', '-NoProfile', '-File', 'samples/generate.ps1'])
         self.run([sys.executable, 'scripts/tests/release-package.Tests.py'])
         test_env = dict(os.environ, XUTILS_TEST_EVIDENCE_ROOT=str(self.logs/'test-process-streams'))
@@ -1368,6 +1370,9 @@ def main(argv=None):
     sub.add_parser('gate', help='核对完整候选的必要作业和摘要')
     sub.add_parser('usage', help='只读汇总本次候选资源消耗')
     args = parser.parse_args(argv)
+    if not WIN and args.command in ('build', 'cache-plan') and not (os.getenv('CC') or os.getenv('CXX')):
+        if shutil.which('gcc-13') and shutil.which('g++-13'):
+            os.environ.update(CC='gcc-13', CXX='g++-13')
     if args.command == 'commits':
         check_commits(args.base)
     elif args.command == 'build':

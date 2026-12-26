@@ -96,6 +96,8 @@ class DeltaPackaging(unittest.TestCase):
                 binary = self.root / ('binary-' + str(i) + '-' + platform)
                 binary.write_bytes(fake_binary(platform))
                 row = dict(tool='tool' + str(i), version='0.2.0', platform=platform, sourceCommit='a' * 40, tag='tool' + str(i) + '-v0.2.0', tagCommit='b' * 40, artifactSha256=p.sha(binary.read_bytes()), binary=str(binary), thirdParty=[], embeddedBuildPaths={'count': 0}, sourceProof={}, dependencies={'imports': []} if platform == 'win-x64' else {'needed': [], 'static': True})
+                if platform == 'linux-x64':
+                    row['dependencies']['symbolVersions'] = []
                 self.rows.append(row)
                 if i < 3:
                     older = copy.deepcopy(row)

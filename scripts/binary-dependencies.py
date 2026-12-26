@@ -1,6 +1,7 @@
 """只读解析实际 PE/ELF 的导入与 ABI；不执行被检查的实物。"""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -62,19 +63,33 @@ def pe(path):
                 caveat='PE 标头不是全部导入符号和运行时 API 的可用版本证明；没有据此声称老 Windows 通过。')
 
 
+# Ubuntu 24.04 amd64，glibc 2.39 和 GCC 14.2 运行库。按数字分段比较。
+UBUNTU_2404 = {'GLIBC': '2.39', 'GLIBCXX': '3.4.33', 'CXXABI': '1.3.15', 'GCC': '14.0.0'}
+
+
+def check_ubuntu_2404(tool, versions):
+    for symbol in versions:
+        family, _, version = symbol.partition('_')
+        limit = UBUNTU_2404[family]
+        if tuple(map(int, version.split('.'))) > tuple(map(int, limit.split('.'))):
+            raise ValueError(f'{tool} 要求 {symbol}，超过 Ubuntu 24.04 的 {family}_{limit}。'
+                             '请在 Ubuntu 24.04 构建环境中重建程序和依赖，C++ 使用 GCC 13。')
+
+
 def elf(path):
     commands = []
     outputs = []
     for flags in (['-h'], ['-d'], ['--version-info'], ['-l']):
-        command = ['readelf', *flags, str(path)]
-        r = subprocess.run(command, capture_output=True, text=True, check=True)
+        command = ['readelf', '-W', *flags, str(path)]
+        r = subprocess.run(command, capture_output=True, text=True, check=True,
+                           env=dict(os.environ, LC_ALL='C'), timeout=60)
         commands.append(dict(command=command, exitCode=r.returncode, stdout=r.stdout, stderr=r.stderr))
         outputs.append(r.stdout)
     header, dynamic, versions, program = outputs
     if 'Advanced Micro Devices X86-64' not in header:
         raise ValueError('必须是 x64 ELF')
     needed = re.findall(r'\(NEEDED\).*?\[(.*?)\]', dynamic)
-    abi = sorted(set(re.findall(r'Name: ((?:GLIBC|GLIBCXX|CXXABI)_[0-9.]+)', versions)))
+    abi = sorted(set(re.findall(r'Name: ((?:GLIBC|GLIBCXX|CXXABI|GCC)_\d+(?:\.\d+)+)\b', versions)))
     return dict(format='ELF64', machine='x86_64', needed=needed, symbolVersions=abi,
                 interpreter=re.findall(r'Requesting program interpreter: (.*?)\]', program),
                 static=not needed, commands=commands,

@@ -18,6 +18,7 @@ def local_script(name):
 
 
 package = local_script('release-package')
+binary = local_script('binary-dependencies')
 TOOLS = local_script('version-index').TOOLS
 readme = local_script('check-portable').readme
 PRIVATE = re.compile(r'(?<!\w)[a-z]:[\\/]|\\\\|file:/+|/(?:home|Users|mnt|root|tmp|private|var/tmp)/|'
@@ -144,6 +145,8 @@ def write_platform(target, platform, bundle, rows, index_sha, license_data):
                 bundle/row['package'], expected_tool=tool, expected_version=row['version'],
                 expected_platform=platform, expected_hash=row['sha256'])
             check_licenses(meta, payload, license_data)
+            if platform == 'linux-x64':
+                binary.check_ubuntu_2404(tool, package.loads(payload['dependencies.json'])['symbolVersions'])
             exe = 'bin/' + meta['executable']
             add(exe, payload[meta['executable']], executable=True)
             for name in sorted(payload):

@@ -4,12 +4,14 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 
 sys.dont_write_bytecode=True
 spec=importlib.util.spec_from_file_location('package',Path(__file__).with_name('release-package.py'))
 p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+check_ubuntu_2404=runpy.run_path(str(Path(__file__).with_name('binary-dependencies.py')))['check_ubuntu_2404']
 
 
 def read(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
@@ -33,6 +35,8 @@ def main():
     index=[]
     for historic,rows in ((False,inputs['artifacts']),(True,inputs.get('historical',[]))):
         for row in rows:
+            if row['platform']=='linux-x64':
+                check_ubuntu_2404(row['tool'], row['dependencies']['symbolVersions'])
             keys=('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')
             old=next((x for x in base_rows if x['historical']==historic and all(x[k]==row[k] for k in keys)),None)
             if old:
@@ -71,7 +75,7 @@ def main():
                 if any(i['library'].lower().startswith(('msvcp140','vcruntime140')) for i in dependencies['imports']):
                     dependencies['vcRuntimeBaseline']='本批实测Microsoft VC v14 x64 Runtime 14.51.36247.0，要求不低于此基线；更旧runtime未认证'
             else:
-                dependencies['declaredSupportBaseline']='本批仅承诺Ubuntu 26.04 x86_64、glibc2.43、WSL2 Linux6.18.58.1实测环境；其他发行版/旧内核未认证。所列ELF ABI仅为必要下限'
+                dependencies['declaredSupportBaseline']='Linux x64 按 Ubuntu 24.04 检查 ELF 符号要求，实际安装与运行结果以对应版本验收记录为准'
             guide=f'''# {row['tool']} {row['version']} / {row['platform']}
 
 本包保留原发布可执行文件字节。实际源码提交 `{row['sourceCommit']}`，产品标签 `{row['tag']}`。包内 manifest.json 覆盖所有有效载荷 SHA-256；可信索引另列整个 ZIP 的 SHA-256。校验和检测损坏与篡改，不构成发布者签名认证，请通过可信渠道获得索引和校验脚本。
@@ -143,7 +147,7 @@ python release-package.py rollback --root <私有目录绝对路径> --tool whic
 
 setup自动识别Windows/Linux x64，只选可信索引artifacts中historical=false且规范packages路径的唯一current，不排序猜最新、不安装历史/前版夹具。校验完整目录、包和必要依赖后，首次创建全新私有根；已有根必须是此前初始化的私有根。对同一根再次setup即可幂等安装或更新。低层verify/init/install命令仍兼容，可按明确版本/hash操作独立包。
 
-setup/status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：本批只对Windows11 x64 build26300及Ubuntu26.04/WSL2 Linux6.18.58.1/glibc2.43实测环境承诺验收；VC依赖工具按14.51.36247.0基线预装，其他旧环境未认证。Encx Windows附LGPL源码/补丁和原对象重链材料。
+setup/status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：Windows 11 x64 实测基线为 build 26300，VC 依赖工具按 14.51.36247.0 基线预装，其他旧环境未认证。Linux x64 检查 Ubuntu 24.04 的符号版本上限，仍须在目标系统试装。Encx Windows附LGPL源码/补丁和原对象重链材料。
 
 完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --manager <本目录绝对路径>/release-package.py --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
 

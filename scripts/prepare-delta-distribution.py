@@ -237,12 +237,12 @@ def main():
             inspected = p.loads(raw)
             (private / (tool + '-' + platform + '-readelf.json')).write_bytes(raw)
             dependency = {k: v for k, v in inspected.items() if k != 'commands'}
+            deps.check_ubuntu_2404(tool, dependency['symbolVersions'])
             def highest(prefix):
                 values = [x[len(prefix) + 1:] for x in dependency['symbolVersions'] if x.startswith(prefix + '_')]
                 return max(values, key=lambda x: tuple(map(int, x.split('.')))) if values else None
             dependency['symbolRequirements'] = {x: highest(x) for x in ['GLIBC', 'GLIBCXX', 'CXXABI']}
             dependency['systemRequirements'] = ['x64 Linux加载器和所列NEEDED/符号版本；ABI仅必要下限，不是旧发行版验收']
-            dependency['validatedSystem'] = 'Ubuntu26.04/WSL2 x86_64，glibc2.43；原完整宿主与本轮消费另存私有证据'
         if tool in DOTNET:
             # 读取实际build提交的项目列表，源码目录名称不从当前工作树猜测。
             entries = git('ls-tree', '-r', '--name-only', source, '--', 'xutils-dotnet/src').splitlines()

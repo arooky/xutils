@@ -16,6 +16,7 @@ import zlib
 
 
 TOOLS = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'version-index.py'))['TOOLS']
+BINARY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'binary-dependencies.py'))
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
 KEYRING = 'xutils.gpg'
 
@@ -97,16 +98,39 @@ versions.json 记录可执行文件和原发布包的来源及哈希。
     return executable, docs
 
 
+def check_runtime_versions(tool, depends):
+    # dpkg-shlibdeps 使用制包机的符号表。即使 ELF 兼容，也不能发布要求更新系统包的 DEB。
+    limits = {'libc6': '2.39', 'libstdc++6': '14.2.0', 'libgcc-s1': '14.2.0'}
+    for item in depends.split(','):
+        name, _, constraint = item.strip().partition(' ')
+        if name not in limits or not constraint:
+            continue
+        match = re.fullmatch(r'\(>= ([^\s()]+)\)', constraint)
+        if not match:
+            raise ValueError(f'{tool} 无法核对系统包要求：{item.strip()}')
+        try:
+            run('dpkg', '--compare-versions', match[1], 'le', limits[name])
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f'{tool} 的 {item.strip()} 超过 Ubuntu 24.04 基线，请在目标环境重新制包') from error
+
+
 def runtime_dependencies(root, tool, docs):
     deps = []
-    if json.loads(docs[f'materials/{tool}/dependencies.json'])['needed']:
+    path = f'debian/xutils-{tool}/usr/bin/{tool}'
+    actual = BINARY['elf'](root / path)
+    BINARY['check_ubuntu_2404'](tool, actual['symbolVersions'])
+    if sorted(actual['needed']) != sorted(json.loads(docs[f'materials/{tool}/dependencies.json'])['needed']):
+        raise ValueError(f'{tool} 的动态依赖记录与 ELF 不符')
+    if actual['needed']:
         # 由 dpkg 解析真实 ELF 的符号版本，避免仅按 SONAME 猜测 ABI 下限。
         control = root / 'debian/control'
         control.write_text('Source: xutils\n\nPackage: xutils-' + tool + '\nArchitecture: amd64\n')
-        output = run('dpkg-shlibdeps', '-O', f'debian/xutils-{tool}/usr/bin/{tool}', cwd=root).decode().strip()
+        output = run('dpkg-shlibdeps', '-O', path, cwd=root).decode().strip()
         if not re.fullmatch(r'shlibs:Depends=.+', output):
             raise ValueError(f'{tool} 未能解析动态依赖')
-        deps.append(output.split('=', 1)[1])
+        depends = output.split('=', 1)[1]
+        check_runtime_versions(tool, depends)
+        deps.append(depends)
     if tool in ('gitrecent', 'gitwhy'):
         deps.append('git')
     return ', '.join(deps)

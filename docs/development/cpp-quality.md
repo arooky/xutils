@@ -4,6 +4,10 @@
 
 ## 准备与执行
 
+Linux x64 发行候选在更新过的 Ubuntu 24.04 amd64 上构建。在配置 CMake、恢复 vcpkg 依赖前设置 `export CC=gcc-13 CXX=g++-13`，使用新的构建目录。不要混用新版发行版的头文件、库和旧构建缓存。日常调试仍可使用其他编译器。
+
+发行脚本用 `readelf` 检查每个程序。若报告符号超出基线，用 `readelf -W --version-info <程序>` 定位，再在目标环境重建程序和依赖。即使编译器版本相同，链接的系统库也可能不同。制包时保留 `dpkg-shlibdeps` 的实际要求，禁止手工调低依赖。最后在 Ubuntu 24.04 和 26.04 分别验证安装、运行与升级。
+
 需要原生 x64 CMake ≥3.25、Ninja、Python 3、PowerShell 7、Bash、Git 和 vcpkg。Windows 使用 MSVC x64 开发人员环境与 Git for Windows Bash；Linux 使用普通用户和 GCC 或 Clang，检测构建还要求该编译器的 ASan、UBSan 运行库。将 `VCPKG_ROOT` 指向已核实的 vcpkg 根目录。必要依赖由 vcpkg 按清单恢复、校验。缓存可用 `VCPKG_DOWNLOADS`、`VCPKG_BINARY_SOURCES` 指向任务私有路径，已有包缓存可作为只读源。`CMAKE_BUILD_PARALLEL_LEVEL` 控制并发。
 
 从仓库根选择当前任务的构建目录。同平台同编译器可共用 `--deps-dir`，各配置分开建树；更换平台、编译器、triplet 或基线时使用新目录。Windows 示例在 PowerShell 中运行，按 Git for Windows 的默认目录结构定位 Bash。若使用其他安装布局，将 `$bash` 设为对应的 `bash.exe` 路径。

@@ -49,7 +49,9 @@ else
 fi
 
 python3 -I -B - "$scripts" "$payload" "$site" "$repo" "$previous" <<'PY'
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 import json, os, re, sys, tomllib
 sys.path.insert(0, sys.argv[1])
 from channels import linux, reuse
@@ -91,12 +93,14 @@ for tool in ('recentx', 'waitx'):
         version = old['version']
     else:
         binary = f'#!/bin/sh\necho {tool} 0.0.0\n'.encode()
-        docs = {'LICENSE': b'fixture', f'materials/{tool}/dependencies.json': b'{"needed":[]}'}
+        docs = {'LICENSE': b'fixture'}
         version = '0.0.0'
     linux.run('dpkg', '--compare-versions', version, 'lt', versions[tool])
     old_versions[tool] = version
     Path('old-' + tool).write_text(version)
-    linux.deb(Path.cwd(), config, 'xutils-' + tool, version + '-1', docs, executable=binary)
+    # 合成旧包只含 Shell 脚本，真实旧程序仍按 ELF 探测依赖。
+    with nullcontext() if old_rows else patch.object(linux, 'runtime_dependencies', return_value=''):
+        linux.deb(Path.cwd(), config, 'xutils-' + tool, version + '-1', docs, executable=binary)
 # 旧元包模拟依赖较低版本的套装，单品 recentx 在安装套装前独立升级。
 linux.deb(Path.cwd(), config, 'xutils-all', '2000.1.1-1', {'LICENSE': b'fixture'},
           depends=linux.suite_dependencies(versions | old_versions))

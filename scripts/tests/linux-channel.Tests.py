@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from channels import linux
@@ -93,6 +93,35 @@ class ChannelTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     linux.check_index(self.payload, changed)
 
+    def test_deb_rechecks_elf_even_if_manifest_claims_static(self):
+        _, docs = linux.files_for(self.payload, self.row)
+        actual = dict(needed=['libstdc++.so.6'], symbolVersions=['GLIBCXX_3.4.34'])
+        with patch.dict(linux.BINARY, elf=Mock(return_value=actual)):
+            with self.assertRaisesRegex(ValueError, 'dnsx.*GLIBCXX_3.4.34'):
+                linux.runtime_dependencies(self.payload, 'dnsx', docs)
+            actual['symbolVersions'] = ['GLIBCXX_3.4.32']
+            with self.assertRaisesRegex(ValueError, '动态依赖记录'):
+                linux.runtime_dependencies(self.payload, 'dnsx', docs)
+
+    @unittest.skipUnless(shutil.which('dpkg'), '需要 dpkg 版本比较')
+    def test_deb_rejects_newer_package_floor_without_rewriting_it(self):
+        (self.payload / 'debian').mkdir()
+        actual = dict(needed=['libstdc++.so.6'], symbolVersions=['GLIBCXX_3.4.32'])
+        docs = {'materials/headx/dependencies.json': json.dumps(actual)}
+        original = linux.run
+        def command(*args, **kwargs):
+            if args[0] == 'dpkg-shlibdeps':
+                return ('shlibs:Depends=' + depends).encode()
+            return original(*args, **kwargs)
+
+        with patch.dict(linux.BINARY, elf=Mock(return_value=actual)), patch.object(linux, 'run', command):
+            depends = 'libc6 (>= 2.38), libgcc-s1 (>= 4.3), libstdc++6 (>= 14)'
+            self.assertEqual(linux.runtime_dependencies(self.payload, 'headx', docs), depends)
+            for depends in ('libc6 (>= 2.40)', 'libgcc-s1 (>= 15)', 'libc6 (>= 2.38), libstdc++6 (>= 15)'):
+                with self.subTest(depends=depends), self.assertRaisesRegex(ValueError, 'headx.*Ubuntu 24.04'):
+                    linux.runtime_dependencies(self.payload, 'headx', docs)
+
+    @patch.dict(linux.BINARY, elf=Mock(return_value=dict(needed=[], symbolVersions=[])))
     def test_git_tools_identify_runtime_and_local_command(self):
         for name in ('gitrecent', 'gitwhy'):
             with self.subTest(tool=name):
@@ -142,8 +171,9 @@ class RepositoryTests(unittest.TestCase):
         self.versions = {'dnsx': '1.0.0'}
         self.suite = '2026.12.13'
         config = dict(publisher='fixture', site_url='https://example.invalid', descriptions={'dnsx': '测试命令'})
-        linux.deb(self.pool, config, 'xutils-dnsx', '1.0.0-1',
-                  {'LICENSE': b'MIT', 'materials/dnsx/dependencies.json': b'{"needed":[]}'}, executable=b'never run')
+        with patch.dict(linux.BINARY, elf=Mock(return_value=dict(needed=[], symbolVersions=[]))):
+            linux.deb(self.pool, config, 'xutils-dnsx', '1.0.0-1',
+                      {'LICENSE': b'MIT', 'materials/dnsx/dependencies.json': b'{"needed":[]}'}, executable=b'never run')
         linux.deb(self.pool, config, 'xutils-all', self.suite + '-1', {'LICENSE': b'MIT'},
                   depends='xutils-dnsx (>= 1.0.0-1)')
         linux.sign_repository(self.repo, (self.gpg, self.fingerprint), config)

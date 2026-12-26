@@ -39,7 +39,9 @@ runs:
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
         $deps = @('zsh', 'fish')
         if ('${{ inputs.cpp }}' -eq 'true') {
-          $deps += @('build-essential', 'clang', 'zlib1g-dev', 'ninja-build', 'cmake', 'pkg-config', 'zip', 'unzip', 'autoconf', 'automake', 'libtool', 'python3')
+          $deps += @('build-essential', 'gcc-13', 'g++-13', 'clang', 'zlib1g-dev', 'ninja-build', 'cmake', 'pkg-config', 'zip', 'unzip', 'autoconf', 'automake', 'libtool', 'python3')
+          "CC=gcc-13" >> $env:GITHUB_ENV
+          "CXX=g++-13" >> $env:GITHUB_ENV
         }
         sudo apt-get install -y @deps
         if ($LASTEXITCODE) { exit $LASTEXITCODE }
