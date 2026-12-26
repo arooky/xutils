@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.8.2 · 技术栈：C#/.NET · 修订：2026-12-23。
+> 版本：v0.8.2 · 技术栈：C#/.NET · 修订：2026-12-27。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -127,7 +127,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.1`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.2`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -139,7 +139,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.1`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.2`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -191,11 +191,13 @@ spawn（I/O）：
 - 有 `--line <N>`：`git --literal-pathspecs log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:… -s`（`--no-patch`）。git 做得到行历史，故**不**与 `--line` 互斥
 - 不得加 `--since` / `--author` / `--first-parent`
 
+以下示例使用仓库 `C:/src/sample`。第一次提交在 `config/app.toml` 中设置日志目录和超时时间，第二次提交只修改第一行的日志目录。
+
 人类轨（非 `-q`）：**一行一次变更**，不重复 v0.3 的 path/commit 块：
 
 ```
-d1b9298  2026-09-17  Rooky  chore: 纳入 Cursor 技能与规则镜像
-ab49223  2026-09-17  Rooky  feat(gitwhy): 实现 --line
+d1b228e  2026-09-17  林舟  fix: 修正日志目录路径
+709d0e9  2026-09-16  林舟  feat: 配置日志目录和超时时间
 ```
 
 - 默认：`{short_sha}  {日历日}  {author_name}  {subject}`
@@ -325,22 +327,22 @@ gitwhy --revision HEAD --line 1 README.md
 成功时人类轨（默认）来自同一 `WhyReport`：
 
 ```
-path     README.md
-commit   d1b9298
-author   Rooky
-date     2026-09-17
-message  chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残留
+path       config/app.toml
+commit     d1b228e
+author     林舟
+date       2026-09-17
+message    fix: 修正日志目录路径
 ```
 
 传 `--line <N>` 时，在 `path` 后追加一行（不传则无此行，与 v0.2 布局相同）：
 
 ```
-path     README.md
-line     1
-commit   d1b9298
-author   Rooky
-date     2026-09-17
-message  chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残留
+path       config/app.toml
+line       1
+commit     d1b228e
+author     林舟
+date       2026-09-17
+message    fix: 修正日志目录路径
 ```
 
 - `path`：调用方给出的路径原样
@@ -479,20 +481,20 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "command": "gitwhy",
   "ok": true,
   "result": {
-    "path": "README.md",
-    "repo": "C:/src/xutils",
-    "sha": "d1b9298f0e4f076469fa9e9284813ba75d99694e",
-    "short_sha": "d1b9298",
-    "author_name": "Rooky",
-    "author_email": "rooky@example.com",
+    "path": "config/app.toml",
+    "repo": "C:/src/sample",
+    "sha": "d1b228ea858d46441b4281286d4a9094aa651026",
+    "short_sha": "d1b228e",
+    "author_name": "林舟",
+    "author_email": "lin@example.com",
     "committed_at": "2026-09-17T22:00:00+08:00",
-    "subject": "chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残留",
-    "insertions": 12,
-    "deletions": 3,
+    "subject": "fix: 修正日志目录路径",
+    "insertions": 1,
+    "deletions": 1,
     "follow": false,
     "line": null,
     "history": null,
@@ -511,26 +513,37 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "command": "gitwhy",
   "ok": true,
   "result": {
-    "path": "notes.txt",
-    "repo": "C:/tmp/sample",
-    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "path": "config/app.toml",
+    "repo": "C:/src/sample",
+    "revision": "d1b228ea858d46441b4281286d4a9094aa651026",
     "start_line": 1,
     "end_line": 2,
     "lines": [
       {
         "line": 1,
         "original_line": 1,
-        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "short_sha": "aaaaaaa",
-        "author_name": "Alice",
-        "author_email": "a@example.com",
-        "committed_at": "2020-01-01T00:00:00+00:00",
-        "subject": "add notes",
-        "original_path": "notes.txt"
+        "sha": "d1b228ea858d46441b4281286d4a9094aa651026",
+        "short_sha": "d1b228e",
+        "author_name": "林舟",
+        "author_email": "lin@example.com",
+        "committed_at": "2026-09-17T22:00:00+08:00",
+        "subject": "fix: 修正日志目录路径",
+        "original_path": "config/app.toml"
+      },
+      {
+        "line": 2,
+        "original_line": 2,
+        "sha": "709d0e9c4812582e6388806d503c77648b9afca4",
+        "short_sha": "709d0e9",
+        "author_name": "林舟",
+        "author_email": "lin@example.com",
+        "committed_at": "2026-09-16T15:00:00+08:00",
+        "subject": "feat: 配置日志目录和超时时间",
+        "original_path": "config/app.toml"
       }
     ]
   },
@@ -538,14 +551,14 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 }
 ```
 
-`lines[]` 按目标行号升序，长度等于 `end_line-start_line+1`。上面只画出第一项。没有任何字段回显源码正文。
+`lines[]` 按目标行号升序，长度等于 `end_line-start_line+1`。没有任何字段回显源码正文。
 
 无历史 / 非仓等查找失败（`ok=false`，`result` 为 `null`）：
 
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -656,7 +669,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.2`。
 
 ## 9. 实现与测试要点
 

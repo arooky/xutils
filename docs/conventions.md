@@ -219,7 +219,7 @@ C# 线所有工具以 Native AOT 单文件为唯一发布形态。
 
 ### 9.4 InvariantGlobalization 与 Unicode 路径
 
-`InvariantGlobalization=true` 与 Unicode 路径处理**不冲突**：路径词法比较（如 pathx）使用 ordinal 语义，不依赖 ICU 文化敏感比较；该设置仅去除文化相关排序/格式化能力，不影响 UTF-8/Unicode 字符串本身的处理。此结论已核实，勿再反复争论。
+`InvariantGlobalization=true` 与 Unicode 路径处理**不冲突**：路径词法比较（如 pathx）使用 ordinal 语义，不依赖 ICU 文化敏感比较；该设置仅去除文化相关排序/格式化能力，不影响 UTF-8/Unicode 字符串本身的处理。
 
 ### 9.5 .NET 工具链与依赖准备
 

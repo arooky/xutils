@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.12.1 · 技术栈：C#/.NET · 修订：2026-12-23。
+> 版本：v0.12.1 · 技术栈：C#/.NET · 修订：2026-12-27。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -114,7 +114,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.12.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.12.1`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -255,34 +255,34 @@ Git 调用（I/O，不是纯函数）：
 - 默认跟随 `git log`（当前分支）。**不传** `--first-parent` 时行为与 v0.1 相同（**不**加 `-m`）。合并提交常无文件列表，对应 `files` 为空数组
 - 尚未产生任何提交的仓库：`symbolic-ref HEAD` 成功，`rev-parse --verify HEAD` 的 stderr 整段只是 `Needed a single revision` 或 `does not have any commits yet`，且只读 `for-each-ref --format=%(objectname)` 没有对象、没有诊断时成功，空列表，`head` 为 `null`。`verify` 正文里再混有其它诊断，或 `for-each-ref` 报告损坏引用，都是 `git_failed`，不得当成空仓。`bad object`、空 stderr 同样不是空仓
 
+以下示例使用仓库 `C:/src/sample`。第一次提交在 `config/app.toml` 中设置日志目录和超时时间，第二次提交只修改第一行的日志目录。
+
 成功时人类轨（默认）来自同一 `RecentSummary`：
 
 ```
-repo       C:\src\xutils
-branch     master
-head       c62db2d
-commits    10
-authors    2
-files      18
+repo       C:/src/sample
+branch     main
+head       d1b228e
+commits    2
+authors    1
+files      1
 
 commits
-c62db2d  2026-09-16  Rooky  合并 jsoncheck v0.1.0：JSON 语法与基本结构校验
+d1b228e  2026-09-17  林舟  fix: 修正日志目录路径
+709d0e9  2026-09-16  林舟  feat: 配置日志目录和超时时间
 
 authors
-    10  Rooky <rooky@example.com>
+2  林舟 <lin@example.com>
 
 files
-     4  xutils-dotnet/XUtils.slnx
-     3  scripts/smoke.ps1
+2  config/app.toml
 ```
 
 缺省（无 `--group` 且无 `--heatmap`）到 files 为止。`--group directory` 时在 files 之后追加：
 
 ```
 directories
-     8  12  xutils-dotnet
-     3   4  docs
-     1   2  _
+2  1  config
 ```
 
 directories 段：左列 commits、中列 files、右列组名。
@@ -291,7 +291,7 @@ directories 段：左列 commits、中列 files、右列组名。
 
 ```
 heatmap
-2026-09-16  2
+2026-09-16  1
 2026-09-17  1
 ```
 
@@ -353,45 +353,56 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 
 ### 4.1 Envelope
 
-成功：
+只查看该文件最近一次提交，运行 `gitrecent --json --limit 1 -- config/app.toml`。
 
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "gitrecent",
   "ok": true,
   "result": {
-    "repo": "C:/src/xutils",
-    "branch": "master",
-    "head": "c62db2df6e4f076469fa9e9284813ba75d99694e",
-    "limit": 10,
+    "repo": "C:/src/sample",
+    "branch": "main",
+    "head": "d1b228ea858d46441b4281286d4a9094aa651026",
+    "limit": 1,
     "days": null,
-    "since": "2 weeks ago",
+    "since": null,
     "author": null,
     "first_parent": false,
-    "paths": ["README.md"],
-    "group": null,
+    "paths": [
+      "config/app.toml"
+    ],
     "commit_count": 1,
     "author_count": 1,
     "file_count": 1,
     "commits": [
       {
-        "sha": "c62db2df6e4f076469fa9e9284813ba75d99694e",
-        "short_sha": "c62db2d",
-        "author_name": "Rooky",
-        "author_email": "rooky@example.com",
-        "committed_at": "2026-09-16T15:00:00+08:00",
-        "subject": "合并 jsoncheck v0.1.0：JSON 语法与基本结构校验（文件或 stdin）",
-        "files": ["README.md"]
+        "sha": "d1b228ea858d46441b4281286d4a9094aa651026",
+        "short_sha": "d1b228e",
+        "author_name": "林舟",
+        "author_email": "lin@example.com",
+        "committed_at": "2026-09-17T22:00:00+08:00",
+        "subject": "fix: 修正日志目录路径",
+        "files": [
+          "config/app.toml"
+        ]
       }
     ],
     "authors": [
-      { "name": "Rooky", "email": "rooky@example.com", "commits": 1 }
+      {
+        "name": "林舟",
+        "email": "lin@example.com",
+        "commits": 1
+      }
     ],
     "files": [
-      { "path": "README.md", "commits": 1 }
+      {
+        "path": "config/app.toml",
+        "commits": 1
+      }
     ],
+    "group": null,
     "groups": null
   },
   "error": null
@@ -403,7 +414,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -419,8 +430,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 "group": "directory",
 "groups": [
-  { "name": "docs", "files": 1, "commits": 1 },
-  { "name": "_", "files": 1, "commits": 1 }
+  { "name": "config", "files": 1, "commits": 2 }
 ]
 ```
 
@@ -486,7 +496,7 @@ I/O / 用法失败（未形成摘要）：
 
 ```json
 "heatmap": [
-  { "date": "2026-09-16", "commits": 2 },
+  { "date": "2026-09-16", "commits": 1 },
   { "date": "2026-09-17", "commits": 1 }
 ]
 ```
@@ -558,7 +568,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.1`。
 
 ## 9. 实现与测试要点
 
