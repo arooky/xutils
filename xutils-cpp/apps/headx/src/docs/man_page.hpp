@@ -113,7 +113,10 @@ stdin 只用已有 64 KiB 前缀；文件仅有界 seek 必要字段，跨度不
 .B 124
 超时。预留，当前不会出现。
 .SH EXAMPLES
-.B headx \-\-pe\-links samples/fixtures/tree/docs/README.md
+查看 Windows 可执行文件 app.exe 的延迟加载 DLL 和导出信息。
+.PP
+.B headx \-\-pe\-links app.exe
+.PP
 非 PE 忽略该选项，输出与默认相同。
 .SH SEE ALSO
 file(1)

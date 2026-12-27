@@ -128,11 +128,12 @@ internal static class ManPage
         .B 124
         保留。linex 无超时控制。
         .SH EXAMPLES
+        将 notes.txt 换成自己的 UTF\-8 文本文件。
         .nf
-        linex samples/fixtures/tree/src/main.cpp
-        linex \-\-histogram samples/fixtures/tree/src/main.cpp
-        linex \-\-text\-metrics samples/fixtures/tree/src/main.cpp
-        linex \-q \-\-text\-metrics samples/fixtures/tree/src/main.cpp
+        linex notes.txt
+        linex \-\-histogram notes.txt
+        linex \-\-text\-metrics notes.txt
+        linex \-q \-\-text\-metrics notes.txt
         linex completion bash
         linex man
         .fi

@@ -2703,6 +2703,7 @@ TEST_CASE("completion 与 man 工件字节及守护") {
     CHECK(man.exit_code == 0);
     CHECK(artifact_bytes(man.out));
     CHECK(man.out == headx::docs::man_page());
+    CHECK(man.out.find("samples/fixtures/") == std::string::npos);
     CHECK(man.out.find("headx 0.16.1") != std::string::npos);
     CHECK(man.out.find("diagnose") != std::string::npos);
     CHECK(man.out.find("macho\\-links") != std::string::npos);

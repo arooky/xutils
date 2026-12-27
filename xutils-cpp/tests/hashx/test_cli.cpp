@@ -548,6 +548,7 @@ TEST_CASE("静态工件进程 stdout 为 LF，stderr 为空") {
     const auto man = run_hashx({"man"});
     REQUIRE(man.exit_code == 0);
     CHECK(man.out == hashx::docs::man_page());
+    CHECK(man.out.find("samples/fixtures/") == std::string::npos);
     CHECK(man.out.starts_with(".TH HASHX 1"));
     CHECK(man.out.find(HASHX_VERSION) != std::string::npos);
     CHECK(man.out.find('\r') == std::string::npos);

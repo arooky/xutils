@@ -84,6 +84,13 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 }
 
+func TestMissingFileArgumentExample(t *testing.T) {
+	out, errb, exit := runCLI()
+	if exit != core.ExitUsage || out != "" || !strings.Contains(errb, "logx app.log") {
+		t.Fatalf("缺少文件参数时的提示：exit=%d stdout=%q stderr=%q", exit, out, errb)
+	}
+}
+
 func TestUsageErrors(t *testing.T) {
 	cases := []struct {
 		name string

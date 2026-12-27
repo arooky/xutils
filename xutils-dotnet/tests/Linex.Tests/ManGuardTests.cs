@@ -42,12 +42,13 @@ public class ManGuardTests
         }
 
         Assert.Contains(@".B 10\-63", ManPage.Text, StringComparison.Ordinal);
-        Assert.Contains("linex samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
+        Assert.DoesNotContain("samples/fixtures", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex notes.txt", Plain, StringComparison.Ordinal);
         Assert.Contains("linex completion bash", Plain, StringComparison.Ordinal);
         Assert.Contains("linex man", Plain, StringComparison.Ordinal);
-        Assert.Contains("linex --histogram samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
-        Assert.Contains("linex --text-metrics samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
-        Assert.Contains("linex -q --text-metrics samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex --histogram notes.txt", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex --text-metrics notes.txt", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex -q --text-metrics notes.txt", Plain, StringComparison.Ordinal);
         Assert.Contains("metrics_overflow", ManPage.Text, StringComparison.Ordinal);
     }
 

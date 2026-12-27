@@ -424,12 +424,13 @@ hashx 操作 [选项] 对象...
 .SH 退出状态
 0 成功；1 比较不同、核对失败或部分失败；2 用法错误；3 输入无效；4 资源不存在；5 权限不足。
 .SH 示例
+在当前目录准备文件 before.txt、它的副本 copy.txt 和一个含文件的 demo 目录。
 .nf
-hashx samples/fixtures/tree/src/main.cpp
-hashx -q samples/fixtures/tree/src/main.cpp
-hashx hash --progress samples/fixtures/tree/src/main.cpp
-hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-hashx manifest samples/fixtures/tree --json | hashx verify -
+hashx before.txt
+hashx -q before.txt
+hashx hash --progress before.txt
+hashx compare before.txt copy.txt
+hashx manifest demo --json | hashx verify -
 hashx completion bash
 hashx man
 .fi

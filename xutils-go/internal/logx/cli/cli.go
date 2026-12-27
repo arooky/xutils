@@ -402,7 +402,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if len(rest) == 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: "需要 <file>（例如：logx samples/fixtures/logx/app.log）",
+			Message: "需要 <file>（例如：logx app.log）",
 		}, core.ExitUsage), true
 	}
 	dashCount := 0
