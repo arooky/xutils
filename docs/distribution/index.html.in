@@ -11,11 +11,20 @@
 
 .pack{display:grid;grid-template-columns:134px minmax(0,1fr);align-items:start;padding:19px 0;gap:18px}
 .pack+.pack{border-top:1px solid var(--line)}.pack h3{font-size:16px;line-height:1.45}.pack small{color:var(--sub);font-size:13px}
-.pack pre{padding:11px 14px;background:var(--soft);border-radius:6px;overflow:auto;font:14px/1.62 ui-monospace,Consolas,monospace;margin:0;max-width:100%}.pack>div{min-width:0}.pack p,.pack summary{font-size:14px;margin:0 0 9px}.pack summary{cursor:pointer;color:var(--teal);font-weight:600}.pack details[open] p{margin:12px 0;overflow-wrap:anywhere}.pack details pre{font-size:13px}
+.pack pre{padding:11px 14px;background:var(--soft);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.62 ui-monospace,Consolas,monospace;margin:0;max-width:100%}.pack>div{min-width:0}.pack p,.pack summary{font-size:14px;margin:0 0 9px}.pack summary{cursor:pointer;color:var(--teal);font-weight:600}.pack details[open] p{margin:12px 0;overflow-wrap:anywhere}.pack details pre{font-size:13px;margin-bottom:12px}
 @media(max-width:620px){.pack{display:block}.pack h3{display:inline;margin-right:10px}.pack>div+div{margin-top:10px}.pack pre{font-size:12px}}
 </style></head><body><main>
 <nav><b>xutils</b><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav>
 <h1>下载 xutils <span class="version">@VERSION@</span></h1>
+<section><h2>包管理器</h2>
+<article>
+<div class="pack"><div><h3>Windows</h3><small>Scoop</small></div><div><p>首次安装时先在 PowerShell 中添加软件源。</p><pre><code>scoop bucket add xutils https://github.com/arooky/scoop-xutils.git
+scoop install xutils/xutils-all</code></pre></div></div>
+<div class="pack"><div><h3>Linux</h3><small>APT</small></div><div><details><summary>首次安装时配置 xutils 软件源</summary>
+@APT_GUIDE@
+</details><pre><code>sudo apt install xutils-all</code></pre></div></div>
+</article>
+<p class="sum">单个工具的包名和安装命令见<a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md">安装指南</a>。</p></section>
 <section><h2>便携包</h2>
 <div class="row">
 <article class="file"><h3>Windows x64</h3><small>xutils-@VERSION@-windows-x64.zip</small>

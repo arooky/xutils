@@ -53,7 +53,7 @@ if ($LASTEXITCODE -ne 0) { throw '完整索引失败' }
 ]
 ```
 
-`evidencePaths` 指向构建时保留的原始记录。下面是脚本能识别的一种结构。外层 `buildSha` 对应清单的 `sourceCommit`，同一条工件记录的文件名和 SHA-256 必须同时匹配。仅有便携包 `versions.json` 的 `sourceCommit` 和 `artifactSha256` 不能通过这项检查。没有原件时填 `"evidencePaths": []`，保留来源未证的结果，不要照样例补造记录。
+`evidencePaths` 指向构建时保留的原始记录。下面是脚本能识别的一种结构。外层 `buildSha` 对应清单的 `sourceCommit`，同一条工件记录的文件名和 SHA-256 必须同时匹配。仅有便携包 `versions.json` 的 `sourceCommit` 和 `sha256` 不能通过这项检查。没有原件时填 `"evidencePaths": []`，保留来源未证的结果，不要照样例补造记录。
 
 ```json
 {

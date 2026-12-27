@@ -243,29 +243,33 @@ class Delivery(unittest.TestCase):
             d.manuals(root, CFG)
             source = (d.ROOT / "README.md").read_text("utf-8")
             guide = (d.ROOT / "docs/user/install.md").read_text("utf-8")
-            for entry in ("apt/xutils.sources", "arooky/scoop-xutils"):
-                self.assertEqual(entry in source, entry in guide)
-                for name in ("预览.html", "site/index.html"):
-                    text = (root / name).read_text("utf-8")
-                    self.assertEqual(entry in source, entry in text)
-                    self.assertNotIn("/dev/tty", text)
-                    self.assertNotIn("@APT_GUIDE@", text)
-            self.assertFalse((root / "site/apt").exists())
+            preview = (root / "预览.html").read_text("utf-8")
             home = (root / "site/index.html").read_text("utf-8")
+            for text in (source, guide, preview, home):
+                self.assertIn("scoop bucket add xutils https://github.com/arooky/scoop-xutils.git", text)
+                self.assertIn("scoop install xutils/xutils-all", text)
+                self.assertIn(CFG["site_url"] + "/apt/xutils.sources", text)
+                self.assertIn("sudo apt install xutils-all", text)
+                self.assertNotIn("/dev/tty", text)
+                self.assertNotIn("@APT_GUIDE@", text)
+            for text in (source, guide):
+                self.assertTrue(any(f"scoop install xutils/{tool}" in text for tool in d.TOOLS))
+                self.assertTrue(any(f"sudo apt install xutils-{tool}" in text for tool in d.TOOLS))
+            self.assertFalse((root / "site/apt").exists())
             self.assertIn("xutils-v" + VERSION, home)
             for asset in (*d.verify.asset_names(VERSION).values(), "SHA256SUMS"):
                 self.assertIn(f"/releases/download/xutils-v{VERSION}/{asset}", home)
 
-    def test_portable_preview_needs_no_apt_template(self):
+    def test_missing_apt_sections_are_rejected(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+            shutil.copyfile(d.ci.ROOT / "distribution.toml", d.ROOT / "distribution.toml")
+            shutil.copytree(d.ci.ROOT / "docs/distribution", d.ROOT / "docs/distribution")
             for page in d.APT_PAGES:
                 d.save(d.ROOT / page, "# xutils")
-            d.save(d.ROOT / "docs/distribution/index.html.in", "下载 @VERSION@")
-            d.save(d.ROOT / "docs/distribution/changes.md", "首次发行")
-            d.manuals(d.ROOT / "review", CFG)
-            self.assertEqual((d.ROOT / "review/site/index.html").read_text("utf-8"), "下载 " + VERSION)
+            with self.assertRaisesRegex(ValueError, "区间"):
+                d.sync_apt_docs()
 
-    def test_apt_guide_in_preview_only_when_enabled(self):
+    def test_download_page_requires_apt_guide(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
             shutil.copyfile(d.ci.ROOT / "distribution.toml", d.ROOT / "distribution.toml")
             shutil.copytree(d.ci.ROOT / "docs/distribution", d.ROOT / "docs/distribution")

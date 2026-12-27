@@ -35,6 +35,6 @@ run = "python3 -B scripts/dev.py package"
 run_windows = "python -B scripts/dev.py package"
 
 [tasks.preview]
-description = "从便携包生成本地交付预览"
+description = "在本地预览项目文档、发行说明和下载页"
 run = "python3 -B scripts/dev.py preview"
 run_windows = "python -B scripts/dev.py preview"

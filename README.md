@@ -18,6 +18,42 @@ waitx -q file export.csv --stable-for 2s --timeout 30s -- encx -q export.csv
 
 ## 安装
 
+### Windows
+
+在 PowerShell 中使用 [Scoop](https://scoop.sh/)。首次安装时先添加软件源。
+
+```powershell
+scoop bucket add xutils https://github.com/arooky/scoop-xutils.git
+scoop install xutils/encx xutils/waitx
+```
+
+安装整套工具用 `scoop install xutils/xutils-all`。
+
+### Linux
+
+<details>
+<summary>首次安装时添加 xutils APT 软件源</summary>
+
+<!-- xutils:apt (scripts/dev.py sync-apt) -->
+
+需要 APT 2.4 或更新版本（amd64）。
+
+```bash
+sudo curl -fsSL https://arooky.github.io/xutils/apt/xutils.sources \
+  -o /etc/apt/sources.list.d/xutils.sources
+sudo apt update
+```
+
+<!-- /xutils:apt -->
+
+</details>
+
+```sh
+sudo apt install xutils-encx xutils-waitx
+```
+
+安装整套工具用 `sudo apt install xutils-all`。
+
 ### 便携包
 
 [Releases](https://github.com/arooky/xutils/releases/latest) 提供 Windows 和 Linux 的 x64 便携包。系统要求与校验方法见[安装指南](docs/user/install.md)。

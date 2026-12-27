@@ -1,5 +1,7 @@
 需要 APT 2.4 或更新版本（amd64）。
 
 ```bash
-sudo curl -fsSL @SITE@/apt/xutils.sources -o /etc/apt/sources.list.d/xutils.sources
+sudo curl -fsSL @SITE@/apt/xutils.sources \
+  -o /etc/apt/sources.list.d/xutils.sources
+sudo apt update
 ```

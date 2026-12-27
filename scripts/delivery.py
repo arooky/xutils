@@ -210,8 +210,6 @@ def sync_apt_docs(*, write=False):
     """GitHub 直接显示两个 Markdown 文件。只同步标记内的安装步骤。"""
     changes = {}
     pages = {ROOT / path: (ROOT / path).read_text("utf-8") for path in APT_PAGES}
-    if not any(APT_START in page or APT_END in page for page in pages.values()):
-        return
     body = apt_instructions(project())
     for file, page in pages.items():
         updated = inline_apt(page, body)
@@ -382,13 +380,11 @@ def manuals(output, config, *, update=False):
         archive = output / "assets" / f"xutils-{version}-{suffix}"
         index = index.replace(marker, f" ({archive.stat().st_size / 1_000_000:.1f} MB)" if archive.is_file() else "")
     sync_apt_docs()
-    if index.count("@APT_GUIDE@") != int(APT_START in pages["home"]):
+    if index.count("@APT_GUIDE@") != 1:
         raise ValueError("下载页与安装指南中的 APT 入口不一致")
-    if "@APT_GUIDE@" in index:
-        pages["apt"] = apt_instructions(config)
+    pages["apt"] = apt_instructions(config)
     rendered = render_markdown(pages)
-    if "apt" in rendered:
-        index = index.replace("@APT_GUIDE@", rendered["apt"])
+    index = index.replace("@APT_GUIDE@", rendered["apt"])
     check_navigation({**rendered, "index.html": index})
     for name, text in {**pages, "index": index}.items():
         if re.search(r"@[A-Z_]+@", text):

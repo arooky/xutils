@@ -6,7 +6,7 @@
 
 1. 核对[仓库身份](../../distribution.toml)。在 GitHub 仓库页面核对 About，建议写作“用于开发和故障排查的命令行工具集，支持 Windows 和 Linux”。检查将公开的分支、历史、标签、文件、工作流与既有工件。确认没有个人路径、凭据、私有材料和未获准公开的内容。整理 Git 历史与开放仓库分别取得授权。
 2. 在本机审阅实际 README、安装和更新步骤、[首发稿](../distribution/changes.md)、两个整套包与校验清单。确认公开范围后才开放仓库。公开仓库的工作流日志和候选工件也应按公开内容检查。
-3. 推送、运行工作流、开放仓库、正式发布和更新渠道分别取得授权。可以在私有仓库完成双平台测试和下载。项目公开后再发布正式版本。首次公开只展示便携包。各渠道实际可用后，再将对应的安装、升级和卸载说明加入 README、安装指南和下载页。
+3. 推送、运行工作流、开放仓库、正式发布和更新渠道分别取得授权。可以在私有仓库完成双平台测试和下载。项目公开后再发布正式版本。
 
 ## 取得候选
 
@@ -73,7 +73,9 @@ python3 -B scripts/channels/linux.py --payload linux --date "$suite_date" --out 
 
 更新时加 `--previous <上次实际部署的完整 apt 目录>`。脚本校验旧索引的签名和包摘要，复用同版本包，生成新索引并签名。保留上一份索引引用的旧包，供缓存该索引的客户端使用。
 
-验证后单独部署新生成的 `apt/` 到 `https://arooky.github.io/xutils/apt/`。采用 GitHub Pages 时可将预览目录下的 `site/` 作为静态站点根目录，将验证后的 `apt/` 放入该目录，核对站点容量和文件清单后再发布。仅部署公开文件，保留已上线的其他页面。私钥留在本机。下载页、README 与安装指南的首次配置统一维护 [apt.md.in](../distribution/apt.md.in)，上线时在 README 和安装指南用 `<!-- xutils:apt (scripts/dev.py sync-apt) -->` 与 `<!-- /xutils:apt -->` 标记配置段，在下载页模板放置 `@APT_GUIDE@`。编辑模板后运行 `python -B scripts/dev.py sync-apt`。
+验证后单独部署新生成的 `apt/` 到 `https://arooky.github.io/xutils/apt/`。采用 GitHub Pages 时可将预览目录下的 `site/` 作为静态站点根目录，将验证后的 `apt/` 放入该目录，核对站点容量和文件清单后再发布。仅部署公开文件，保留已上线的其他页面。私钥留在本机。
+
+首次配置步骤统一维护在 [apt.md.in](../distribution/apt.md.in)。编辑后运行 `python -B scripts/dev.py sync-apt` 同步 README 和安装指南。下载页直接使用同一模板。
 
 ## 隔离验证
 
