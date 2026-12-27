@@ -201,6 +201,19 @@
       "result": null
     },
     {
+      "id": "xutils-local",
+      "group": "合成回归",
+      "purpose": "离线管理器的安装、升级、回退和失败保护",
+      "platforms": ["windows", "linux"],
+      "prerequisite": "本机临时目录",
+      "tools": [],
+      "inputs": {},
+      "argv": ["{python}", "scripts/tests/xutils-local.Tests.py"],
+      "timeout_seconds": 120,
+      "trigger": "修改离线管理器、安装器或工具登记",
+      "result": null
+    },
+    {
       "id": "dotnet-preparation",
       "group": "合成回归",
       "purpose": "固定 SDK、审计、缓存修复与失败传播退化",
@@ -624,7 +637,7 @@
     {
       "id": "delivery",
       "group": "合成回归",
-      "purpose": "分发文档、软件源、受审附件与发行中断恢复",
+      "purpose": "公开文档、发行草稿、正式附件与中断恢复",
       "trigger": "调整分发输入或模板",
       "platforms": [
         "windows",
@@ -638,26 +651,6 @@
       "argv": [
         "{python}",
         "scripts/tests/delivery.Tests.py"
-      ],
-      "timeout_seconds": 180,
-      "result": null
-    },
-    {
-      "id": "reuse",
-      "group": "合成回归",
-      "purpose": "复用相同版本时拒绝错误来源或内容变化",
-      "trigger": "调整包复用策略",
-      "platforms": [
-        "linux"
-      ],
-      "prerequisite": "Debian 打包工具",
-      "tools": [
-        "dpkg-deb"
-      ],
-      "inputs": {},
-      "argv": [
-        "{python}",
-        "scripts/tests/reuse.Tests.py"
       ],
       "timeout_seconds": 180,
       "result": null
@@ -703,7 +696,7 @@
     {
       "id": "candidate",
       "group": "合成回归",
-      "purpose": "候选来源、完整性和发布权限",
+      "purpose": "候选来源、完整性和离线核验",
       "trigger": "调整候选及公开流程",
       "platforms": [
         "windows",
@@ -1203,6 +1196,7 @@
         "skills-mirror",
         "release-package",
         "release-setup",
+        "xutils-local",
         "dotnet-preparation",
         "dotnet-checkout",
         "go-parser",
@@ -1263,7 +1257,7 @@
       ]
     },
     {
-      "trigger": "完整候选执行全部项目，日常检查按文件依赖选取",
+      "trigger": "完整工程回归执行全部项目，手动候选排除独立渠道和旧离线分发专项，日常检查按文件依赖选取",
       "id": "ci-contract",
       "checks": [
         "version-source",
@@ -1272,6 +1266,7 @@
         "ci-contract",
         "release-package",
         "release-setup",
+        "xutils-local",
         "runner-contract",
         "cpp-contract",
         "go-parser",
@@ -1284,7 +1279,6 @@
         "windows-channel",
         "linux-channel",
         "delivery",
-        "reuse",
         "build-paths",
         "privacy",
         "candidate",

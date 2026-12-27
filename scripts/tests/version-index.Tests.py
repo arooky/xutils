@@ -35,6 +35,7 @@ class VersionTests(unittest.TestCase):
         self.git('config', 'user.email', 'versions@example.invalid')
         self.git('config', 'commit.gpgSign', 'false')
         self.git('config', 'tag.gpgSign', 'false')
+        self.write('distribution.toml', '[tools.versions]\nhashx="Hashx"\ntimex="Timex"\n')
         self.write('docs/tools/hashx.md', '# hashx\n\n> 状态：v0.13.0 本地验收\n\n## 历史\n版本：0.1.0\n')
         self.write('xutils-cpp/apps/hashx/CMakeLists.txt', 'set(HASHX_VERSION_VALUE "0.13.0")\ntarget_compile_definitions(hashx PRIVATE HASHX_VERSION="${HASHX_VERSION_VALUE}")\n')
         self.write('docs/tools/timex.md', '# timex\n\n> 版本：v0.6.0 · 技术栈：C#\n')
@@ -63,8 +64,29 @@ class VersionTests(unittest.TestCase):
 
 
     def scoped_audit(self, scope='full', ref='HEAD'):
-        with patch.object(vi, 'TOOLS', {'hashx', 'timex'}):
-            return vi.audit(self.repo, ref, scope)
+        return vi.audit(self.repo, ref, scope)
+
+    def test_catalog_belongs_to_requested_commit(self):
+        self.write('distribution.toml', '[tools.versions]\nhashx="Hashx"\ntimex="Timex"\nnewtool="New"\n')
+        self.assertTrue(self.scoped_audit('source')['ok'])
+        self.commit()
+        self.assertIn('newtool', str(self.scoped_audit('source')['issues']))
+        self.write('docs/tools/newtool.md', '> 版本：v1.2.3\n')
+        self.write('xutils-go/cmd/newtool/main.go', 'package main\n')
+        self.write('xutils-go/internal/newtool/core/report.go', 'const Version = "1.2.3"\n')
+        self.commit()
+        self.assertTrue(self.scoped_audit('source')['ok'])
+        before = self.scoped_audit('source', 'HEAD~2')
+        self.assertTrue(before['ok'])
+        self.assertEqual({r['tool'] for r in before['tools']}, {'timex', 'hashx'})
+
+    def test_source_tree_without_catalog(self):
+        self.write('distribution.toml', 'license="MIT"\n')
+        self.commit()
+        self.assertTrue(self.scoped_audit('source')['ok'])
+        self.write('xutils-go/cmd/newtool/main.go', 'package main\n')
+        self.commit()
+        self.assertIn('newtool', str(self.scoped_audit('source')['issues']))
 
     def inspect(self, ref='HEAD'):
         return {row['tool']: row for row in self.scoped_audit(ref=ref)['tools']}
@@ -205,10 +227,12 @@ class VersionTests(unittest.TestCase):
                     self.assertFalse(row['sourceIssues'])
 
     def test_cli_utf8_output_and_no_overwrite(self):
+        self.write('distribution.toml', '[tools.versions]\nhashx="Hashx"\ntimex="Timex"\nextra="Extra"\n')
+        self.commit()
         command = [sys.executable, '-B', ROOT/'scripts/version-index.py', '--repo', self.repo, '--scope', 'source']
         env = dict(os.environ, PYTHONIOENCODING='cp936:strict', PYTHONUTF8='0')
         result = subprocess.run(command, capture_output=True, env=env, timeout=30)
-        # 只有两项的夹具必须被完整工具集合检查拒绝。
+        # 登记的 extra 没有构建入口或设计文档。
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn('工具集合不一致', json.loads(result.stdout.decode('utf-8'))['issues'][0])
         output = self.repo/'已有报告.json'

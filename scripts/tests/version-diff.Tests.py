@@ -71,10 +71,28 @@ class VersionDiffTests(unittest.TestCase):
     def test_index_only(self):
         report = self.invoke()
         self.assertTrue(report['ok'])
-        self.assertEqual(len(report['tools']), 30)
+        self.assertEqual(len(report['tools']), len(diff.versions.TOOLS))
         self.assertEqual({r['recordedStatus'] for r in report['tools']}, {'not-requested'})
         self.assertIsNone(report['installationSourceCommit'])
         self.assertIn('whichx\t1.2.3\t1.2.3\t-\tnot-requested', self.invoke('--tool', 'whichx', text=True))
+
+    def test_changed_tool_set_reports_both_sides(self):
+        self.source['tools'] = [r for r in self.source['tools'] if r['tool'] != 'envx']
+        self.source['tools'].append(dict(tool='newtool', effectiveVersion='1.2.3', sourceIssues=[]))
+        report = self.invoke(code=1)
+        self.assertEqual(report['differentTools'], 2)
+        rows = {r['tool']: r for r in report['tools']}
+        self.assertEqual(rows['newtool']['differences'], ['distribution-missing'])
+        self.assertIsNone(rows['newtool']['packageSha256'])
+        self.assertEqual(rows['envx']['differences'], ['source-missing'])
+        self.assertIsNone(rows['envx']['sourceVersion'])
+        self.invoke('--tool', 'whichx')
+        self.invoke('--tool', 'newtool', code=1)
+        self.invoke('--tool', 'envx', code=1)
+        self.invoke('--tool', 'unknown', code=2)
+        bundle = self.root/'旧批次'
+        fixture.make_bundle(bundle)
+        self.assertEqual(self.invoke('--bundle', bundle, code=1)['differentTools'], 2)
 
     def test_compare_against_current_source_not_old_status(self):
         self.capture['tools'] = [self.measured]
@@ -83,7 +101,8 @@ class VersionDiffTests(unittest.TestCase):
         report = self.invoke(*args)
         self.assertEqual(report['installationSourceCommit'], 'b'*40)
         self.assertEqual(report['differentTools'], 0)
-        self.source['tools'][-1]['effectiveVersion'] = '1.2.4'
+        source = next(row for row in self.source['tools'] if row['tool'] == self.measured['tool'])
+        source['effectiveVersion'] = '1.2.4'
         self.index.write_bytes(self.index.read_bytes().replace(b'whichx\t1.2.3', b'whichx\t1.2.2'))
         report = self.invoke(*args, code=1)
         self.assertEqual(report['differentTools'], 1)
@@ -95,7 +114,7 @@ class VersionDiffTests(unittest.TestCase):
                                  dict(tool='envx', status='not-on-external-path'),
                                  dict(tool='logx', status='probe-timeout')]
         report = self.invoke('--installed', self.snapshot, code=1)
-        self.assertEqual(report['differentTools'], 30)
+        self.assertEqual(report['differentTools'], len(diff.versions.TOOLS))
         self.assertEqual({r['recordedStatus'] for r in report['tools']},
                          {'changed-during-probe', 'missing-record', 'not-on-external-path', 'probe-timeout'})
         for row in report['tools']:

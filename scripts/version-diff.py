@@ -30,15 +30,15 @@ def rows_by_tool(data, commit_field):
     rows = {}
     for row in data['tools']:
         name = row['tool']
-        if name not in versions.TOOLS or name in rows:
-            raise ValueError('未知或重复的工具')
+        if not re.fullmatch('[a-z][a-z0-9]{1,30}', name) or name in rows:
+            raise ValueError('无效或重复的工具名')
         rows[name] = row
     return rows
 
 
 def source_rows(data):
     rows = rows_by_tool(data, 'commit')
-    if (rows.keys() != versions.TOOLS or data['scope'] not in ('source', 'full')
+    if (not rows or data['scope'] not in ('source', 'full')
             or data['ok'] is not True or data['issues'] != []):
         raise ValueError('需要完整且通过检查的版本索引')
     for row in rows.values():
@@ -82,27 +82,34 @@ def compare(args):
     snapshot = package.loads(args.installed.read_bytes()) if args.installed else None
     records = recorded_rows(snapshot, args.platform) if args.installed else {}
     results = []
-    for tool in sorted(set(args.tool) if args.tool else versions.TOOLS):
-        src = sources[tool]['effectiveVersion']
-        dist = packages[tool]
+    tools = sources.keys() | packages.keys()
+    if args.tool and not set(args.tool) <= tools:
+        raise argparse.ArgumentError(None, '指定工具在源码和分发中均不存在')
+    for tool in sorted(set(args.tool) if args.tool else tools):
+        src = sources[tool]['effectiveVersion'] if tool in sources else None
+        dist = packages.get(tool, {})
         row = records.get(tool, {})
         status = row.get('status', 'missing-record' if snapshot else 'not-requested')
         actual = row['actualVersion'] if status in MEASURED else None
         digest = row['sha256'] if actual else None
         artifact = dist.get('artifactSha256')
         issues = []
-        if src != dist['version']:
+        if src is None:
+            issues.append('source-missing')
+        elif not dist:
+            issues.append('distribution-missing')
+        elif src != dist['version']:
             issues.append('source-distribution-version')
         if snapshot and not actual:
             issues.append('installation-unavailable')
-        if actual and actual != src:
+        if actual and src and actual != src:
             issues.append('source-installation-version')
-        if actual and actual != dist['version']:
+        if actual and dist and actual != dist['version']:
             issues.append('distribution-installation-version')
         if digest and artifact and digest != artifact:
             issues.append('distribution-installation-hash')
-        results.append(dict(tool=tool, sourceVersion=src, distributionVersion=dist['version'],
-                            packageSha256=dist['sha256'], artifactSha256=artifact, installedVersion=actual,
+        results.append(dict(tool=tool, sourceVersion=src, distributionVersion=dist.get('version'),
+                            packageSha256=dist.get('sha256'), artifactSha256=artifact, installedVersion=actual,
                             installedSha256=digest, recordedStatus=status, differences=issues))
     count = sum(bool(row['differences']) for row in results)
     return dict(schemaVersion=1, sourceCommit=source['commit'], platform=args.platform,
@@ -115,7 +122,7 @@ def display(report):
           f"安装快照基准 {report['installationSourceCommit'] or '未提供'}")
     print('工具\t源码\t分发\t安装\t原探测状态\t差异')
     for row in report['tools']:
-        print(row['tool'], row['sourceVersion'], row['distributionVersion'], row['installedVersion'] or '-',
+        print(row['tool'], row['sourceVersion'] or '-', row['distributionVersion'] or '-', row['installedVersion'] or '-',
               row['recordedStatus'], ','.join(row['differences']) or '-', sep='\t')
     print(f"共 {len(report['tools'])} 款，差异或缺证据 {report['differentTools']} 款")
 
@@ -130,11 +137,13 @@ def main():
     dist.add_argument('--bundle', type=Path, help='完整离线分发目录，校验实物并只比较当前包')
     parser.add_argument('--installed', type=Path, help='已有 installed-status.py JSON，不启动探测')
     parser.add_argument('--platform', choices=sorted(PLATFORMS), default=package.SYSTEM, help='默认本机平台')
-    parser.add_argument('--tool', choices=sorted(versions.TOOLS), action='append', help='只比较指定工具，可重复')
+    parser.add_argument('--tool', action='append', help='只比较指定工具，可重复')
     parser.add_argument('--json', action='store_true', help='输出 JSON')
     args = parser.parse_args()
     try:
         report = compare(args)
+    except argparse.ArgumentError as error:
+        parser.error(str(error))
     except FileNotFoundError:
         print('找不到输入文件、分发成员或 Git。', file=sys.stderr)
         return 4

@@ -1,4 +1,4 @@
-"""离仓验证分发包，安装本机 30 个工具，检查真实升级、失败保护与回退。"""
+"""离仓验证分发包，安装本机的全部工具，检查真实升级、失败保护与回退。"""
 import argparse
 import importlib.util
 import json
@@ -45,9 +45,37 @@ def valid_json_probe(response, tool, version):
             and isinstance(error.get('message'), str) and bool(error['message'].strip()))
 
 
-def upgrade_plan(work, representative, delta_pairs):
-    """历史代表和本批差量各有独立安装根，同工具的不同旧版覆盖均保留。"""
-    for kind,pairs in [('historical',representative),('delta',delta_pairs)]:
+def missing_libraries(exe, work, environment, probe):
+    """仅在私有副本中制造依赖缺失，按真实随包 DLL 或 ELF 直接依赖选取。"""
+    if exe.suffix == '.exe':
+        for dll in exe.parent.glob('*.dll'):
+            folder = work / ('missing-' + exe.stem + '-' + dll.name)
+            shutil.copytree(exe.parent, folder)
+            (folder / dll.name).unlink()
+            result = probe(folder / exe.name, ['--version'])
+            if result['exitCode'] == 0:
+                raise ValueError('缺少必需 DLL 后仍成功 ' + dll.name)
+            yield dict(tool=exe.stem, file=dll.name, exitCode=result['exitCode'])
+        return
+    libraries = json.loads((exe.parent/'dependencies.json').read_bytes()).get('needed', [])
+    if not libraries:
+        return
+    folder = work / ('missing-' + exe.stem)
+    folder.mkdir()
+    for lib in libraries:
+        if not lib or Path(lib).name != lib or lib in ('.', '..'):
+            raise ValueError('非法动态库名称')
+        (folder / lib).write_bytes(b'not an ELF library')
+    result = probe(exe, ['--version'], dict(environment, LD_LIBRARY_PATH=str(folder)))
+    rejected = next((lib for lib in libraries if lib in result['stderr']), None)
+    if not result['exitCode'] or not rejected:
+        raise ValueError('未观察到动态加载器拒绝无效依赖 ' + exe.name)
+    yield dict(tool=exe.stem, file=rejected, exitCode=result['exitCode'])
+
+
+def upgrade_plan(work, historical, delta_pairs):
+    """已提供的旧版和本批差量各有独立安装根，同工具的不同旧版覆盖均保留。"""
+    for kind,pairs in [('historical',historical),('delta',delta_pairs)]:
         for old,new in pairs:
             yield dict(kind=kind,old=old,new=new,private=work/('upgrade-'+kind+'-'+new['tool']))
 
@@ -60,21 +88,26 @@ def pin_inputs(p, bundle, manager):
 
 
 def verify_inputs(p, bundle, native_only):
-    if not native_only:
-        return p.verify_bundle(bundle)
+    # 旧随包校验器默认核对双平台整批，按本批实际记录校验数量声明。
+    index = p.loads((bundle / 'index.json').read_bytes())
+    if (type(index.get('format')) is not int or index['format'] != 1 or
+            type(index.get('currentPackages')) is not int or type(index.get('historicalFixtures')) is not int):
+        raise ValueError('分发索引格式不符')
+    rows = index['artifacts']
+    current = sum(row['historical'] is False for row in rows)
+    index = p.verify_bundle(bundle, current=current, historical=len(rows) - current)
     native = p.current_platform()
-    index = p.verify_bundle(bundle, current=30, historical=3)
-    if type(index.get('format')) is not int or index['format'] != 1:
-        raise ValueError('本机候选索引格式不符')
-    history = set()
+    platforms = {native} if native_only else p.PLATFORMS
+    products = set()
     for row in index['artifacts']:
         folder = 'historical-upgrade-fixtures' if row['historical'] else 'packages'
-        if row['platform'] != native or row['package'] != f"{folder}/{row['tool']}-{row['version']}-{native}.zip":
-            raise ValueError('候选包平台或路径与本机不符')
-        if row['historical']:
-            history.add(row['tool'])
-    if history != {'whichx', 'retryx', 'proctree'}:
-        raise ValueError('本机三栈历史夹具不完整')
+        rid = row['platform']
+        if rid not in platforms or row['package'] != f"{folder}/{row['tool']}-{row['version']}-{rid}.zip":
+            raise ValueError('候选包平台或路径不符')
+        if not row['historical']:
+            products.add((row['tool'], rid))
+    if not products or products != {(tool, rid) for tool, _ in products for rid in platforms}:
+        raise ValueError('各平台的当前工具不完整')
     return index
 
 
@@ -118,7 +151,7 @@ class ManagerChecks:
 
     def apply(self, root, tool, group):
         row = self.native[tool]
-        # 首次新装由 setup 创建根；升级根均已装入旧版。保留各组首例和三栈历史代表的全验。
+        # 每个历史版本都通过 setup 验证升级，其他批次保留首例全验和逐件安装。
         if self.report['mode'] != 'representative' or group == 'historical' or group not in self.covered:
             state = self.run('setup', root, tool, '--bundle', str(self.bundle))
             if state['version'] != row['version'] or state['platform'] != self.p.SYSTEM:
@@ -156,7 +189,7 @@ def verify_artifact(p, bundle, entry, *, check_current):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle',type=Path,required=True)
-    parser.add_argument('--native-only', action='store_true', help='只接受本机 30 个当前包与三栈的 3 个历史包')
+    parser.add_argument('--native-only', action='store_true', help='仅接受本机平台的分发包')
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--manager',type=Path,help='复制可信管理器离仓验收，同版用代表性 setup 和逐件 install，异版逐次 setup')
@@ -217,7 +250,6 @@ def main():
             verify_artifact(p,bundle,entry,check_current=a.native_only or bool(manager and checks.report['mode']=='representative'))
             report['verified'].append(dict(package=entry['package'],sha256=entry['sha256'],ok=True));save()
         native=[x for x in index['artifacts'] if x['platform']==p.SYSTEM and not x['historical']]
-        if len(native)!=30:raise ValueError('本平台必须30工具')
         delta_pairs=[]
         if 'delta-upgrades.json' in index['companions']:
             delta=p.loads((bundle/'delta-upgrades.json').read_bytes())
@@ -248,18 +280,18 @@ def main():
             if not (root/'用户文件.txt').exists():(root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
             report['installed'].append(identity(root,entry));save()
             before=snapshot(root)
-            # 全30工具验证幂等安装和不合理跨版请求拒绝，不冒称这是30个真实旧版升级。
+            # 每个工具均验证幂等安装和错误版本拒绝。
             if manager:checks.apply(root,entry['tool'],'idempotent')
             else:p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
-            try:p.install(path,root,tool=entry['tool'],version='99.0.0',package_hash=entry['sha256'])
+            wrong_version = str(int(entry['version'].split('.')[0]) + 1) + '.0.0'
+            try:p.install(path,root,tool=entry['tool'],version=wrong_version,package_hash=entry['sha256'])
             except ValueError:pass
             else:raise ValueError('错版本未拒绝')
             if before!=snapshot(root):raise ValueError('拒绝后安装发生变化')
-        representative=[]
-        for tool in ('whichx','retryx','proctree'):
-            old=next(x for x in index['artifacts'] if x['tool']==tool and x['platform']==p.SYSTEM and x['historical'])
-            representative.append((old,next(x for x in native if x['tool']==tool)))
-        for plan in upgrade_plan(a.work,representative,delta_pairs):
+        current = {row['tool']: row for row in native}
+        historical = [(row, current[row['tool']]) for row in index['artifacts']
+                      if row['historical'] and row['platform']==p.SYSTEM and row['tool'] in current]
+        for plan in upgrade_plan(a.work, historical, delta_pairs):
             old,new=plan['old'],plan['new']
             tool=new['tool']
             if old['artifactSha256']==new['artifactSha256'] or old['version']==new['version']:raise ValueError('不是真实跨版')
@@ -291,36 +323,14 @@ def main():
                     windowsOldExeWriteDeleteLocked=os.name=='nt'));save()
         if marker.exists():raise ValueError('意外执行污染PATH中的命令')
         if (root/'用户文件.txt').read_text(encoding='utf-8')!='原用户内容':raise ValueError('用户文件改变')
-        if os.name=='nt':
-            failures = []
-            for tool in ('watchfile', 'encx', 'hashx'):
-                source = Path(p.current(root, tool)['executable']).parent
-                libraries = sorted(file.name for file in source.glob('*.dll'))
-                if tool == 'watchfile' and 'libcrypto-3-x64.dll' not in libraries:
-                    raise ValueError('Watchfile 缺少必要的 OpenSSL DLL')
-                for name in libraries:
-                    missing = a.work / ('missing-' + tool + '-' + name)
-                    shutil.copytree(source, missing)
-                    (missing / name).unlink()
-                    negative = probe(missing / (tool + '.exe'), ['--version'])
-                    if negative['exitCode'] == 0:
-                        raise ValueError('私有副本移除必需 DLL 后仍成功：' + name)
-                    failures.append(dict(tool=tool, file=name, exitCode=negative['exitCode']))
-            report['dependencyFailure'] = dict(kind='私有副本分别移除各原 DLL，原安装不变',
-                                               exitCode=failures[0]['exitCode'], probes=failures)
-        else:
-            poisonlib=a.work/'invalid-system-library';poisonlib.mkdir()
-            (poisonlib/'libstdc++.so.6').write_bytes(b'not an ELF library')
-            env=dict(environment,LD_LIBRARY_PATH=str(poisonlib))
-            negative=probe(Path(p.current(root,'ownx')['executable']),['--version'],env)
-            if negative['exitCode']==0:raise ValueError('无效系统依赖未失败')
-            report['dependencyFailure']=dict(kind='显式私有LD_LIBRARY_PATH注入无效libstdc++，不移除系统文件；原安装不变',exitCode=negative['exitCode'])
+        report['dependencyFailures'] = [failure for entry in report['installed']
+            for failure in missing_libraries(Path(entry['executable']), a.work, environment, probe)]
         if manager:checks.finish()
         report.update(ok=True, currentPackages=sum(not row['historical'] for row in index['artifacts']),
                       historicalPackages=sum(row['historical'] for row in index['artifacts']),
                       checkedPlatforms=sorted({row['platform'] for row in index['artifacts']}), nativeTools=len(native),
                       deltaUpgradeTools=[new['tool'] for old,new in delta_pairs],
-                      transactionalApplicability='30工具同一无产品分支安装器；三栈历史代表与差量每工具真实旧包升级回退分别列出，不宣称全部30工具各自跨版',pathPoisonNotExecuted=True)
+                      pathPoisonNotExecuted=True)
         save()
     except Exception as error:
         report['error']=repr(error);save();raise

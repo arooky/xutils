@@ -26,6 +26,8 @@ python scripts/version-diff.py --inventory source.json --bundle ./bundle --platf
 
 | 值 | 含义 |
 | --- | --- |
+| source-missing | 分发包含该工具，所选源码提交中没有它，源码版本为 null |
+| distribution-missing | 所选源码提交中有该工具，分发未提供它，分发版本与摘要为 null |
 | source-distribution-version | 源码与分发版本不同 |
 | source-installation-version | 源码与实测安装版本不同 |
 | distribution-installation-version | 分发与实测安装版本不同 |

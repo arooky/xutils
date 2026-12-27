@@ -102,9 +102,9 @@ class CiSelection(unittest.TestCase):
         self.assertEqual(self.select(["scripts/tests/candidate.Tests.py"]), ["candidate"])
         self.assertEqual(self.select(["scripts/candidate.py"]), ["delivery", "candidate"])
         self.assertEqual(self.select(["scripts/linux-x64.tsv"]), ["package-index-linux", "package-index"])
-        self.assertEqual(self.select(["scripts/channels/windows.py"]), ["windows-channel", "delivery", "reuse"])
+        self.assertEqual(self.select(["scripts/channels/windows.py"]), ["windows-channel", "delivery"])
         self.assertEqual(self.select(["scripts/tests/scoop-lifecycle.ps1"]), ["windows-channel", "delivery"])
-        self.assertEqual(self.select(["scripts/tests/apt-lifecycle.sh"]), ["linux-channel", "delivery", "reuse"])
+        self.assertEqual(self.select(["scripts/tests/apt-lifecycle.sh"]), ["linux-channel", "delivery"])
 
     def test_policy_and_shared_inputs(self):
         for path, expected in {
@@ -128,8 +128,8 @@ class CiSelection(unittest.TestCase):
     def test_full_contract_contains_offline_guards(self):
         self.assertEqual(self.select(None), self.full)
         for name in ("portable-release", "dev", "verify-download", "windows-channel", "linux-channel",
-                     "delivery", "reuse", "build-paths", "privacy", "candidate", "package-index",
-                     "version-diff", "distribution-delta"):
+                     "delivery", "build-paths", "privacy", "candidate", "package-index",
+                     "version-diff", "distribution-delta", "xutils-local"):
             self.assertIn(name, self.full)
             self.assertIn(f"scripts/tests/{name}.Tests.py", self.checks[name]["argv"])
         for platform in ("win", "linux"):
@@ -142,6 +142,10 @@ class CiSelection(unittest.TestCase):
             self.assertNotIn("scripts/regression.py", self.checks[name]["argv"])
 
     def test_version_and_distribution_checks_are_selected(self):
+        for path in ("scripts/xutils-local.py", "scripts/tests/xutils-local.Tests.py"):
+            self.assertEqual(self.select([path]), ["xutils-local"])
+        for path in ("distribution.toml", "scripts/release-package.py", "scripts/tests/release-setup.Tests.py"):
+            self.assertIn("xutils-local", self.select([path]))
         for name in ("version-diff", "distribution-delta"):
             with self.subTest(check=name):
                 self.assertIn(name, self.select([f"scripts/tests/{name}.Tests.py"]))

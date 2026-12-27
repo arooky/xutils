@@ -34,7 +34,7 @@ class DevelopmentTests(unittest.TestCase):
             self.assertEqual(task["run_windows"], "python -B scripts/dev.py " + name)
 
     def test_cli_outside_root(self):
-        self.assertIn("30 个工具", self.invoke("check"))
+        self.assertIn(f"{len(dev.TOOLS)} 个工具", self.invoke("check"))
         for action, project in [("build", "Whichx"), ("test", "Whichx.Tests")]:
             rows = [json.loads(line) for line in self.invoke(action, "whichx", "--dry-run").splitlines()]
             self.assertTrue(all(Path(row["cwd"]) == ROOT for row in rows))
@@ -82,9 +82,9 @@ class DevelopmentTests(unittest.TestCase):
 
     def test_forward_arguments(self):
         for name, route, args in [
-            ("package", ["scripts/portable-release.py"], ["--bundle", "a b", "--output", "c d"]),
+            ("package", ["scripts/delivery.py", "prepare"], ["--bundle", "a b", "--out", "c d", "--date", "2026.12.13"]),
             ("preview", ["scripts/delivery.py", "preview"],
-             ["--portable", "a b", "--out", "c d", "--date", "2026.12.13", "--sha256", "b" * 64]),
+             ["--out", "c d", "--date", "2026.12.13"]),
         ]:
             with patch.object(subprocess, "run") as run:
                 run.return_value.returncode = 3

@@ -27,36 +27,22 @@ class ChannelTests(unittest.TestCase):
         (self.docs / 'licenses/go.txt').write_bytes(b'Go')
         records = [{'file': 'licenses/go.txt', 'sha256': hashlib.sha256(b'Go').hexdigest()}]
         (self.docs / 'third-party.json').write_text(json.dumps(records))
-        (self.docs / 'dependencies.json').write_text('{"needed":[]}')
-        self.row = dict(tool='dnsx', version='1.0.0', executable='bin/dnsx',
-                        artifactSha256=hashlib.sha256(self.binary).hexdigest())
+        (self.docs / 'dependencies.json').write_text('{"needed":[],"symbolVersions":[]}')
+        self.row = dict(tool='dnsx', version='1.0.0', path='bin/dnsx', sourceCommit='a'*40,
+                        sha256=hashlib.sha256(self.binary).hexdigest())
         self.config = dict(publisher='arooky', site_url='https://example.invalid/xutils', suite_version='2026.12.13')
-        self.manifest = dict(format=1, platform='linux-x64',
-                             tools=[dict(self.row, tool=t, executable='bin/' + t) for t in linux.TOOLS])
+        self.manifest = dict(platform='linux-x64', tools=[self.row])
 
-    def validate(self):
+    def test_missing_tool(self):
         (self.payload / 'versions.json').write_text(json.dumps(self.manifest))
-        linux.validate(self.payload, self.config)
+        self.config['descriptions'] = {'dnsx': '查询', 'extra': '新增'}
+        with self.assertRaisesRegex(ValueError, '套件不符'):
+            linux.generate(self.payload, self.payload / 'apt', self.config, 'test')
 
-    def test_manifest(self):
-        self.validate()
-        self.manifest['tools'][0]['version'] = '../1.0.0'
-        with self.assertRaises(ValueError):
-            self.validate()
-        self.manifest['tools'].pop(0)
-        with self.assertRaises(ValueError):
-            self.validate()
-
-    def test_config_injection(self):
-        self.config['site_url'] += '\nTrusted: yes'
-        with self.assertRaises(ValueError):
-            self.validate()
-
-    def test_fail_closed_before_invoking_gpg(self):
-        with patch.dict(os.environ, {}, clear=True), patch.object(linux, 'run') as command:
-            with self.assertRaises(ValueError):
-                linux.signing_key()
-            command.assert_not_called()
+    def test_ambiguous_key(self):
+        with patch.object(linux, 'run', return_value=b'sec:1\nsec:2\n'):
+            with self.assertRaisesRegex(ValueError, '唯一'):
+                linux.signing_key('test')
 
     def test_binary_tamper(self):
         (self.payload / 'bin/dnsx').write_bytes(b'changed')
@@ -78,20 +64,19 @@ class ChannelTests(unittest.TestCase):
         pool = self.payload / 'pool/main/x'
         pool.mkdir(parents=True)
         linux.deb(pool, self.config, 'xutils-all', '1.0.0-1', {'LICENSE': b'MIT'})
-        with patch.object(linux, 'TOOLS', set()):
-            raw = linux.package_index(self.payload)
-            self.assertIn('xutils 全部工具的依赖包\n', raw.decode('utf-8'))
-            for changed in (raw.replace('包\n'.encode(), b'\xe5\x8c\n'),
-                            raw.replace('依赖包'.encode(), '依赖'.encode()),
-                            raw.replace(b'1.0.0-1', b'1.0.0-2'),
-                            raw.replace(b'xutils-all', b'xutils-other'),
-                            raw.replace(b'SHA256: ', b'SHA256: 0'),
-                            raw.replace(b'Size: ', b'Size: 9'),
-                            raw.replace(b'_all.deb', b'_amd64.deb'),
-                            raw.replace(b'Filename: pool', b'Filename: ../pool'),
-                            raw + b'\n\n' + raw):
-                with self.assertRaises(ValueError):
-                    linux.check_index(self.payload, changed)
+        raw = linux.package_index(self.payload)
+        self.assertIn('xutils 全部工具的依赖包\n', raw.decode('utf-8'))
+        for changed in (raw.replace('包\n'.encode(), b'\xe5\x8c\n'),
+                        raw.replace('依赖包'.encode(), '依赖'.encode()),
+                        raw.replace(b'1.0.0-1', b'1.0.0-2'),
+                        raw.replace(b'xutils-all', b'xutils-other'),
+                        raw.replace(b'SHA256: ', b'SHA256: 0'),
+                        raw.replace(b'Size: ', b'Size: 9'),
+                        raw.replace(b'_all.deb', b'_amd64.deb'),
+                        raw.replace(b'Filename: pool', b'Filename: ../pool'),
+                        raw + b'\n\n' + raw):
+            with self.assertRaises(ValueError):
+                linux.check_index(self.payload, changed)
 
     def test_deb_rechecks_elf_even_if_manifest_claims_static(self):
         _, docs = linux.files_for(self.payload, self.row)
@@ -122,17 +107,17 @@ class ChannelTests(unittest.TestCase):
                     linux.runtime_dependencies(self.payload, 'headx', docs)
 
     @patch.dict(linux.BINARY, elf=Mock(return_value=dict(needed=[], symbolVersions=[])))
-    def test_git_tools_identify_runtime_and_local_command(self):
+    def test_apt_installs_git_without_manual_steps(self):
         for name in ('gitrecent', 'gitwhy'):
             with self.subTest(tool=name):
                 binary = f'bin/{name}'
                 (self.payload / binary).write_bytes(self.binary)
                 self.docs = self.docs.rename(self.payload / 'materials' / name)
-                row = dict(self.row, tool=name, executable=binary)
+                row = dict(self.row, tool=name, path=binary)
                 _, docs = linux.files_for(self.payload, row)
                 guide = docs['README.zh-CN.md'].decode()
-                self.assertRegex(guide, r'(?i)\bgit\b')
-                self.assertIn(name, guide)
+                self.assertNotIn('请先安装 Git', guide)
+                self.assertIn(f'{name} --help', guide)
                 self.assertEqual(linux.runtime_dependencies(self.payload, name, docs), 'git')
 
     def test_single_tool_payload(self):
@@ -151,6 +136,10 @@ class RepositoryTests(unittest.TestCase):
         temp = TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         home = Path(temp.name)
+        # 临时密钥不进入用户的默认密钥环。
+        env = patch.dict(os.environ, GNUPGHOME=str(home))
+        env.start()
+        cls.addClassCleanup(env.stop)
         cls.gpg = ['gpg', '--no-options', '--homedir', home, '--batch', '--no-tty',
                    '--pinentry-mode', 'loopback', '--passphrase', '']
         cls.addClassCleanup(linux.run, 'gpgconf', '--homedir', home, '--kill', 'all')
@@ -165,58 +154,83 @@ class RepositoryTests(unittest.TestCase):
         self.dist = self.repo / 'dists/stable'
         self.pool = self.repo / 'pool/main/x'
         self.pool.mkdir(parents=True)
-        tools = patch.object(linux, 'TOOLS', {'dnsx'})
-        tools.start()
-        self.addCleanup(tools.stop)
         self.versions = {'dnsx': '1.0.0'}
         self.suite = '2026.12.13'
-        config = dict(publisher='fixture', site_url='https://example.invalid', descriptions={'dnsx': '测试命令'})
+        self.config = dict(publisher='fixture', site_url='https://example.invalid', suite_version=self.suite,
+                           descriptions={'dnsx': '测试命令'})
         with patch.dict(linux.BINARY, elf=Mock(return_value=dict(needed=[], symbolVersions=[]))):
-            linux.deb(self.pool, config, 'xutils-dnsx', '1.0.0-1',
+            linux.deb(self.pool, self.config, 'xutils-dnsx', '1.0.0-1',
                       {'LICENSE': b'MIT', 'materials/dnsx/dependencies.json': b'{"needed":[]}'}, executable=b'never run')
-        linux.deb(self.pool, config, 'xutils-all', self.suite + '-1', {'LICENSE': b'MIT'},
+        linux.deb(self.pool, self.config, 'xutils-all', self.suite + '-1', {'LICENSE': b'MIT'},
                   depends='xutils-dnsx (>= 1.0.0-1)')
-        linux.sign_repository(self.repo, (self.gpg, self.fingerprint), config)
+        linux.sign_repository(self.repo, self.fingerprint, self.config, self.versions)
 
     def verify(self):
-        linux.verify_repository(self.repo, self.fingerprint, self.versions, self.suite)
+        return linux.verify_repository(self.repo, self.fingerprint, self.versions, self.suite)
 
-    def test_signed_repository_and_scoop_packages_stay_out_of_release(self):
-        import delivery as d
-        import publish
-        cfg = dict(publisher='fixture', site_url='https://example.invalid', descriptions={'dnsx': '测试命令'},
-                   suite_version=self.suite, repo='fixture/xutils', license='MIT')
-        with (TemporaryDirectory() as folder, patch.object(d, 'TOOLS', {'dnsx'}),
-              patch.object(d.ci, 'source_version', return_value=self.versions['dnsx']),
-              patch.object(d, 'configuration', return_value=cfg)):
-            payload, stage = Path(folder) / 'payload', Path(folder) / 'stage'
-            win = payload / 'win-x64'
-            d.save(win / 'LICENSE', 'MIT')
-            d.save(win / 'bin/dnsx.exe', b'never run')
-            d.save(payload / 'linux-x64/bin/dnsx', b'never run')
-            docs = win / 'materials/dnsx'
-            d.save(docs / 'dependencies.json', '{}')
-            d.save(docs / 'licenses/source.txt', b'license')
-            d.save(docs / 'third-party.json', d.p.encoded([dict(file='licenses/source.txt', sha256=d.p.sha(b'license'))]))
-            row = dict(tool='dnsx', version='1.0.0', executable='bin/dnsx.exe', artifactSha256=d.p.sha(b'never run'))
-            d.save(win / 'versions.json', d.p.encoded(dict(format=1, platform='win-x64', tools=[row])))
-            d.windows.generate(win, stage, cfg)
-            shutil.copytree(self.repo, stage / 'site/apt')
-            d.save(stage / 'site/apt/index.html', '软件源')
-            d.save(stage / 'site/index.html', '下载')
-            d.suite(payload, stage / 'assets', self.suite)
-            size = d.attachments(stage, self.suite, self.fingerprint)
-            review = d.p.encoded(dict(version=self.suite, repository=cfg['repo'], local_paths=[], retained={},
-                                      registry_sha256='', fingerprint=self.fingerprint, site_bytes=size,
-                                      files=d.digests(stage)))
-            d.save(stage / 'review.json', review)
-            _, _, site = publish.inspect(stage, d.p.sha(review))
-            self.assertEqual({f.name for f in (stage / 'assets').iterdir()}, publish.assets(self.suite))
-            self.assertIn('downloads/dnsx/1.0.0/windows-x64.zip', site)
-            self.assertIn('apt/pool/main/x/xutils-dnsx_1.0.0-1_amd64.deb', site)
-            (stage / 'site/apt/xutils.gpg').write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError, '审核后'):
-                publish.inspect(stage, d.p.sha(review))
+    def test_embedded_public_key(self):
+        self.assertEqual(linux.signing_key('apt@example.invalid'), self.fingerprint)
+        source = (self.repo / 'xutils.sources').read_text()
+        self.assertEqual(source.splitlines()[:5], ['Types: deb', 'URIs: https://example.invalid/apt',
+                                                  'Suites: stable', 'Components: main', 'Architectures: amd64'])
+        self.assertIn('Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n', source)
+        self.assertNotIn('PRIVATE KEY', source)
+        self.assertNotIn('Trusted:', source)
+
+    def test_new_tool_reuse_removal_and_catch_up(self):
+        # 旧索引没有追加工具。用补发版本模拟跳过一次套件发行。
+        original = self.pool / 'xutils-dnsx_1.0.0-1_amd64.deb'
+        rows = [{'tool': 'dnsx', 'version': '1.0.0'}, {'tool': 'newx', 'version': '1.3.0'}]
+        cfg = dict(self.config, descriptions={'dnsx': '查询', 'newx': '新增'}, suite_version='2026.12.15')
+        added, removed = self.repo / 'added', self.repo / 'removed'
+        (self.repo / 'LICENSE').write_bytes(b'MIT')
+        docs = {'LICENSE': b'MIT', 'materials/newx/dependencies.json': b'{"needed":[]}'}
+        with (patch.object(linux.delivery.verify, 'read_manifest', return_value={'tools': rows}),
+              patch.object(linux, 'files_for', return_value=(b'never run', docs)) as read,
+              patch.dict(linux.BINARY, elf=Mock(return_value=dict(needed=[], symbolVersions=[])))):
+            linux.generate(self.repo, added, cfg, 'apt@example.invalid', self.repo)
+            read.assert_called_once_with(self.repo, rows[1])
+            self.assertEqual((added / 'pool/main/x' / original.name).read_bytes(), original.read_bytes())
+            rows.pop(0)
+            rows[0]['version'] = '2.0.0'
+            cfg.update(descriptions={'newx': '变更'}, suite_version='2026.12.16')
+            linux.generate(self.repo, removed, cfg, 'apt@example.invalid', added)
+            result = linux.verify_repository(removed, self.fingerprint)
+            self.assertEqual(set(result), {'xutils-newx', 'xutils-all'})
+            self.assertEqual(result['xutils-newx']['Version'], '2.0.0-1')
+            self.assertEqual(result['xutils-all']['Depends'], 'xutils-newx (>= 2.0.0-1)')
+            self.assertTrue((removed / 'pool/main/x/xutils-newx_1.3.0-1_amd64.deb').is_file())
+            self.assertEqual((removed / 'pool/main/x' / original.name).read_bytes(), original.read_bytes())
+            # 上版撤下的原件仅为旧客户端保留，不在签名索引中。禁止用同版重新制包。
+            rows.append({'tool': 'dnsx', 'version': '1.0.0'})
+            cfg['descriptions']['dnsx'] = '恢复'
+            cfg['suite_version'] = '2026.12.17'
+            read.return_value = b'never run', {'LICENSE': b'MIT', 'materials/dnsx/dependencies.json': b'{"needed":[]}'}
+            with self.assertRaisesRegex(ValueError, '撤下'):
+                linux.generate(self.repo, self.repo / 'restored', cfg, 'apt@example.invalid', removed)
+            rows[-1]['version'] = '1.0.1'
+            restored = self.repo / 'updated'
+            linux.generate(self.repo, restored, cfg, 'apt@example.invalid', removed)
+            self.assertEqual(linux.verify_repository(restored, self.fingerprint)['xutils-dnsx']['Version'], '1.0.1-1')
+            rows.pop()
+            del cfg['descriptions']['dnsx']
+            rows[0]['version'] = '1.0.0'
+            with self.assertRaisesRegex(ValueError, '降级'):
+                linux.generate(self.repo, self.repo / 'older', cfg, 'apt@example.invalid', removed)
+
+    def test_signed_index_rejects_tampered_previous_before_reuse(self):
+        (self.pool / 'xutils-dnsx_1.0.0-1_amd64.deb').write_bytes(b'changed')
+        rows = [{'tool': 'dnsx', 'version': '1.0.0'}]
+        with patch.object(linux.delivery.verify, 'read_manifest', return_value={'tools': rows}):
+            with self.assertRaisesRegex(ValueError, '摘要错误'):
+                linux.generate(self.repo, self.repo / 'next', self.config, 'apt@example.invalid', self.repo)
+
+    def test_reused_deb_above_runtime_baseline_is_rejected_before_signing(self):
+        with patch.object(linux, 'runtime_dependencies', return_value='libc6 (>= 2.39), libstdc++6 (>= 15)'):
+            linux.deb(self.pool, self.config, 'xutils-dnsx', '1.0.0-1', {'LICENSE': b'MIT'}, executable=b'never run')
+        packages = linux.package_index(self.repo)
+        with self.assertRaisesRegex(ValueError, r'dnsx.*libstdc\+\+6.*Ubuntu 24\.04'):
+            linux.check_index(self.repo, packages, self.versions, self.suite)
 
     def test_exact_identity_allows_retained_pool_but_rejects_stale_index(self):
         self.verify()
@@ -226,12 +240,8 @@ class RepositoryTests(unittest.TestCase):
             linux.verify_repository(self.repo, self.fingerprint, self.versions, '2026.12.14')
         with self.assertRaisesRegex(ValueError, '依赖'):
             linux.verify_repository(self.repo, self.fingerprint, {'dnsx': '1.0.1'}, self.suite)
-        with self.assertRaisesRegex(ValueError, '指纹'):
-            linux.verify_repository(self.repo, '0'*40, self.versions, self.suite)
-        keyring = self.repo / linux.KEYRING
-        keyring.write_bytes(keyring.read_bytes() * 2)
-        with self.assertRaisesRegex(ValueError, '公钥'):
-            self.verify()
+        with self.assertRaises(ValueError):
+            linux.verify_repository(self.repo, '0'*40)
 
     def test_valid_but_unrelated_clearsign_is_rejected(self):
         other = self.repo / 'other'

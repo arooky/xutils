@@ -107,6 +107,32 @@ class PackageTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.dynamic(tool)
 
+    def test_archived_candidate_dll_requires_bound_digest_and_matching_component(self):
+        import unittest.mock
+        self.dynamic("hashx")
+        path = self.base / "hashx.zip"
+        meta, files, _ = p.read_package(path)
+        del files[".package.zip"], files["manifest.json"]
+        meta["releaseKind"] = "candidate"
+        deps = p.loads(files["dependencies.json"])
+        del deps["bundledRuntime"]
+        deps["components"] = [dict(component=c, version="1.2.3") for c in p.CPP_DLL["hashx"].values()]
+        # 模拟旧打包器，实际读取及断言使用当前校验器。
+        for wrong in (False, True):
+            if wrong:
+                deps["components"][0]["version"] = "9.9.9"
+            files["dependencies.json"] = p.encoded(deps)
+            target = self.base / f"archived-{wrong}.zip"
+            with unittest.mock.patch.object(p, "verify_bytes"):
+                digest = p.build(meta.copy(), files, target)
+            with self.assertRaises(ValueError):
+                p.read_package(target)
+            if wrong:
+                with self.assertRaisesRegex(ValueError, "DLL 版本"):
+                    p.read_package(target, expected_hash=digest)
+            else:
+                p.read_package(target, expected_hash=digest)
+
     def test_reject_missing_unrelated_duplicate_or_changed_dll(self):
         for change in (
                 lambda files, deps: files.pop('iconv-2.dll'),

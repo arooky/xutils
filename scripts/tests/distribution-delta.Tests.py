@@ -91,7 +91,7 @@ class DeltaPackaging(unittest.TestCase):
         self.license.write_bytes(b'fixture license\n')
         self.rows = []
         self.history = []
-        for i in range(30):
+        for i in range(10):
             for platform in ['win-x64', 'linux-x64']:
                 binary = self.root / ('binary-' + str(i) + '-' + platform)
                 binary.write_bytes(fake_binary(platform))
@@ -99,7 +99,7 @@ class DeltaPackaging(unittest.TestCase):
                 if platform == 'linux-x64':
                     row['dependencies']['symbolVersions'] = []
                 self.rows.append(row)
-                if i < 3:
+                if i < 2:
                     older = copy.deepcopy(row)
                     older.update(version='0.1.0', tag='tool' + str(i) + '-v0.1.0')
                     self.history.append(older)
@@ -133,6 +133,28 @@ class DeltaPackaging(unittest.TestCase):
         checks = consumer.ManagerChecks(p, self.base, manager, index, pins, probe, full)
         return checks, calls
 
+    def test_consumer_uses_archive_counts_for_single_platform(self):
+        from unittest.mock import patch
+        index = p.verify_bundle(self.base)
+        verify = p.verify_bundle
+
+        # 旧校验器的默认值对应整批双平台包，单平台包必须传入自己的数量。
+        def old_verify(bundle, *, current=index['currentPackages'], historical=index['historicalFixtures']):
+            return verify(bundle, current=current, historical=historical)
+
+        rows = [row for row in index['artifacts'] if row['platform'] == p.SYSTEM]
+        history = sum(row['historical'] for row in rows)
+        index.update(artifacts=rows, currentPackages=len(rows) - history, historicalFixtures=history)
+        self.write_index(self.base, index)
+        with patch.object(p, 'verify_bundle', old_verify):
+            self.assertEqual(consumer.verify_inputs(p, self.base, native_only=True), index)
+            with self.assertRaisesRegex(ValueError, '各平台'):
+                consumer.verify_inputs(p, self.base, native_only=False)
+            index['currentPackages'] += 1
+            self.write_index(self.base, index)
+            with self.assertRaisesRegex(ValueError, '包数'):
+                consumer.verify_inputs(p, self.base, native_only=True)
+
     def test_consumer_real_setup_install_and_rollback(self):
         checks, calls = self.consumer_checks()
         for row in checks.index['artifacts']:
@@ -155,7 +177,7 @@ class DeltaPackaging(unittest.TestCase):
                 self.assertEqual(p.current(private, tool)['current'], checks.native[tool]['sha256'])
                 checks.run('rollback', private, tool)
                 self.assertEqual(p.current(private, tool)['current'], old['sha256'])
-        self.assertEqual(calls[8:], ['setup', 'rollback', 'setup', 'rollback', 'setup', 'rollback', 'install', 'rollback'])
+        self.assertEqual(calls[8:], ['setup', 'rollback'] * 3 + ['install', 'rollback'])
         checks.finish()
         self.assertEqual(checks.report['mode'], 'representative')
         self.assertEqual((checks.report['setupCalls'], checks.report['installCalls']), (5, 3))
@@ -221,8 +243,73 @@ class DeltaPackaging(unittest.TestCase):
                 consumer.main()
         partial = p.loads(report.read_bytes())
         self.assertNotIn('manager', partial)
-        self.assertEqual(len(partial['verified']), 66)
+        self.assertEqual(len(partial['verified']), len(self.rows) + len(self.history))
         self.assertFalse(partial['ok'])
+
+    def test_missing_library_must_actually_fail_without_changing_install(self):
+        folder = self.root / 'tool'
+        folder.mkdir()
+        exe = folder / 'example.exe'
+        exe.write_bytes(b'PE')
+        dll = folder / 'library.dll'
+        dll.write_bytes(b'DLL')
+        def reject(path, args):
+            self.assertFalse((path.parent / dll.name).exists())
+            return dict(exitCode=1)
+        failures = list(consumer.missing_libraries(exe, self.root, {}, reject))
+        self.assertEqual(failures, [dict(tool='example', file='library.dll', exitCode=1)])
+        self.assertEqual(dll.read_bytes(), b'DLL')
+        elf = folder / 'another'
+        elf.write_bytes(b'ELF')
+        (folder / 'dependencies.json').write_bytes(p.encoded(dict(needed=['libexample.so'])))
+        for i, (code, stderr) in enumerate(((0, 'libexample.so'), (1, 'other'), (1, 'libexample.so'))):
+            base = self.root / str(i)
+            base.mkdir()
+            def probe(path, args, env):
+                self.assertTrue((Path(env['LD_LIBRARY_PATH'])/'libexample.so').exists())
+                return dict(exitCode=code, stderr=stderr)
+            result = consumer.missing_libraries(elf, base, {}, probe)
+            if i < 2:
+                with self.assertRaises(ValueError):
+                    list(result)
+            else:
+                self.assertEqual(list(result), [dict(tool='another', file='libexample.so', exitCode=1)])
+
+    def consume_one(self, **inputs):
+        from unittest.mock import patch
+        self.input.write_bytes(p.encoded(dict(artifacts=self.rows[:2], **inputs)))
+        base = self.root / 'first'
+        self.run_build(base)
+        report = self.root / 'first.json'
+        args = ['consume-distribution.py', '--bundle', str(base), '--work', str(self.root / 'work'),
+                '--output', str(report)]
+        def fake_probe(command, **kwargs):
+            self.assertEqual(Path(command[0]).stem, 'tool0')
+            if command[1:] == ['--version']:
+                return subprocess.CompletedProcess(command, 0, b'tool0 0.2.0\n', b'')
+            if command[1:] == ['--help']:
+                return subprocess.CompletedProcess(command, 0, b'usage\n', b'')
+            error = dict(code='usage_error', message='invalid option')
+            model = dict(tool='tool0', version='0.2.0', ok=False, error=error)
+            return subprocess.CompletedProcess(command, 2, p.encoded(model), b'')
+        with patch.object(sys, 'argv', args), patch.object(consumer, 'subprocess') as process:
+            process.run.side_effect = fake_probe
+            consumer.main()
+        return p.loads(report.read_bytes())
+
+    def test_first_install_does_not_require_history_or_particular_tools(self):
+        results = self.consume_one()
+        self.assertTrue(results['ok'])
+        self.assertEqual(results['nativeTools'], 1)
+        self.assertEqual(results['upgrades'], [])
+
+    def test_same_version_historical_package_cannot_be_skipped(self):
+        current = next(row for row in self.rows[:2] if row['platform'] == p.SYSTEM)
+        binary = self.root / 'historical'
+        binary.write_bytes(fake_binary(p.SYSTEM) + b'other build')
+        old = dict(current, binary=str(binary), artifactSha256=p.sha(binary.read_bytes()))
+        with self.assertRaisesRegex(ValueError, '不是真实跨版'):
+            self.consume_one(historical=[old])
 
     def test_consumer_full_setup_requires_manager(self):
         work = self.root / 'unused'
@@ -275,7 +362,7 @@ class DeltaPackaging(unittest.TestCase):
         output = self.root / 'unchanged'
         self.run_build(output, base=self.base)
         index = p.verify_bundle(output)
-        self.assertEqual(index['delta'], dict(rebuiltPackages=0, reusedPackages=66, previousPackages=0))
+        self.assertEqual(index['delta'], dict(rebuiltPackages=0, reusedPackages=len(self.rows)+len(self.history), previousPackages=0))
         for row in index['artifacts']:
             self.assertEqual((self.base / row['package']).read_bytes(), (output / row['package']).read_bytes())
 
@@ -288,7 +375,7 @@ class DeltaPackaging(unittest.TestCase):
         output = self.root / 'changed'
         self.run_build(output, base=self.base)
         index = p.verify_bundle(output)
-        self.assertEqual(index['delta'], dict(rebuiltPackages=2, reusedPackages=64, previousPackages=2))
+        self.assertEqual(index['delta'], dict(rebuiltPackages=2, reusedPackages=len(self.rows)+len(self.history)-2, previousPackages=2))
         delta = p.loads((output / 'delta-upgrades.json').read_bytes())
         for pair in delta['upgrades']:
             old = pair['previous']
@@ -323,7 +410,7 @@ class DeltaPackaging(unittest.TestCase):
         self.assertEqual(len(delta['retainedPrevious']), 2)
         for old in delta['retainedPrevious']:
             self.assertEqual((base / old['package']).read_bytes(), (output / old['package']).read_bytes())
-        self.assertEqual(sum(not x['historical'] for x in index['artifacts']), 60)
+        self.assertEqual(sum(not x['historical'] for x in index['artifacts']), len(self.rows))
 
     def rewrite_delta(self, bundle, change):
         index = p.loads((bundle / 'index.json').read_bytes())
@@ -331,6 +418,9 @@ class DeltaPackaging(unittest.TestCase):
         change(delta)
         (bundle / 'delta-upgrades.json').write_bytes(p.encoded(delta))
         index['companions']['delta-upgrades.json'] = p.sha((bundle / 'delta-upgrades.json').read_bytes())
+        self.write_index(bundle, index)
+
+    def write_index(self, bundle, index):
         (bundle / 'index.json').write_bytes(p.encoded(index))
         (bundle / 'SHA256SUMS').write_text('\n'.join([
             *(x['sha256']+'  '+x['package'] for x in index['artifacts']),
@@ -507,8 +597,71 @@ class DotnetBinding(unittest.TestCase):
         self.assertEqual(dependency['runtimeCommit'], 'a'*40)
         self.assertEqual(dependency['packageVersionBasis']['packages'], {'System.CommandLine':'2.0.10'})
         self.assertEqual(licenses, self.original['thirdParty'])
-        self.assertIn('kvx', self.prepare.DOTNET)
-        self.assertIn('jsoncheck', self.prepare.DOTNET)
+
+    def test_projects_follow_build_tree_and_reject_missing_or_ambiguous_entries(self):
+        paths = ['xutils-dotnet/src/Newtool/Newtool.csproj', 'xutils-go/cmd/newgo/main.go',
+                 'xutils-cpp/apps/newcpp/CMakeLists.txt']
+        for tool, project in zip(('newtool', 'newgo', 'newcpp'), paths):
+            self.assertEqual(self.prepare.project_path(tool, paths), project)
+        for bad in ([], paths + ['xutils-go/cmd/newtool/main.go']):
+            with self.assertRaisesRegex(ValueError, '唯一'):
+                self.prepare.project_path('newtool', bad)
+
+    def test_new_product_uses_its_own_materials_without_a_previous_package(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'licenses').mkdir()
+            (root/'inputs-with-history.json').write_bytes(p.encoded(dict(artifacts=[], sources=[])))
+            binary = root/'newtool'
+            binary.write_bytes(self.data)
+            rows = []
+            for platform in sorted(p.PLATFORMS):
+                row = copy.deepcopy(self.original)
+                row.update(tool='newtool', platform=platform, version='1.0.0', path=str(binary),
+                           sha256=p.sha(self.data), productionPaths=['xutils-dotnet/src/Newtool'],
+                           sourceCommit='a'*40, acceptedSha='a'*40, tagCommit='a'*40,
+                           tag='newtool-v1.0.0', evidence=[])
+                for item in row['thirdParty']:
+                    if platform == 'linux-x64' and item['component'].startswith('dotnet-runtime'):
+                        item['component'] += '-linux'
+                        item['source'] = item['source'].replace('win-x64', platform)
+                    item['file'] = 'licenses/' + item['component'] + '.txt'
+                    (root/item['file']).write_bytes(b'license')
+                    item['sha256'] = p.sha(b'license')
+                rows.append(row)
+
+            def output(cmd, **kwargs):
+                if cmd[0] == 'wsl.exe':
+                    return 'fixture' if 'encoding' in kwargs else p.encoded(dict(symbolVersions=[]))
+                if cmd[3] == 'show':
+                    return self.project if cmd[4].endswith('.csproj') else self.props
+                return {'cat-file':'tag', 'rev-parse':'a'*40, 'ls-tree':'xutils-dotnet/src/Newtool/Newtool.csproj',
+                        'diff':''}[cmd[3]]
+
+            def run(name, entries):
+                manifest = root/'manifest.json'
+                manifest.write_bytes(p.encoded(dict(snapshot='a'*40, artifacts=entries)))
+                args = ['prepare', '--repo', tmp, '--base-materials', tmp, '--manifest', str(manifest),
+                        '--output', str(root/name)]
+                with patch.object(sys, 'argv', args), patch.object(subprocess, 'check_output', output), \
+                        patch.object(self.prepare.deps, 'pe', return_value={'imports':[]}):
+                    self.prepare.main()
+
+            run('new', rows)
+            result = p.loads((root/'new/inputs-with-history.json').read_bytes())
+            self.assertEqual({x['platform'] for x in result['artifacts']}, p.PLATFORMS)
+            self.assertEqual([x['thirdParty'] for x in result['artifacts']], [x['thirdParty'] for x in rows])
+            for name, entries in [('partial', rows[:1]), ('duplicate', rows + rows[:1])]:
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, '平台'):
+                    run(name, entries)
+            for field, value, error in [('thirdParty', [], '许可'), ('dependencies', {}, 'runtime'),
+                                        ('sha256', '0'*64, 'hash'), ('tagCommit', 'b'*40, '标签')]:
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, error):
+                    run(field, [dict(rows[0], **{field:value}), rows[1]])
+            (root/'inputs-with-history.json').write_bytes(p.encoded(result))
+            with self.assertRaisesRegex(ValueError, '严格升级'):
+                run('same', rows)
 
     def test_changed_runtime_commit_requires_new_license_binding(self):
         self.data = self.data.replace(b'a'*40, b'b'*40)
@@ -578,10 +731,29 @@ class CppRuntimeTests(unittest.TestCase):
         self.deps = dict(imports=[dict(library=self.name)])
 
     def test_actual_pe_and_import_library_versions_are_bound(self):
-        self.assertEqual(self.prepare.CPP, set('headx ownx proctree pidofx watchfile encx hashx'.split()))
         self.prepare.cpp_runtime(self.row, self.deps, self.entry)
         self.assertEqual(self.deps['bundledRuntime'][0]['imports'], [])
         self.assertEqual(self.row['extraFiles'], {self.name: str(self.path)})
+
+    def test_new_cpp_license_is_saved_without_global_copy(self):
+        (self.folder / 'licenses').mkdir()
+        path = self.folder / 'copyright'
+        path.write_bytes(b'first license\r\n')
+        item = dict(component='lib', version='1', file='licenses/lib.txt', sha256=p.sha(path.read_bytes()))
+        for platform in sorted(p.PLATFORMS):
+            source = dict(item, path=str(path), platform=platform)
+            entry = dict(platform=platform, thirdParty=[item], cppLicenseSources=[source])
+            stored, = self.prepare.cpp_licenses(entry, entry, {}, self.folder)
+            target = self.folder / stored['file']
+            self.assertEqual(target.read_bytes(), path.read_bytes())
+        target.write_bytes(b'different license')
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.prepare.cpp_licenses(entry, entry, {}, self.folder)
+        self.assertEqual(target.read_bytes(), b'different license')
+        for name in ('unrelated.txt', 'licenses/../outside.txt', 'licenses/bad.exe'):
+            item['file'] = name
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.prepare.cpp_licenses(entry, entry, {}, self.folder)
 
     def test_platform_license_keeps_exact_line_endings_and_strict_content(self):
         folder = self.folder / 'licenses'

@@ -58,21 +58,19 @@ python -B scripts/tests/smoke-contract.Tests.py --run .ci-local/smoke-contract-0
 |---|---|---|
 | `dev.py` | 按工具名或技术栈检查、构建与测试，转交打包和预览 | Python 3.12+。检查及构建测试的 `--dry-run` 不生成产物，执行时使用实际技术栈 |
 | `tests/dev.Tests.py` | 验证项目配置、单品路由、参数和失败退出 | 按变更选择，无需安装 mise 或产品工具链 |
-| `delivery.py` | 获取候选、预览和签名 | Linux 或 WSL。`prepare` 联网核对同轮工件并生成预览，正式签名沿用原参数加 `--production`。已有本地工件时按[离线演练](../docs/workflow/distribution.md#仅做离线演练)运行 `preview` |
-| `publish.py` | 核验和发布 | `check` 离线核验。`draft` 准备草稿与附件，`finish` 发布，`channels` 部署软件源并核对线上文件后更新 Scoop，`verify` 只读回验。分步操作和中断恢复见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
-| `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 单品打包、本机预览和正式发行均拒绝含开发路径的输入 |
+| `delivery.py` | 正式打包、离线核验、页面预览 | `prepare` 从双平台构建生成附件，`check` 校验本地附件，`preview` 仅预览文档 |
+| `publish.py` | 发布主仓库 Release | `draft` 准备草稿和附件，`finish` 正式发布。详见[发行步骤](../docs/workflow/distribution.md#审核与正式发布) |
+| `channels/privacy.py` | 检查原生文件和重链材料中的开发路径 | 原生构建与正式打包时执行 |
 | `tests/privacy.Tests.py` | 验证开发路径检测及发布阻断 | 合成输入 |
 | `openssl-runtime-paths.patch`、`tests/build-paths.Tests.py` | 隔离 OpenSSL 默认运行路径，检查原生程序与重链材料的构建配置 | 仅修改构建目录内的端口副本 |
-| `channels/reuse.py` | 按受信历史登记复用已发行的同版本单品 | 只用原件，不以相同版本替换内容 |
-| `tests/reuse.Tests.py` | 核对同版本复用和异常阻断 | 不发布 |
-| `channels/windows.py` | 为 Scoop 生成 ZIP 和 bucket 清单，另存 WinGet 待审清单 | 供 delivery.py 调用，本地生成不会提交外部清单 |
-| `channels/linux.py` | 制作 DEB 和签名 APT 仓库 | 供 delivery.py 调用，使用 Linux 打包工具和指定的 GnuPG 环境 |
-| `candidate.py` | 供 `delivery.py prepare` 获取和复核原始候选 | 仅授权后读取项目 Actions，测试使用模拟接口 |
-| `tests/delivery.Tests.py` | 核对文档链接、上传附件、渠道更新和中断恢复 | 按变更选择，使用临时材料和模拟远端 |
+| `channels/windows.py` | 为 Scoop 生成 ZIP 和 bucket 清单 | 读取已核验的 Windows 套件，更新时提供已有清单 |
+| `channels/linux.py` | 制作 DEB 和签名 APT 软件源 | 读取已核验的 Linux 套件，使用 Debian 打包工具和本机 GnuPG |
+| `candidate.py` | 下载已通过的手动构建附件 | 仅授权后读取项目 Actions，测试使用模拟接口 |
+| `tests/delivery.Tests.py` | 核对文档链接、草稿、上传附件和中断恢复 | 使用临时材料和模拟远端 |
 | `tests/windows-channel.Tests.py` | Windows 清单、摘要和许可检查 | 日常 CI，使用临时文件 |
 | `tests/linux-channel.Tests.py` | Linux 输入、材料和签名选择检查 | 日常 CI，独立于 APT 实装 |
-| `tests/scoop-lifecycle.ps1` | 从本地预览验证 Scoop 生命周期 | Windows PowerShell 7.4+，使用 Scoop 副本与隔离目录 |
-| `tests/apt-lifecycle.sh` | 验证 APT 包安装、更新与移除 | 普通 Linux 用户、临时密钥、离线源和用户命名空间 |
+| `tests/scoop-lifecycle.ps1` | 从单品和清单验证 Scoop 生命周期 | Windows PowerShell 7.4+，使用 Scoop 副本与隔离目录 |
+| `tests/apt-lifecycle.sh` | 验证 APT 包安装、更新与移除 | 普通 Linux 用户、已签名的本地软件源和用户命名空间 |
 
 ## 选择脚本
 

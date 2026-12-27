@@ -19,8 +19,8 @@ TOOLS = local_script('version-index').TOOLS
 
 
 def check_row(platform, tool, version, digest, tag):
-    if platform not in package.PLATFORMS or tool not in TOOLS:
-        raise ValueError('未知平台或工具')
+    if platform not in package.PLATFORMS or not re.fullmatch('[a-z][a-z0-9]{1,30}', tool):
+        raise ValueError('无效平台或工具名')
     if not re.fullmatch(package.SEMVER, version) or not re.fullmatch('[0-9a-f]{64}', digest):
         raise ValueError(f'{tool} 的版本或 SHA256 无效')
     if tag != f'{tool}-v{version}' and not re.fullmatch(platform + r'-[0-9]{8}(?:\.[0-9]+)?', tag):
@@ -39,8 +39,8 @@ def read_index(path, platform):
         if tool in rows:
             raise ValueError(f'索引工具重复：{tool}')
         rows[tool] = (version, digest, tag)
-    if list(rows) != sorted(TOOLS):
-        raise ValueError('索引须按工具名升序完整列出全部工具')
+    if list(rows) != sorted(rows):
+        raise ValueError('索引须按工具名升序排列')
     return rows
 
 
@@ -62,8 +62,8 @@ def bundle_rows(bundle, platform, tool=None):
         raise ValueError('校验期间分发索引已改变')
     rows = {r['tool']: r for r in index['artifacts'] if not r['historical'] and r['platform'] == platform
             and (tool is None or r['tool'] == tool)}
-    if rows.keys() != (TOOLS if tool is None else {tool}) or not rows.keys() <= TOOLS:
-        raise ValueError('目标平台 current 工具集合不完整或有误')
+    if not rows:
+        raise ValueError('目标平台缺少所选 current 包')
     for name, row in rows.items():
         if row['package'] != f"packages/{name}-{row['version']}-{platform}.zip":
             raise ValueError(f'{name} 的 current 路径不符')
@@ -76,8 +76,12 @@ def bundle_rows(bundle, platform, tool=None):
 def update(path, platform, bundle, tag, tool=None, write=False):
     path = package.no_links(path)
     old = {} if write and tool is None and not path.exists() else read_index(path, platform)
-    rows = old.copy()
-    for name, row in bundle_rows(bundle, platform, tool).items():
+    # 只更新单品时保留其余行，更新整批时由本批实物决定增删。
+    current = bundle_rows(bundle, platform, tool)
+    if write and current.keys() != (TOOLS if tool is None else {tool}):
+        raise ValueError('待写入的工具集合与本次登记不符')
+    rows = old.copy() if tool else {}
+    for name, row in current.items():
         version, digest = row['version'], row['sha256']
         check_row(platform, name, version, digest, tag)
         if name in old and old[name][0] == version and old[name][1] != digest:

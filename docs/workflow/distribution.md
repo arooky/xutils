@@ -1,107 +1,83 @@
 # 发行 xutils
 
-从 `arooky/xutils` 的 `master` 构建。正式标签 `xutils-v年.月.日` 直接指向通过验收的候选提交。GitHub Release 只上传两份整套便携包和一份校验清单。
-
-| 用户如何获取 | 发布内容 | 位置 |
-| --- | --- | --- |
-| Windows 安装单个命令或整套工具 | 每个工具的 ZIP、Scoop 清单和套件依赖包 | 同仓 `gh-pages` 提供 ZIP，`master` 的 `bucket/` 提供清单 |
-| Linux 安装单个命令或整套工具 | amd64 的 DEB、元包和签名 APT 索引 | 同仓 `gh-pages` 的 `apt/` |
-| 便携使用 | Windows x64 ZIP、Linux x64 tar.gz 和 `SHA256SUMS` | 同一条 GitHub Release |
-
-单个命令用独立版本号。整套工具用不补零的日期，须晚于上一版。相同版本复用已经核准的原件，程序、运行库或许可材料变更需要交付时，先递增相应版本。软件源保留上一版被替换的包，供尚未刷新索引的用户使用。完整站点快照 `site.tar` 随审核件私存。
+主仓库发布 Windows x64 ZIP、Linux x64 tar.gz 和 `SHA256SUMS`。标签 `xutils-v年.月.日` 指向通过测试的提交。日期不补零，每个工具保留自己的版本。
 
 ## 首次公开前
 
 1. 核对[仓库身份](../../distribution.toml)。在 GitHub 仓库页面核对 About，建议写作“用于开发和故障排查的命令行工具集，支持 Windows 和 Linux”。检查将公开的分支、历史、标签、文件、工作流与既有工件。确认没有个人路径、凭据、私有材料和未获准公开的内容。整理 Git 历史与开放仓库分别取得授权。
 2. 在本机审阅实际 README、安装和更新步骤、[首发稿](../distribution/changes.md)、两个整套包与校验清单。确认公开范围后才开放仓库。公开仓库的工作流日志和候选工件也应按公开内容检查。
-3. 正式发布要求项目仓库已公开。确认分支保护允许指定身份更新软件源和 Scoop，核对 Pages 容量与下载条件。`gh-pages` 存放软件包，会增加完整克隆的体积。仓库开放、云端构建、正式发行和渠道更新分别授权。
+3. 推送、运行工作流、开放仓库、正式发布和更新渠道分别取得授权。可以在私有仓库完成双平台测试和下载。项目公开后再发布正式版本。首次公开只展示便携包。各渠道实际可用后，再将对应的安装、升级和卸载说明加入 README、安装指南和下载页。
 
-## 准备一次发行
+## 取得候选
 
-只在本机试装时跳到[离线演练](#仅做离线演练)。正式发行前按[规范 §11](../conventions.md#11-ci-与发布流程)完成检查。首发使用[首发稿](../distribution/changes.md)。更新版对照实际提交和 [CHANGELOG](../../CHANGELOG.md) 编写 `docs/distribution/updates/<年.月.日>.md`，说明受影响的用户、变化和升级操作。
+在[双平台构建](ci.md#获取手动候选)通过后，记录运行 ID、完整提交 SHA、套件日期与运行摘要中的 `SHA256SUMS` 摘要。以下 Bash 示例使用变量 `run_id`、`commit`、`suite_date` 和 `sums_sha256`。在对应发行提交运行脚本，使用 Python 3.12 或更新版本。
 
-APT 首次配置只编辑 [apt.md.in](../distribution/apt.md.in)。模板或站点地址变化后运行 `python -B scripts/dev.py sync-apt`，同步 README 和安装指南中标记内的内容。GitHub 直接显示这两份 Markdown，使用时需输入从独立可信渠道核准的主密钥指纹。下载页和软件源说明由同一模板生成，正式版写入本次签名指纹。没有正式指纹时不发布安装指引。
-
-### 取得候选
-
-以下命令在 Linux 或 WSL 的仓库根目录用 Bash 执行，需要 Python 3.12+、PowerShell 7、GnuPG 和 Debian 打包工具。
-
-从通过验收的[手动候选](ci.md#获取手动候选)核实运行编号 `run_id`、源码提交和内部 `SHA256SUMS` 文件的摘要 `sums_sha256`。在相同提交的干净主干上指定套件日期 `suite_date`，通过 `XUTILS_ACTIONS_TOKEN` 提供仅有 Actions 读取权限的令牌。
+下载时通过 `XUTILS_ACTIONS_TOKEN` 提供项目 Actions 读取权限。输出目录须为新目录。
 
 ```bash
-work="dist/xutils-${suite_date:?}"
-prepare=(python3 -B scripts/delivery.py prepare --out "$work" --date "$suite_date"
-         --run "${run_id:?}" --sha256 "${sums_sha256:?}")
+out="dist/xutils-${suite_date:?}"
+python3 -B scripts/candidate.py --run "${run_id:?}" --out "$out" --sha256 "${sums_sha256:?}"
 ```
 
-**仅更新版**追加上次发布保存的 `registry_sha256`。预览和签名都要联网核对并复用旧包，不能用从当前站点临时计算的摘要代替。
+也可从该次运行下载并解压 `release` 工件。以下命令只读本地文件。加 `--smoke` 会运行本机平台的每个命令，须先确认来源。
 
 ```bash
-prepare+=(--registry-sha256 "${registry_sha256:?}")
+python3 -B scripts/delivery.py check --out "$out" --sums-sha256 "${sums_sha256:?}" --commit "${commit:?}"
 ```
 
-### 本机预览与正式签名
-
-运行 `prepare` 联网下载并核对同一轮的两份候选，在 `$work/candidate` 保留原件，在 `$work/preview` 生成临时密钥签名的预览。中断后用相同参数重试，已有原件会重新核验，已生成的目录不会被覆盖。
-
-```bash
-"${prepare[@]}"
-```
-
-打开 `$work/preview/预览.html` 对照首页、安装、发行正文和实际附件，再看 `site/index.html` 的下载入口。预览隐藏测试源的安装命令。程序、运行库、重链材料或复用原件含开发路径时停止。
-
-正式签名只在受控 Linux 本机进行。使用专用 `GNUPGHOME`（权限 0700）和独立核准的 `XUTILS_APT_FINGERPRINT`。保留只读令牌，沿用原参数。脚本联网复核候选来源、有效期和本机原件，签名结果写入 `$work/stage`。轮换密钥需单独安排。
-
-```bash
-"${prepare[@]}" --production
-```
-
-从正式签名结果核准 `review_sha256`，与 `$work/stage/review.json` 的 SHA256 比对。保留这份摘要，离线核验附件、清单、站点快照、签名和真实包。
-
-```bash
-publish=(python3 -B scripts/publish.py --stage "${work:?}/stage" --sha256 "${review_sha256:?}")
-"${publish[@]}" check
-```
-
-### 隔离验证
-
-- Windows 使用 `pwsh -NoProfile -File scripts/tests/scoop-lifecycle.ps1 -Stage <本版目录> -PreviousStage <含较低版本的目录>`。只使用本机可信 Scoop 副本和已核验的 Hashx 旧件。核对真实升级、30 个入口、卸载时保留指定工具和错误摘要拒绝。
-- 在 Ubuntu 普通用户下设置已核准的 `XUTILS_APT_FINGERPRINT`，运行 `bash scripts/tests/apt-lifecycle.sh <本版Linux便携包解压目录> <审核目录>/site --previous-payload <含旧版Recentx与Waitx的解压目录>`。使用断网命名空间和临时安装根。旧元包仅模拟依赖。无旧件时可省略最后一组选项，此时只验证合成升级，不能当作真实跨版证据。
-- 分别解压两端的整套包，按包内的 [Windows 说明](../distribution/portable-win-x64.md)和 [Linux 说明](../distribution/portable-linux-x64.md)实际运行示例。核对运行路径、依赖、许可和重链材料，避免误用 PATH 上的旧版。
-- 正式发布前出示实际发行说明、附件及最终摘要，取得批准。校验和只能确认文件是否匹配，发布者身份需独立核实。
+保留这三个文件和核对过的摘要即可。云端工件过期不影响后续发布。若原件已经丢失且工件过期，重新构建。
 
 ## 审核与正式发布
 
-正式审核件及其摘要获准后，使用只限当前仓库的 `XUTILS_RELEASE_TOKEN`。写入需要 Contents 写权限。沿用离线核验的 `publish` 参数和已核准的正式指纹，先创建草稿。脚本核对主干、标签和正文，补传缺失的三项附件，遇到冲突立即停止。
+首发使用[首发稿](../distribution/changes.md)。更新时编写 `docs/distribution/updates/<年.月.日>.md`，更新版预览加 `--update`。发布时只根据早于目标日期的正式版本选择说明。在有 PowerShell 7 的机器上可独立预览仓库文档、发行说明和下载页。
 
 ```bash
-publish+=(--approved "arooky/xutils@${suite_date:?}")
-"${publish[@]}" draft
+python3 -B scripts/delivery.py preview --date "$suite_date" --out "dist/preview-$suite_date"
 ```
 
-核对草稿和返回的发行编号 `release_id`。正式发布获准后执行 `finish`。脚本发布这一份草稿，复核标签、提交和附件。保存输出的 `registry_sha256` 供下一版使用。
+按[规范 §11](../conventions.md#11-ci-与发布流程)复核后，通过 `XUTILS_RELEASE_TOKEN` 提供项目 Contents 写入权限。创建草稿和正式发布分两步执行。
 
 ```bash
-publish+=(--release-id "${release_id:?}")
-"${publish[@]}" finish
+python3 -B scripts/publish.py draft --out "$out" --sha256 "$sums_sha256"
 ```
 
-渠道更新获准后运行 `channels`。它将软件源写入 `gh-pages`，逐项核对线上文件，通过后更新 `master` 的 `bucket/`，再确认最新发行和两个分支。主干不存放二进制包。
+核对 GitHub 草稿的提交、日期、说明和三个附件。获准后发布同一草稿。
 
 ```bash
-"${publish[@]}" channels
+python3 -B scripts/publish.py finish --out "$out" --sha256 "$sums_sha256"
 ```
 
-- 首次创建 `gh-pages` 后，在 Pages 设置中选择该分支的根目录。站点尚未生效、网络中断或内容不符时，Scoop 不会提前更新。核实部署后只重试 `channels`，已完成的写入会被识别。
-- 其他步骤中断后，以原审核件和原参数重试对应动作。来源、分支或内容冲突时先查明原因，禁止强推或移动标签。
-- 软件源和 Scoop 分开授权时，依次用 `site` 和 `scoop` 代替 `channels`。`verify` 只读核对在线结果。分别在 Windows 与 Linux 试装、更新后再宣布渠道可用。WinGet 仅生成本地待审清单。
+中断后可用相同参数重试。草稿只补缺失的附件。发现已存在的同名附件摘要不同、标签指向其他提交或说明被改动时，先核对差异。发布不修改主分支，不要求配置软件源。
 
-## 仅做离线演练
+## 独立更新渠道
 
-已有双平台内部便携包时，用 `preview` 和 `check` 按首发生成并核验预览。把第一条命令输出的 `review_sha256` 记为 `preview_sha256`，核验后按[隔离验证](#隔离验证)试装。加上 `--registry-sha256` 的更新版预览会联网。
+从已核验的正式附件解压到新目录。示例中的 `windows` 和 `linux` 各自包含 `bin/`、`materials/` 和 `versions.json`。允许跳过中间发行，直接从各渠道实际已发布的版本更新。工具的程序、运行库或许可材料需要更新时递增该工具版本。已发布的同版本单品保持原字节。撤下的工具重新发行时递增版本。
+
+### Scoop 和 WinGet
+
+```powershell
+python -B scripts/channels/windows.py --payload windows --out scoop --date 2026.12.27
+```
+
+首发使用上面的格式。更新时加 `--bucket <上次已发布的 bucket 目录>`。完成隔离验证后，将 `scoop/assets/` 中新增的 ZIP 上传到 `arooky/scoop-xutils` 对应日期的 Release，例如 `xutils-v2026.12.27`。核对下载地址及摘要，再以 `scoop/bucket/` 更新该仓库的清单。Git 只保存清单和仓库说明。
+
+WinGet 可使用同一批公开 ZIP 的固定地址。按实际需要向社区提交清单，单独取得授权。
+
+### APT
+
+在受控 Linux 或 WSL 环境准备 GnuPG、dpkg-dev 和维护者签名密钥。
 
 ```bash
-python3 -B scripts/delivery.py preview --portable "${portable:?}" --out "${preview:?}" \
-  --date "${suite_date:?}" --sha256 "${sums_sha256:?}"
-python3 -B scripts/publish.py check --stage "${preview:?}" --sha256 "${preview_sha256:?}"
+python3 -B scripts/channels/linux.py --payload linux --date "$suite_date" --out apt --key "${signing_key:?}"
 ```
+
+更新时加 `--previous <上次实际部署的完整 apt 目录>`。脚本校验旧索引的签名和包摘要，复用同版本包，生成新索引并签名。保留上一份索引引用的旧包，供缓存该索引的客户端使用。
+
+验证后单独部署新生成的 `apt/` 到 `https://arooky.github.io/xutils/apt/`。采用 GitHub Pages 时可将预览目录下的 `site/` 作为静态站点根目录，将验证后的 `apt/` 放入该目录，核对站点容量和文件清单后再发布。仅部署公开文件，保留已上线的其他页面。私钥留在本机。下载页、README 与安装指南的首次配置统一维护 [apt.md.in](../distribution/apt.md.in)，上线时在 README 和安装指南用 `<!-- xutils:apt (scripts/dev.py sync-apt) -->` 与 `<!-- /xutils:apt -->` 标记配置段，在下载页模板放置 `@APT_GUIDE@`。编辑模板后运行 `python -B scripts/dev.py sync-apt`。
+
+## 隔离验证
+
+- Windows 使用 PowerShell 7.4+ 和本机 Scoop 副本。运行 `pwsh -File scripts/tests/scoop-lifecycle.ps1 -Stage scoop`。升级加 `-PreviousStage <旧目录>`，可用 `-Assets <缓存目录>` 提供复用的 ZIP。
+- Linux 使用能创建断网用户命名空间的普通用户。运行 `bash scripts/tests/apt-lifecycle.sh apt linux`，将新制包的安装内容与本次 Linux 便携目录核对。更新时加 `--previous <上次部署的 apt 目录>`，复用包须与旧 DEB 逐字节一致。
+
+首发验证安装、运行和卸载。更新时用实际存在的新旧版本验证升级，新增工具走首次安装。渠道失败只处理该渠道，沿用相同的正式发行包。

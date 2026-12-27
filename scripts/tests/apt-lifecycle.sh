@@ -1,123 +1,59 @@
 #!/usr/bin/env bash
-# 用法：apt-lifecycle.sh 已核验的Linux目录 [site] [--previous-payload 旧Linux目录]
-# 传入本地审核件的 site 时须同时设置已核准的 XUTILS_APT_FINGERPRINT。
-# --previous-payload 需要已核验的旧包，recentx 和 waitx 均须早于待测版本。
+# 用法：apt-lifecycle.sh APT目录 对应的Linux便携目录 [--previous 上次已发布的APT目录]
 set -euo pipefail
-[[ $# -ge 1 && -f "$1/versions.json" ]] || { echo "需要已核验的 Linux 便携目录" >&2; exit 2; }
+[[ ( $# == 2 || ( $# == 4 && $3 == --previous ) ) && -f $2/versions.json ]] || {
+    echo "需要本次 APT 目录和已核验的 Linux 便携目录，可加 --previous 上次目录" >&2; exit 2; }
 
-# 包括生成临时密钥在内的全部操作均置于断网用户命名空间。拒绝真实 root。
+# 只测试已核验的本地软件源。拒绝真实 root，安装及运行均在断网命名空间。
 if [[ $(id -u) != 0 ]]; then
     exec timeout 220 unshare -Urn env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin \
-        XUTILS_PARENT_NET="$(readlink /proc/self/ns/net)" XUTILS_APT_FINGERPRINT="${XUTILS_APT_FINGERPRINT:-}" \
-        XUTILS_SUITE_VERSION="${XUTILS_SUITE_VERSION:-}" bash "$0" "$@"
+        XUTILS_PARENT_NET="$(readlink /proc/self/ns/net)" bash "$0" "$@"
 fi
 read -r inside outside size < /proc/self/uid_map
 [[ $inside == 0 && $outside != 0 && $size == 1 && -n ${XUTILS_PARENT_NET:-} &&
    $XUTILS_PARENT_NET != "$(readlink /proc/self/ns/net)" ]] || { echo "请以普通用户运行，须能创建断网命名空间" >&2; exit 2; }
-scripts=$(cd "$(dirname "$0")/.." && pwd)
-payload=$(realpath "$1")
-site=""
+repo_source=$(realpath "$1")
+payload=$(realpath "$2")
+scripts=$(realpath "$(dirname "$0")/..")
 previous=""
-shift
-if [[ $# -gt 0 && $1 != --previous-payload ]]; then site=$(realpath "$1"); shift; fi
-if [[ $# -gt 0 ]]; then
-    [[ $# == 2 && $1 == --previous-payload && -f "$2/versions.json" ]] || { echo "需要 --previous-payload 旧Linux目录" >&2; exit 2; }
-    previous=$(realpath "$2")
-fi
+if [[ $# == 4 ]]; then previous=$(realpath "$4"); fi
 work=$(mktemp -d /tmp/xutils-apt.XXXXXXXX)
-export HOME="$work" GNUPGHOME="$work/gnupg" TMPDIR="$work" LC_ALL=C.UTF-8
-mkdir -m 700 "$GNUPGHOME"
+export HOME="$work" TMPDIR="$work" LC_ALL=C.UTF-8
 cleanup() {
-    gpgconf --homedir "$GNUPGHOME" --kill all || :
     [[ "$work" =~ ^/tmp/xutils-apt\.[A-Za-z0-9]{8}$ && $(realpath "$work") == "$work" ]] && rm -rf -- "$work"
 }
 trap cleanup EXIT
 trap 'echo "APT 验收失败，行号 $LINENO" >&2' ERR
 cd "$work"
-repo=$work/stage/site/apt
-if [[ -n $site ]]; then
-    # 只篡改私有副本，不改传入的站点。
-    [[ -d "$site/apt" && ! -L "$site/apt" && -z $(find "$site/apt" -type l -print -quit) ]]
-    mkdir -p "$work/stage/site"
-    cp -R "$site/apt" "$repo"
-    [[ $XUTILS_APT_FINGERPRINT =~ ^[A-F0-9]{40}$ ]] || { echo "缺少已核准的公钥指纹" >&2; exit 2; }
-else
-    gpg --no-options --batch --pinentry-mode loopback --passphrase '' \
-        --quick-gen-key 'xutils private test only <apt@example.invalid>' ed25519 sign 1d
-    XUTILS_APT_FINGERPRINT=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ {print $10; exit}')
-    export XUTILS_APT_FINGERPRINT
-fi
 
-python3 -I -B - "$scripts" "$payload" "$site" "$repo" "$previous" <<'PY'
-from contextlib import nullcontext
-from pathlib import Path
-from unittest.mock import patch
-import json, os, re, sys, tomllib
-sys.path.insert(0, sys.argv[1])
-from channels import linux, reuse
-
-scripts, payload, site, repo, previous = map(Path, sys.argv[1:])
-catalog = tomllib.loads((scripts.parent / 'distribution.toml').read_text('utf-8'))
-owner, name = catalog['repo'].split('/')
-date = os.environ['XUTILS_SUITE_VERSION']
-if not date:
-    date = json.loads((site.parent / 'review.json').read_bytes())['version'] if sys.argv[3] else '2026.12.19'
-config = dict(suite_version=date, publisher=owner, site_url=f'https://{owner}.github.io/{name}',
-              descriptions={t: d for group in catalog['tools'].values() for t, d in group.items()})
-if not sys.argv[3]:
-    linux.generate(payload, Path('stage'), config)
-    site = repo.parent
-rows = linux.validate(payload, config)
-versions = {row['tool']: row['version'] for row in rows}
-linux.verify_repository(repo, os.environ['XUTILS_APT_FINGERPRINT'], versions, date)
-assert (repo / 'xutils.sources').read_bytes() == linux.apt_source(config).encode()
-Path('suite-version').write_text(date + '-1')
-Path('recentx-version').write_text(versions['recentx'] + '-1')
-for row in rows:
-    tool = row['tool']
-    binary, docs = linux.files_for(payload, row)
-    needed = json.loads(docs[f'materials/{tool}/dependencies.json'])['needed']
-    dynamic = linux.run('readelf', '-dW', payload / row['executable']).decode()
-    assert sorted(re.findall(r'\(NEEDED\)\s+Shared library: \[(.*?)\]', dynamic)) == sorted(needed), tool
-    path = repo / 'pool/main/x' / f"xutils-{tool}_{row['version']}-1_amd64.deb"
-    expected = {row['executable']: binary, **docs}
-    assert reuse._deb_files(path, row, expected) == expected, tool
-
-# 优先使用已核验的旧版程序和许可。没有原件时只验证本地合成包的升级事务。
-old_rows = {r['tool']: r for r in linux.validate(previous, config)} if sys.argv[5] else {}
-old_versions = {}
-for tool in ('recentx', 'waitx'):
-    if old_rows:
-        old = old_rows[tool]
-        binary, docs = linux.files_for(previous, old)
-        version = old['version']
-    else:
-        binary = f'#!/bin/sh\necho {tool} 0.0.0\n'.encode()
-        docs = {'LICENSE': b'fixture'}
-        version = '0.0.0'
-    linux.run('dpkg', '--compare-versions', version, 'lt', versions[tool])
-    old_versions[tool] = version
-    Path('old-' + tool).write_text(version)
-    # 合成旧包只含 Shell 脚本，真实旧程序仍按 ELF 探测依赖。
-    with nullcontext() if old_rows else patch.object(linux, 'runtime_dependencies', return_value=''):
-        linux.deb(Path.cwd(), config, 'xutils-' + tool, version + '-1', docs, executable=binary)
-# 旧元包模拟依赖较低版本的套装，单品 recentx 在安装套装前独立升级。
-linux.deb(Path.cwd(), config, 'xutils-all', '2000.1.1-1', {'LICENSE': b'fixture'},
-          depends=linux.suite_dependencies(versions | old_versions))
-print('旧版来源：' + ('已核验原件' if old_rows else '合成测试包'), old_versions)
-PY
-
+# 篡改测试只能操作临时副本。
+repo=$work/apt
+[[ -z $(find "$repo_source" -type l -print -quit) ]]
+cp -R "$repo_source" "$repo"
 # 只复制系统已安装依赖状态。APT 配置、索引、锁、日志及 dpkg 根目录均在临时目录内。
 root=$work/root
 mkdir -p "$root/var/lib/dpkg/updates" "$root/var/lib/dpkg/info" etc/{apt.conf.d,sources.list.d,preferences.d} \
          state/lists/partial cache/archives/partial log
-# 空根模拟宿主提供的四个直接依赖，保留实际版本与安装状态，避免继承其他软件的事务和维护脚本。
-dpkg-query -W -f='Package: ${Package}\nStatus: ${Status}\nVersion: ${Version}\nArchitecture: ${Architecture}\nMulti-Arch: ${Multi-Arch}\nMaintainer: ${Maintainer}\nDescription: ${binary:Summary}\n\n' \
-    libc6:amd64 libstdc++6:amd64 libgcc-s1:amd64 git > "$root/var/lib/dpkg/status"
-[[ $(grep -c '^Status: install ok installed$' "$root/var/lib/dpkg/status") == 4 ]]
-cp /var/lib/dpkg/info/{libc6:amd64,libstdc++6:amd64,libgcc-s1:amd64,git}.list "$root/var/lib/dpkg/info/"
-sed -e "s|^URIs: .*|URIs: file:$repo|" -e "s|^Signed-By: .*|Signed-By: $repo/xutils.gpg|" \
-    "$repo/xutils.sources" > etc/sources.list.d/xutils.sources
+# 只导入新旧索引实际需要的系统包，不继承宿主事务、其他安装或维护脚本。
+packages=dists/stable/main/binary-amd64/Packages
+index=$repo/$packages
+indices=("$index")
+if [[ -n $previous ]]; then indices+=("$previous/$packages"); fi
+awk -F ', ' '/^Depends: / {
+    sub(/^Depends: /, "")
+    for (i=1; i<=NF; ++i) {
+        split($i, dep, " ")
+        if (dep[1] !~ /^xutils-/) print dep[1]
+    }
+}' "${indices[@]}" | sort -u > dependencies
+status=$root/var/lib/dpkg/status
+: > "$status"
+while read -r dep; do
+    pkg=$(dpkg-query -W -f='${binary:Package}' -- "$dep")
+    [[ $(dpkg-query -W -f='${Status}' -- "$pkg") == 'install ok installed' ]]
+    dpkg-query -W -f='Package: ${Package}\nStatus: ${Status}\nVersion: ${Version}\nArchitecture: ${Architecture}\nMulti-Arch: ${Multi-Arch}\nMaintainer: ${Maintainer}\nDescription: ${binary:Summary}\n\n' -- "$pkg" >> "$status"
+    cp "/var/lib/dpkg/info/$pkg.list" "$root/var/lib/dpkg/info/"
+done < dependencies
 export APT_CONFIG="$work/apt.conf"
 cat > "$APT_CONFIG" <<CONF
 Dir::Etc "$work/etc";
@@ -135,58 +71,127 @@ CONF
 apt_test() {
     apt-get -y -q -o APT::Update::Error-Mode=any "$@"
 }
-suite_version() {
-    dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Version}' xutils-all
-}
-apt_test update
-old_recentx=$(cat old-recentx)
-old_waitx=$(cat old-waitx)
-apt_test install "./xutils-recentx_${old_recentx}-1_amd64.deb"
-[[ $("$root/usr/bin/recentx" --version) == "recentx $old_recentx" ]]
-apt_test install --only-upgrade xutils-recentx
-cmp "$payload/bin/recentx" "$root/usr/bin/recentx"
-[[ $(find "$root/usr/bin" -type f | wc -l) == 1 ]]
 
-# 套装升级应带动依赖的单品，由 APT 解析依赖并决定保留项。
-apt_test install "./xutils-waitx_${old_waitx}-1_amd64.deb" ./xutils-all_2000.1.1-1_all.deb
-apt-mark auto xutils-waitx
-[[ $(suite_version) == '2000.1.1-1' && $("$root/usr/bin/waitx" --version) == "waitx $old_waitx" ]]
-apt_test install --only-upgrade xutils-all
-[[ $(suite_version) == "$(cat suite-version)" ]]
-cmp "$payload/bin/waitx" "$root/usr/bin/waitx"
-apt_test install xutils-all
-python3 -I -B - "$payload" "$root" <<'PY'
-import json, subprocess, sys
+use_repo() {
+    # 先核对正式配置，只把地址改为本地路径。原公钥由 APT 实际验证签名。
+    python3 -I -B - "$1" "$scripts/../distribution.toml" > etc/sources.list.d/xutils.sources <<'PY'
 from pathlib import Path
+import sys, tomllib
 
-payload, root = map(Path, sys.argv[1:])
-for row in json.loads((payload / 'versions.json').read_bytes())['tools']:
-    tool = row['tool']
-    binary = root / 'usr' / row['executable']
-    assert binary.read_bytes() == (payload / row['executable']).read_bytes()
-    doc = root / 'usr/share/doc' / ('xutils-' + tool)
-    assert (doc / 'copyright').read_bytes() == (payload / 'LICENSE').read_bytes()
-    for path in (payload / 'materials' / tool).rglob('*'):
-        if path.is_file():
-            assert path.read_bytes() == (doc / path.relative_to(payload)).read_bytes()
+repo, config = map(Path, sys.argv[1:])
+owner, project = tomllib.loads(config.read_text('utf-8'))['repo'].split('/')
+uri = f'https://{owner}.github.io/{project}/apt'
+source = (repo / 'xutils.sources').read_text('utf-8')
+header, _, key = source.partition('Signed-By:\n')
+assert header == f'Types: deb\nURIs: {uri}\nSuites: stable\nComponents: main\nArchitectures: amd64\n', 'APT 软件源配置错误'
+assert key.startswith(' -----BEGIN PGP PUBLIC KEY BLOCK-----\n') and key.endswith(' -----END PGP PUBLIC KEY BLOCK-----\n')
+assert all(line.startswith(' ') for line in key.splitlines()), '内嵌公钥外存在额外配置'
+sys.stdout.write(source.replace(uri, repo.as_uri(), 1))
+PY
+    apt_test update
+}
+verify_installed() {
+    python3 -I -B - "$1" "$packages" "$root" "$payload" "$previous" "${2:-}" "$scripts" <<'PY'
+from email.parser import Parser
+import hashlib, json, subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[7])
+from channels import linux
+
+repo, packages, root, payload = map(Path, sys.argv[1:5])
+previous = Path(sys.argv[5]) if sys.argv[5] else None
+only = sys.argv[6]
+
+def index(folder):
+    rows = (folder / packages).read_text('utf-8').strip().split('\n\n')
+    entries = {row['Package']: row for row in map(Parser().parsestr, rows)}
+    assert len(entries) == len(rows), 'APT 索引包名重复'
+    return entries
+
+entries = index(repo)
+old = index(previous) if previous and repo != previous else {}
+expected = {'xutils-' + row['tool']: row for row in json.loads((payload / 'versions.json').read_bytes())['tools']}
+if repo != previous:
+    assert set(entries) == {*expected, 'xutils-all'}, 'APT 索引与本次套件的工具集合不符'
+for name, entry in entries.items():
+    version = entry['Version']
+    if only and only != name:
+        continue
+    installed = subprocess.check_output(['dpkg-query', '--admindir=' + str(root / 'var/lib/dpkg'),
+                                         '-W', '-f=${Version}', name], text=True)
+    assert installed == version, (name, version, installed)
+    doc = root / 'usr/share/doc' / name
+    reused = name in old and old[name]['Version'] == version
+    if reused:
+        assert (repo / entry['Filename']).read_bytes() == (previous / old[name]['Filename']).read_bytes(), name
+    fresh = repo != previous and not reused
+    license_data = (doc / 'copyright').read_bytes()
+    assert license_data and (not fresh or license_data == (payload / 'LICENSE').read_bytes()), name
+    if name == 'xutils-all':
+        continue
+    tool = name.removeprefix('xutils-')
+    row, = json.loads((doc / 'versions.json').read_bytes())['tools']
+    assert row['tool'] == tool and row['version'] + '-1' == version
+    binary = root / 'usr/bin' / tool
+    assert hashlib.sha256(binary.read_bytes()).hexdigest() == row['sha256'], name
+    if repo != previous:
+        assert row['version'] == expected[name]['version'], name
+    if fresh:
+        assert row == expected[name] and binary.read_bytes() == (payload / row['path']).read_bytes(), name
+        assert (doc / 'README.zh-CN.md').read_bytes() == linux.readme(tool, row['version']), name
+        source = payload / 'materials' / tool
+        installed_materials = {p.relative_to(doc) for p in (doc / 'materials').rglob('*') if p.is_file()}
+        assert installed_materials == {p.relative_to(payload) for p in source.rglob('*') if p.is_file()}, name
+        for path in installed_materials:
+            assert (doc / path).read_bytes() == (payload / path).read_bytes(), path
     assert subprocess.check_output([binary, '--version'], timeout=10).decode().strip() == tool + ' ' + row['version']
     assert subprocess.check_output([binary, '--help'], timeout=10).strip()
 PY
-apt-mark manual xutils-whichx
+}
+
+single=$(awk '/^Package: xutils-/ && $2 != "xutils-all" {print $2; exit}' "$index")
+tool=${single#xutils-}
+[[ -n $tool ]]
+use_repo "$repo"
+apt_test install "$single"
+[[ -x $root/usr/bin/$tool && $(find "$root/usr/bin" -type f | wc -l) == 1 ]]
+apt_test purge "$single"
+
+if [[ -n $previous ]]; then
+    use_repo "$previous"
+    apt_test install xutils-all
+    verify_installed "$previous"
+    use_repo "$repo"
+    # 单品升级选实际发生变化的交集，新增项随元包安装，撤下项不应被卸载。
+    changed=$(awk '/^Package: / {pkg=$2}
+        /^Version: / && pkg!="xutils-all" {
+            if (NR==FNR) old[pkg]=$2
+            else if (pkg in old && old[pkg]!=$2) {print pkg; exit}
+        }' "$previous/$packages" "$index")
+    if [[ -n $changed ]]; then
+        apt_test install --only-upgrade --no-remove "$changed"
+        verify_installed "$repo" "$changed"
+    fi
+    apt_test install --only-upgrade --no-remove xutils-all
+else
+    apt_test install xutils-all
+fi
+verify_installed "$repo"
+apt-mark manual "$single"
 apt_test purge --auto-remove xutils-all
-[[ $(find "$root/usr/bin" -type f | wc -l) == 2 ]]
-cmp "$payload/bin/recentx" "$root/usr/bin/recentx"
-cmp "$payload/bin/whichx" "$root/usr/bin/whichx"
-apt_test purge xutils-recentx xutils-whichx
+[[ -x $root/usr/bin/$tool && $(find "$root/usr/bin" -type f | wc -l) == 1 ]]
+apt_test purge "$single"
 [[ ! -d "$root/usr/bin" || -z $(ls -A "$root/usr/bin") ]]
 [[ ! -d "$root/usr/share/doc" || -z $(ls -A "$root/usr/share/doc") ]]
 
 # 同样长度的 deb 被替换、签名正文被改写时，APT 均应拒绝。
-printf X | dd of="$repo/pool/main/x/xutils-recentx_$(cat recentx-version)_amd64.deb" conv=notrunc status=none
-if apt_test install xutils-recentx >log/package-error 2>&1; then exit 1; fi
+version=$(awk -v pkg="$single" '$1=="Package:" {match_pkg=($2==pkg)} match_pkg && $1=="Version:" {print $2; exit}' "$index")
+printf X | dd of="$repo/pool/main/x/${single}_${version}_amd64.deb" conv=notrunc status=none
+if apt_test install "$single" >log/package-error 2>&1; then exit 1; fi
 grep -qi 'Hash Sum mismatch' log/package-error || { cat log/package-error; exit 1; }
-[[ ! -e "$root/usr/bin/recentx" ]]
+[[ ! -e "$root/usr/bin/$tool" ]]
 sed -i 's/^Label: xutils$/Label: forged-index/' "$repo/dists/stable/InRelease"
 if apt_test update >log/signature-error 2>&1; then exit 1; fi
 grep -Eiq 'signature|BADSIG' log/signature-error || { cat log/signature-error; exit 1; }
-echo '已通过 30 个程序的 ELF 依赖、31 个 deb、两份签名、单品及套件升级、保留指定命令、卸载和篡改拒绝。'
+echo '已通过 APT 签名、单品及套件安装、程序实跑、保留手动安装、卸载和篡改拒绝检查。'
+if [[ -n $previous ]]; then echo '已从上一版软件源安装并切换到本次版本。'; fi

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.dont_write_bytecode = True
@@ -15,6 +16,8 @@ spec = importlib.util.spec_from_file_location('setup_fixtures', ENTRY.parent/'te
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 pkg = fixture.p
+with (ENTRY.parents[1]/'distribution.toml').open('rb') as stream:
+    TOOLS = {tool for group in tomllib.load(stream)['tools'].values() for tool in group}
 
 
 class Contract(unittest.TestCase):
@@ -53,7 +56,7 @@ class Contract(unittest.TestCase):
     def test_status_and_scope(self):
         self.assertIn('受管 未安装', self.cli('status', '--tool', 'pathx', machine=False))
         rows = self.cli('status', '--all')
-        self.assertEqual(len(rows), 30)
+        self.assertEqual([row['tool'] for row in rows], sorted(TOOLS))
         self.assertNotIn('treex', [r['tool'] for r in rows])
         for args in [('status', '--tool', 'treex'), ('status', '--tool', '../pathx'),
                      ('update', '--bundle', self.bundle), ('rollback',), ('check',),
@@ -61,6 +64,16 @@ class Contract(unittest.TestCase):
             self.cli(*args, code=2)
         self.cli('update', '--bundle', self.bundle, '--all', code=1)
         self.assertFalse(self.root.exists())
+
+    def test_offline_status_without_version_auditor(self):
+        folder = self.flat.parent/'scripts'
+        folder.mkdir()
+        for name in ('xutils-local.py', 'release-package.py'):
+            shutil.copyfile(ENTRY.parent/name, folder/name)
+        (folder.parent/'distribution.toml').write_text('[tools.test]\nnewtool="New"\n')
+        result = subprocess.run([sys.executable, '-B', folder/ENTRY.name, 'status', '--root', self.root,
+                                 '--all', '--json'], capture_output=True, check=True, timeout=15)
+        self.assertEqual([row['tool'] for row in json.loads(result.stdout)['tools']], ['newtool'])
 
     def test_dry_run_and_real_upgrade(self):
         check = self.cli('check', '--tool', 'pathx', '--bundle', self.bundle)
@@ -156,31 +169,41 @@ class RealBundle(unittest.TestCase):
             self.flat = self.path = Path(tmp)/'flat'
             self.flat.mkdir()
             bundle = Path(sys.argv[2]).resolve()
-            index = pkg.loads((bundle/'index.json').read_bytes())
-            target = next(r for r in index['artifacts'] if r['platform'] == pkg.SYSTEM
-                          and r['historical'] and r['tool'] == 'whichx')
+            index = pkg.verify_bundle(bundle)
+            native = [r for r in index['artifacts'] if r['platform'] == pkg.SYSTEM]
+            current = {r['tool'] for r in native if not r['historical']}
+            self.assertEqual(current, TOOLS)
+            previous = {}
             pkg.initialize(self.root)
-            pkg.install(bundle/target['package'], self.root, tool='whichx',
-                        version=target['version'], package_hash=target['sha256'])
-            before = pkg.current(self.root, 'whichx')
-            shutil.copy2(before['executable'], self.flat/Path(before['executable']).name)
+            for target in native:
+                tool = target['tool']
+                if not target['historical'] or tool not in current:
+                    continue
+                pkg.install(bundle/target['package'], self.root, tool=tool, version=target['version'],
+                            package_hash=target['sha256'])
+                before = previous[tool] = pkg.current(self.root, tool)
+                exe = Path(before['executable'])
+                shutil.copy2(exe, self.flat/exe.name)
             args = ['update', '--bundle', bundle, '--all']
             plan = self.cli(*args, '--dry-run')
-            self.assertEqual(sum(r['action'] == 'install' for r in plan), 29)
-            self.assertEqual([r['tool'] for r in plan if r['action'] == 'update'], ['whichx'])
-            self.assertEqual(len(list((self.root/'state').iterdir())), 1)
+            self.assertEqual({r['tool'] for r in plan if r['action'] == 'install'}, current - previous.keys())
+            self.assertEqual({r['tool'] for r in plan if r['action'] == 'update'}, previous.keys())
+            self.assertEqual(len(list((self.root/'state').iterdir())), len(previous))
             result = self.cli(*args)
-            self.assertEqual(len(result), 30)
+            self.assertEqual({r['tool'] for r in result}, current)
             self.assertTrue(all(r['changed'] and r['managed'] == r['candidate'] for r in result))
-            which = next(r for r in result if r['tool'] == 'whichx')
-            self.assertEqual(which['lookup']['source'], 'external')
-            self.assertEqual(which['lookup']['version'], before['version'])
-            self.assertNotEqual(which['managed'], before['version'])
+            if not previous:
+                self.assertFalse(any(r['changed'] for r in self.cli(*args)))
+                return
+            for row in result:
+                if row['tool'] in previous:
+                    self.assertEqual(row['lookup']['source'], 'external')
+                    self.assertEqual(row['lookup']['version'], previous[row['tool']]['version'])
+                    self.assertNotEqual(row['managed'], row['lookup']['version'])
             restored = self.cli('rollback', '--all')
-            self.assertEqual([r['tool'] for r in restored if r['changed']], ['whichx'])
-            status = self.cli('status')
-            self.assertEqual(next(r for r in status if r['tool'] == 'whichx')['managed'], before['version'])
-            self.assertEqual(pkg.current(self.root, 'whichx')['current'], before['current'])
+            self.assertEqual({r['tool'] for r in restored if r['changed']}, previous.keys())
+            for tool, before in previous.items():
+                self.assertEqual(pkg.current(self.root, tool)['current'], before['current'])
 
 
 if __name__ == '__main__':

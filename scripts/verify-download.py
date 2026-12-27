@@ -1,155 +1,198 @@
-"""用外部固定的 SHA256SUMS 摘要核验发行下载件，仅探测本机平台。"""
-import argparse
-import importlib.util
+"""校验发行附件和解压内容。只在校验全部通过后运行本机程序。"""
 import io
-import json
+import os
 from pathlib import Path
 import re
 import stat
+import subprocess
+import tarfile
 import tempfile
 import zipfile
 
-spec = importlib.util.spec_from_file_location('ci', Path(__file__).with_name('ci.py'))
-ci = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(ci)
+import ci
+
 p = ci.p
-portable = ci.module('portable-release')
-checker = ci.module('check-portable')
+portable = ci.module("portable-release")
 
 
-def check_archive(archive, platform, versions, destination):
-    members = {}
-    for info in archive.infolist():
-        name = p.safe_name(info.orig_filename)
-        if (name != info.filename or name in members or info.flag_bits & 1 or info.extra or info.comment
-                or info.create_system != 3 or not 0 < info.file_size <= p.LIMIT):
-            raise ValueError('ZIP 成员重复、为空、过大或属性异常')
-        members[name] = info
-    if archive.comment or len(members) != len({s.casefold() for s in members}):
-        raise ValueError('ZIP 含额外注释或名称冲突')
+def asset_names(version):
+    return {"linux-x64": f"xutils-{version}-linux-x64.tar.gz",
+            "win-x64": f"xutils-{version}-windows-x64.zip"}
 
-    def take(name, executable=False):
-        mode = stat.S_IFREG | (0o755 if executable else 0o644)
-        info = members.pop(name, None)
-        if info is None or info.external_attr >> 16 != mode:
-            raise ValueError('缺少文件或权限不符：' + name)
-        return archive.read(info)
 
-    def stage(name, data):
-        if destination is not None:
-            path = destination/name
-            with path.open('xb') as stream:
-                stream.write(data)
-            if not name.endswith('.dll'):
-                path.chmod(0o755)
-
-    if take('README.zh-CN.md') != checker.readme(platform):
-        raise ValueError('便携包说明不符')
-    license_data = take('LICENSE')
-    trusted = (ci.ROOT/'LICENSE').read_bytes()
-    manifest = p.loads(take('versions.json'))
-    rows = manifest['tools']
-    if (set(manifest) != {'format', 'platform', 'indexSha256', 'tools'} or type(manifest['format']) is not int
-            or manifest['format'] != 1 or manifest['platform'] != platform
-            or not re.fullmatch('[0-9a-f]{64}', manifest['indexSha256'])
-            or [row['tool'] for row in rows] != sorted(versions)):
-        raise ValueError('平台、索引或完整工具列表不符')
-    dlls = {}
+def read_manifest(root, rid):
+    """检查已解压的公开格式。补发渠道时不会依赖当前主分支的工具版本。"""
+    root = p.no_links(root)
+    doc = p.loads(p.no_links(root / "versions.json").read_bytes())
+    rows = doc["tools"]
+    if rid not in p.PLATFORMS or doc["platform"] != rid or not rows or set(doc) != {"platform", "tools"}:
+        raise ValueError("平台或工具清单不符")
+    tools = set()
+    binaries = set()
     for row in rows:
-        tool = row['tool']
-        version = versions[tool]
-        exe = tool + ('.exe' if platform == 'win-x64' else '')
-        if (set(row) != {'tool', 'version', 'sourceCommit', 'tag', 'tagCommit', 'releaseKind',
-                         'artifactSha256', 'packageSha256', 'executable'}
-                or row['version'] != version or row['tag'] != tool + '-v' + version or row['executable'] != 'bin/' + exe
-                or row['releaseKind'] not in (None, 'release', 'candidate')
-                or row['releaseKind'] == 'release' and row['tagCommit'] != row['sourceCommit']
-                or not (row['releaseKind'] == 'candidate' and row['tagCommit'] is None)
-                and not re.fullmatch('[0-9a-f]{40}', row['tagCommit'] or '')
-                or not re.fullmatch('[0-9a-f]{40}', row['sourceCommit'])
-                or not re.fullmatch('[0-9a-f]{64}', row['packageSha256'])):
-            raise ValueError('工具身份与当前源码不符：' + tool)
-        data = take('bin/' + exe, executable=True)
-        if p.sha(data) != row['artifactSha256']:
-            raise ValueError('程序与版本清单摘要不符：' + tool)
-        stage(exe, data)
+        tool = row["tool"]
+        exe = tool + (".exe" if rid == "win-x64" else "")
+        if (set(row) != {"tool", "version", "path", "sha256", "sourceCommit"}
+                or tool in tools or not re.fullmatch("[a-z][a-z0-9]{1,30}", tool)
+                or not re.fullmatch(p.SEMVER, row["version"]) or row["path"] != "bin/" + exe
+                or not re.fullmatch("[a-f0-9]{40}", row["sourceCommit"])
+                or p.sha(p.no_links(root / row["path"]).read_bytes()) != row["sha256"]):
+            raise ValueError(f"程序身份、版本或摘要不符 {tool}")
+        tools.add(tool)
+        binaries.add(exe)
+        materials = p.no_links(root / "materials" / tool)
+        deps = p.loads(p.no_links(materials / "dependencies.json").read_bytes())
+        if rid == "linux-x64":
+            portable.binary.check_ubuntu_2404(tool, deps["symbolVersions"])
+        else:
+            licenses = p.loads(p.no_links(materials / "third-party.json").read_bytes())
+            imports = {item["library"].lower() for item in deps.get("imports", [])}
+            dlls = {name: p.no_links(root / "bin" / name).read_bytes()
+                    for name in imports & p.CPP_DLL.get(tool, {}).keys()}
+            p.runtime_bindings(tool, deps, licenses, dlls)
+            binaries.update(dlls)
+    if len({row["sourceCommit"] for row in rows}) != 1:
+        raise ValueError("包内混合了多个源码提交")
+    if binaries != {path.name for path in (root / "bin").iterdir()}:
+        raise ValueError("程序或运行库清单不完整")
+    return doc
 
-        prefix = f'materials/{tool}/'
-        payload = {'LICENSE': license_data, 'dependencies.json': take(prefix+'dependencies.json'),
-                   'third-party.json': take(prefix+'third-party.json')}
-        dependencies = p.loads(payload['dependencies.json'])
-        licenses = p.loads(payload['third-party.json'])
-        for record in licenses:
-            name = record['file']
-            if not re.fullmatch(r'licenses/[a-zA-Z0-9._-]+\.txt', name):
-                raise ValueError('非法许可文件名')
-            text = take(prefix+name)
-            if not text.strip() or p.sha(text) != record['sha256']:
-                raise ValueError('许可原文缺失或摘要不符')
-        if platform == 'win-x64' and tool in p.CPP_DLL:
-            imports = {item['library'].lower() for item in dependencies.get('imports', [])}
-            required = imports & p.CPP_DLL[tool].keys()
-            if tool == 'watchfile':
-                required.add('libcrypto-3-x64.dll')
-            for name in required:
-                if name not in dlls:
-                    dlls[name] = take('bin/' + name)
-                    stage(name, dlls[name])
-                payload[name] = dlls[name]
-            # 早期 CI 的 Watchfile 仅记录导入，其余 DLL 均核对运行库声明。
-            if tool != 'watchfile' or 'bundledRuntime' in dependencies or not row.get('releaseKind'):
-                p.runtime_bindings(tool, dependencies, licenses, payload, version)
-            if tool == 'encx':
-                for name in p.DYNAMIC_RELINK if 'iconv-2.dll' in payload else p.RELINK:
-                    take(prefix+name)
+
+def materials(root, row, rid):
+    """读取单品所需的全部材料，拒绝遗漏、夹带或许可原件变化。"""
+    tool = row["tool"]
+    folder = p.no_links(root / "materials" / tool)
+    files = {"dependencies.json", "third-party.json"}
+    licenses = p.loads(p.no_links(folder / "third-party.json").read_bytes())
+    if not licenses:
+        raise ValueError(f"{tool} 缺少第三方许可")
+    for entry in licenses:
+        if not re.fullmatch(r"licenses/[a-zA-Z0-9._-]+\.txt", entry["file"]):
+            raise ValueError("无效的许可路径")
+        files.add(entry["file"])
+    if rid == "win-x64" and tool == "encx":
+        deps = p.loads(p.no_links(folder / "dependencies.json").read_bytes())
+        dynamic = any(i["library"].lower() == "iconv-2.dll" for i in deps.get("imports", []))
+        files |= (p.DYNAMIC_RELINK if dynamic else p.RELINK) - {"relink/project-source.tar.gz"}
+    paths = list(folder.rglob("*"))
+    if (any(path.is_symlink() for path in paths)
+            or {path.relative_to(folder).as_posix() for path in paths if path.is_file()} != files):
+        raise ValueError(f"{tool} 许可或重链材料不全或包含未声明文件")
+    result = {name: (folder / name).read_bytes() for name in files}
+    if any(p.sha(result[entry["file"]]) != entry["sha256"] for entry in licenses):
+        raise ValueError(f"{tool} 许可原件哈希不符")
+    return result
+
+
+def check_payload(root, rid):
+    doc = read_manifest(root, rid)
+    if {path.name for path in root.iterdir()} != {"bin", "materials", "versions.json", "LICENSE", "README.zh-CN.md"}:
+        raise ValueError("套件缺少必要文件或包含未声明文件")
+    if {path.name for path in (root / "materials").iterdir()} != {r["tool"] for r in doc["tools"]}:
+        raise ValueError("套件材料目录与工具清单不符")
+    readme = p.no_links(root / "README.zh-CN.md").read_bytes()
+    if readme.splitlines() != (ci.ROOT / f"docs/distribution/portable-{rid}.md").read_bytes().splitlines():
+        raise ValueError("套件说明与对应平台不符")
+    trusted = (ci.ROOT / "LICENSE").read_bytes()
+    license_data = p.no_links(root / "LICENSE").read_bytes()
+    for row in doc["tools"]:
+        payload = materials(root, row, rid)
+        payload["LICENSE"] = license_data
         portable.check_licenses(row, payload, trusted)
-    if members:
-        raise ValueError('ZIP 含额外程序、历史夹具或未声明材料')
-    return manifest
+    return doc
 
 
-def verify(portable_dir, sha256):
-    directory = p.no_links(portable_dir)
-    names = {platform: f'xutils-portable-{platform}.zip' for platform in sorted(p.PLATFORMS)}
-    if {path.name for path in directory.iterdir()} != set(names.values()) | {'SHA256SUMS'}:
-        raise ValueError('下载目录须恰好包含两份 ZIP 和 SHA256SUMS')
-    with p.no_links(directory/'SHA256SUMS').open('rb') as stream:
-        checksums = stream.read(1024)
-    if len(checksums) >= 1024:
-        raise ValueError('校验和清单过大')
-    if p.sha(checksums) != sha256.lower():
-        raise ValueError('SHA256SUMS 与外部固定摘要不符')
-    tools = set(ci.DOTNET) | ci.CPP | ci.GO
-    if len(tools) != 30:
-        raise ValueError('当前源码需要完整的 30 个工具')
-    versions = {tool: ci.source_version(tool) for tool in tools}
-    native = p.current_platform()
-    manifests = {}
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary).resolve()
-        (root/'bin').mkdir()
-        for platform, name in names.items():
-            # 校验与解包使用同一字节快照，且仅写入名称由源码或可信 DLL 白名单确定的文件。
-            with p.no_links(directory/name).open('rb') as stream:
-                data = stream.read(4*p.LIMIT + 1)
-            if len(data) > 4*p.LIMIT:
-                raise ValueError('便携 ZIP 超过大小限制')
-            line = (p.sha(data) + '  ' + name + '\n').encode()
-            if not checksums.startswith(line):
-                raise ValueError('下载 ZIP 摘要或校验和清单不符')
-            checksums = checksums[len(line):]
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                manifests[platform] = check_archive(archive, platform, versions, root/'bin' if platform == native else None)
-        if checksums or len({doc['indexSha256'] for doc in manifests.values()}) != 1:
-            raise ValueError('校验和有多余内容或两个平台来自不同索引')
-        rows = manifests[native]['tools']
-        checker.probe(root, rows)
-    return dict(ok=True, nativeTools=len(rows), platform=native, probes=2*len(rows))
+def unpack(raw, rid, root):
+    names = set()
+
+    def save(name, data):
+        key = p.safe_name(name).casefold()
+        if key in names or not 0 < len(data) <= p.LIMIT:
+            raise ValueError("发行文件重复、为空或过大")
+        names.add(key)
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(data)
+        if name.startswith("bin/") and rid == "linux-x64":
+            path.chmod(0o755)
+
+    if rid == "win-x64":
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            # 正式 ZIP 从第一条文件记录开始，以无注释的 22 字节目录结束记录收尾。
+            if not entries or entries[0].header_offset != 0 or archive.comment or raw[-22:-18] != b"PK\x05\x06":
+                raise ValueError("ZIP 前后存在额外内容或结构无效")
+            for entry in entries:
+                mode = 0o755 if entry.filename.endswith(".exe") else 0o644
+                if (entry.filename != entry.orig_filename or not 0 < entry.file_size <= p.LIMIT
+                        or entry.flag_bits & 1 or entry.extra or entry.comment or entry.create_system != 3
+                        or entry.external_attr >> 16 != (stat.S_IFREG | mode)):
+                    raise ValueError("非法 ZIP 成员")
+                save(entry.filename, archive.read(entry))
+    else:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            for entry in archive:
+                mode = 0o755 if entry.name.startswith("bin/") else 0o644
+                if not entry.isreg() or not 0 < entry.size <= p.LIMIT or entry.mode != mode:
+                    raise ValueError("非法 tar 成员")
+                save(entry.name, archive.extractfile(entry).read())
 
 
-if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--portable', type=Path, required=True, help='仅含两个 ZIP 和 SHA256SUMS 的目录')
-    parser.add_argument('--sha256', required=True, help='由可信渠道独立提供的 SHA256SUMS 文件摘要')
-    args = parser.parse_args()
-    print(json.dumps(verify(args.portable, args.sha256)))
+def probe(root, tools):
+    cwd = root/'empty'
+    cwd.mkdir()
+    # 不向程序转交宿主的凭据、语言运行时或动态加载配置。
+    env = {key: os.environ[key] for key in ('SystemRoot', 'WINDIR', 'LANG', 'LC_ALL') if key in os.environ}
+    env.update(PATH=str(cwd), HOME=str(root), USERPROFILE=str(root), TMP=str(root), TEMP=str(root), TMPDIR=str(root))
+    for row in tools:
+        exe = root/row['path']
+        for flag in ('--version', '--help'):
+            result = subprocess.run([str(exe), flag], input=b'', capture_output=True, cwd=cwd, env=env, timeout=20)
+            text = result.stdout.decode('utf-8-sig').strip()
+            if result.returncode or not text or (flag == '--version' and text != row['tool'] + ' ' + row['version']):
+                # 只附带动态链接器的版本标识，不把路径、终端转义或整个环境写入日志。
+                err = (result.stderr or b'').decode('utf-8', errors='replace')
+                missing = sorted(set(re.findall(r'\b(?:GLIBCXX|GLIBC|CXXABI)_[0-9]+(?:\.[0-9]+)+\b', err)))
+                detail = '，动态链接器报告 ' + ', '.join(missing[:12]) if missing else ''
+                raise ValueError(f"{row['tool']} {flag} 验收失败，退出码 {result.returncode}{detail}")
+
+
+def verify(directory, sums_sha256, *, smoke=False, expected_commit=None, expected_tools=None):
+    directory = p.no_links(directory)
+    sums = p.no_links(directory / "SHA256SUMS").read_bytes()
+    if p.sha(sums) != sums_sha256:
+        raise ValueError("SHA256SUMS 与已核对的摘要不符")
+    match = re.fullmatch(r"xutils-([0-9.]+)-windows-x64\.zip", next(
+        (f.name for f in directory.iterdir() if f.suffix == ".zip"), ""))
+    if not match:
+        raise ValueError("缺少正式 Windows 套件")
+    version = match[1]
+    names = asset_names(version)
+    if {f.name for f in directory.iterdir()} != {*names.values(), "SHA256SUMS"}:
+        raise ValueError("发行目录必须恰好包含两个平台的套件和 SHA256SUMS")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        manifests = {}
+        lines = []
+        for rid, name in names.items():
+            raw = p.no_links(directory / name).read_bytes()
+            line = f"{p.sha(raw)}  {name}\n".encode()
+            if line not in sums.splitlines(keepends=True):
+                raise ValueError("发行附件摘要不符 " + name)
+            lines.append(line)
+            unpack(raw, rid, root / rid)
+            rows = check_payload(root / rid, rid)["tools"]
+            manifests[rid] = {r["tool"]: (r["version"], r["sourceCommit"]) for r in rows}
+        if b"".join(lines) != sums or manifests["win-x64"] != manifests["linux-x64"]:
+            raise ValueError("双平台版本、来源或校验清单不符")
+        tools = manifests["win-x64"]
+        commit = next(iter(tools.values()))[1]
+        if expected_commit and commit != expected_commit:
+            raise ValueError("发行包与指定提交不符")
+        if expected_tools is not None and set(tools) != expected_tools:
+            raise ValueError("附件未完整覆盖本次发行的工具集合")
+        if smoke:
+            rid = p.current_platform()
+            probe(root / rid, p.loads((root / rid / "versions.json").read_bytes())["tools"])
+    return dict(version=version, commit=commit, tools=tools)

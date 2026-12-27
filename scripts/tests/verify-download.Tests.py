@@ -1,115 +1,151 @@
-"""合成下载件验收，只模拟本机探测，不运行测试夹具。"""
-import copy
-import importlib.util
+"""用临时套件覆盖摘要、平台检查和实跑边界。"""
 import io
 from pathlib import Path
+import subprocess
+import sys
+import tarfile
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
 
-spec = importlib.util.spec_from_file_location('verify_download', Path(__file__).resolve().parents[1]/'verify-download.py')
-download = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(download)
-fixtures = download.ci.module('tests/portable-release.Tests')
-p = download.p
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import delivery as d
+
+p = d.p
+
+
+def fixture(root, *, linux_version="1.2.3", commit="a"*40, change=None):
+    for rid in p.PLATFORMS:
+        data = b"example"
+        name = "bin/example" + (".exe" if rid == "win-x64" else "")
+        row = dict(tool="example", version=linux_version if rid == "linux-x64" else "1.2.3",
+                   sourceCommit=commit, path=name, sha256=p.sha(data))
+        d.save(root / rid / name, data)
+        d.save(root / rid / "LICENSE", (d.ROOT / "LICENSE").read_bytes())
+        d.save(root / rid / "README.zh-CN.md", d.portable_guide(rid))
+        license_data = b"example license"
+        d.save(root / rid / "materials/example/licenses/example.txt", license_data)
+        d.save(root / rid / "materials/example/third-party.json", p.encoded([
+            dict(file="licenses/example.txt", sha256=p.sha(license_data),
+                 component="example", version="1", source="https://example.org")]))
+        d.save(root / rid / "versions.json", p.encoded(dict(platform=rid, tools=[row])))
+        d.save(root / rid / "materials/example/dependencies.json", p.encoded(dict(symbolVersions=[])))
+    if change:
+        change(root)
+    d.suite(root, root / "release", "2026.12.27")
+    sums = d.checksums(root / "release").encode()
+    d.save(root / "release/SHA256SUMS", sums)
+    return p.sha(sums)
 
 
 class DownloadTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
+    def setUp(self):
         tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        cls.output = root/'download'
-        fixtures.make_bundle(root/'bundle')
-        download.portable.build(root/'bundle', cls.output)
-        cls.files = {}
-        for path in cls.output.glob('*.zip'):
-            with zipfile.ZipFile(path) as archive:
-                files = {info.filename: (info, archive.read(info)) for info in archive.infolist()}
-            info, data = files['versions.json']
-            doc = p.loads(data)
-            # 复用原有微型包，使用检出树的真实版本声明。
-            for row in doc['tools']:
-                row['version'] = download.ci.source_version(row['tool'])
-                row['tag'] = row['tool'] + '-v' + row['version']
-            files['versions.json'] = info, p.encoded(doc)
-            cls.files[path.name] = files
-
-    def write(self, mutate=None):
-        sums = []
-        for name, original in sorted(self.files.items()):
-            files = dict(original)
-            if mutate and name.endswith('win-x64.zip'):
-                mutate(files)
-            data = io.BytesIO()
-            with zipfile.ZipFile(data, 'w') as archive:
-                for path, (info, blob) in files.items():
-                    item = copy.copy(info)
-                    item.filename = path
-                    archive.writestr(item, blob)
-            (self.output/name).write_bytes(data.getvalue())
-            sums.append(f'{p.sha(data.getvalue())}  {name}\n')
-        raw = ''.join(sums).encode()
-        (self.output/'SHA256SUMS').write_bytes(raw)
-        return p.sha(raw)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / "release"
 
     def test_native_only(self):
-        pin = self.write()
-        for platform in sorted(p.PLATFORMS):
-            with self.subTest(platform=platform), patch.object(p, 'current_platform', return_value=platform):
-                def check(root, rows):
-                    self.assertTrue(root.is_absolute())
-                    for row in rows:
-                        path = root/row['executable']
-                        self.assertEqual(path.suffix, '.exe' if platform == 'win-x64' else '')
-                        self.assertEqual(p.sha(path.read_bytes()), row['artifactSha256'])
-                    self.assertEqual(len(list((root/'bin').iterdir())), 31 if platform == 'win-x64' else 30)
-                with patch.object(download.checker, 'probe', side_effect=check) as probe:
-                    result = download.verify(self.output, pin.upper())
-                    self.assertEqual(result, dict(ok=True, platform=platform, nativeTools=30, probes=60))
-                    probe.assert_called_once()
-                    self.assertFalse(probe.call_args.args[0].exists())
+        digest = fixture(self.root)
+        for rid in sorted(p.PLATFORMS):
+            with patch.object(p, "current_platform", return_value=rid), patch.object(d.verify, "probe") as probe:
+                info = d.verify.verify(self.out, digest, smoke=True, expected_commit="a"*40)
+                self.assertEqual(info["commit"], "a"*40)
+                probe.assert_called_once()
+                self.assertEqual(probe.call_args.args[0].name, rid)
 
-    def test_untrusted_checksum_or_archive(self):
-        pin = self.write()
-        with patch.object(download.checker, 'probe') as probe:
-            with self.assertRaisesRegex(ValueError, '外部固定摘要'):
-                download.verify(self.output, '0'*64)
-            (self.output/'xutils-portable-win-x64.zip').write_bytes(b'changed')
-            with self.assertRaisesRegex(ValueError, '摘要'):
-                download.verify(self.output, pin)
+    def test_bad_pin_missing_tool_and_wrong_commit(self):
+        digest = fixture(self.root)
+        with patch.object(d.verify, "probe") as probe:
+            with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+                d.verify.verify(self.out, "f"*64, smoke=True)
+            with self.assertRaisesRegex(ValueError, "指定提交"):
+                d.verify.verify(self.out, digest, expected_commit="b"*40, smoke=True)
+            with self.assertRaisesRegex(ValueError, "完整覆盖"):
+                d.check(self.out, digest)
+            next(self.out.glob("*.zip")).write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "摘要"):
+                d.verify.verify(self.out, digest, smoke=True)
             probe.assert_not_called()
 
-    def test_manifest_rejected_even_with_new_pin(self):
-        def mutate(files):
-            info, data = files['versions.json']
-            doc = p.loads(data)
-            doc['tools'][0].update(changes)
-            files['versions.json'] = info, p.encoded(doc)
-        for changes in (dict(version='0.0.0'), dict(executable='../outside.exe'), dict(executable='bin/ENVX.exe'),
-                        dict(historical=True), dict(artifactSha256='0'*64), dict(tool='fake')):
-            with self.subTest(changes=changes), patch.object(download.checker, 'probe') as probe:
-                with self.assertRaises(ValueError):
-                    download.verify(self.output, self.write(mutate))
-                probe.assert_not_called()
+    def test_missing_or_extra_material_fails_even_with_matching_archive_hash(self):
+        for name, data in (("LICENSE", None), ("LICENSE", b"wrong"),
+                           ("README.zh-CN.md", None), ("README.zh-CN.md", b"wrong"),
+                           ("materials/example/third-party.json", b"[]"),
+                           ("materials/example/licenses/example.txt", b"wrong"),
+                           ("materials/example/licenses/example.txt", None),
+                           ("materials/extra/file.txt", b"extra"), ("extra.bin", b"extra")):
+            for rid in p.PLATFORMS:
+                def change(root):
+                    path = root / rid / name
+                    if data is None:
+                        path.unlink()
+                    else:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(data)
+                with self.subTest(rid=rid, name=name), tempfile.TemporaryDirectory() as tmp:
+                    digest = fixture(Path(tmp), change=change)
+                    with patch.object(d.verify, "probe") as probe, self.assertRaises(ValueError):
+                        d.verify.verify(Path(tmp) / "release", digest, smoke=True)
+                    probe.assert_not_called()
 
-    def test_invalid_payload_never_executed(self):
-        cases = [
-            lambda files: files.pop('materials/encx/relink/main.obj'),
-            lambda files: files.pop('materials/envx/licenses/openssl.txt'),
-            lambda files: files.update({'bin/other.exe': files['bin/envx.exe']}),
-            lambda files: files.update({'../envx.exe': files['bin/envx.exe']}),
-            lambda files: files.update({'bin/envx.exe': files['bin/whichx.exe']}),
-            lambda files: files.update({'historical-upgrade-fixtures/old.zip': files['bin/envx.exe']}),
-        ]
-        for i, modify in enumerate(cases):
-            with self.subTest(case=i), patch.object(download.checker, 'probe') as probe:
-                with self.assertRaises(ValueError):
-                    download.verify(self.output, self.write(modify))
-                probe.assert_not_called()
+    def test_conflicting_versions_stop_before_smoke(self):
+        digest = fixture(self.root, linux_version="2.0.0")
+        with patch.object(d.verify, "probe") as probe, self.assertRaisesRegex(ValueError, "双平台"):
+            d.verify.verify(self.out, digest, smoke=True)
+        probe.assert_not_called()
+
+    def test_unsafe_file_is_not_written(self):
+        for names in (["../test"], ["bin/test", "bin/TEST"]):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                for name in names:
+                    entry = zipfile.ZipInfo(name)
+                    entry.create_system = 3
+                    entry.external_attr = 0o100644 << 16
+                    archive.writestr(entry, b"test")
+            with self.assertRaises(ValueError):
+                d.verify.unpack(data.getvalue(), "win-x64", self.root / "stage")
+            self.assertFalse((self.root / "test").exists())
+
+    def test_zip_structure_and_permissions(self):
+        def packed(*, comment=b"", member=b"", extra=b"", system=3, mode=0o100755, name="bin/example.exe"):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                archive.comment = comment
+                entry = zipfile.ZipInfo(name)
+                entry.create_system, entry.external_attr = system, mode << 16
+                entry.comment, entry.extra = member, extra
+                archive.writestr(entry, b"test")
+            return data.getvalue()
+
+        good = packed()
+        d.verify.unpack(good, "win-x64", self.root / "good")
+        for reason, raw in {
+            "prefix": b"extra" + good, "suffix": good + b"extra", "comment": packed(comment=b"note"),
+            "member": packed(member=b"note"), "extra": packed(extra=b"\xff\xff\x00\x00"),
+            "system": packed(system=0), "exe": packed(mode=0o100644), "data": packed(name="LICENSE"),
+        }.items():
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                d.verify.unpack(raw, "win-x64", self.root / reason)
+
+    def test_tar_permissions(self):
+        for name, mode in (("bin/example", 0o644), ("bin/example", 0o777), ("LICENSE", 0o755)):
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode="w:gz") as archive:
+                entry = tarfile.TarInfo(name)
+                entry.mode, entry.size = mode, 4
+                archive.addfile(entry, io.BytesIO(b"test"))
+            with self.subTest(name=name, mode=mode), self.assertRaises(ValueError):
+                d.verify.unpack(data.getvalue(), "linux-x64", self.root / str(mode))
+
+    def test_modified_program_mismatches_manifest(self):
+        fixture(self.root)
+        (self.root / "win-x64/bin/example.exe").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "摘要"):
+            d.check_payload(self.root / "win-x64", "win-x64")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

@@ -88,7 +88,7 @@ def plan(action, target):
 def main(argv):
     if sys.version_info < (3, 12):
         raise ValueError("开发任务需要 Python 3.12+")
-    routes = {"package": ["scripts/portable-release.py"], "preview": ["scripts/delivery.py", "preview"]}
+    routes = {"package": ["scripts/delivery.py", "prepare"], "preview": ["scripts/delivery.py", "preview"]}
     if argv and argv[0] in routes:
         return subprocess.run(PYTHON + routes[argv[0]] + argv[1:], cwd=ROOT).returncode
 

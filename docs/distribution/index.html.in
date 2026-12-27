@@ -16,15 +16,6 @@
 </style></head><body><main>
 <nav><b>xutils</b><a href="@REPO@/releases/tag/xutils-v@VERSION@">发行说明</a></nav>
 <h1>下载 xutils <span class="version">@VERSION@</span></h1>
-<section><h2>包管理器</h2>
-<article>
-<div class="pack"><div><h3>Windows</h3><small>Scoop</small></div><div><p>首次安装时先在 PowerShell 中添加软件源。</p><pre><code>scoop bucket add xutils https://github.com/arooky/xutils.git
-scoop install xutils/xutils-all</code></pre></div></div>
-<div class="pack"><div><h3>Linux</h3><small>APT</small></div><div><details><summary>首次安装时配置 xutils 软件源</summary>
-@APT_GUIDE@
-</details><pre><code>sudo apt install xutils-all</code></pre></div></div>
-</article>
-<p class="sum">单个工具的包名和安装命令见<a href="@REPO@/blob/xutils-v@VERSION@/docs/user/install.md">安装指南</a>。</p></section>
 <section><h2>便携包</h2>
 <div class="row">
 <article class="file"><h3>Windows x64</h3><small>xutils-@VERSION@-windows-x64.zip</small>

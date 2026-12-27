@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import tomllib
 import zipfile
 import zlib
 
@@ -14,10 +15,9 @@ spec = importlib.util.spec_from_file_location('package', Path(__file__).with_nam
 pkg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pkg)
 
-# 离线管理边界固定，不从 PATH、安装状态或任意包名扩展。
-TOOLS = """diffline dnsx driftx emptyx encx envx exitx gitrecent gitwhy hashx headx
-jsoncheck kvx linex logx newerx ownx pathx pidofx portcheck proctree recentx retryx
-runx sizex timex urlx waitx watchfile whichx""".split()
+# 范围来自项目登记，不从 PATH、安装状态或任意包名扩展。
+with (Path(__file__).resolve().parents[1]/'distribution.toml').open('rb') as stream:
+    TOOLS = sorted({tool for group in tomllib.load(stream)['tools'].values() for tool in group})
 ACTIONS = {
     'status': '查看', 'install': '首次安装', 'update': '升级', 'current': '已是当前包',
     'conflict': '同版异包', 'newer': '受管版本更高', 'rollback': '回退', 'skip': '无前版',
@@ -40,7 +40,7 @@ def options():
     parser.add_argument('--bundle', type=Path, help='可信的完整离线目录，仅 check 和 update 需要')
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument('--tool', choices=TOOLS, metavar='名称', help='仅处理指定的 xutils 工具')
-    scope.add_argument('--all', action='store_true', help='全部 30 个工具，回退时跳过没有前版的项')
+    scope.add_argument('--all', action='store_true', help='全部已登记工具，回退时跳过没有前版的项')
     parser.add_argument('--dry-run', action='store_true', help='只预检，不创建目录或切换版本')
     parser.add_argument('--json', action='store_true', help='以 UTF-8 输出 JSON')
     args = parser.parse_args()

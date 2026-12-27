@@ -1,18 +1,10 @@
-"""从原生构建到本机预览、同版复用及正式签名，开发路径一律阻断。"""
-import io
-import os
+"""确认原生程序和重链材料不会泄露本机开发路径。"""
 from pathlib import Path
 import sys
-import tarfile
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import candidate
-import delivery
-import publish
 from channels import privacy
 
 
@@ -112,63 +104,6 @@ class PrivacyTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "tool.exe") as err:
                     privacy.check_binary(path, r"C:\Users\private-name\tool.exe")
                 self.assertNotIn("private-name", str(err.exception))
-
-    def test_preview_and_production_stop_before_packaging(self):
-        def dirty(_, root, __):
-            delivery.save(root / "win-x64/bin/sample.exe", rb"C:\Users\private-name\sample.pdb")
-            delivery.save(root / "linux-x64/bin/sample", b"plain")
-            delivery.save(root / "win-x64/materials/encx/relink/file.lib", b"plain")
-
-        for production in (False, True):
-            out = self.root / "new" / "preview"
-            args = SimpleNamespace(production=production, run="1" if production else None, sha256="a"*64,
-                                   date="2026.12.19", out=out, registry_sha256="", portable=self.root)
-            with (self.subTest(production=production), patch.dict(os.environ),
-                  patch.object(candidate, "verify", return_value={}), patch.object(delivery, "production_input"),
-                  patch.object(delivery, "unpack", dirty), patch.object(delivery, "suite") as suite,
-                  patch.object(delivery, "signing") as signing):
-                with self.assertRaisesRegex(ValueError, "sample.exe"):
-                    delivery.assemble(args)
-                self.assertFalse(out.exists())
-                self.assertEqual(list(out.parent.iterdir()), [])
-                suite.assert_not_called()
-                signing.assert_not_called()
-
-    def test_reused_native_file_is_checked_again(self):
-        def clean(_, root, __):
-            for path in ("win-x64/bin/tool.exe", "linux-x64/bin/tool", "win-x64/materials/encx/relink/core.lib"):
-                delivery.save(root / path, b"clean")
-
-        def reuse(root, *_):
-            (root / "win-x64/materials/encx/relink/core.lib").write_bytes(rb"V:\Projects\local")
-            return {}
-
-        args = SimpleNamespace(production=False, run=None, sha256="a"*64, date="2026.12.19",
-                               out=self.root / "preview", registry_sha256="b"*64, portable=self.root)
-        with (patch.object(delivery, "unpack", clean), patch.object(publish, "download", return_value=b"{}"),
-              patch.object(delivery.reuse, "prepare", reuse), patch.object(delivery, "suite") as suite):
-            with self.assertRaisesRegex(ValueError, "core.lib"):
-                delivery.assemble(args)
-            self.assertFalse(args.out.exists())
-            suite.assert_not_called()
-
-    def test_retained_debian_binary_is_checked(self):
-        raw = io.BytesIO()
-        with tarfile.open(fileobj=raw, mode="w") as bundle:
-            entry = tarfile.TarInfo("./usr/bin/hashx")
-            data = b"/tmp/local/vcpkg_installed/x64-linux/lib/ossl-modules"
-            entry.size = len(data)
-            bundle.addfile(entry, io.BytesIO(data))
-        with patch.object(delivery.linux, "run", return_value=raw.getvalue()):
-            with self.assertRaisesRegex(ValueError, "hashx"):
-                delivery.check_retained(self.root / "old.deb")
-
-    def test_offline_review_rejects_old_flagged_preview(self):
-        for doc in ({}, {"local_paths": ["win-x64/bin/tool.exe"]}):
-            raw = delivery.p.encoded(doc)
-            (self.root / "review.json").write_bytes(raw)
-            with self.assertRaisesRegex(ValueError, "开发路径"):
-                publish.inspect(self.root, delivery.p.sha(raw))
 
 
 if __name__ == "__main__":

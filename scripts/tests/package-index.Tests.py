@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 def load(path):
@@ -29,10 +30,10 @@ class PackageIndexTests(unittest.TestCase):
         self.path.write_bytes(self.original)
 
     def test_format(self):
-        self.assertEqual(len(index.read_index(self.path, platform)), 30)
+        self.assertEqual(len(index.read_index(self.path, platform)), len(index.TOOLS))
         lines = self.original.splitlines(keepends=True)
-        for data in [self.original[:-1], self.original.replace(b'\n', b'\r\n'), b'\xef\xbb\xbf'+self.original,
-                     b''.join(lines[1:]), lines[0]+self.original, b''.join(reversed(lines)),
+        for data in [b'', self.original[:-1], self.original.replace(b'\n', b'\r\n'), b'\xef\xbb\xbf'+self.original,
+                     lines[0]+self.original, b''.join(reversed(lines)),
                      self.original.replace(b'0.1.0', b'0.01.0'), self.original.replace(b'a'*64, b'a'*63),
                      self.original.replace(b'whichx', b'../whichx'), self.original.replace(b'\t', b' ')]:
             self.path.write_bytes(data)
@@ -42,6 +43,23 @@ class PackageIndexTests(unittest.TestCase):
                         'whichx-v0.1.1', 'hashx-v0.1.0', 'win-x64-20261212\n']:
             with self.subTest(tag=invalid), self.assertRaises(ValueError):
                 index.check_row(platform, 'whichx', '0.1.0', 'a'*64, invalid)
+
+    def test_index_changes_follow_the_target_batch(self):
+        tools = index.TOOLS - {'envx'} | {'newtool'}
+        fixtures.make_bundle(self.bundle, tools=tools)
+        args = self.path, platform, self.bundle, tag
+        with patch.object(index, 'TOOLS', tools):
+            self.assertEqual(index.read_index(self.path, platform).keys(), index.TOOLS - {'newtool'} | {'envx'})
+            with self.assertRaises(ValueError):
+                index.update(*args)
+            index.update(*args, write=True)
+            self.assertEqual(index.read_index(self.path, platform).keys(), tools)
+            index.update(*args)
+            self.path.write_bytes(self.path.read_bytes().split(b'\n', 1)[1])
+            with self.assertRaises(ValueError):
+                index.update(*args)
+        with self.assertRaisesRegex(ValueError, '工具集合'):
+            index.update(*args, write=True)
 
     def test_write_compare_and_current(self):
         fixtures.make_bundle(self.bundle)
@@ -62,9 +80,10 @@ class PackageIndexTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.original)
         index.update(*args, write=True)
         updated = self.path.read_bytes()
-        self.assertEqual(updated.splitlines()[:-1], self.original.splitlines()[:-1])
-        self.assertTrue(updated.endswith(b'\twhichx-v1.2.3\n'))
-        digest = index.read_index(self.path, platform)['whichx'][1]
+        other = [line for line in self.original.splitlines() if not line.startswith(b'whichx\t')]
+        self.assertEqual([line for line in updated.splitlines() if not line.startswith(b'whichx\t')], other)
+        version, digest, release = index.read_index(self.path, platform)['whichx']
+        self.assertEqual((version, release), ('1.2.3', 'whichx-v1.2.3'))
         altered = updated.replace(digest.encode(), b'b'*64)
         self.path.write_bytes(altered)
         with self.assertRaisesRegex(ValueError, '同版本'):

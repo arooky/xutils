@@ -1,55 +1,5 @@
-适用于 amd64。需要 Bash、`curl`、`gpg`、`gpgv` 和 `sudo`。
-
-从独立可信渠道核对主密钥的完整指纹。无法确认时请停止。
-
-@KEY_HINT@
-
-首次添加前，检查 `/etc/apt/sources.list` 和 `/etc/apt/sources.list.d/` 里的 `.list`、`.sources` 文件。若已有 `@SITE@/apt`，先核对地址和 `Signed-By`，避免重复添加。以下命令先验证主密钥和索引签名，写入时保留已有文件。
+需要 APT 2.4 或更新版本（amd64）。
 
 ```bash
-(
-  set -euo pipefail
-  @EXPECTED@
-  [[ "$expected" =~ ^[A-F0-9]{40}$ ]] || {
-    echo '需要完整的 40 位主密钥指纹。' >&2
-    exit 1
-  }
-  key=/etc/apt/keyrings/xutils.gpg
-  source_file=/etc/apt/sources.list.d/xutils.sources
-  for target in "$key" "$source_file"; do
-    [[ ! -e "$target" && ! -L "$target" ]] || {
-      printf '已有文件或链接，请先核对 %s\n' "$target" >&2
-      exit 1
-    }
-  done
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  curl -fsSL --proto '=https' @SITE@/apt/xutils.gpg -o "$tmp/xutils.gpg"
-  primary=$(gpg --no-options --homedir "$tmp" --batch --with-colons --show-keys "$tmp/xutils.gpg" |
-    awk -F: '$1 == "pub" {n++; main=1} $1 == "sub" {main=0}
-      $1 == "fpr" && main {print $10; main=0}
-      END {if (n != 1) exit 1}')
-  [[ "$primary" == "$expected" ]] || {
-    echo '主密钥指纹不符，已停止安装。' >&2
-    exit 1
-  }
-  curl -fsSL --proto '=https' @SITE@/apt/dists/stable/InRelease -o "$tmp/InRelease"
-  gpgv --keyring "$tmp/xutils.gpg" "$tmp/InRelease"
-  cat > "$tmp/xutils.sources" <<'EOF'
-@SOURCES@
-EOF
-  put_new() (
-    target=$2
-    staged=$(sudo mktemp -- "${target%/*}/.xutils.XXXXXXXXXX")
-    trap 'sudo rm -f -- "$staged"' EXIT
-    sudo install -m 0644 -- "$1" "$staged"
-    sudo ln -T -- "$staged" "$target"
-  )
-  sudo mkdir -p -- /etc/apt/keyrings /etc/apt/sources.list.d
-  put_new "$tmp/xutils.gpg" "$key"
-  put_new "$tmp/xutils.sources" "$source_file"
-  sudo apt update -o APT::Update::Error-Mode=any
-)
+sudo curl -fsSL @SITE@/apt/xutils.sources -o /etc/apt/sources.list.d/xutils.sources
 ```
-
-如命令报错，请停止安装，检查网络、系统时间和 xutils APT 主密钥指纹。写入中断时，公钥可能已就位。若仅最后的 `apt update` 失败，两份文件都已写入，排除故障后只需重试更新。请先核对已有文件的来源和内容，不要直接覆盖或跳过签名检查。

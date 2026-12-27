@@ -50,7 +50,7 @@ python scripts/regression.py run --check version-index --evidence .ci-local/tags
 | version-source、version-contract | 日常 CI 或源码/设计/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
 | skills-mirror | 修改六个技能或其生成镜像 | 默认只读的镜像一致性检查 |
 | daily-help-contract、daily-examples-contract、go-skip-audit-contract | 修改帮助检查器、首例执行器、首例清单或 Go 跳过审计 | 使用合成文本、进程结果和临时证据的自测；纳入 repository 与 ci-contract，不替代产品实跑 |
-| delivery、candidate、windows-channel、linux-channel、reuse、privacy | 修改渠道、公开材料或发行输入 | 本地核对来源、签名、站点快照、同版复用、故障恢复与路径扫描。Scoop 与 APT 的[实物升级验收](../workflow/distribution.md#隔离验证)另做 |
+| delivery、candidate、windows-channel、linux-channel、privacy | 修改渠道、公开材料或发行输入 | 本地核对来源、摘要、签名、同版本复用、发行重试及开发路径。Scoop 与 APT 的[实物升级验收](../workflow/distribution.md#隔离验证)另做 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |

@@ -35,7 +35,7 @@ mise -C "$repo" run test retryx --dry-run
 | `build-all` | 依次构建 .NET、Go、C++ 开发产物。也可用 `build dotnet`、`build go`、`build cpp` 单独构建一栈 |
 | `test dotnet`、`test go`、`test cpp` | 执行对应栈的整套常规测试。单品和整栈测试都会先用 PowerShell 7 重新生成 `samples/fixtures` |
 | `test repository` | [仓库回归](testing.md)并复核报告，每次使用新的证据目录 |
-| `package --bundle D:/work/bundle --output D:/work/portable` | 从可信完整离线包生成两份 ZIP 和 SHA256SUMS，输出目录须全新 |
-| `preview --portable D:/work/portable --out D:/work/preview --date 2026.12.13 --sha256 <摘要>` | 用独立核对过的内部 `SHA256SUMS` 文件 SHA256 生成本地预览。输出目录须全新，需要安装 PowerShell 7、GnuPG 和 Debian 打包工具的 Linux 或 WSL，默认使用临时测试密钥，不上传 |
+| `package --bundle D:/work/bundle --out D:/work/release --date 2026.12.13` | 从同一提交的完整双平台构建生成正式 ZIP、tar.gz 和 SHA256SUMS，输出目录须全新 |
+| `preview --out D:/work/preview --date 2026.12.13` | 用 PowerShell 7 在本机预览文档和下载页。更新版加 `--update` |
 
 开发任务遇到子命令失败即停止。修改产品后仍需按改动范围执行双平台门禁，包括 [C++ 专项](cpp-quality.md) 和 [Go 专项](go-quality.md)。本入口的离线契约测试为 `python -B "$repo/scripts/tests/dev.Tests.py"`。

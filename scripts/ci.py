@@ -1,7 +1,6 @@
 """CI：核对变更范围、执行定向测试或构建完整候选（仅 Python 标准库）。"""
 import argparse
 import hashlib
-import http.client
 import importlib.util
 import io
 import json
@@ -14,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -29,10 +27,7 @@ WIN = os.name == 'nt'
 RID = 'win-x64' if WIN else 'linux-x64'
 EXT = '.exe' if WIN else ''
 COMMAND_TIMEOUT = 5400
-HISTORY = {'whichx': ('0.6.5', 'cf0ae26bac8c6d80d90988e90a15412ed4f16890'),
-           'retryx': ('0.3.1', 'f4280d01836bb74c1c65cd49a1e7c1892502acce'),
-           'proctree': ('0.5.2', '39e17a16833af9df4c3d2b50bd0a100a112f5cc9')}
-CPP = {'encx', 'hashx', 'headx', 'ownx', 'pidofx', 'proctree', 'watchfile'}
+CPP = {p.parent.name for p in (ROOT/'xutils-cpp/apps').glob('*/CMakeLists.txt')}
 DOTNET = {p.stem.lower(): p for p in (ROOT/'xutils-dotnet/src').glob('*/*.csproj')}
 GO = {p.name for p in (ROOT/'xutils-go/cmd').iterdir() if p.is_dir()}
 YAML_VERSION = '18.1.2'
@@ -291,8 +286,7 @@ class Build:
             raise ValueError('checkout SHA 与事件 SHA 不符')
         self.bundle = self.out/'bundle'
         self.bundle.mkdir()
-        for n in ('packages', 'historical-upgrade-fixtures'):
-            (self.bundle/n).mkdir()
+        (self.bundle/'packages').mkdir()
         self.rows = []
         self.native = self.out/'native'
         self.native.mkdir()
@@ -551,10 +545,8 @@ class Build:
             raise ValueError('官方许可 hash 不符')
         return self.license(component, version, data, url)
 
-    def net_licenses(self, tool, historic):
-        source_root = self.out/('history-'+tool) if historic else ROOT
-        # 目录名包含内部大写，按工具名不区分大小写查实际项目。
-        project = next(x for x in (source_root/'xutils-dotnet/src').glob('*/*.csproj') if x.stem.lower() == tool)
+    def net_licenses(self, tool):
+        project = DOTNET[tool]
         assets = read(project.parent/'obj/project.assets.json')
         actual = {name: value for name, value in assets['libraries'].items() if value['type'] == 'package'}
         details = net_package_roles(actual, tool, RID)
@@ -616,7 +608,7 @@ class Build:
                                  spdxSha256=p.sha((share/'vcpkg.spdx.json').read_bytes())))
         return items, versions
 
-    def package(self, tool, binary, source, *, historic=False, installed=None, triplet=None, extras=None):
+    def package(self, tool, binary, *, installed=None, triplet=None, extras=None):
         version_line = self.run([binary, '--version'], process_only=True).strip()
         startup_number = len(self.commands)-1
         first_start_ms = self.last_seconds*1000
@@ -625,17 +617,14 @@ class Build:
         if not match:
             raise ValueError('工具版本输出非法：'+version_line)
         version = match[1]
-        if not historic and version != source_version(tool):
+        if version != source_version(tool):
             raise ValueError('当前实物版本与实际源码声明不符：'+tool)
-        if not historic:
-            shutil.copyfile(binary, self.native/(tool+EXT))
-            (self.native/(tool+EXT)).chmod(0o755)
-            for name, data in (extras or {}).items():
-                if '/' not in name:
-                    (self.native/name).write_bytes(data)
+        shutil.copyfile(binary, self.native/(tool+EXT))
+        (self.native/(tool+EXT)).chmod(0o755)
+        for name, data in (extras or {}).items():
+            if '/' not in name:
+                (self.native/name).write_bytes(data)
         self.run([binary, '--help'])
-        if historic and version != HISTORY[tool][0]:
-            raise ValueError('历史源码版本不符')
         dependencies = d.pe(binary) if WIN else d.elf(binary)
         if not WIN:
             d.check_ubuntu_2404(tool, dependencies['symbolVersions'])
@@ -644,7 +633,7 @@ class Build:
                             declaredSupportBaseline='仅本次原生执行环境通过；所列PE导入/ELF ABI是必要条件，不是旧系统认证',
                             systemLibraryLicenses='系统API、UCRT/VC运行库、libc/libstdc++由目标系统提供，本包不替换系统组件')
         if tool in DOTNET:
-            licenses, details = self.net_licenses(tool, historic)
+            licenses, details = self.net_licenses(tool)
             dependencies.update(stack='dotnet-nativeaot', runtime='10.0.15', managedRuntimeRequired=False, **details)
             if binary.stat().st_size >= 15*1024*1024:
                 raise ValueError('NativeAOT体积超规范预算')
@@ -654,48 +643,47 @@ class Build:
             dependencies['startupMeasurement'] = '新产物首次--version；日志文件句柄已打开后计Popen创建及wait，不含管道线程/读双流/解码/日志处理；未清OS页缓存'
         elif tool in CPP:
             licenses, components = self.cpp_licenses(tool, installed, triplet)
-            source_root = self.out/('history-'+tool) if historic else ROOT
             dependencies.update(stack='cpp', components=components,
-                                builtinBaseline=read(source_root/'xutils-cpp/vcpkg.json')['builtin-baseline'])
+                                builtinBaseline=read(ROOT/'xutils-cpp/vcpkg.json')['builtin-baseline'])
         else:
             licenses, details = self.go_licenses(binary)
             dependencies.update(stack='go', **details)
+        if WIN and extras:
+            versions_by_component = {entry['component']: entry['version'] for entry in licenses}
+            dependencies['bundledRuntime'] = [
+                dict(file=name, version=versions_by_component[p.CPP_DLL[tool][name]], sha256=p.sha(data))
+                for name, data in extras.items() if name.endswith('.dll')
+            ]
         if tool in DOTNET:
             dependencies['startupPerformance'] = self.report_startup(tool, startup_number)
         else:
             check_startup_timing(startup_timing['totalSeconds'], startup_timing, native_aot=False)
         tag = tool+'-v'+version
-        # 候选尚无新产品标签时，单独标记未解析；不虚造已经发布的标签。
-        ref = subprocess.run(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, capture_output=True, text=True)
-        tagcommit = ref.stdout.strip() if ref.returncode == 0 else None
-        kind = 'candidate'
-        meta = dict(format=2, tool=tool, version=version, platform=RID, sourceCommit=source,
-                    tag=tag, tagCommit=tagcommit, releaseKind=kind, artifactSha256=p.sha(binary.read_bytes()), executable=tool+EXT)
+        meta = dict(format=2, tool=tool, version=version, platform=RID, sourceCommit=self.sha,
+                    tag=tag, tagCommit=None, releaseKind='candidate', artifactSha256=p.sha(binary.read_bytes()), executable=tool+EXT)
         proof = {k:meta[k] for k in ('tool', 'version', 'platform', 'sourceCommit', 'tag', 'tagCommit', 'artifactSha256')}
         def public_path(value):
             return str(value).replace(str(self.out), '<work>').replace(str(ROOT), '<checkout>')
-        proof.update(historicalUpgradeFixture=historic, candidate=True, tagResolved=ref.returncode == 0,
-                     buildSha=source, ciSourceSha=self.sha, **execution_origin(),
+        proof.update(candidate=True,
+                     buildSha=self.sha, ciSourceSha=self.sha, **execution_origin(),
                      runnerImage=os.environ.get('ImageOS'), runnerImageVersion=os.environ.get('ImageVersion'), toolchains=self.toolchains,
                      commands=[{**r, 'cwd': public_path(r['cwd']), 'command': [public_path(x) for x in r['command']]} for r in self.commands],
                      embeddedBuildPaths='打包前检查原生程序、动态库及重链材料中的开发路径')
-        guide = f'''# {tool} {version} / {RID}
+        guide = f"""# {tool} {version} / {RID}
 
-本包由当前构建脚本源码原生构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源及本地/Actions执行位置见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际执行环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
-
-先使用可信索引和 release-package.py verify 校验，再解压运行 `./{tool+EXT} --version` / `--help`。私有安装支持 init/install/status/rollback，不修改持久PATH或用户本机安装。LICENSE 为项目 MIT，第三方许可及准确来源见 third-party.json / licenses。Encx Windows重链说明见 relink/README.zh-CN.md。
-'''
+构建提交 `{self.sha}`。依赖见 dependencies.json，第三方许可见 third-party.json 和 licenses/。
+"""
         payload = {tool+EXT: binary.read_bytes(), 'LICENSE': (ROOT/'LICENSE').read_bytes(),
                    'README.zh-CN.md': guide.encode(), 'provenance.json': p.encoded(proof),
                    'dependencies.json': p.encoded(dependencies), 'third-party.json': p.encoded(licenses)}
         payload.update({item['file']: self.licenses[item['file']] for item in licenses})
         payload.update(extras or {})
         check_native_payload(payload, tool+EXT)
-        relative = ('historical-upgrade-fixtures' if historic else 'packages')+f'/{tool}-{version}-{RID}.zip'
+        relative = f'packages/{tool}-{version}-{RID}.zip'
         digest = p.build(meta, payload, self.bundle/relative)
-        self.rows.append(dict(tool=tool, version=version, platform=RID, sourceCommit=source, tag=tag,
-                              tagCommit=tagcommit, artifactSha256=meta['artifactSha256'], package=relative,
-                              sha256=digest, historical=historic))
+        self.rows.append(dict(tool=tool, version=version, platform=RID, sourceCommit=self.sha, tag=tag,
+                              tagCommit=None, artifactSha256=meta['artifactSha256'], package=relative,
+                              sha256=digest, historical=False))
 
     def configure(self, source, build, triplet):
         vcpkg = Path(os.environ['VCPKG_ROOT'])
@@ -782,7 +770,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
         for tool, project in DOTNET.items():
             dest = self.out/'dotnet'/tool
             self.publish_dotnet(project, dest)
-            self.package(tool, dest/(tool+EXT), self.sha)
+            self.package(tool, dest/(tool+EXT))
         self.run(['go', 'mod', 'verify'], ROOT/'xutils-go')
         self.run(['go', 'test', './...'], ROOT/'xutils-go')
         self.run(['go', 'vet', './...'], ROOT/'xutils-go')
@@ -790,7 +778,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
             binary = self.out/'go'/(tool+EXT)
             binary.parent.mkdir(exist_ok=True)
             self.run(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', binary, './cmd/'+tool], ROOT/'xutils-go')
-            self.package(tool, binary, self.sha)
+            self.package(tool, binary)
         triplet = 'x64-windows-static' if WIN else 'x64-linux'
         build = self.out/'cpp'
         self.configure(ROOT, build, triplet)
@@ -811,196 +799,59 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
                 extras[dll.name] = dll.read_bytes()
             if WIN and tool == 'encx':
                 extras.update(self.relink(build, installed, triplet))
-            self.package(tool, binary, self.sha, installed=installed, triplet=current_triplet, extras=extras)
+            self.package(tool, binary, installed=installed, triplet=current_triplet, extras=extras)
         report = self.logs/'smoke-report.json'
         self.run(['pwsh', '-NoProfile', '-File', 'scripts/smoke.ps1', '-Tool', 'all', '-Json',
                   '-ReportPath', report, '-BinariesRoot', self.native])
         smoke = read(report)
         check_smoke(smoke)
-        for tool, (version, source) in HISTORY.items():
-            checkout = self.out/('history-'+tool)
-            self.run(['git', 'clone', '--no-hardlinks', '--no-checkout', ROOT, checkout])
-            self.run(['git', 'checkout', '--detach', source], checkout)
-            installed = None
-            if tool == 'whichx':
-                dest = self.out/'old-dotnet'
-                self.publish_dotnet(checkout/'xutils-dotnet/src/Whichx', dest)
-                binary = dest/(tool+EXT)
-            elif tool == 'retryx':
-                binary = self.out/('old-retryx'+EXT)
-                self.run(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', binary, './cmd/retryx'], checkout/'xutils-go')
-            else:
-                oldbuild = self.out/'old-cpp'
-                self.configure(checkout, oldbuild, triplet)
-                self.run(['cmake', '--build', oldbuild, '--target', 'proctree', '--parallel', '2'])
-                installed = oldbuild/'vcpkg_installed'
-                binary = oldbuild/'apps/proctree'/('proctree'+EXT)
-            self.package(tool, binary, source, historic=True, installed=installed, triplet=triplet)
-        finish_bundle(self.bundle, self.rows, 30, 3)
+        finish_bundle(self.bundle, self.rows)
         write(self.out/'build.json', dict(sha=self.sha, platform=RID, system=platform.platform(), toolchains=self.toolchains,
                                         artifacts=self.rows, commands=self.commands, ok=True))
 
 
-def finish_bundle(bundle, rows, current, historical):
-    scripts = ('release-package.py', 'consume-distribution.py', 'release-gate.py', 'check-portable.py')
-    for name in scripts:
-        shutil.copyfile(ROOT/'scripts'/name, bundle/name)
+def finish_bundle(bundle, rows):
     shutil.copyfile(ROOT/'LICENSE', bundle/'LICENSE')
-    (bundle/'README.zh-CN.md').write_text(
-        '# 双平台候选包\n\n当前版本与用于验证升级的旧版本分目录存放。索引记录构建提交和文件摘要。'
-        '请先核实来源，再查阅包内的依赖、许可和系统要求。\n\n'
-        '在候选包根目录执行以下命令。使用新的工作目录和报告路径。验证过程不会修改永久 PATH 或本机安装。\n\n'
-        '```text\npython consume-distribution.py --bundle <本目录绝对路径> --work <新目录> --output <报告路径>\n```\n',
-        encoding='utf-8')
-    companions = {n:p.sha((bundle/n).read_bytes()) for n in (*scripts, 'LICENSE', 'README.zh-CN.md')}
-    index = dict(format=1, artifacts=rows, verifierSha256=companions['release-package.py'], companions=companions,
-                 currentPackages=current, historicalFixtures=historical)
+    companions = {'LICENSE': p.sha((bundle/'LICENSE').read_bytes())}
+    index = dict(format=1, artifacts=rows, companions=companions,
+                 currentPackages=len(rows), historicalFixtures=0)
     write(bundle/'index.json', index)
-    (bundle/'SHA256SUMS').write_text('\n'.join([*(x['sha256']+'  '+x['package'] for x in rows),
-                                   *(v+'  '+n for n, v in companions.items()), p.sha((bundle/'index.json').read_bytes())+'  index.json'])+'\n', encoding='utf-8')
+    hashes = {row['package']: row['sha256'] for row in rows}
+    hashes.update(companions)
+    hashes['index.json'] = p.sha((bundle/'index.json').read_bytes())
+    (bundle/'SHA256SUMS').write_text(''.join(f'{digest}  {name}\n' for name, digest in hashes.items()), encoding='utf-8')
 
 
 def aggregate(inputs, output):
-    output.mkdir(exist_ok=False)
     rows = []
-    for rid in ('win-x64', 'linux-x64'):
+    for rid in sorted(p.PLATFORMS):
         bundle = inputs/rid/'bundle'
-        index = p.verify_bundle(bundle, current=30, historical=3)
-        if len(index['artifacts']) != 33:
-            raise ValueError('平台包数不符')
-        for row in index['artifacts']:
-            if row['platform'] != rid:
-                raise ValueError('平台索引污染')
-            expected_path = ('historical-upgrade-fixtures' if row['historical'] else 'packages')+f'/{row["tool"]}-{row["version"]}-{rid}.zip'
-            if row['package'] != expected_path:
-                raise ValueError('包路径不是规范身份路径')
-            if row['historical'] and (row['tool'] not in HISTORY or (row['version'], row['sourceCommit']) != HISTORY[row['tool']]):
-                raise ValueError('历史夹具来源或版本不符')
-            path = bundle/row['package']
-            p.read_package(path, expected_tool=row['tool'], expected_version=row['version'], expected_platform=rid, expected_hash=row['sha256'])
-            target = output/row['package']
-            target.parent.mkdir(exist_ok=True)
-            shutil.copyfile(path, target)
-            rows.append(row)
-    validate_collection(rows, os.environ.get('GITHUB_SHA', subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()))
-    finish_bundle(output, rows, 60, 6)
-
-
-def tamper_check(inputs, output, *, bundle=None):
-    """对同轮真实输入做独立aggregate坏包负例，不重建、不执行载荷、不污染原包。"""
-    inputs, output = inputs.resolve(), output.resolve()
-    if bundle is not None:
-        bundle = p.no_links(bundle.absolute())
-        if bundle.exists() or bundle.parent != inputs.parent or bundle == output:
-            raise ValueError('复验包必须写入与输入并列的新目录')
-    output.mkdir(parents=True, exist_ok=False)
-    sha = os.environ.get('GITHUB_SHA') or subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    report = dict(sha=sha, ok=False, commands=[],
-                  scope='使用本轮两个原生构建artifact中的真实ZIP；私有副本篡改；不重建产品、不创建Release')
-
-    def save():
-        write(output/'report.json', report)
-
-    def snapshot():
-        return {path.relative_to(inputs).as_posix():p.sha(path.read_bytes())
-                for path in sorted(inputs.rglob('*')) if path.is_file()}
-
-    def run(label, source, destination):
-        command = [sys.executable, str(ROOT/'scripts/ci.py'), 'aggregate', '--inputs', str(source), '--output', str(destination)]
-        timed_out = False
-        try:
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, timeout=300)
-        except subprocess.TimeoutExpired as error:
-            result = subprocess.CompletedProcess(command, 124, error.stdout or b'', error.stderr or b'')
-            timed_out = True
-        (output/(label+'.stdout')).write_bytes(result.stdout)
-        (output/(label+'.stderr')).write_bytes(result.stderr)
-        report['commands'].append(dict(phase=label, command=command, exitCode=result.returncode, timedOut=timed_out,
-                                       stdoutSha256=p.sha(result.stdout), stderrSha256=p.sha(result.stderr)))
-        save()
-        return result
-
-    save()
-    try:
-        original_snapshot = snapshot()
-        report['inputFingerprintsBefore'] = original_snapshot
-        with tempfile.TemporaryDirectory(prefix='xutils-package-negative-', dir=inputs.parent) as temporary:
-            private = Path(temporary)
-            clean_before = private/'clean-before'
-            clean = run('clean-before', inputs, clean_before)
-            if clean.returncode != 0:
-                raise ValueError('干净真实输入未通过aggregate，不能冒称坏包负例通过')
-            before_index = p.verify_bundle(clean_before)
-            report['cleanIndexSha256Before'] = p.sha((clean_before/'index.json').read_bytes())
-            selected = next(row for row in before_index['artifacts'] if not row['historical'] and row['platform'] == 'win-x64')
-            bad_inputs = private/'bad-inputs'
-            shutil.copytree(inputs, bad_inputs)
-            relative = 'win-x64/bundle/'+selected['package']
-            target = bad_inputs/relative
-            original = target.read_bytes()
-            if p.sha(original) != selected['sha256']:
-                raise ValueError('私有副本与已校验原包不一致')
-            bad = bytearray(original)
-            offset = len(bad)//2
-            bad[offset] ^= 1
-            target.write_bytes(bad)
-            report['tamper'] = dict(package=relative, tool=selected['tool'], version=selected['version'],
-                                    sourceCommit=selected['sourceCommit'], artifactSha256=selected['artifactSha256'],
-                                    originalPackageSha256=selected['sha256'], badPackageSha256=p.sha(bad),
-                                    bytesBefore=len(original), bytesAfter=len(bad), changedOffset=offset, xorMask=1)
-            bad_output = private/'bad-output'
-            rejected = run('bad-package', bad_inputs, bad_output)
-            hash_error = '可信包 hash 不符' in rejected.stderr.decode('utf-8-sig', errors='replace')
-            no_index = not (bad_output/'index.json').exists()
-            report['badPackageResult'] = dict(exitCode=rejected.returncode, hashMismatch=hash_error, noPublishableIndex=no_index)
-            save()
-            if rejected.returncode == 0 or not hash_error or not no_index:
-                raise ValueError('坏包未被明确hash拒绝，或已产生可发布索引')
-            unchanged = snapshot() == original_snapshot
-            report['originalInputsUnchanged'] = unchanged
-            if not unchanged:
-                raise ValueError('坏包负例污染了原始输入')
-            clean_after = private/'clean-after'
-            restored = run('clean-after', inputs, clean_after)
-            if restored.returncode != 0:
-                raise ValueError('负例后的干净输入复验失败')
-            p.verify_bundle(clean_after)
-            report['cleanIndexSha256After'] = p.sha((clean_after/'index.json').read_bytes())
-            if report['cleanIndexSha256Before'] != report['cleanIndexSha256After']:
-                raise ValueError('干净输入前后索引字节变化')
-            if bundle is not None:
-                # 只移交同一文件系统中复验通过的目录。负例和首次汇总始终留在临时目录。
-                clean_after.rename(bundle)
-        report['ok'] = True
-        save()
-        print(json.dumps(dict(ok=True, sha=sha, badPackageExit=report['badPackageResult']['exitCode'],
-                              originalPackageSha256=report['tamper']['originalPackageSha256'],
-                              badPackageSha256=report['tamper']['badPackageSha256']), ensure_ascii=False))
-    except Exception as error:
-        report['error'] = repr(error)
-        save()
-        raise
+        index = p.verify_packages(bundle, current=len(versions.TOOLS), historical=0)
+        if any(row['platform'] != rid for row in index['artifacts']):
+            raise ValueError('原生包与所在平台不符')
+        rows.extend(index['artifacts'])
+    sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+    if os.environ.get('GITHUB_SHA', sha) != sha:
+        raise ValueError('当前检出与工作流提交不符')
+    validate_collection(rows, sha)
+    output.mkdir(exist_ok=False)
+    (output/'packages').mkdir()
+    for row in rows:
+        shutil.copyfile(inputs/row['platform']/'bundle'/row['package'], output/row['package'])
+    finish_bundle(output, rows)
 
 
 def validate_collection(rows, sha):
-    if len(rows) != 66 or len({(x['tool'], x['platform'], x['historical']) for x in rows}) != 66:
-        raise ValueError('包数不符或重复包')
-    expected = {(tool, rid, False) for tool in set(DOTNET)|GO|CPP for rid in ('win-x64', 'linux-x64')}
-    expected |= {(tool, rid, True) for tool in HISTORY for rid in ('win-x64', 'linux-x64')}
-    if {(x['tool'], x['platform'], x['historical']) for x in rows} != expected:
-        raise ValueError('不是精确30工具双平台及三栈历史夹具集合')
+    expected = {(tool, rid) for tool in versions.TOOLS for rid in p.PLATFORMS}
+    if len(rows) != len(expected) or {(r['tool'], r['platform']) for r in rows} != expected:
+        raise ValueError('各平台必须各有一份登记工具，不能遗漏或重复')
     for row in rows:
-        if type(row['historical']) is not bool:
-            raise ValueError('历史身份必须为布尔值')
-        if row['historical'] and (row['version'], row['sourceCommit']) != HISTORY[row['tool']]:
-            raise ValueError('历史来源/版本不符')
-        if not row['historical'] and row['version'] != source_version(row['tool']):
+        if row['historical'] is not False or row['sourceCommit'] != sha:
+            raise ValueError('必须使用本次构建提交的原件')
+        if row['version'] != source_version(row['tool']):
             raise ValueError('当前包版本与实际源码声明不符')
-        expected_path = ('historical-upgrade-fixtures' if row['historical'] else 'packages')+f'/{row["tool"]}-{row["version"]}-{row["platform"]}.zip'
-        if row['package'] != expected_path:
+        if row['package'] != f"packages/{row['tool']}-{row['version']}-{row['platform']}.zip":
             raise ValueError('包路径与身份不符')
-    if {x['sourceCommit'] for x in rows if not x['historical']} != {sha}:
-        raise ValueError('当前来源不等于build SHA')
 
 
 def source_version(tool):
@@ -1179,8 +1030,8 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
     if certification != ('candidate' if full else 'contract'):
         raise ValueError('只有手动运行可选择完整候选')
     if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not (
-            re.fullmatch(r'refs/pull/[0-9]+/merge', ref) if pr else ref == 'refs/heads/master'):
-        raise ValueError('只接受 master 或 PR 合并结果，不接受标签')
+            re.fullmatch(r'refs/pull/[0-9]+/merge', ref) if pr else re.fullmatch(r'refs/heads/[^\s]+', ref)):
+        raise ValueError('只接受分支或 PR 合并结果，不接受标签')
     if pr and not (head_repository and head_ref and re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository)):
         raise ValueError('PR 缺少真实 head 仓库或分支')
     if pr and paths is None:
@@ -1193,8 +1044,13 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
     if full:
         platforms.append(dict(os='windows-2025', rid='win-x64'))
     checks = module('regression').ci_checks(None if full else paths)
-    if full and not checks:
-        raise ValueError('完整候选缺少工程检查')
+    if full:
+        # 软件源与旧离线分发独立验收，仍参加完整工程回归和相关 PR。
+        independent = {'windows-channel', 'linux-channel', 'package-index-win', 'package-index-linux',
+                       'package-index', 'version-diff', 'distribution-delta', 'release-setup', 'xutils-local'}
+        checks = [name for name in checks if name not in independent]
+        if not checks:
+            raise ValueError('完整候选缺少工程检查')
     return dict(event=event, ref=ref, scope=scope, full=full, checks=checks,
                 label='、'.join(sorted(targets)) if len(targets) <= 4 else f'{len(targets)} 个相关工具',
                 concurrencyGroup=f'xutils-candidate-{ref}' if full else f'xutils-pr-{ref}',
@@ -1239,7 +1095,7 @@ def contract_checks(plan, paths):
     if not plan['checks']:
         return
     evidence = ROOT / '.ci-contract'
-    tests = ['--profile', 'ci-contract'] if plan['full'] else ['--check', *plan['checks']]
+    tests = ['--check', *plan['checks']]
     # regression.run 在退出前校验报告与原件，非零和未执行的必需项必须传递给工作流。
     result = subprocess.run([sys.executable, '-B', 'scripts/regression.py', 'run', *tests,
                              '--evidence', str(evidence)], cwd=ROOT)
@@ -1272,35 +1128,6 @@ def pipeline_gate(results, digest):
     if not re.fullmatch('[0-9a-f]{64}', digest):
         raise ValueError('候选缺少校验清单摘要')
     return dict(ok=True, run=os.environ.get('GITHUB_RUN_ID'), sha=os.environ.get('GITHUB_SHA'), sha256=digest)
-
-
-def usage():
-    """统计只读，缺失用量不改变候选的作业结论。展示观测值，避免推断账户账单。"""
-    from datetime import datetime
-
-    def get(path):
-        repo, run = os.environ['GITHUB_REPOSITORY'], os.environ['GITHUB_RUN_ID']
-        if not re.fullmatch(r'[\w.-]+/[\w.-]+', repo) or not run.isdigit():
-            raise ValueError('无法确定本次运行')
-        request = urllib.request.Request(f'https://api.github.com/repos/{repo}/actions/runs/{run}/{path}?per_page=100')
-        request.add_unredirected_header('Authorization', 'Bearer ' + os.environ['GH_TOKEN'])
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return json.load(response)
-
-    try:
-        jobs = get('jobs')['jobs']
-        artifacts = get('artifacts')['artifacts']
-        lines = ['### 候选资源用量（不含本汇总作业）']
-        for job in jobs:
-            if job['started_at'] and job['completed_at']:
-                seconds = (datetime.fromisoformat(job['completed_at']) - datetime.fromisoformat(job['started_at'])).total_seconds()
-                lines.append(f"- {job['name']} · {seconds:.0f} 秒")
-        size = sum(a['size_in_bytes'] for a in artifacts)
-        lines.append(f"- {len(artifacts)} 份工件共 {size:,} 字节。保留 24 小时估算 {size*24/2**30:.2f} GiB·小时。")
-        lines.append('这是当次运行的观测值。计费分钟、累计存储和剩余额度以账户账单为准。')
-        summary('\n'.join(lines))
-    except (KeyError, ValueError, TypeError, OSError, http.client.HTTPException) as exc:
-        print(f'::warning::无法读取本轮资源统计（{type(exc).__name__}），请从运行页面核对。')
 
 
 def cache_keys(identity):
@@ -1336,15 +1163,11 @@ def cache_plan(root=ROOT):
     current = {'current': p.sha((root/'xutils-cpp/vcpkg.json').read_bytes()),
                'ports': p.sha((root/'scripts/openssl-runtime-paths.patch').read_bytes()),
                'recipe': p.sha((root/'scripts/ci.py').read_bytes())}
-    current['proctree-history'] = p.sha(subprocess.check_output(
-        ['git', 'show', HISTORY['proctree'][1]+':xutils-cpp/vcpkg.json'], cwd=root))
     inputs = [root/'global.json', root/'scripts/dotnet-sdk.json', root/'xutils-dotnet/nuget.config',
               *sorted((root/'xutils-dotnet').rglob('*.csproj')), *sorted((root/'xutils-dotnet').rglob('packages.lock.json')),
               *sorted((root/'xutils-dotnet').glob('Directory.Build.*'))]
     # 不采集obj/安装缓存；所有输入来自Git管理的项目/锁定策略。
     nuget = {path.relative_to(root).as_posix():p.sha(path.read_bytes()) for path in inputs if 'obj' not in path.parts}
-    nuget['whichx-history'] = p.sha(subprocess.check_output(
-        ['git', 'show', HISTORY['whichx'][1]+':xutils-dotnet/src/Whichx/Whichx.csproj'], cwd=root))
     identity = dict(platform=RID, architecture='x64', compiler=compiler_info, sdk=policy['sdk'], runtime=policy['runtime'],
                     triplets=['x64-windows', 'x64-windows-static'] if WIN else ['x64-linux'],
                     baseline=manifest['builtin-baseline'], manifests=current, nugetInputs=nuget, configuration='Release')
@@ -1359,8 +1182,6 @@ def main(argv=None):
     build = sub.add_parser('build'); build.add_argument('--output', type=Path, required=True)
     build.add_argument('--performance-mode', choices=('strict', 'hosted-report'), default='strict')
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
-    negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
-    negative.add_argument('--bundle', type=Path, help='将复验通过的完整分发保存到输入旁的新目录')
     sub.add_parser('route').add_argument('--check', action='store_true', help='执行选中的文档和脚本检查')
     sub.add_parser('affected', help='只测试本次改动选中的工具')
     sub.add_parser('plan', help='只读输出事件调用计划')
@@ -1368,7 +1189,6 @@ def main(argv=None):
     cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
     cache.add_argument('--output', type=Path, required=True)
     sub.add_parser('gate', help='核对完整候选的必要作业和摘要')
-    sub.add_parser('usage', help='只读汇总本次候选资源消耗')
     args = parser.parse_args(argv)
     if not WIN and args.command in ('build', 'cache-plan') and not (os.getenv('CC') or os.getenv('CXX')):
         if shutil.which('gcc-13') and shutil.which('g++-13'):
@@ -1379,10 +1199,6 @@ def main(argv=None):
         Build(args.output, performance_mode=args.performance_mode).execute()
     elif args.command == 'aggregate':
         aggregate(args.inputs, args.output)
-    elif args.command == 'tamper-check':
-        tamper_check(args.inputs, args.output, bundle=args.bundle)
-    elif args.command == 'usage':
-        usage()
     elif args.command == 'gate':
         value = pipeline_gate(json.loads(os.environ['RESULTS']), os.environ['SUMS_SHA'])
         summary(f"### 双平台候选通过\n\n运行 `{value['run']}`，提交 `{value['sha']}`。"
@@ -1407,9 +1223,8 @@ def main(argv=None):
                 cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
                 repo = document['repository']
                 if (repo['full_name'] != cfg['repo'] or repo['id'] != cfg['source_id'] or
-                        repo['owner']['id'] != cfg['owner_id'] or type(repo['private']) is not bool or repo['fork'] or
-                        os.environ['GITHUB_RUN_ATTEMPT'] != '1'):
-                    raise ValueError('请从项目仓库 master 发起新的手动候选，不能混用重跑工件')
+                        repo['owner']['id'] != cfg['owner_id'] or repo['fork']):
+                    raise ValueError('请在项目源仓库发起手动候选')
             contract_checks(value, paths)
         if args.command == 'route' and os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:

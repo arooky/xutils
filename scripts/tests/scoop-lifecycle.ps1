@@ -2,7 +2,8 @@
 # 只对本地可信的渠道预览运行。用 Scoop 副本及 file: 链接，禁止写入持久环境。
 param(
     [Parameter(Mandatory)][string]$Stage,
-    [Parameter(Mandatory)][string]$PreviousStage,
+    [string]$PreviousStage,
+    [string]$Assets,
     [string]$ScoopSource
 )
 $ErrorActionPreference = 'Stop'
@@ -11,7 +12,8 @@ if (!$ScoopSource) {
     $shim = (Get-Command scoop.ps1 -CommandType ExternalScript).Source
     $ScoopSource = Join-Path (Split-Path $shim -Parent) '..\apps\scoop\current'
 }
-foreach ($path in $Stage,$PreviousStage,$ScoopSource) {
+foreach ($path in $Stage,$PreviousStage,$ScoopSource,$Assets) {
+    if (!$path) { continue }
     $local = [uri][IO.Path]::GetFullPath($path)
     if (!$local.IsFile -or $local.IsUnc -or [IO.DriveInfo]::new($local.LocalPath).DriveType -eq 'Network') {
         throw '只使用本机目录'
@@ -19,13 +21,15 @@ foreach ($path in $Stage,$PreviousStage,$ScoopSource) {
 }
 $ScoopSource = (Resolve-Path -LiteralPath $ScoopSource).Path
 $Stage = (Resolve-Path -LiteralPath $Stage).Path
-$PreviousStage = (Resolve-Path -LiteralPath $PreviousStage).Path
-$sourceBucket = Join-Path $Stage 'repo\bucket'
-$sourceApps = @(Get-ChildItem $sourceBucket -Filter '*.json' -File |
-    Where-Object BaseName -ne 'xutils-all' | Sort-Object BaseName | Select-Object -ExpandProperty BaseName)
-if ($sourceApps.Count -ne 30 -or $sourceApps -notcontains 'hashx' -or $sourceApps -notcontains 'recentx') {
-    throw '需要完整的 30 个工具'
+if ($PreviousStage) { $PreviousStage = (Resolve-Path -LiteralPath $PreviousStage).Path }
+if ($Assets) { $Assets = (Resolve-Path -LiteralPath $Assets).Path }
+function Get-BucketTools([string]$Directory) {
+    $tools = @(Get-ChildItem -LiteralPath "$Directory\bucket" -Filter '*.json' -File |
+        Where-Object BaseName -ne 'xutils-all' | Sort-Object BaseName | Select-Object -ExpandProperty BaseName)
+    if (!$tools.Count) { throw '清单中没有单品' }
+    return $tools
 }
+$sourceApps = @(Get-BucketTools $Stage)
 $parent = [IO.Path]::GetFullPath("$PSScriptRoot\..\..\.ci-local")
 if ((Test-Path -LiteralPath $parent) -and (Get-Item -LiteralPath $parent -Force).LinkType) {
     throw '临时目录不能指向其他位置'
@@ -67,6 +71,8 @@ if ($parameters[0] -eq 'verify') {
         $installed = Get-Content "$env:SCOOP\buckets\xutils\bucket\$name.json" -Raw | ConvertFrom-Json
         $version = (& "$env:SCOOP\shims\$name.exe" --version) -join ' '
         Assert-InstalledVersion $name $installed.version $version $LASTEXITCODE
+        & "$env:SCOOP\shims\$name.exe" --help | Out-Null
+        if ($LASTEXITCODE) { throw "$name --help 失败" }
     }
 } else {
     & "$env:SCOOP\apps\scoop\current\bin\scoop.ps1" @parameters
@@ -118,7 +124,7 @@ function Copy-LocalManifest([string]$Name, [switch]$Old, [switch]$BadHash) {
         throw "无效的应用 $Name"
     }
     $source = if ($Old) { $PreviousStage } else { $Stage }
-    $json = Get-Content -LiteralPath "$source\repo\bucket\$Name.json" -Raw
+    $json = Get-Content -LiteralPath "$source\bucket\$Name.json" -Raw
     if (!(Test-Json -Json $json -SchemaFile "$ScoopSource\schema.json")) { throw "$Name 清单校验失败" }
     $manifest = $json | ConvertFrom-Json -AsHashtable
     $arch = $manifest.architecture.'64bit'
@@ -126,10 +132,12 @@ function Copy-LocalManifest([string]$Name, [switch]$Old, [switch]$BadHash) {
     $allowed = @('version','description','homepage','license','architecture')
     if ($Name -eq 'xutils-all') {
         $allowed += 'depends','notes'
-        $expected = $sourceApps | ForEach-Object { "xutils/$_" }
+        $expected = Get-BucketTools $source | ForEach-Object { "xutils/$_" }
         if (($manifest.depends -join ',') -cne ($expected -join ',')) { throw '套装依赖不匹配' }
     } else {
-        $allowed += 'bin'
+        $allowed += 'bin', 'suggest'
+        if ($manifest.ContainsKey('suggest') -and ($manifest.suggest.Count -ne 1 -or
+            $manifest.suggest.vcredist -cne 'extras/vcredist2022')) { throw "$Name 运行库建议异常" }
         if ($manifest.bin -isnot [string] -or $manifest.bin -cne "bin\$Name.exe") { throw "$Name 命令入口不匹配" }
     }
     if (($manifest.Keys | Where-Object { $_ -cnotin $allowed }) -or $manifest.architecture.Count -ne 1 -or
@@ -137,18 +145,28 @@ function Copy-LocalManifest([string]$Name, [switch]$Old, [switch]$BadHash) {
         throw "$Name 包含未授权的安装指令或结构异常"
     }
     $asset = "$Name-$version-windows-x64.zip"
-    $relative = "downloads/$Name/$version/windows-x64.zip"
+    $prefix = '^https://github\.com/arooky/scoop-xutils/releases/download/xutils-v\d+\.\d+\.\d+/'
     if ($arch.url -isnot [string] -or $arch.hash -isnot [string] -or
-        $arch.url -cne "https://arooky.github.io/xutils/$relative") {
+        $arch.url -cnotmatch ($prefix + [regex]::Escape($asset) + '$')) {
         throw "$Name 下载地址与软件源和工具版本不符"
     }
     $zip = Join-Path "$root\assets" $asset
-    Copy-Item -LiteralPath (Join-Path "$source\site" $relative) -Destination $zip
+    # 更新时只重打版本变化的单品。未变的 ZIP 可从旧版或已下载的附件目录获取。
+    $file = Join-Path "$source\assets" $asset
+    if (!(Test-Path -LiteralPath $file) -and $PreviousStage) { $file = Join-Path "$PreviousStage\assets" $asset }
+    if (!(Test-Path -LiteralPath $file) -and $Assets) { $file = Join-Path $Assets $asset }
+    Copy-Item -LiteralPath $file -Destination $zip
     if ($arch.hash -ne (Get-FileHash -LiteralPath $zip).Hash) { throw "$Name 本地 SHA256 不匹配" }
     $arch.url = ([Uri]$zip).AbsoluteUri
     if ($BadHash) { $arch.hash = '0' * 64 }
     $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$bucket\$Name.json" -Encoding utf8
     return $version
+}
+
+function Assert-InstalledSuite([string]$Version) {
+    $current = Get-Item -LiteralPath "$root\apps\xutils-all\current"
+    if ($current.ResolveLinkTarget($true).Name -cne $Version -or
+        !(Test-Path -LiteralPath "$current\README.zh-CN.md")) { throw "未安装 xutils-all $Version" }
 }
 
 New-Item -ItemType Directory -Path $root | Out-Null
@@ -159,36 +177,66 @@ try {
     }
     @{ last_update = [DateTime]::Now.ToString('o'); 'aria2-enabled' = $false } |
         ConvertTo-Json | Set-Content -LiteralPath "$root\config.json"
-    foreach ($name in ($sourceApps + 'xutils-all')) { $null = Copy-LocalManifest $name }
-    $old = Copy-LocalManifest 'hashx' -Old
-    Invoke-IsolatedScoop @('install','-u','xutils/hashx')
-    Invoke-IsolatedScoop @('verify','hashx')
-    $previous = (Get-FileHash -LiteralPath "$root\apps\hashx\$old\bin\hashx.exe").Hash
-    $target = Copy-LocalManifest 'hashx'
-    if ([version]$old -ge [version]$target) { throw '需要比本版更早的 Hashx 附件' }
-    Invoke-IsolatedScoop @('update','hashx')
-    if ($previous -eq (Get-FileHash -LiteralPath "$root\apps\hashx\$target\bin\hashx.exe").Hash) {
-        throw '升级后程序仍是旧文件'
+    $previous = @{}
+    $removed = @()
+    if ($PreviousStage) {
+        $oldApps = @(Get-BucketTools $PreviousStage)
+        foreach ($name in $oldApps + 'xutils-all') {
+            $previous[$name] = Copy-LocalManifest $name -Old
+        }
+        Invoke-IsolatedScoop @('install','-u','xutils/xutils-all')
+        Assert-InstalledSuite $previous['xutils-all']
+        Invoke-IsolatedScoop (@('verify') + $oldApps)
+        $removed = @($oldApps | Where-Object { $_ -notin $sourceApps })
+        foreach ($name in $removed) { Remove-Item -LiteralPath "$bucket\$name.json" }
     }
-    Invoke-IsolatedScoop @('verify','hashx')
-    Invoke-IsolatedScoop @('install','-u','xutils/xutils-all')
-    if (!(Test-Path "$root\apps\xutils-all\current\README.zh-CN.md")) { throw '未安装套装' }
+    $upgrades = @()
+    $versions = @{}
+    foreach ($name in $sourceApps + 'xutils-all') {
+        $versions[$name] = Copy-LocalManifest $name
+        if (!$previous.ContainsKey($name)) { continue }
+        $current = $versions[$name]
+        $old = $previous[$name]
+        if ([version]$old -gt [version]$current) { throw "$name 版本倒退" }
+        if ($old -eq $current) {
+            if ((Get-FileHash -LiteralPath "$PreviousStage\bucket\$name.json").Hash -ne
+                (Get-FileHash -LiteralPath "$Stage\bucket\$name.json").Hash) { throw "$name 同版本清单变化" }
+        } elseif ($name -ne 'xutils-all') {
+            $upgrades += $name
+        }
+    }
+    if ($upgrades.Count) {
+        Invoke-IsolatedScoop (@('update') + $upgrades)
+        Invoke-IsolatedScoop (@('verify') + $upgrades)
+    }
+    $single = $sourceApps[0]
+    if (!$PreviousStage) {
+        Invoke-IsolatedScoop @('install','-u',"xutils/$single")
+        Invoke-IsolatedScoop @('verify',$single)
+        Invoke-IsolatedScoop @('install','-u','xutils/xutils-all')
+    } elseif ($previous['xutils-all'] -ne $versions['xutils-all']) {
+        Invoke-IsolatedScoop @('update','xutils-all')
+    }
+    Assert-InstalledSuite $versions['xutils-all']
     Invoke-IsolatedScoop (@('verify') + $sourceApps)
     Invoke-IsolatedScoop @('uninstall','xutils-all')
     if (Test-Path "$root\apps\xutils-all") { throw '套装卸载不完整' }
-    foreach ($name in $sourceApps) {
+    $installed = $sourceApps + $removed
+    foreach ($name in $installed) {
         if (!(Test-Path "$root\shims\$name.exe")) { throw "卸载套装时误删单品 $name" }
     }
-    Invoke-IsolatedScoop (@('uninstall') + @($sourceApps | Where-Object { $_ -ne 'recentx' }))
-    Invoke-IsolatedScoop @('verify','recentx')
-    Invoke-IsolatedScoop @('uninstall','recentx')
+    if ($installed.Count -gt 1) {
+        Invoke-IsolatedScoop (@('uninstall') + @($installed | Select-Object -Skip 1))
+        Invoke-IsolatedScoop @('verify',$single)
+    }
+    Invoke-IsolatedScoop @('uninstall',$single)
     if ((Get-ChildItem "$root\shims" -Force) -or (Get-ChildItem "$root\apps" -Exclude 'scoop' -Force)) {
         throw '卸载后残留单品或入口'
     }
-    $null = Copy-LocalManifest 'hashx' -BadHash
-    Invoke-IsolatedScoop @('install','-u','xutils/hashx') -ExpectBadHash
-    if ((Test-Path "$root\apps\hashx\current") -or (Test-Path "$root\shims\hashx.exe")) { throw '错误包仍然生效' }
-    Write-Output "离线 Scoop 通过。Hashx $old 升级至 $target，30 个入口实跑，卸载保留 Recentx，错误摘要被拒绝。"
+    $null = Copy-LocalManifest $single -BadHash
+    Invoke-IsolatedScoop @('install','-u',"xutils/$single") -ExpectBadHash
+    if ((Test-Path "$root\apps\$single\current") -or (Test-Path "$root\shims\$single.exe")) { throw '错误包仍然生效' }
+    Write-Output "离线 Scoop 通过。安装并实跑 $($sourceApps.Count) 个单品，真实升级 $($upgrades.Count) 个，卸载完整，错误摘要被拒绝。"
 } finally {
     if ((Resolve-Path -LiteralPath $root).Path -ne $root -or (Split-Path $root -Parent) -ne $parent -or
         (Get-Item -LiteralPath $root).LinkType) { throw "清理路径异常，保留 $root" }

@@ -9,7 +9,15 @@ $scripts = [IO.Path]::GetFullPath("$PSScriptRoot\..")
 $install = "$scripts\install.ps1"
 $rows = @(Get-Content -LiteralPath "$scripts\win-x64.tsv")
 if ($Tool) { $rows = @($rows | Where-Object { $_ -clike "$Tool`t*" }) }
-if (!$rows.Count -or (!$Tool -and $rows.Count -ne 30)) { throw '测试清单数量异常。' }
+if (!$rows.Count) { throw '测试清单为空或找不到对应工具。' }
+if (!$Tool) {
+    $expected = foreach ($row in $rows) {
+        $name, $version, $other = $row.Split("`t")
+        "$name-$version-win-x64.zip"
+    }
+    $archives = @(Get-ChildItem -LiteralPath $PackageDir -File -Filter '*-win-x64.zip' -Name)
+    if (Compare-Object @($expected) $archives -CaseSensitive) { throw 'Windows 清单与本批 ZIP 不符。' }
+}
 
 function Assert-Rejected([scriptblock]$Run, [string]$Expected) {
     try { & $Run | Out-Null }

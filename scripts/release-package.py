@@ -112,7 +112,7 @@ def metadata(meta):
     return meta
 
 
-def runtime_bindings(tool, dependencies, third_party, payload, version):
+def runtime_bindings(tool, dependencies, third_party, payload):
     """校验普通差量包的第三方 DLL 与导入、许可版本、实物及校验和一一对应。"""
     allowed = CPP_DLL.get(tool, {})
     supplied = {name for name in payload if name.endswith('.dll')}
@@ -139,10 +139,7 @@ def runtime_bindings(tool, dependencies, third_party, payload, version):
         versions = [x.get('version') for x in third_party if x.get('component') == allowed[name]]
         if len(versions) != 1 or not versions[0]:
             raise ValueError('DLL 缺少唯一许可版本')
-        # 已交付的 Watchfile 0.8.1/0.8.2 记录上游版本；新记录包含 vcpkg 端口修订。
-        legacy = (tool == 'watchfile' and version in ('0.8.1', '0.8.2') and row.get('version') == 'OpenSSL3.6.1'
-                  and versions[0] == '3.6.1#2')
-        if not legacy and row.get('version') != versions[0]:
+        if row.get('version') != versions[0]:
             raise ValueError('DLL 版本与许可不匹配')
 
 
@@ -204,10 +201,17 @@ def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_pla
             raise ValueError('第三方许可文件与索引不符')
         if any(item.get('sha256') != sha(payload[item['file']]) for item in third_party):
             raise ValueError('第三方许可原文hash不符')
-        # CI 独立格式的 Watchfile 一直使用顶层文件清单，未生成 bundledRuntime。
-        legacy_ci = meta['tool'] == 'watchfile' and 'releaseKind' in meta and 'bundledRuntime' not in dependencies
-        if meta['platform'] == 'win-x64' and meta['tool'] in CPP_DLL and not legacy_ci:
-            runtime_bindings(meta['tool'], dependencies, third_party, payload, meta['version'])
+        if meta['platform'] == 'win-x64' and meta['tool'] in CPP_DLL:
+            # 旧离线候选的 DLL 摘要在文件表，版本在组件表。仅按已核对的归档读取，仍逐项核验。
+            if (expected_hash and meta.get('releaseKind') == 'candidate'
+                    and 'bundledRuntime' not in dependencies):
+                components = dependencies.get('components', [])
+                dependencies['bundledRuntime'] = [
+                    dict(file=name, sha256=meta['files'][name]['sha256'], version=item['version'])
+                    for name, component in CPP_DLL[meta['tool']].items() if name in payload
+                    for item in components if item['component'] == component
+                ]
+            runtime_bindings(meta['tool'], dependencies, third_party, payload)
         payload['manifest.json'] = archive.read('manifest.json')
         return meta, payload
 
@@ -276,10 +280,24 @@ def previous_packages(bundle, index):
     return rows
 
 
-def verify_bundle(bundle, *, current=60, historical=6):
-    """可信artifact/离线目录内再核对索引、伴随文件、包与来源的一致性；不代替签名。"""
+def verify_bundle(bundle, *, current=None, historical=None):
+    """离线安装目录必须带有经过校验的安装器。"""
+    index = verify_packages(bundle, current=current, historical=historical)
+    if 'release-package.py' not in index['companions']:
+        raise ValueError('离线包缺少随包校验器')
+    return index
+
+
+def verify_packages(bundle, *, current=None, historical=None):
+    """核对索引、伴随文件、包与来源的一致性。"""
     bundle = Path(bundle)
     index = loads((bundle/'index.json').read_bytes())
+    if current is None:
+        current = index['currentPackages']
+    if historical is None:
+        historical = index['historicalFixtures']
+    if type(current) is not int or current <= 0 or type(historical) is not int or historical < 0:
+        raise ValueError('无效包数')
     if index.get('currentPackages') != current or index.get('historicalFixtures') != historical:
         raise ValueError('索引包数声明不符')
     sums = {}
@@ -295,7 +313,7 @@ def verify_bundle(bundle, *, current=60, historical=6):
         safe_name(name)
         if sums.get(name) != digest or sha((bundle/name).read_bytes()) != digest:
             raise ValueError('伴随文件hash不符')
-    if index['verifierSha256'] != index['companions'].get('release-package.py'):
+    if index.get('verifierSha256') != index['companions'].get('release-package.py'):
         raise ValueError('校验器身份不符')
     rows = index['artifacts']
     if any(type(x.get('historical')) is not bool for x in rows):

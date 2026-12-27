@@ -1,4 +1,4 @@
-"""按明确实物/许可输入创建60独立包、历史验收包及脱仓消费索引。"""
+"""按明确实物/许可输入创建独立包、历史验收包及脱仓消费索引。"""
 import argparse
 import importlib.util
 import json
@@ -28,8 +28,10 @@ def main():
     base=p.verify_bundle(a.base_bundle) if a.base_bundle else None
     base_rows=base['artifacts'] if base else []
     reused=[];rebuilt=[];upgrade_pairs=[];retained_previous=[]
-    if len(inputs['artifacts'])!=60 or len({(r['tool'],r['platform']) for r in inputs['artifacts']})!=60:
-        raise ValueError('必须恰好60份当前实物')
+    pairs = [(r['tool'], r['platform']) for r in inputs['artifacts']]
+    expected = {(tool, rid) for tool, _ in pairs for rid in p.PLATFORMS}
+    if not pairs or len(pairs) != len(expected) or set(pairs) != expected:
+        raise ValueError('每个工具须提供两个平台的独立实物')
     a.output.mkdir(exist_ok=False)
     (a.output/'packages').mkdir();(a.output/'historical-upgrade-fixtures').mkdir()
     index=[]
@@ -76,11 +78,12 @@ def main():
                     dependencies['vcRuntimeBaseline']='本批实测Microsoft VC v14 x64 Runtime 14.51.36247.0，要求不低于此基线；更旧runtime未认证'
             else:
                 dependencies['declaredSupportBaseline']='Linux x64 按 Ubuntu 24.04 检查 ELF 符号要求，实际安装与运行结果以对应版本验收记录为准'
+            runtime = '缺少 VC++ 运行库时请从微软官方来源安装。' if 'vcRuntimeBaseline' in dependencies else ''
             guide=f'''# {row['tool']} {row['version']} / {row['platform']}
 
 本包保留原发布可执行文件字节。实际源码提交 `{row['sourceCommit']}`，产品标签 `{row['tag']}`。包内 manifest.json 覆盖所有有效载荷 SHA-256；可信索引另列整个 ZIP 的 SHA-256。校验和检测损坏与篡改，不构成发布者签名认证，请通过可信渠道获得索引和校验脚本。
 
-{dependencies['declaredSupportBaseline']}。完整导入库、符号、系统库与第三方依赖见 dependencies.json。Go/C++原生程序、.NET NativeAOT均不需要安装.NET托管运行时；有动态依赖的包仍须满足系统库前提。Windows 随包 DLL 见 dependencies.json 的 bundledRuntime，须保留在主程序同目录。VC运行库由用户按官方来源预装，本包不会安装或替换系统组件。
+{dependencies['declaredSupportBaseline']}。完整导入库、符号、系统库与第三方依赖见 dependencies.json。Go/C++原生程序、.NET NativeAOT均不需要安装.NET托管运行时；有动态依赖的包仍须满足系统库前提。{runtime}
 
 在独立目录解压后可直接运行 `./{meta['executable']} --version` 和 `./{meta['executable']} --help`。建议先用同渠道 release-package.py 和可信索引校验。需要可回退安装时，用 Python3.11或更新版本执行 `python release-package.py init --root <全新空私有目录绝对路径>`，再执行 `python release-package.py install <包绝对路径> --root <私有根绝对路径> --tool {row['tool']} --version {row['version']} --sha256 <可信索引中的包hash>`。`status --root <私有根> --tool {row['tool']}` 返回实际可执行路径，用户自行调用该绝对路径；安装不执行载荷、不修改PATH、不替换本机bin。
 
@@ -133,7 +136,7 @@ def main():
     shutil.copyfile(Path(__file__).with_name('consume-distribution.py'),a.output/'consume-distribution.py')
     (a.output/'README.zh-CN.md').write_text('''# xutils Windows x64 / Linux x64 离线分发包
 
-packages/ 为30工具两平台共60独立包；historical-upgrade-fixtures/ 为三栈6份真实旧版验收夹具（Whichx0.6.5、Retryx0.3.1、Proctree0.5.2），不是推荐的新安装版本。index.json 绑定每包版本、平台、实际buildSHA、产品标签、包hash和原实物hash。SHA256SUMS 可在可信渠道核对，校验和不是发布者签名。
+packages/ 存放各工具的双平台独立包。index.json 绑定每包版本、平台、实际buildSHA、产品标签、包hash和原实物hash。SHA256SUMS 可在可信渠道核对，校验和不是发布者签名。
 
 使用 Python3.11或更新版本，无需pip依赖。从可信来源取得本目录后，先核对 index.json / SHA256SUMS 与 release-package.py 的hash。独立包可直接搬运并使用系统ZIP解压；每包附许可、依赖/系统前提和中文使用说明。
 
@@ -149,18 +152,18 @@ setup自动识别Windows/Linux x64，只选可信索引artifacts中historical=fa
 
 setup/status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：Windows 11 x64 实测基线为 build 26300，VC 依赖工具按 14.51.36247.0 基线预装，其他旧环境未认证。Linux x64 检查 Ubuntu 24.04 的符号版本上限，仍须在目标系统试装。Encx Windows附LGPL源码/补丁和原对象重链材料。
 
-完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --manager <本目录绝对路径>/release-package.py --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
+完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --manager <本目录绝对路径>/release-package.py --work <全新验收目录绝对路径> --output <报告绝对路径>`。它验证当前包和可用的前版包，并在本机运行程序。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
 
 原实物与必要对象保留编译器嵌入工程诊断/PDB路径；公开文本没有本机详细日志或凭据，不声称二进制已去调试路径。许可证见项目LICENSE，各包第三方材料独立。
 ''',encoding='utf-8')
     if base:
         with (a.output/'README.zh-CN.md').open('a',encoding='utf-8') as guide:
             guide.write('\n## 本批差量升级材料\n\n')
-            guide.write(f'本批仅更新{len(rebuilt)}个当前包，另{len(reused)}个当前或既有历史包保留原ZIP字节。current仍为30工具两平台60包；既有三栈历史夹具6包单列。\n\n')
-            guide.write(f'previous-packages/另保全本批{len(upgrade_pairs)}个真实前版包及继承的{len(retained_previous)}个前轮伴随包，身份和hash列于delta-upgrades.json并由统一索引覆盖；这些包不是推荐安装版本。消费脚本校验全部当前/历史/前版包，在本平台逐个执行本批差量工具的失败保护、旧EXE锁定（Windows）、升级、回退和用户文件保全。继承前版仅做完整校验，不冒称本批再次实跑其升级；原三栈代表仍单独验证，不将这些范围冒称全部30工具逐工具跨版。\n')
+            guide.write(f'本批仅更新{len(rebuilt)}个当前包，另{len(reused)}个当前或既有历史包保留原ZIP字节。\n\n')
+            guide.write(f'previous-packages/另保全本批{len(upgrade_pairs)}个真实前版包及继承的{len(retained_previous)}个前轮伴随包，身份和hash列于delta-upgrades.json并由统一索引覆盖；这些包不是推荐安装版本。消费脚本校验全部当前/历史/前版包，在本平台逐个执行本批差量工具的失败保护、旧EXE锁定（Windows）、升级、回退和用户文件保全。继承前版仅做完整校验，不冒称本批再次实跑其升级。\n')
     document=dict(format=1,artifacts=index,verifierSha256=p.sha((a.output/'release-package.py').read_bytes()),
                   authentication='校验和不是签名，请从可信渠道取得本索引与脚本',
-                  currentPackages=60,historicalFixtures=len(inputs.get('historical',[])))
+                  currentPackages=len(pairs),historicalFixtures=len(inputs.get('historical',[])))
     document['companions']={n:p.sha((a.output/n).read_bytes()) for n in ('release-package.py','consume-distribution.py','README.zh-CN.md','LICENSE')}
     if base:
         delta=dict(format=1,baseIndexSha256=p.sha((a.base_bundle/'index.json').read_bytes()),
@@ -176,7 +179,7 @@ setup/status返回已校验的实际executable路径，用户自行按绝对路�
     (a.output/'index.json').write_bytes(p.encoded(document))
     (a.output/'SHA256SUMS').write_text('\n'.join([*(x['sha256']+'  '+x['package'] for x in index),
           *(value+'  '+name for name,value in document['companions'].items()),p.sha((a.output/'index.json').read_bytes())+'  index.json'])+'\n',encoding='utf-8')
-    print(json.dumps(dict(currentPackages=60,historicalFixtures=document['historicalFixtures'],indexSha256=p.sha((a.output/'index.json').read_bytes()))))
+    print(json.dumps(dict(currentPackages=len(pairs),historicalFixtures=document['historicalFixtures'],indexSha256=p.sha((a.output/'index.json').read_bytes()))))
 
 
 if __name__=='__main__':main()

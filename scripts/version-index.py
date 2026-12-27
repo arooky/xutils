@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tomllib
 import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = frozenset('diffline dnsx driftx emptyx encx envx exitx gitrecent gitwhy hashx headx jsoncheck kvx linex logx newerx ownx pathx pidofx portcheck proctree recentx retryx runx sizex timex urlx waitx watchfile whichx'.split())
 GENERATOR = 'xutils-dotnet/Directory.Build.targets'
 VERSION = r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?'
 
@@ -250,10 +250,10 @@ def audit(repo, ref='HEAD', scope='full'):
         raise ValueError('未知版本索引范围')
     commit = git(repo, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode().strip()
     files = git(repo, 'ls-tree', '-r', '-z', '--name-only', commit, '--', 'docs/tools', 'xutils-dotnet',
-                'xutils-go/internal', 'xutils-cpp/apps').decode('utf-8', 'replace').split('\0')
+                'xutils-go/cmd', 'xutils-go/internal', 'xutils-cpp/apps', 'distribution.toml').decode('utf-8', 'replace').split('\0')
     projects = [p for p in files if re.fullmatch(r'xutils-dotnet/src/[A-Za-z0-9]+/[A-Za-z0-9]+\.csproj', p)]
     tools = {Path(p).stem for p in files if re.fullmatch(r'docs/tools/[a-z0-9]+\.md', p)}
-    wanted = {GENERATOR}
+    wanted = {GENERATOR, 'distribution.toml'}
     for tool in tools:
         wanted.update([f'docs/tools/{tool}.md', f'xutils-cpp/apps/{tool}/src/version.hpp'])
         wanted.update(path for _, path in paths_for(tool, projects))
@@ -266,8 +266,17 @@ def audit(repo, ref='HEAD', scope='full'):
         master = git(repo, 'rev-parse', '--verify', 'refs/heads/master^{commit}').decode().strip()
         inspect_tags(repo, master, rows)
     issues = [f"{row['tool']}：{issue}" for row in rows for issue in row['issues']]
-    if tools != TOOLS:
-        issues.append(f'工具集合不一致，缺少 {sorted(TOOLS - tools)}，多出 {sorted(tools - TOOLS)}')
+    # 同一提交内比对设计、构建入口和登记，早于工具目录的版本仍可按实际入口核对。
+    entries = {Path(p).stem.lower() for p in projects}
+    entries.update(Path(p).parent.name for p in files if re.fullmatch(
+        r'xutils-go/cmd/[^/]+/main\.go|xutils-cpp/apps/[^/]+/CMakeLists\.txt', p))
+    groups = tomllib.loads(sources.get('distribution.toml', '')).get('tools')
+    if groups is not None:
+        expected = registered_tools(groups)
+        if expected != entries:
+            issues.append(f'工具集合不一致，登记与构建入口不同 {sorted(expected ^ entries)}')
+    if not tools or tools != entries:
+        issues.append(f'工具集合不一致，缺少设计 {sorted(entries - tools)}，多出 {sorted(tools - entries)}')
     return dict(schemaVersion=1, capturedAt=datetime.now(timezone.utc).isoformat(), commit=commit, masterCommit=master,
                 scope=scope, checks=dict(sourceConsistency=True, localTagsAndMaster=scope == 'full'),
                 fullIndexCertified=scope == 'full' and not issues, productDeliveryCertified=False,
@@ -299,5 +308,18 @@ def main():
         return 1
 
 
+def registered_tools(groups):
+    if not isinstance(groups, dict) or not all(isinstance(group, dict) for group in groups.values()):
+        raise ValueError('无效的工具登记')
+    tools = frozenset(tool for group in groups.values() for tool in group)
+    if not tools or len(tools) != sum(map(len, groups.values())):
+        raise ValueError('工具登记为空或重复')
+    return tools
+
+
 if __name__ == '__main__':
     sys.exit(main())
+else:
+    # 导入方核对当前构建，命令行审计只读取指定 Git 提交。
+    with (ROOT / 'distribution.toml').open('rb') as stream:
+        TOOLS = registered_tools(tomllib.load(stream)['tools'])

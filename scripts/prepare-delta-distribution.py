@@ -1,10 +1,8 @@
-"""给明确的新实物准备差量许可/依赖材料；旧材料只读，来源SHA不改标。"""
+"""按构建提交准备离线差量材料。新增 C++ 和 .NET 工具提供 thirdParty，.NET 另提供 dependencies。"""
 import argparse
 import copy
-import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -25,8 +23,14 @@ p = module('release-package')
 deps = module('binary-dependencies')
 
 
-
-DOTNET = {'diffline', 'envx', 'gitrecent', 'gitwhy', 'jsoncheck', 'kvx', 'linex', 'newerx', 'pathx', 'runx', 'timex', 'whichx'}
+def project_path(tool, paths):
+    """以实物对应的构建提交判定技术栈，拒绝不存在或跨栈重名的工具。"""
+    candidates = [path for path in paths if path in (
+        f'xutils-cpp/apps/{tool}/CMakeLists.txt', f'xutils-go/cmd/{tool}/main.go')
+        or (path.startswith('xutils-dotnet/src/') and path.lower().endswith('/' + tool + '.csproj'))]
+    if len(candidates) != 1:
+        raise ValueError(f'{tool} 的实际构建项目不唯一')
+    return candidates[0]
 
 
 def dotnet_binding(data, original, platform, project_raw, props_raw):
@@ -35,7 +39,7 @@ def dotnet_binding(data, original, platform, project_raw, props_raw):
     if len(markers) != 1:
         raise ValueError('新NativeAOT runtime标记缺失或有歧义')
     version, commit = (x.decode() for x in next(iter(markers)))
-    old = original['dependencies']
+    old = original.get('dependencies', {})
     if old.get('stack') != 'dotnet-nativeaot' or old.get('runtime') != version or old.get('runtimeCommit') != commit:
         raise ValueError('新NativeAOT runtime与原许可绑定不一致，须提供新平台runtime许可原件')
     project, props = ET.fromstring(project_raw), ET.fromstring(props_raw)
@@ -54,7 +58,7 @@ def dotnet_binding(data, original, platform, project_raw, props_raw):
             raise ValueError('项目包依赖缺少明确唯一版本')
         packages[name] = value
     expected_runtime = {'dotnet-runtime', 'dotnet-runtime-third-party'} if platform == 'win-x64' else {'dotnet-runtime-linux', 'dotnet-runtime-third-party-linux'}
-    licenses = copy.deepcopy(original['thirdParty'])
+    licenses = copy.deepcopy(original.get('thirdParty', []))
     runtime_rows = [x for x in licenses if x['component'].startswith('dotnet-runtime')]
     if {x['component'] for x in runtime_rows} != expected_runtime or len(runtime_rows) != 2:
         raise ValueError('原runtime许可平台不匹配')
@@ -69,12 +73,9 @@ def dotnet_binding(data, original, platform, project_raw, props_raw):
                 packageVersionBasis=dict(packages=packages, sourceProjectSha256=p.sha(project_raw), sourceBuildPropsSha256=p.sha(props_raw))), licenses
 
 
-CPP = {'encx', 'hashx', 'headx', 'ownx', 'pidofx', 'proctree', 'watchfile'}
-
-
 def cpp_licenses(original, entry, manifest, output):
     """按产品和平台绑定 vcpkg 原文。允许明确提供的换行差异，实际字节分别保全。"""
-    licenses = copy.deepcopy(original['thirdParty'])
+    licenses = copy.deepcopy(original.get('thirdParty', []))
     platform = entry['platform']
     scoped = 'cppLicenseSources' in entry
     supplied = entry.get('cppLicenseSources', manifest.get('licenseSources', []))
@@ -87,20 +88,24 @@ def cpp_licenses(original, entry, manifest, output):
         raw = Path(matches[0]['path']).read_bytes()
         if p.sha(raw) != matches[0]['sha256']:
             raise ValueError('C++ 许可原件 hash 变化')
+        name = p.safe_name(item['file'])
+        if not re.fullmatch(r'licenses/[a-zA-Z0-9._-]+\.txt', name):
+            raise ValueError('无效的 C++ 许可路径')
         if p.sha(raw) == item['sha256']:
             item['basis'] = '本次同版本依赖许可与原文 SHA-256 一致，实际平台链接及版本依据见 versionBasis'
-            continue
-        old = (output / item['file']).read_bytes()
-        if (not scoped or p.sha(old) != item['sha256']
-                or raw.replace(b'\r\n', b'\n') != old.replace(b'\r\n', b'\n')):
-            raise ValueError('同版本 C++ 许可内容冲突')
-        name = p.safe_name('licenses/' + Path(item['file']).stem + '-' + platform + '.txt')
+        else:
+            old = (output / name).read_bytes()
+            if (not scoped or p.sha(old) != item['sha256']
+                    or raw.replace(b'\r\n', b'\n') != old.replace(b'\r\n', b'\n')):
+                raise ValueError('同版本 C++ 许可内容冲突')
+            name = p.safe_name('licenses/' + Path(name).stem + '-' + platform + '.txt')
+            item.update(file=name, sha256=p.sha(raw), platform=platform,
+                        basis='原平台 vcpkg 许可与同版原文仅 CRLF/LF 不同，按实际字节保留各自指纹')
         target = output / name
-        if target.exists() and target.read_bytes() != raw:
+        if not target.exists():
+            target.write_bytes(raw)
+        elif target.read_bytes() != raw:
             raise ValueError('同一平台 C++ 许可内容冲突')
-        target.write_bytes(raw)
-        item.update(file=name, sha256=p.sha(raw), platform=platform,
-                    basis='原平台 vcpkg 许可与同版原文仅 CRLF/LF 不同，按实际字节保留各自指纹')
     return licenses
 
 
@@ -129,7 +134,7 @@ def cpp_runtime(row, dependency, entry):
                             caveat='原生构建导入的第三方 DLL，系统 VC/UCRT 由目标机提供'))
     if records:
         dependency['bundledRuntime'] = records
-    p.runtime_bindings(tool, dependency, row['thirdParty'], payload, row['version'])
+    p.runtime_bindings(tool, dependency, row['thirdParty'], payload)
 
 
 def encx_relink(row, entry, output, repo):
@@ -170,7 +175,7 @@ def main():
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--manifest', type=Path, required=True)
     parser.add_argument('--base-materials', type=Path, required=True)
-    parser.add_argument('--vcpkg', type=Path, required=True)
+    parser.add_argument('--vcpkg', type=Path, help='仅 C++ 实物需要的 vcpkg 仓库')
     parser.add_argument('--output', type=Path, required=True)
     a = parser.parse_args()
     def read(path):
@@ -178,7 +183,14 @@ def main():
     def git(*args):
         return subprocess.check_output(['git', '-C', str(a.repo), *args], encoding='utf-8').strip()
     manifest = read(a.manifest)
-    inputs = copy.deepcopy(read(a.base_materials / 'inputs-with-history.json'))
+    inputs = read(a.base_materials / 'inputs-with-history.json')
+    current = {(x['tool'], x['platform']): x for x in inputs['artifacts']}
+    if len(current) != len(inputs['artifacts']):
+        raise ValueError('原实物的工具与平台重复')
+    pairs = [(x['tool'], x['platform']) for x in manifest['artifacts']]
+    combined = current.keys() | set(pairs)
+    if len(set(pairs)) != len(pairs) or combined != {(tool, rid) for tool, _ in combined for rid in p.PLATFORMS}:
+        raise ValueError('工具与平台重复或缺少平台实物')
     a.output.mkdir(exist_ok=False)
     shutil.copytree(a.base_materials / 'licenses', a.output / 'licenses')
     sources = inputs['sources']
@@ -204,20 +216,27 @@ def main():
     for entry in manifest['artifacts']:
         tool, platform = entry['tool'], entry['platform']
         source, accepted, tag = entry['sourceCommit'], entry['acceptedSha'], entry['tag']
-        assert git('cat-file', '-t', tag) == 'tag'
-        assert git('rev-parse', tag + '^{}') == entry['tagCommit']
-        original = next(x for x in inputs['artifacts'] if x['tool'] == tool and x['platform'] == platform)
-        assert tuple(map(int, original['version'].split('.'))) < tuple(map(int, entry['version'].split('.')))
+        if (tag != f"{tool}-v{entry['version']}" or git('cat-file', '-t', tag) != 'tag'
+                or git('rev-parse', tag + '^{}') != entry['tagCommit']):
+            raise ValueError(f'{tool} 标签与提交或版本不符')
+        original = current.get((tool, platform))
+        if original and tuple(map(int, original['version'].split('.'))) >= tuple(map(int, entry['version'].split('.'))):
+            raise ValueError(f'{tool} 差量必须严格升级版本')
+        project = project_path(tool, git('ls-tree', '-r', '--name-only', source, '--',
+            'xutils-dotnet/src', 'xutils-cpp/apps/' + tool, 'xutils-go/cmd/' + tool).splitlines())
         path = Path(entry['path'])
         data = path.read_bytes()
-        assert p.sha(data) == entry['sha256']
+        if p.sha(data) != entry['sha256']:
+            raise ValueError(f'{tool} 实物 hash 变化')
         paths = entry['productionPaths']
         for left, right in [(source, accepted), (accepted, entry['tagCommit'])]:
-            assert not git('diff', '--name-only', left, right, '--', *paths), (tool, left, right)
+            if not paths or git('diff', '--name-only', left, right, '--', *paths):
+                raise ValueError(f'{tool} 生产路径缺失或源码不一致')
         fingerprints = []
         for evidence in entry['evidence']:
             raw = Path(evidence['path']).read_bytes()
-            assert p.sha(raw) == evidence['sha256']
+            if p.sha(raw) != evidence['sha256']:
+                raise ValueError(f'{tool} 验收原件 hash 变化')
             fingerprints.append({'id': Path(evidence['path']).name, 'sha256': evidence['sha256'], 'meaning': evidence['meaning']})
         row = {k: entry[k] for k in ['tool', 'platform', 'version', 'sourceCommit', 'tag', 'tagCommit']}
         row.update(binary=str(path), artifactSha256=p.sha(data), thirdParty=[])
@@ -243,29 +262,29 @@ def main():
                 return max(values, key=lambda x: tuple(map(int, x.split('.')))) if values else None
             dependency['symbolRequirements'] = {x: highest(x) for x in ['GLIBC', 'GLIBCXX', 'CXXABI']}
             dependency['systemRequirements'] = ['x64 Linux加载器和所列NEEDED/符号版本；ABI仅必要下限，不是旧发行版验收']
-        if tool in DOTNET:
-            # 读取实际build提交的项目列表，源码目录名称不从当前工作树猜测。
-            entries = git('ls-tree', '-r', '--name-only', source, '--', 'xutils-dotnet/src').splitlines()
-            candidates = [x for x in entries if x.lower().endswith('/' + tool + '.csproj')]
-            if len(candidates) != 1:
-                raise ValueError('实际构建工具项目不唯一')
-            project_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':' + candidates[0]])
+        binding_input = original or entry
+        if project.endswith('.csproj'):
+            project_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':' + project])
             props_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-dotnet/Directory.Build.props'])
-            binding, row['thirdParty'] = dotnet_binding(data, original, platform, project_raw, props_raw)
+            binding, row['thirdParty'] = dotnet_binding(data, binding_input, platform, project_raw, props_raw)
             dependency.update(binding)
-        elif tool in CPP:
+        elif project.endswith('CMakeLists.txt'):
+            if a.vcpkg is None:
+                parser.error('C++ 实物需要 --vcpkg 核对依赖基线')
             dependency['stack'] = 'cpp'
             source_manifest = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/vcpkg.json'])
             lock = p.loads(source_manifest)
             registry_raw = subprocess.check_output(['git', '-C', str(a.vcpkg), 'show', lock['builtin-baseline'] + ':versions/baseline.json'])
             registry = p.loads(registry_raw)['default']
-            cmake_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/apps/' + tool + '/CMakeLists.txt'])
+            cmake_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':' + project])
             cmake = cmake_raw.decode('utf-8-sig')
             assert 'CLI11::CLI11' in cmake and 'nlohmann_json::nlohmann_json' in cmake
             if tool in ('watchfile', 'hashx'):assert 'OpenSSL::Crypto' in cmake
             if tool == 'hashx':assert 'BLAKE3::blake3' in cmake and 'unofficial::sqlite3::sqlite3' in cmake
             if tool == 'encx':assert 'Iconv::Iconv' in cmake
-            row['thirdParty'] = cpp_licenses(original, entry, manifest, a.output)
+            row['thirdParty'] = cpp_licenses(binding_input, entry, manifest, a.output)
+            if not {'cli11', 'nlohmann-json'} <= {item['component'] for item in row['thirdParty']}:
+                raise ValueError('缺少构建目标的 C++ 依赖许可')
             for item in row['thirdParty']:
                 if 'platform' in item and item not in sources:
                     sources.append(copy.deepcopy(item))
@@ -315,10 +334,11 @@ def main():
         row['dependencies'] = dependency
         row['embeddedBuildPaths'] = {'count': len(re.findall(rb'(?:[A-Za-z]:[\\/](?:Projects|Users|Program Files)[ -~]{1,240}|/home/[ -~]{1,240})', data)), 'classification': '原二进制编译器PDB/工程/依赖源码诊断路径，保留原字节，不声称零路径'}
         for item in row['thirdParty']:
-            assert p.sha((a.output / item['file']).read_bytes()) == item['sha256']
-        inputs['artifacts'][inputs['artifacts'].index(original)] = row
-        changed.append({'tool': tool, 'platform': platform, 'oldVersion': original['version'], 'newVersion': row['version'], 'artifactSha256': row['artifactSha256']})
-    assert len({(x['tool'], x['platform']) for x in changed}) == len(changed)
+            if p.sha((a.output / p.safe_name(item['file'])).read_bytes()) != item['sha256']:
+                raise ValueError(f'{tool} 许可原件 hash 变化')
+        current[tool, platform] = row
+        changed.append({'tool': tool, 'platform': platform, 'oldVersion': original['version'] if original else None, 'newVersion': row['version'], 'artifactSha256': row['artifactSha256']})
+    inputs['artifacts'] = list(current.values())
     inputs['sources'] = sources
     (a.output / 'inputs-with-history.json').write_bytes(p.encoded(inputs))
     (a.output / 'delta-preparation.json').write_bytes(p.encoded({'snapshot': manifest['snapshot'], 'implementationSha': git('rev-parse', 'HEAD'), 'generatorSha256': p.sha(Path(__file__).read_bytes()), 'newArtifacts': changed, 'unchangedCurrent': len(inputs['artifacts']) - len(changed), 'manifestSha256': p.sha(a.manifest.read_bytes()), 'originalInputsSha256': p.sha((a.base_materials / 'inputs-with-history.json').read_bytes())}))

@@ -120,7 +120,7 @@ def catalog(path=CATALOG):
 
 
 def ci_checks(paths):
-    """从 Git 差异选取无需产品实物的检查。候选、未知基线和未知工程路径使用完整集合。"""
+    """从 Git 差异选取无需产品实物的检查。未知基线和未知工程路径使用完整集合。"""
     checks, profiles = catalog()
     full = next(p["checks"] for p in profiles if p["id"] == "ci-contract")
     if paths is None:
@@ -141,28 +141,30 @@ def ci_checks(paths):
         "scripts/execution-boundaries.py": "execution-boundaries-contract",
         "scripts/urlx-fuzz.py": "urlx-fuzz-contract",
         "scripts/sync-agent-skills.ps1": "skills-mirror",
+        "scripts/prepare-delta-distribution.py": "distribution-delta",
+        "scripts/xutils-local.py": "xutils-local",
+        "scripts/tests/release-setup.Tests.py": "release-setup xutils-local",
         "scripts/tests/release-package.Tests.py": "release-package ci-contract",
+        "scripts/tests/verify-download.Tests.py": "verify-download delivery candidate",
         "scripts/tests/portable-release.Tests.py": "portable-release verify-download package-index version-diff",
-        "scripts/check-portable.py": "portable-release verify-download ci-contract",
-        "scripts/portable-release.py": "portable-release verify-download package-index ci-contract delivery candidate",
-        "scripts/verify-download.py": "verify-download",
+        "scripts/portable-release.py": "portable-release verify-download package-index ci-contract delivery candidate windows-channel linux-channel",
+        "scripts/verify-download.py": "verify-download delivery candidate windows-channel linux-channel",
         "scripts/package-index.py": "package-index-win package-index-linux package-index version-diff",
         "scripts/win-x64.tsv": "package-index-win package-index",
         "scripts/linux-x64.tsv": "package-index-linux package-index",
-        "distribution.toml": "delivery candidate windows-channel linux-channel reuse",
+        "distribution.toml": "version-source dev ci-contract portable-release delivery candidate windows-channel linux-channel xutils-local",
         "scripts/candidate.py": "candidate delivery",
-        "scripts/delivery.py": "delivery candidate dev",
+        "scripts/delivery.py": "portable-release verify-download delivery candidate dev windows-channel linux-channel",
         "scripts/publish.py": "delivery candidate",
-        "scripts/channels/windows.py": "windows-channel reuse delivery",
-        "scripts/channels/linux.py": "linux-channel reuse delivery",
-        "scripts/channels/reuse.py": "reuse delivery",
+        "scripts/channels/windows.py": "windows-channel delivery",
+        "scripts/channels/linux.py": "linux-channel delivery",
         "scripts/tests/scoop-lifecycle.ps1": "windows-channel delivery",
-        "scripts/tests/apt-lifecycle.sh": "linux-channel delivery reuse",
+        "scripts/tests/apt-lifecycle.sh": "linux-channel delivery",
         "scripts/tests/daily-help.py": "daily-help-contract",
         "scripts/tests/daily-help.json": "daily-help-contract daily-examples-contract",
         "scripts/tests/daily-examples.py": "daily-examples-contract",
         "scripts/tests/go-skip-audit.py": "go-skip-audit-contract",
-        "scripts/channels/privacy.py": "privacy delivery ci-contract build-paths",
+        "scripts/channels/privacy.py": "privacy portable-release delivery ci-contract build-paths",
         "scripts/openssl-runtime-paths.patch": "build-paths privacy",
         "README.md": "delivery", "CHANGELOG.md": "delivery",
     }

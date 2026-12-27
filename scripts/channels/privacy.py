@@ -69,7 +69,7 @@ def inspect_payloads(root: Path) -> None:
     hits = []
     for platform in ("win-x64", "linux-x64"):
         folders = [root / platform / "bin"]
-        if platform == "win-x64":
+        if platform == "win-x64" and (root / platform / "materials/encx").exists():
             folders.append(root / platform / "materials/encx/relink")
         for folder in folders:
             if folder.is_symlink():

@@ -3,7 +3,6 @@ import importlib.util
 import copy
 import contextlib
 import io
-import http.client
 import json
 import os
 import re
@@ -25,9 +24,6 @@ spec.loader.exec_module(ci)
 spec = importlib.util.spec_from_file_location('package_tests', ROOT/'scripts/tests/release-package.Tests.py')
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
-spec = importlib.util.spec_from_file_location('release_gate', ROOT/'scripts/release-gate.py')
-gate = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(gate)
 
 
 @contextlib.contextmanager
@@ -117,13 +113,9 @@ class Contract(unittest.TestCase):
         for compiler in ('CC=gcc-13', 'CXX=g++-13'):
             self.assertIn("'"+compiler.split('=')[1]+"'", setup)
             self.assertLess(setup.index('"'+compiler+'" >> $env:GITHUB_ENV'), setup.index('ci.py cache-plan'))
-        workflows = ROOT/'.github/workflows'
-        self.assertEqual({p.name for p in workflows.iterdir() if p.suffix in ('.yml', '.yaml')},
-                         {'ci.yml', 'candidate.yml'})
         self.assertEqual(daily.split('\non:\n', 1)[1].split('\npermissions:', 1)[0].strip(),
                          'pull_request:\n    branches: [master]')
-        self.assertEqual(manual.split('\non:\n', 1)[1].split('\npermissions:', 1)[0].strip(),
-                         'workflow_dispatch:')
+        self.assertIn('workflow_dispatch:\n    inputs:\n      date:', manual)
         self.assertIn('group: xutils-pr-${{ github.ref }}', daily)
         self.assertIn('cancel-in-progress: true', daily)
         self.assertNotIn('artifact@', daily)
@@ -135,7 +127,6 @@ class Contract(unittest.TestCase):
         self.assertNotIn('  pull_request:', manual)
         self.assertIn('needs: [contract, build, packages, consumer]', manual)
         self.assertIn('python scripts/ci.py gate', manual)
-        self.assertIn('python scripts/ci.py usage', manual)
         for workflow in (daily, manual):
             self.assertIn('run-name:', workflow)
             self.assertIn('contents: read', workflow)
@@ -146,11 +137,7 @@ class Contract(unittest.TestCase):
                               '--clobber', 'secrets.', 'XUTILS_APT_', 'publish.py'):
                 self.assertNotIn(forbidden, workflow)
         self.assertNotIn('continue-on-error:', daily)
-        # 只有用量诊断可不阻断候选；按执行命令定位，不固定步骤的显示名称。
-        optional = [step for step in manual.split('      - ') if 'continue-on-error:' in step]
-        self.assertEqual(len(optional), 1)
-        self.assertIn('        run: python scripts/ci.py usage\n', optional[0])
-        self.assertEqual(re.findall(r'(?m)^(\s*)continue-on-error: *(.*)$', manual), [('        ', 'true')])
+        self.assertNotIn('continue-on-error:', manual)
         self.assertLess(setup.index("foreach ($key in 'TMP', 'TEMP', 'TMPDIR')"), setup.index('bootstrap-vcpkg.bat'))
         self.assertIn("Join-Path $env:RUNNER_TEMP 'xutils-tmp'", setup)
         self.assertIn("go-version: '"+ci.read(ROOT/'scripts/go-quality.json')['goVersion'][2:]+"'", setup)
@@ -158,25 +145,24 @@ class Contract(unittest.TestCase):
     def test_only_required_payloads_cross_jobs(self):
         manual = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         steps = [s for s in manual.split('      - ') if 'uses: actions/upload-artifact@' in s]
-        self.assertEqual(len(steps), 3)
+        self.assertEqual(len(steps), 2)
+        self.assertIn('name: native-${{ matrix.rid }}', steps[0])
+        self.assertIn('retention-days: 1', steps[0])
+        self.assertIn('name: release', steps[1])
+        self.assertIn('retention-days: 7', steps[1])
         for step in steps:
-            self.assertIn('retention-days: 1', step)
             self.assertIn('if-no-files-found: error', step)
+            self.assertIn('overwrite: true', step)
             self.assertNotIn('evidence/', step)
         consumer = manual.split('  consumer:', 1)[1].split('  required:', 1)[0]
-        for forbidden in ('actions/checkout@', 'setup-go@', 'setup-dotnet@', 'actions/cache@', 'pattern:'):
-            self.assertNotIn(forbidden, consumer)
-        self.assertIn('name: native-${{ matrix.rid }}', consumer)
-        self.assertIn('name: portable-${{ matrix.rid }}', consumer)
-        self.assertEqual(consumer.count('actions/download-artifact@'), 2)
-        self.assertLess(consumer.index('sha(manifest)'), consumer.index('check-portable.py'))
+        self.assertIn('actions/checkout@', consumer)
+        self.assertIn('name: release', consumer)
+        self.assertEqual(consumer.count('actions/download-artifact@'), 1)
+        self.assertNotIn('native-', consumer)
 
-    def test_known_history_is_distinct_and_three_stacks(self):
-        self.assertEqual(set(ci.HISTORY), {'whichx', 'retryx', 'proctree'})
-        for tool, (version, sha) in ci.HISTORY.items():
-            self.assertRegex(sha, r'^[0-9a-f]{40}$')
-            subprocess.run(['git', 'cat-file', '-e', sha+'^{commit}'], cwd=ROOT, check=True)
-        self.assertEqual(len(ci.DOTNET)+len(ci.GO)+len(ci.CPP), 30)
+    def test_registered_and_discovered_tools_match(self):
+        self.assertEqual(set(ci.DOTNET) | ci.GO | ci.CPP, ci.versions.TOOLS)
+        self.assertEqual(len(ci.DOTNET)+len(ci.GO)+len(ci.CPP), len(ci.versions.TOOLS))
 
     def test_tags_never_enter_ci_even_when_well_formed(self):
         for ref in ('refs/tags/xutils-v2026.12.12', 'refs/tags/pathx-v0.1.0', 'refs/tags/win-x64-a',
@@ -188,17 +174,13 @@ class Contract(unittest.TestCase):
     def test_portable_is_built_and_consumed_on_both_platforms(self):
         text = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
         packages = text.split('  packages:', 1)[1].split('  consumer:', 1)[0]
-        self.assertLess(packages.index('ci.py tamper-check'), packages.index('portable-release.py'))
-        self.assertLess(packages.index('check-portable.py'), packages.index('upload-artifact@'))
-        self.assertIn('--output tamper-evidence --bundle bundle', packages)
-        for rid in ci.p.PLATFORMS:
-            self.assertIn(f'portable/xutils-portable-{rid}.zip', packages)
-        self.assertIn('portable/SHA256SUMS', packages)
-        self.assertNotIn('distribution-index', text)
+        self.assertLess(packages.index('ci.py aggregate'), packages.index('delivery.py prepare'))
+        self.assertLess(packages.index('delivery.py prepare'), packages.index('upload-artifact@'))
+        self.assertIn('sha256sum release/SHA256SUMS', packages)
         consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
-        for marker in ('check-portable.py', '--smoke', '--index-sha256', '--sums-sha256', 'consume-distribution.py'):
+        for marker in ('delivery.py check', '--smoke', '--sums-sha256', 'needs.packages.outputs.sums',
+                       '--commit "${{ github.sha }}"'):
             self.assertIn(marker, consumer)
-        self.assertEqual(consumer.count('--native-only'), 2)
         self.assertEqual(text.count('fromJSON(needs.contract.outputs.platforms)'), 2)
 
     @unittest.skipUnless(shutil.which('pwsh'), '需要 PowerShell 7')
@@ -235,7 +217,7 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '未通过'):
             ci.check_smoke(report)
 
-    def test_all_thirty_source_versions_parse(self):
+    def test_all_source_versions_parse(self):
         for tool in set(ci.DOTNET)|ci.GO|ci.CPP:
             with self.subTest(tool=tool):
                 self.assertRegex(ci.source_version(tool), r'^\d+\.\d+\.\d+$')
@@ -315,13 +297,10 @@ class Contract(unittest.TestCase):
                 version = ci.source_version(tool)
                 rows.append(dict(tool=tool, platform=rid, version=version, sourceCommit=sha,
                                  historical=False, package=f'packages/{tool}-{version}-{rid}.zip'))
-            for tool, (version, source) in ci.HISTORY.items():
-                rows.append(dict(tool=tool, platform=rid, version=version, sourceCommit=source,
-                                 historical=True, package=f'historical-upgrade-fixtures/{tool}-{version}-{rid}.zip'))
         ci.validate_collection(rows, sha)
         mutations = [(0, 'tool', 'unknownx'), (0, 'sourceCommit', 'b'*40),
-                     (0, 'package', '../outside.zip'), (30, 'sourceCommit', 'c'*40),
-                     (30, 'version', '9.9.9'), (30, 'historical', 'true')]
+                     (0, 'package', '../outside.zip'), (-1, 'historical', True),
+                     (-1, 'version', '9.9.9'), (-1, 'historical', 'true')]
         for i, key, value in mutations:
             bad = copy.deepcopy(rows); bad[i][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
@@ -332,6 +311,18 @@ class Contract(unittest.TestCase):
         bad[0]['package'] = f'packages/{bad[0]["tool"]}-99.0.0-{bad[0]["platform"]}.zip'
         with self.assertRaisesRegex(ValueError, '源码声明'):
             ci.validate_collection(bad, sha)
+
+    def test_new_tool_needs_only_its_current_build_on_each_platform(self):
+        tools = ci.versions.TOOLS | {'newtool'}
+        sha = 'a'*40
+        rows = [dict(tool=t, platform=rid, version='1.0.0', sourceCommit=sha,
+                     historical=False, package=f'packages/{t}-1.0.0-{rid}.zip')
+                for t in tools for rid in ci.p.PLATFORMS]
+        with patch.object(ci.versions, 'TOOLS', tools), patch.object(ci, 'source_version', return_value='1.0.0'):
+            ci.validate_collection(rows, sha)
+            for wrong in (rows[:-1], rows + [rows[0]], rows[:-1] + [rows[0]]):
+                with self.assertRaises(ValueError):
+                    ci.validate_collection(wrong, sha)
 
     def test_real_pr_diff_rename_and_unreachable_base(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(ci, 'ROOT', Path(temp)):
@@ -801,6 +792,11 @@ class PipelinePlanning(unittest.TestCase):
             return ci.pipeline_plan('workflow_dispatch', ref, 'owner/xutils', certification=certification)
         candidate = manual('refs/heads/master')
         self.assertTrue(candidate['full'])
+        full = ci.module('regression').ci_checks(None)
+        independent = {'windows-channel', 'linux-channel', 'package-index-win', 'package-index-linux',
+                       'package-index', 'version-diff', 'distribution-delta', 'release-setup', 'xutils-local'}
+        self.assertTrue(independent <= set(full))
+        self.assertEqual(candidate['checks'], [name for name in full if name not in independent])
         self.assertNotEqual(self.plan()['concurrencyGroup'], candidate['concurrencyGroup'])
         with self.assertRaises(ValueError):
             manual('refs/heads/master', 'contract')
@@ -811,8 +807,9 @@ class PipelinePlanning(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ci.pipeline_plan('pull_request', ref, 'owner/xutils',
                                  head_repository='owner/xutils', head_ref='feature')
-            with self.assertRaises(ValueError):
-                manual(ref)
+        self.assertTrue(manual('refs/heads/dev')['full'])
+        with self.assertRaises(ValueError):
+            manual('refs/tags/pathx-v0.1.0')
         for invalid in ('release', 'portable', 'candidate'):
             with self.assertRaises(ValueError):
                 self.plan(certification=invalid)
@@ -918,7 +915,7 @@ class PipelinePlanning(unittest.TestCase):
                 ci.contract_checks(dict(targets=[], checks=[], full=False), ['AGENTS.md'])
                 run.assert_not_called()
 
-    def test_only_source_master_can_start_candidate(self):
+    def test_source_repo_accepts_retries_and_visibility_changes(self):
         import tomllib
         cfg = tomllib.loads((ROOT/'distribution.toml').read_text('utf-8'))
         good = dict(id=cfg['source_id'], owner=dict(id=cfg['owner_id']),
@@ -927,18 +924,16 @@ class PipelinePlanning(unittest.TestCase):
                                   CERTIFICATION='candidate', GITHUB_EVENT_PATH='fixture',
                                   GITHUB_OUTPUT=None, GITHUB_RUN_ATTEMPT='1'),
               patch.object(ci, 'contract_checks') as checks, patch('builtins.print')):
-            for changes in ({'id': 1}, {'owner':{'id':1}}, {'fork':True}, {'private':None}, {'full_name':'copy/x'}):
+            for changes in ({'id': 1}, {'owner':{'id':1}}, {'fork':True}, {'full_name':'copy/x'}):
                 with patch.object(ci, 'read', return_value={'repository': good | changes}), self.assertRaises(ValueError):
                     ci.main(['route', '--check'])
-            with patch.object(ci, 'read', return_value={'repository':good}):
-                with changed_environment(GITHUB_RUN_ATTEMPT='2'), self.assertRaises(ValueError):
+            checks.assert_not_called()
+            for attempt, private in (('1', True), ('2', True), ('3', False)):
+                with changed_environment(GITHUB_RUN_ATTEMPT=attempt), \
+                        patch.object(ci, 'read', return_value={'repository':good | {'private':private}}):
                     ci.main(['route', '--check'])
-                checks.assert_not_called()
-                ci.main(['route', '--check'])
-                self.assertTrue(checks.call_args.args[0]['full'])
-            with patch.object(ci, 'read', return_value={'repository':good | {'private':False}}):
-                ci.main(['route', '--check'])
-                self.assertEqual(checks.call_count, 2)
+                    self.assertTrue(checks.call_args.args[0]['full'])
+            self.assertEqual(checks.call_count, 3)
 
     def test_contract_report_missing_or_skipped_check_is_fatal(self):
         with (tempfile.TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)),
@@ -954,27 +949,6 @@ class PipelinePlanning(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 1)
             with self.assertRaises(subprocess.CalledProcessError):
                 ci.contract_checks(plan, [])
-
-    def test_usage_is_diagnostic_and_never_a_gate(self):
-        jobs = dict(jobs=[dict(name='Linux', started_at='2026-12-19T08:00:00Z',
-                               completed_at='2026-12-19T08:03:00Z')])
-        artifacts = dict(artifacts=[dict(size_in_bytes=2**28)])
-        with (changed_environment(GITHUB_REPOSITORY='owner/xutils', GITHUB_RUN_ID='123', GH_TOKEN='fixture'),
-              patch.object(ci.urllib.request, 'urlopen', side_effect=[io.BytesIO(json.dumps(x).encode())
-                                                                    for x in (jobs, artifacts)]),
-              patch.object(ci, 'summary') as summary):
-            ci.usage()
-            self.assertIn('180 秒', summary.call_args.args[0])
-            self.assertIn('6.00 GiB', summary.call_args.args[0])
-        for failure in (OSError('offline'), http.client.IncompleteRead(b'partial', 100)):
-            with (self.subTest(error=type(failure).__name__),
-                  changed_environment(GITHUB_REPOSITORY='owner/xutils', GITHUB_RUN_ID='123', GH_TOKEN='fixture'),
-                  patch.object(ci.urllib.request, 'urlopen', side_effect=failure) as network,
-                  patch.object(ci, 'summary') as summary, patch('builtins.print') as output):
-                ci.usage()
-                network.assert_called_once()
-                summary.assert_not_called()
-                self.assertIn('::warning::', output.call_args.args[0])
 
     def test_dotnet_publish_keeps_aot_and_omits_windows_native_pdb_paths(self):
         build = ci.Build.__new__(ci.Build)
@@ -1070,16 +1044,18 @@ class StartupDiagnostics(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             build = self.build(temp)
             binary = Path(temp)/'whichx'
+            build.native = Path(temp)/'native'
+            build.native.mkdir()
             binary.write_bytes('仅测试包身份；不是真实产品'.encode())
             build.last_seconds = .1268246
             build.last_timing = dict(totalSeconds=.1268246, errors=[dict(source='GetProcessTimes', message='合成失败')])
             build.commands.append(dict(seconds=build.last_seconds, startupTiming=build.last_timing,
                                        stdoutSha256=ci.p.sha(b''), stderrSha256=ci.p.sha(b'')))
-            with patch.object(build, 'run', return_value='whichx 0.6.5'), \
+            with patch.object(build, 'run', return_value='whichx '+ci.source_version('whichx')), \
                  patch.object(build, 'net_licenses', return_value=([], {})), \
                  patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={'symbolVersions': []}):
                 with self.assertRaisesRegex(ValueError, '超100ms预算'):
-                    build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+                    build.package('whichx', binary)
 
     def test_original_process_failure_survives_diagnostic_failure(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1149,7 +1125,7 @@ class PerformanceModes(unittest.TestCase):
                 build.last_seconds = seconds
                 build.last_timing = dict(totalSeconds=seconds, popenSeconds=.001, waitSeconds=seconds-.001,
                                          parentCpuSeconds=0, errors=errors or [])
-                raw = b'whichx 0.6.5\n'
+                raw = ('whichx '+ci.source_version('whichx')+'\n').encode()
                 build.commands.append(dict(command=[str(binary), '--version'], cwd=str(ROOT), exitCode=0,
                                            seconds=seconds, startupTiming=build.last_timing,
                                            stdoutSha256=ci.p.sha(raw), stderrSha256=ci.p.sha(b'')))
@@ -1166,7 +1142,7 @@ class PerformanceModes(unittest.TestCase):
         # 仅模拟外部依赖采集与执行；真实执行Build.package、p.build及包读取，不能绕过性能路由。
         with patch.object(build, 'net_licenses', return_value=([], {})), \
              patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={'symbolVersions': []}):
-            build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+            build.package('whichx', binary)
 
     @unittest.skipIf(ci.WIN, 'Linux 候选')
     def test_packaging_rejects_incompatible_elf_before_writing_package(self):
@@ -1174,7 +1150,7 @@ class PerformanceModes(unittest.TestCase):
             build, binary = self.prepare(Path(tmp), None, 0.01)
             with patch.object(ci.d, 'elf', return_value={'symbolVersions': ['GLIBCXX_3.4.34']}), \
                  self.assertRaisesRegex(ValueError, 'whichx.*GLIBCXX_3.4.34'):
-                build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+                build.package('whichx', binary)
             self.assertFalse(build.rows)
 
     def test_explicit_cli_mode_defaults_strict_and_workflow_opts_in(self):
@@ -1215,7 +1191,7 @@ class PerformanceModes(unittest.TestCase):
             self.assertEqual(report['startupTiming']['totalSeconds'], .1848528)
             self.assertEqual(performance['runner']['RUNNER_ENVIRONMENT'], 'github-hosted')
             self.assertEqual(ci.read(build.logs/report['startupEvidence'])['performance'], performance)
-            self.assertEqual((build.logs/report['stdout']).read_bytes(), b'whichx 0.6.5\n')
+            self.assertEqual((build.logs/report['stdout']).read_bytes(), ('whichx '+ci.source_version('whichx')+'\n').encode())
             self.assertEqual(output.getvalue().count('::warning '), 1)
             self.assertIn('184.8528ms >= 100ms', output.getvalue())
             self.assertNotIn('untrusted', output.getvalue())
@@ -1259,90 +1235,31 @@ class PerformanceModes(unittest.TestCase):
                     with contextlib.redirect_stdout(output), self.assertRaisesRegex((RuntimeError, ValueError), expected):
                         self.package(build, binary)
                 self.assertEqual(build.rows, [])
-                self.assertFalse(list((build.bundle/'historical-upgrade-fixtures').glob('*.zip')))
+                self.assertEqual(list((build.bundle/'packages').iterdir()), [])
                 self.assertNotIn('::warning', output.getvalue())
 
 
-class RemoteReleaseTagTests(unittest.TestCase):
-    repo = 'example/xutils'
-    tag = 'pathx-v0.1.0'
-    commit = 'a'*40
-    outer = '1'*40
-    inner = '2'*40
-
-    def documents(self):
-        return {
-            f'repos/{self.repo}/git/ref/tags/{self.tag}': dict(ref='refs/tags/'+self.tag, object=dict(type='tag', sha=self.outer)),
-            f'repos/{self.repo}/git/tags/{self.outer}': dict(sha=self.outer, tag=self.tag, object=dict(type='commit', sha=self.commit)),
-        }
-
-    def check(self, documents):
-        return gate.remote_tag(self.repo, self.tag, self.commit, lambda endpoint:documents[endpoint])
-
-    def test_exact_remote_annotated_commit(self):
-        self.assertEqual(self.check(self.documents())['commit'], self.commit)
-        documents = self.documents()
-        documents[f'repos/{self.repo}/git/tags/{self.outer}']['object'] = dict(type='tag', sha=self.inner)
-        documents[f'repos/{self.repo}/git/tags/{self.inner}'] = dict(sha=self.inner, tag='nested', object=dict(type='commit', sha=self.commit))
-        self.assertEqual(len(self.check(documents)['chain']), 2)
-
-    def test_moved_remote_tag_blocks_release(self):
-        documents = self.documents()
-        documents[f'repos/{self.repo}/git/tags/{self.outer}']['object']['sha'] = 'b'*40
-        with self.assertRaisesRegex(ValueError, '已移动'):
-            self.check(documents)
-
-    def test_lightweight_and_unknown_objects_rejected(self):
-        documents = self.documents()
-        documents[f'repos/{self.repo}/git/ref/tags/{self.tag}']['object'] = dict(type='commit', sha=self.commit)
-        with self.assertRaisesRegex(ValueError, '轻量'):
-            self.check(documents)
-        documents = self.documents()
-        documents[f'repos/{self.repo}/git/tags/{self.outer}']['object']['type'] = 'tree'
-        with self.assertRaisesRegex(ValueError, '未知'):
-            self.check(documents)
-
-    def test_remote_tag_cycle_rejected(self):
-        documents = self.documents()
-        documents[f'repos/{self.repo}/git/tags/{self.outer}']['object'] = dict(type='tag', sha=self.inner)
-        documents[f'repos/{self.repo}/git/tags/{self.inner}'] = dict(sha=self.inner, tag='nested', object=dict(type='tag', sha=self.outer))
-        with self.assertRaisesRegex(ValueError, '循环'):
-            self.check(documents)
-
-    def test_suite_binds_every_package_to_this_build_and_tag(self):
-        tag = 'xutils-v2026.12.12'
-        rows = [dict(tool=t, platform=rid, sourceCommit=self.commit, version='1.0.0',
-                     package=t+rid, sha256='c'*64, historical=False)
-                for t in set(ci.DOTNET)|ci.GO|ci.CPP for rid in ci.p.PLATFORMS]
-        proof = dict(suiteTag=tag, ciSourceSha=self.commit, historicalUpgradeFixture=False)
-        def package(*args, **kwargs):
-            return dict(releaseKind='candidate'), {'provenance.json':ci.p.encoded(proof)}, 'c'*64
-        with tempfile.TemporaryDirectory() as temp, patch.object(gate.p, 'read_package', package):
-            folder = Path(temp)
-            (folder/'index.json').write_bytes(b'{}')
-            check = lambda: gate.verified_suite(folder, dict(artifacts=rows), tag, self.commit)
-            self.assertEqual(len(check()['versions']), 30)
-            for key, bad in [('suiteTag', None), ('ciSourceSha', 'd'*40), ('historicalUpgradeFixture', True)]:
-                with patch.dict(proof, {key:bad}), self.assertRaises(ValueError):
-                    check()
-            with patch.dict(rows[-1], version='2.0.0'), self.assertRaises(ValueError):
-                check()
-            rows.pop()
-            with self.assertRaises(ValueError):
-                check()
-
-    def test_candidate_packages_cannot_be_formal_release(self):
-        with tempfile.TemporaryDirectory() as temp:
-            bundle = Path(temp)
-            (bundle/'index.json').write_text('{}', encoding='utf-8')
-            rows = [dict(tool='pathx', version='0.1.0', tag=self.tag, platform=rid, historical=False,
-                         sourceCommit=self.commit, tagCommit=self.commit, package=rid+'.zip', sha256='b'*64)
-                    for rid in ('win-x64', 'linux-x64')]
-            with patch.object(gate.p, 'verify_bundle', return_value=dict(artifacts=rows)), patch.object(gate.p, 'read_package', return_value=(dict(releaseKind='candidate'), {}, 'b'*64)):
-                with self.assertRaisesRegex(ValueError, '候选包'):
-                    gate.verified_release(bundle, self.tag, self.commit)
-            with patch.object(gate.p, 'verify_bundle', return_value=dict(artifacts=rows)), patch.object(gate.p, 'read_package', return_value=(dict(releaseKind='release'), {}, 'b'*64)):
-                self.assertEqual(len(gate.verified_release(bundle, self.tag, self.commit)['assets']), 2)
+class PackagingTests(unittest.TestCase):
+    def test_windows_bundled_runtime_uses_actual_license_and_bytes(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(ci, 'WIN', True), \
+                patch.object(ci, 'RID', 'win-x64'), patch.object(ci, 'EXT', '.exe'):
+            root = Path(temp)
+            build = ci.Build(root/'build')
+            exe = root/'watchfile.exe'
+            exe.write_bytes(fixtures.binary(ci.RID))
+            dll = bytearray(exe.read_bytes())
+            dll[103] = 0x20
+            name = 'libcrypto-3-x64.dll'
+            license = build.license('openssl', '3.6.1#2', b'test', 'https://example.invalid/')
+            build.last_seconds = .001
+            build.last_timing = dict(totalSeconds=.001, errors=[])
+            with (patch.object(build, 'run', return_value='watchfile '+ci.source_version('watchfile')),
+                  patch.object(build, 'cpp_licenses', return_value=([license], [])),
+                  patch.object(ci.d, 'pe', return_value={'imports': [dict(library=name.upper())]})):
+                build.package('watchfile', exe, extras={name:bytes(dll)})
+            _, payload, _ = ci.p.read_package(build.bundle/build.rows[0]['package'])
+            self.assertEqual(ci.p.loads(payload['dependencies.json'])['bundledRuntime'],
+                             [dict(file=name, version=license['version'], sha256=ci.p.sha(dll))])
 
     def test_bundle_hash_identity_and_negative_control(self):
         obj = fixtures.PackageTests(); obj.setUp()
@@ -1352,23 +1269,23 @@ class RemoteReleaseTagTests(unittest.TestCase):
             meta, _, _ = ci.p.read_package(target)
             row = {k:meta[k] for k in ('tool', 'version', 'platform', 'sourceCommit', 'tag', 'tagCommit', 'artifactSha256')}
             row.update(package='packages/'+target.name, sha256=ci.p.sha(target.read_bytes()), historical=False)
-            ci.finish_bundle(bundle, [row], 1, 0)
-            self.assertEqual(ci.p.verify_bundle(bundle, current=1, historical=0)['currentPackages'], 1)
+            ci.finish_bundle(bundle, [row])
+            self.assertEqual(ci.p.verify_packages(bundle, current=1, historical=0)['currentPackages'], 1)
             original = (bundle/'index.json').read_bytes()
             value = ci.p.loads(original); value['artifacts'][0]['sourceCommit'] = 'c'*40
             (bundle/'index.json').write_bytes(ci.p.encoded(value))
             with self.assertRaises(ValueError):
-                ci.p.verify_bundle(bundle, current=1, historical=0)
+                ci.p.verify_packages(bundle, current=1, historical=0)
             # 即使同步索引hash，来源与真实包不一致仍拒绝。
             sums = (bundle/'SHA256SUMS').read_text().replace(ci.p.sha(original), ci.p.sha((bundle/'index.json').read_bytes()))
             (bundle/'SHA256SUMS').write_text(sums)
             with self.assertRaises(ValueError):
-                ci.p.verify_bundle(bundle, current=1, historical=0)
+                ci.p.verify_packages(bundle, current=1, historical=0)
             (bundle/'index.json').write_bytes(original)
-            ci.finish_bundle(bundle, [row], 1, 0)
+            ci.finish_bundle(bundle, [row])
             target.write_bytes(target.read_bytes()+b'F10 tampered')
             with self.assertRaises(ValueError):
-                ci.p.verify_bundle(bundle, current=1, historical=0)
+                ci.p.verify_packages(bundle, current=1, historical=0)
         finally:
             obj.doCleanups()
 
@@ -1380,11 +1297,9 @@ class PackageTamperControlTests(unittest.TestCase):
         for rid in ('win-x64', 'linux-x64'):
             bundle = inputs/rid/'bundle'
             (bundle/'packages').mkdir(parents=True)
-            (bundle/'historical-upgrade-fixtures').mkdir()
             rows = []
-            items = [(tool, ci.source_version(tool), sha, False) for tool in sorted(set(ci.DOTNET)|ci.GO|ci.CPP)]
-            items += [(tool, version, source, True) for tool, (version, source) in ci.HISTORY.items()]
-            for tool, version, source, historic in items:
+            for tool in sorted(ci.versions.TOOLS):
+                version, source = ci.source_version(tool), sha
                 exe = tool+('.exe' if rid == 'win-x64' else '')
                 binary = fixtures.binary(rid)+tool.encode()
                 meta = dict(format=2, tool=tool, version=version, platform=rid, sourceCommit=source,
@@ -1397,76 +1312,44 @@ class PackageTamperControlTests(unittest.TestCase):
                 if tool == 'encx' and rid == 'win-x64':
                     payload.update({name:b'fixture' for name in ci.p.RELINK})
                 if tool == 'watchfile' and rid == 'win-x64':
-                    payload['libcrypto-3-x64.dll'] = b'fixture'
-                relative = ('historical-upgrade-fixtures' if historic else 'packages')+f'/{tool}-{version}-{rid}.zip'
+                    name = 'libcrypto-3-x64.dll'
+                    dll = bytearray(fixtures.binary(rid))
+                    dll[103] = 0x20
+                    payload[name] = bytes(dll)
+                    payload['licenses/openssl.txt'] = b'fixture'
+                    payload['third-party.json'] = ci.p.encoded([
+                        dict(file='licenses/openssl.txt', component='openssl', version='1.2.3', sha256=ci.p.sha(b'fixture'))])
+                    payload['dependencies.json'] = ci.p.encoded(dict(imports=[dict(library=name)],
+                        bundledRuntime=[dict(file=name, version='1.2.3', sha256=ci.p.sha(dll))]))
+                relative = f'packages/{tool}-{version}-{rid}.zip'
                 digest = ci.p.build(meta, payload, bundle/relative)
                 rows.append(dict(tool=tool, version=version, platform=rid, sourceCommit=source, tag=meta['tag'],
-                                 tagCommit=None, artifactSha256=meta['artifactSha256'], package=relative, sha256=digest, historical=historic))
-            ci.finish_bundle(bundle, rows, 30, 3)
+                                 tagCommit=None, artifactSha256=meta['artifactSha256'], package=relative, sha256=digest, historical=False))
+            ci.finish_bundle(bundle, rows)
         return inputs
 
-    def test_real_aggregate_subprocess_hash_rejection_and_clean_recheck(self):
-        # 单元夹具验证编排；Actions中本入口必须使用同轮原生构建的真实66包，不能用这些合成头。
+    def test_aggregate_rejects_modified_package_before_creating_output(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             inputs = self.create_inputs(root)
-            evidence = root/'evidence'
             output = root/'bundle'
-            ci.main(['tamper-check', '--inputs', str(inputs), '--output', str(evidence), '--bundle', str(output)])
-            self.assertEqual(ci.p.verify_bundle(output)['currentPackages'], 60)
-            with self.assertRaisesRegex(ValueError, '新目录'):
-                ci.tamper_check(inputs, root/'ignored', bundle=output)
-            self.check_detached(output, inputs, root)
-            report = ci.read(evidence/'report.json')
-            self.assertTrue(report['ok'])
-            self.assertEqual([row['exitCode'] for row in report['commands']], [0, 1, 0])
-            self.assertTrue(report['badPackageResult']['hashMismatch'])
-            self.assertTrue(report['badPackageResult']['noPublishableIndex'])
-            self.assertTrue(report['originalInputsUnchanged'])
-            self.assertEqual(report['cleanIndexSha256Before'], report['cleanIndexSha256After'])
-            self.assertNotEqual(report['tamper']['originalPackageSha256'], report['tamper']['badPackageSha256'])
-
-    def check_detached(self, output, inputs, root):
-        # 按工作流实际使用的清单校验片段验证篡改和附加脚本在执行前被拒绝。
-        import textwrap
-        source = (ROOT/'.github/workflows/candidate.yml').read_text(encoding='utf-8')
-        code = textwrap.dedent(source.split('shell: python', 1)[1].split('run: |', 1)[1].split('      - name:', 1)[0])
-        for rid in ci.p.PLATFORMS:
-            folder = root / rid
-            native = folder / 'bundle'
-            shutil.copytree(inputs/rid/'bundle', native)
-            digest = ci.p.sha((native/'SHA256SUMS').read_bytes())
-            def verify():
-                with changed_environment(NATIVE_SHA=digest, RUNNER_TEMP=str(folder)):
-                    exec(code, {})
-            verify()
-            (native/'extra.py').write_bytes(b'unknown')
-            with self.assertRaises(SystemExit):
-                verify()
-            (native/'extra.py').unlink()
-            (native/'check-portable.py').write_bytes(b'changed')
-            with self.assertRaises(SystemExit):
-                verify()
-            (native/'SHA256SUMS').write_bytes(b'changed')
-            with self.assertRaises(SystemExit):
-                verify()
-
-    def test_bad_acceptance_or_unrelated_failure_never_passes_control(self):
-        real_run = subprocess.run
-        for code, stderr in ((0, b''), (1, b'unrelated failure')):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                inputs = self.create_inputs(root)
-                evidence = root/'evidence'
-                def run(command, **kwargs):
-                    if '--inputs' in command and 'bad-inputs' in command[command.index('--inputs')+1]:
-                        return subprocess.CompletedProcess(command, code, b'', stderr)
-                    return real_run(command, **kwargs)
-                with patch.object(ci.subprocess, 'run', side_effect=run):
-                    with self.assertRaisesRegex(ValueError, '明确hash拒绝'):
-                        ci.tamper_check(inputs, evidence, bundle=root/'bundle')
-                self.assertFalse((root/'bundle').exists())
-                self.assertFalse(ci.read(evidence/'report.json')['ok'])
+            ci.main(['aggregate', '--inputs', str(inputs), '--output', str(output)])
+            total = len(ci.versions.TOOLS) * len(ci.p.PLATFORMS)
+            verified = ci.p.verify_packages(output, current=total, historical=0)
+            self.assertEqual(verified['currentPackages'], total)
+            self.assertEqual({f.name for f in output.iterdir()}, {'packages', 'LICENSE', 'index.json', 'SHA256SUMS'})
+            with self.assertRaisesRegex(ValueError, '离线包缺少'):
+                ci.p.verify_bundle(output)
+            self.assertEqual(verified['companions']['LICENSE'], ci.p.sha((ROOT/'LICENSE').read_bytes()))
+            portable = ci.module('portable-release')
+            rows, license_data = portable.verified_inputs(output)
+            self.assertEqual(len(rows), total)
+            self.assertEqual(license_data, (ROOT/'LICENSE').read_bytes())
+            target = next(inputs.rglob('*.zip'))
+            target.write_bytes(target.read_bytes()+b'tampered')
+            with self.assertRaisesRegex(ValueError, 'hash'):
+                ci.aggregate(inputs, root/'bad')
+            self.assertFalse((root/'bad').exists())
 
 
 if __name__ == '__main__':

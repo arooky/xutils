@@ -9,16 +9,19 @@ import os
 from pathlib import Path
 import re
 import runpy
-import stat
+import shutil
+import sys
 import subprocess
 from tempfile import TemporaryDirectory
 import zlib
 
 
-TOOLS = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'version-index.py'))['TOOLS']
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import delivery
+
 BINARY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'binary-dependencies.py'))
 VERSION = r'[0-9]+\.[0-9]+\.[0-9]+'
-KEYRING = 'xutils.gpg'
+GPG = ('gpg', '--no-options', '--batch')
 
 
 def run(*args, cwd=None, env=None):
@@ -26,75 +29,41 @@ def run(*args, cwd=None, env=None):
                           env=dict(os.environ, LC_ALL='C.UTF-8', SOURCE_DATE_EPOCH='0', **(env or {}))).stdout
 
 
-def signing_key():
-    home = Path(os.environ.get('GNUPGHOME', ''))
-    fingerprint = os.environ.get('XUTILS_APT_FINGERPRINT', '').upper()
-    if (not home.is_absolute() or home.is_symlink() or not home.is_dir()
-            or stat.S_IMODE(home.stat().st_mode) != 0o700 or home.stat().st_uid != os.geteuid()
-            or not re.fullmatch('[0-9A-F]{40}', fingerprint)):
-        raise ValueError('需要显式指定权限为 0700 的私有 GNUPGHOME 和 XUTILS_APT_FINGERPRINT 完整指纹')
-    gpg = ['gpg', '--no-options', '--homedir', home, '--batch', '--no-tty']
-    records = run(*gpg, '--with-colons', '--list-secret-keys', fingerprint).decode().splitlines()
-    primary = next((row.split(':')[9] for row in records if row.startswith('fpr:')), None)
-    if primary != fingerprint:
-        raise ValueError('APT 主密钥指纹不符')
-    return gpg, fingerprint
+def signing_key(selector):
+    # 用维护者本机的 GPG 密钥签署，拒绝一个名称匹配多个密钥。
+    rows = run(*GPG, '--with-colons', '--list-secret-keys', '--', selector).decode().splitlines()
+    if sum(line.startswith('sec:') for line in rows) != 1:
+        raise ValueError('请用 --key 指定唯一的 GPG 签名密钥')
+    return next(line.split(':')[9] for line in rows if line.startswith('fpr:'))
 
 
-def validate(payload, config):
-    if (not re.fullmatch(VERSION, config['suite_version'])
-            or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[\w.-]+)*', config['site_url'])
-            or not re.fullmatch('[A-Za-z0-9-]+', config['publisher'])):
-        raise ValueError('套件版本、站点 URL 或发布者不合法')
-    manifest = json.loads((payload / 'versions.json').read_bytes())
-    rows = manifest['tools']
-    if (manifest.get('format') != 1 or manifest['platform'] != 'linux-x64'
-            or len(rows) != len(TOOLS) or {row['tool'] for row in rows} != TOOLS):
-        raise ValueError('须使用完整的 Linux x64 便携包')
-    for row in rows:
-        if not re.fullmatch(VERSION, row['version']) or row['executable'] != 'bin/' + row['tool']:
-            raise ValueError('工具版本或程序路径错误')
-    return sorted(rows, key=lambda row: row['tool'])
-
-
-def files_for(payload, row):
-    tool = row['tool']
-    executable = (payload / row['executable']).read_bytes()
-    if hashlib.sha256(executable).hexdigest() != row['artifactSha256']:
-        raise ValueError(f'{tool} 程序哈希不匹配')
-    base = f'materials/{tool}'
-    materials = payload / base
-    manifest = {'format': 1, 'platform': 'linux-x64', 'tools': [row]}
-    git_note = "请先安装 Git 并用 `git --version` 确认当前终端可以找到它。\n" if tool in ('gitrecent', 'gitwhy') else ""
-    docs = {'LICENSE': (payload / 'LICENSE').read_bytes(),
-            'versions.json': (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode(),
-            'README.zh-CN.md': f"""# {tool} {row['version']}（Linux x64）
+def readme(tool, version):
+    return f"""# {tool} {version}（Linux x64）
 
 用 APT 安装后，在终端运行以下命令。
 
     {tool} --version
     {tool} --help
 
-{git_note}系统要求、第三方来源和许可见 {base}/。项目许可见 copyright。
-versions.json 记录可执行文件和原发布包的来源及哈希。
-""".encode()}
-    licenses = json.loads((materials / 'third-party.json').read_bytes())
-    files = {'dependencies.json', 'third-party.json'}
-    if not docs['LICENSE'].strip() or not licenses:
+系统要求、第三方来源和许可见 materials/{tool}/。项目许可见 copyright。
+versions.json 记录可执行文件的来源及哈希。
+""".encode()
+
+
+def files_for(payload, row):
+    tool = row['tool']
+    executable = (payload / row['path']).read_bytes()
+    if hashlib.sha256(executable).hexdigest() != row['sha256']:
+        raise ValueError(f'{tool} 程序哈希不匹配')
+    base = f'materials/{tool}'
+    manifest = {'platform': 'linux-x64', 'tools': [row]}
+    docs = {'LICENSE': (payload / 'LICENSE').read_bytes(),
+            'versions.json': (json.dumps(manifest, ensure_ascii=False, indent=2) + '\n').encode(),
+            'README.zh-CN.md': readme(tool, row['version'])}
+    if not docs['LICENSE'].strip():
         raise ValueError('单品许可材料缺失')
-    for item in licenses:
-        if not re.fullmatch(r'licenses/[a-zA-Z0-9._-]+\.txt', item['file']):
-            raise ValueError('无效许可路径')
-        files.add(item['file'])
-    paths = list(materials.rglob('*'))
-    if (materials.is_symlink() or any(path.is_symlink() for path in paths)
-            or {path.relative_to(materials).as_posix() for path in paths if path.is_file()} != files):
-        raise ValueError(f'{tool} 材料不完整或存在未审核文件')
-    for path in sorted(files):
-        docs[f'{base}/{path}'] = (materials / path).read_bytes()
-    for item in licenses:
-        if hashlib.sha256(docs[base + '/' + item['file']]).hexdigest() != item['sha256']:
-            raise ValueError(f'{tool} 许可原件哈希不符')
+    for path, data in delivery.verify.materials(payload, row, 'linux-x64').items():
+        docs[f'{base}/{path}'] = data
     return executable, docs
 
 
@@ -195,11 +164,10 @@ def check_index(repo, packages, versions=None, suite_version=None):
         if name in entries:
             raise ValueError('APT 索引包名重复')
         entries[name] = row
-    if set(entries) != {'xutils-all', *('xutils-' + t for t in TOOLS)}:
+    if 'xutils-all' not in entries or any(not re.fullmatch(r'xutils-[a-z][a-z0-9-]*', key or '') for key in entries):
         raise ValueError('APT 索引包名集合不符')
-    # 制作新仓库时不允许漏包。复核公开站点时，pool 中可保留上一版供旧索引下载。
-    if versions is None and len(list((repo / 'pool').rglob('*.deb'))) != len(entries):
-        raise ValueError('APT 生成目录包含未索引的包')
+    if versions is not None and set(entries) != {'xutils-all', *('xutils-' + t for t in versions)}:
+        raise ValueError('APT 索引与套件不符')
     for name, row in entries.items():
         suite = name == 'xutils-all'
         arch = 'all' if suite else 'amd64'
@@ -224,6 +192,9 @@ def check_index(repo, packages, versions=None, suite_version=None):
         original = run('dpkg-deb', '--field', path).decode('utf-8').rstrip('\n')
         if control_fields(original) != {k: v for k, v in row.items() if k not in ('Filename', 'Size', 'SHA256')}:
             raise ValueError(f'APT 索引与软件包不符：{path.name}')
+        if versions is not None and not suite:
+            check_runtime_versions(name.removeprefix('xutils-'), row.get('Depends', ''))
+    return entries
 
 
 def suite_dependencies(versions):
@@ -232,14 +203,15 @@ def suite_dependencies(versions):
 
 def package_index(repo):
     # Perl 按字节去尾空白时会误删汉字的 0x85 等尾字节。仅本次扫描启用 UTF-8 文件和标准流。
-    packages = run('dpkg-scanpackages', '--hash', 'sha256', 'pool', cwd=repo, env={'PERL_UNICODE': 'SD'})
-    check_index(repo, packages)
-    return packages
+    return run('dpkg-scanpackages', '--hash', 'sha256', 'pool', cwd=repo, env={'PERL_UNICODE': 'SD'})
 
 
-def apt_source(config):
+def apt_source(config, key):
+    public = run(*GPG, '--armor', '--export-options', 'export-minimal', '--export', key).decode()
+    # Deb822 的多行值缩进一格，公钥中的空行写成点。
+    embedded = ''.join(' ' + (line or '.') + '\n' for line in public.splitlines())
     return (f'Types: deb\nURIs: {config["site_url"]}/apt\nSuites: stable\nComponents: main\n'
-            f'Architectures: amd64\nSigned-By: /etc/apt/keyrings/{KEYRING}\n')
+            f'Architectures: amd64\nSigned-By:\n{embedded}')
 
 
 def release_bytes(date, packages, compressed):
@@ -250,40 +222,28 @@ def release_bytes(date, packages, compressed):
     return ('\n'.join(lines) + '\n').encode('ascii')
 
 
-def verify_signatures(repo, fingerprint):
-    if not re.fullmatch('[0-9A-F]{40}', fingerprint or ''):
-        raise ValueError('需要已核准的完整 APT 主密钥指纹')
+def verify_signatures(repo, key):
     dist = repo / 'dists/stable'
-    key = (repo / KEYRING).resolve()
     release = (dist / 'Release').read_bytes()
-    # gpgv 也能验证二进制签名消息，APT 要求 InRelease 明文签署、Release.gpg 为装甲分离签名。
     if (not (dist / 'InRelease').read_bytes().startswith(b'-----BEGIN PGP SIGNED MESSAGE-----\n')
             or not (dist / 'Release.gpg').read_bytes().startswith(b'-----BEGIN PGP SIGNATURE-----\n')):
         raise ValueError('APT 签名文件格式错误')
-    # 临时密钥目录只接纳指定公钥，不读取用户的公钥环、私钥或配置。
+    # 以本机指定的密钥为准，避免信任待复用目录自带的公钥。
     with TemporaryDirectory() as home:
+        ring = Path(home) / 'public.gpg'
+        ring.write_bytes(run(*GPG, '--export-options', 'export-minimal', '--export', key))
+        verify = ['gpgv', '--homedir', home, '--keyring', ring]
         try:
-            keys = run('gpg', '--no-options', '--homedir', home, '--batch', '--no-autostart',
-                       '--with-colons', '--show-keys', key).decode().splitlines()
-            if (sum(line.startswith('pub:') for line in keys) != 1 or any(line.startswith('sec:') for line in keys) or
-                    next((line.split(':')[9] for line in keys if line.startswith('fpr:')), None) != fingerprint):
-                raise ValueError('APT 公钥必须只有一个主密钥且指纹匹配')
-            verify = ['gpgv', '--homedir', home, '--keyring', key]
             if run(*verify, '--output', '-', dist / 'InRelease') != release:
                 raise ValueError('APT InRelease 明文与 Release 不一致')
             run(*verify, dist / 'Release.gpg', dist / 'Release')
         except subprocess.CalledProcessError as error:
-            raise ValueError('APT 公钥、InRelease 或 Release.gpg 验证失败') from error
+            raise ValueError('APT InRelease 或 Release.gpg 验证失败') from error
     return release
 
 
-def verify_repository(repo, fingerprint, versions, suite_version):
-    """按受信任的指纹与版本核对签名、两种索引、元包及 30 个单品。全程离线。"""
-    if (set(versions) != TOOLS or not re.fullmatch(VERSION, suite_version)
-            or any(not re.fullmatch(VERSION, v) for v in versions.values())):
-        raise ValueError('APT 预期的工具集合或版本不完整')
-    repo = Path(repo)
-    release = verify_signatures(repo, fingerprint)
+def verify_repository(repo, key, versions=None, suite_version=None):
+    release = verify_signatures(repo, key)
     index = repo / 'dists/stable/main/binary-amd64'
     plain, compressed = (index / 'Packages').read_bytes(), (index / 'Packages.gz').read_bytes()
     issued = re.search(rb'(?m)^Date: ([^\r\n]+)$', release)
@@ -295,51 +255,74 @@ def verify_repository(repo, fingerprint, versions, suite_version):
                 raise ValueError('APT 两种索引内容不一致')
     except (OSError, EOFError, zlib.error) as error:
         raise ValueError('APT 压缩索引损坏') from error
-    check_index(repo, plain, versions, suite_version)
+    return check_index(repo, plain, versions, suite_version)
 
 
-def sign_repository(repo, signing, config):
-    gpg, fingerprint = signing
-    (repo / KEYRING).write_bytes(run(*gpg, '--export-options', 'export-minimal', '--export', fingerprint))
-    (repo / 'xutils.sources').write_bytes(apt_source(config).encode())
+def sign_repository(repo, key, config, versions):
+    (repo / 'xutils.sources').write_text(apt_source(config, key), encoding='utf-8')
     dist = repo / 'dists/stable'
     index = dist / 'main/binary-amd64'
     index.mkdir(parents=True)
     packages = package_index(repo)
+    check_index(repo, packages, versions, config['suite_version'])
     compressed = gzip.compress(packages, mtime=0)
     (index / 'Packages').write_bytes(packages)
     (index / 'Packages.gz').write_bytes(compressed)
     release = dist / 'Release'
     release.write_bytes(release_bytes(formatdate(usegmt=True), packages, compressed))
     for target, flags in [('InRelease', ['--clearsign']), ('Release.gpg', ['--armor', '--detach-sign'])]:
-        run(*gpg, '--local-user', fingerprint, '--digest-algo', 'SHA256', '--output', dist / target,
-            *flags, release)
-    verify_signatures(repo, fingerprint)
+        run(*GPG, '--local-user', key, '--digest-algo', 'SHA256', '--output', dist / target, *flags, release)
+    verify_signatures(repo, key)
 
 
-def generate(payload: Path, out: Path, config: dict, *, before_sign=None) -> None:
-    rows = validate(payload, config)
-    signing = signing_key()
-    site = out / 'site'
-    repo = site / 'apt'
-    repo.mkdir(parents=True)
-    pool = repo / 'pool/main/x'
-    pool.mkdir(parents=True)
+def generate(payload, out, config, key, previous=None):
+    rows = delivery.verify.read_manifest(payload, 'linux-x64')['tools']
     versions = {row['tool']: row['version'] for row in rows}
+    if set(versions) != set(config['descriptions']):
+        raise ValueError('请在对应发行提交中运行，工具清单与套件不符')
+    key = signing_key(key)
+    old = verify_repository(previous, key) if previous else {}
+    out.mkdir(parents=True)
+    pool = out / 'pool/main/x'
+    pool.mkdir(parents=True)
+
+    def reuse(name, version):
+        if name not in old:
+            if previous and (previous / 'pool/main/x' / f'{name}_{version}_amd64.deb').exists():
+                raise ValueError(f'{name} 同版本包已撤下，重新发布请递增版本')
+            return False
+        entry = old[name]
+        if entry['Version'] != version:
+            if subprocess.run(['dpkg', '--compare-versions', entry['Version'], 'lt', version]).returncode:
+                raise ValueError(f'{name} 不允许降级')
+            return False
+        shutil.copyfile(previous / entry['Filename'], out / entry['Filename'])
+        return True
+
     for row in rows:
-        tool, version = row['tool'], row['version']
-        executable, docs = files_for(payload, row)
-        deb(pool, config, 'xutils-' + tool, version + '-1', docs, executable=executable)
-    deb(pool, config, 'xutils-all', config['suite_version'] + '-1',
-        {'LICENSE': (payload / 'LICENSE').read_bytes()}, depends=suite_dependencies(versions))
-    if before_sign is not None:
-        before_sign()
-    sign_repository(repo, signing, config)
+        name = 'xutils-' + row['tool']
+        version = row['version'] + '-1'
+        if not reuse(name, version):
+            executable, docs = files_for(payload, row)
+            deb(pool, config, name, version, docs, executable=executable)
+    suite = config['suite_version'] + '-1'
+    if not reuse('xutils-all', suite):
+        deb(pool, config, 'xutils-all', suite, {'LICENSE': (payload / 'LICENSE').read_bytes()},
+            depends=suite_dependencies(versions))
+    sign_repository(out, key, config, versions)
+    # 仍使用上一次索引的客户端也能下载原件，旧包不进入本次索引。
+    for entry in old.values():
+        path = entry['Filename']
+        if not (out / path).exists():
+            shutil.copyfile(previous / path, out / path)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    for argument in ('payload', 'out', 'config'):
-        parser.add_argument('--' + argument, type=Path, required=True)
+    parser.add_argument('--payload', type=Path, required=True, help='已核验的 Linux 便携包解压目录')
+    parser.add_argument('--out', type=Path, required=True, help='新建的 APT 软件源目录')
+    parser.add_argument('--date', required=True, help='正式发行的套件日期')
+    parser.add_argument('--key', required=True, help='维护者本机的 GPG 签名密钥')
+    parser.add_argument('--previous', type=Path, help='上次已发布的完整 APT 软件源目录，首发时省略')
     args = parser.parse_args()
-    generate(args.payload, args.out, json.loads(args.config.read_bytes()))
+    generate(args.payload, args.out, delivery.configuration(args.date), args.key, args.previous)
