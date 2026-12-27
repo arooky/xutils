@@ -122,6 +122,11 @@ func Retry(ctx context.Context, opts Options) Outcome {
 	var hasQueued bool
 
 	finish := func(code int, e *Error) Outcome {
+		// 子命令可能返回 0，但 stderr 或停止规则判定失败。只改外层状态，
+		// 保留 AppendAttempt 写入的原始退出码和历史。
+		if code == ExitOK && e != nil {
+			code = 1
+		}
 		if report.AttemptsUsed == 0 {
 			report.FinalExitCode = code
 		}
@@ -267,11 +272,16 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			})
 		}
 		if !retry {
-			// 白名单未命中等「不再重试」：透传退出码，不标 retries_exhausted（次数未耗尽）。
-			return finish(exitCode, nil)
+			return finish(exitCode, &Error{
+				Code:    CodeNotRetryable,
+				Message: fmt.Sprintf("命令退出码 %d 不在 --retry-on-exit 指定的范围内，已停止重试", exitCode),
+			})
 		}
 		if attempt == opts.MaxAttempts {
 			message := fmt.Sprintf("%d attempts exhausted, last exit code: %d", opts.MaxAttempts, exitCode)
+			if exitCode == ExitOK {
+				message = fmt.Sprintf("已尝试 %d 次，最后一次命令退出码为 0，但标准错误仍命中 --retry-on-stderr", opts.MaxAttempts)
+			}
 			if res.StartErr != nil {
 				message += "；" + res.StartErr.Error()
 			}

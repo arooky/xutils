@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:retryx:output:0.4.3",
-  "title": "retryx 0.4.3 重试历史",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:retryx:output:0.5.0",
+  "title": "retryx 0.5.0 重试历史",
+  "description": "单个输出对象。ok 表示重试策略是否成功。失败必含错误对象，非零退出码不在重试范围时使用 not_retryable。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "retryx"},
-    "version": {"const": "0.4.3"},
+    "version": {"const": "0.5.0"},
     "command": {"enum": ["retryx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -40,7 +40,7 @@
       "properties": {
         "attempts_used": {"type": "integer", "minimum": 0},
         "attempts_max": {"type": "integer", "minimum": 0},
-        "final_exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "final_exit_code": {"description": "最后一次尝试的退出码。若命令返回 0 但重试策略失败，此处仍为 0，retryx 自身退出 1。", "anyOf": [{"type": "integer"}, {"type": "null"}]},
         "total_duration_ms": {"type": "number", "minimum": 0},
         "backoff": {"type": "string", "minLength": 1},
         "history": {"type": "array", "items": {"$ref": "#/$defs/attempt"}}

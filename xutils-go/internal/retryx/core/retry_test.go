@@ -225,8 +225,8 @@ func TestRetry_WhitelistMissStops(t *testing.T) {
 	if out.ExitCode != 3 {
 		t.Fatalf("应透传 3，得到 %d", out.ExitCode)
 	}
-	if out.Err != nil {
-		t.Fatalf("白名单未命中不是 retries_exhausted：%v", out.Err)
+	if out.Err == nil || out.Err.Code != CodeNotRetryable {
+		t.Fatalf("未命中应报告 not_retryable，得到 %v", out.Err)
 	}
 	if out.Report.AttemptsUsed != 1 {
 		t.Errorf("used=%d", out.Report.AttemptsUsed)

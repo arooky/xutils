@@ -12,7 +12,8 @@ const helpHeader = `retryx — 失败时按间隔重试命令，可限制总时�
   # 确认本机有 hostname。成功只执行一次，失败会重试，勿用于不能重复的操作。
   retryx -- hostname
 
-默认最多尝试3次，失败后间隔1秒；成功立即结束。
+默认最多尝试 3 次，失败后间隔 1 秒。默认命令返回 0 即停止。
+--retry-on-stderr 命中时，即使命令返回 0 也会重试。--fail-on-exit 优先停止。
 间隔和超时可填 0、500ms 或 1m30s。省略选项使用默认值。
 时长为空或格式无效时退出 3，缺少参数时退出 2，均不启动命令。
 --后面的命令和参数原样传递，不经过shell；命令自身输出直接显示。
@@ -51,7 +52,9 @@ func helpExamples() string {
   Bash中source、Zsh中加载compinit后source、PowerShell中点源相应文件。
 
 结果：
-  成功为0；尝试耗尽或命中停止条件时透传命令退出码。
+  重试策略成功返回 0。策略失败时透传非零命令退出码，命令返回 0 时改为 1。
+  --json 的 result.final_exit_code 保留命令退出码。查看 error.code 判断原因。
+  非零码不在重试范围且未命中其他规则时，立即停止并报告 not_retryable。
   超时为124，找不到命令为127，Ctrl+C为130。
   Unix 收到 SIGTERM 时退出 143。取消时 --json 返回 error.code=interrupted。
 `

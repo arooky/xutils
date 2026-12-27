@@ -14,6 +14,52 @@ import (
 	"time"
 )
 
+func TestPolicyExitAndChildExit(t *testing.T) {
+	bin, helper := buildRetryx(t), buildHelper(t)
+	for _, tc := range []struct {
+		name                   string
+		rules                  []string
+		child, outer, attempts int
+		reason                 string
+	}{
+		{"错误输出持续匹配", []string{"--retry-on-stderr", "TEMP"}, 0, 1, 2, "retries_exhausted"},
+		{"停止码优先于错误输出", []string{"--fail-on-exit", "0", "--retry-on-stderr", "TEMP"}, 0, 1, 1, "fail_on_triggered"},
+		{"非零码不在重试范围", []string{"--retry-on-exit", "7"}, 9, 9, 1, "not_retryable"},
+		{"重试范围含零仍按成功处理", []string{"--retry-on-exit", "0"}, 0, 0, 1, ""},
+		{"非零码重试耗尽", []string{"--retry-on-exit", "7"}, 7, 7, 2, "retries_exhausted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"-n", "2", "-d", "0"}, tc.rules...)
+			args = append(args, "--", helper, "-exit", strconv.Itoa(tc.child), "-stderr", "TEMP")
+			out, errb, code := runRetryxBounded(t, stderrOverlongDeadline, bin, append([]string{"--json"}, args...)...)
+			env := decodeEnvelope(t, out)
+			if code != tc.outer || env.OK != (code == 0) || env.Result == nil ||
+				env.Result.FinalExitCode != tc.child || env.Result.AttemptsUsed != tc.attempts ||
+				len(env.Result.History) != tc.attempts || bytes.Count(errb, []byte("TEMP")) != tc.attempts {
+				t.Fatalf("exit=%d stdout=%s stderr=%s", code, out, errb)
+			}
+			for _, record := range env.Result.History {
+				if record.ExitCode != tc.child {
+					t.Fatalf("历史退出码被改写：%+v", record)
+				}
+			}
+			if tc.reason == "" {
+				if env.Error != nil {
+					t.Fatal(env.Error)
+				}
+			} else if env.Error == nil || env.Error.Code != tc.reason || env.Error.Message == "" {
+				t.Fatalf("error=%+v，期望 %s", env.Error, tc.reason)
+			}
+			if tc.child == 0 && tc.outer != 0 {
+				out, errb, code = runRetryxBounded(t, stderrOverlongDeadline, bin, args...)
+				if code != tc.outer || len(out) > 0 || !bytes.Contains(errb, []byte("未通过重试规则")) {
+					t.Fatalf("文本模式 exit=%d stdout=%s stderr=%s", code, out, errb)
+				}
+			}
+		})
+	}
+}
+
 func TestCurrentHelpExamplesAndTwoRetryTasks(t *testing.T) {
 	bin := buildRetryx(t)
 	for _, args := range [][]string{{"--", "hostname"}, {"--json", "--max-attempts", "2", "--delay", "500ms", "--", "hostname"}, {"--retry-on-exit", "1", "--timeout-total", "10s", "--", "hostname"}, append([]string{"--jitter", "--seed", "1", "--max-attempts", "3", "--delay", "200ms", "--"}, failureExampleArgv()...)} {

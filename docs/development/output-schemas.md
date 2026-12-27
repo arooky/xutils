@@ -33,7 +33,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | 本机回环验证可达状态和重复项。坏行在探测前整体拒绝 |
 | [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
-| [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 透传子进程退出码，结合错误和历史判断 |
+| [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 以 `ok` 判断策略是否成功。策略失败时即使 `final_exit_code` 为 0，外层也返回非零 |
 | [Timex](../schemas/timex-output.schema.json) | 计时报告 | 默认继承子进程输出，使用静默命令或显式分离输出 |
 | [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 查询项数组保留同名参数和顺序。解码结果的 `output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | 稳定时间适用于非单次、非反转的文件观察 |

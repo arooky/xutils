@@ -18,6 +18,25 @@ retryx --max-attempts 2 --delay 100ms -- git --xutils-invalid-option
 
 这里故意给 Git 一个不存在的选项。应看到失败，最多尝试两次，间隔 100 毫秒。
 
+## 让脚本区分命令结果和重试结果
+
+下面故意把 Git 正常返回的 0 设为失败条件，用来验证脚本的失败分支。
+
+```sh
+retryx --json --fail-on-exit 0 -- git --version
+```
+
+Git 正常时只执行一次，版本信息写到标准错误。标准输出的 JSON 中，`ok` 为 `false`，`error.code` 为 `fail_on_triggered`，`result.final_exit_code` 和该次 `result.history` 里的 `exit_code` 仍为 0。**Retryx 自身退出 1**。从 0.5.0 起，命令返回 0 但策略失败时，shell 也会走失败分支。
+
+| 条件 | 行为 |
+|---|---|
+| `--fail-on-exit 0` 命中 | 即使标准错误也匹配重试规则，仍立即失败 |
+| `--retry-on-stderr TEMP` 一直匹配，末次命令返回 0 | 尝试耗尽后退出 1，报告 `retries_exhausted` |
+| `--retry-on-exit 7`，命令返回 9，未设置其他规则 | 只执行一次，退出 9，报告 `not_retryable` |
+| `--retry-on-exit 7`，每次都返回 7 | 尝试耗尽后退出 7，报告 `retries_exhausted` |
+
+`--retry-on-exit` 只筛选非零退出码。仅指定 `0` 不会让成功的命令再执行一次，也不会按非零码重试。`--retry-on-stderr` 可独立触发重试。
+
 ## 限制每次尝试和总时长
 
 ```sh

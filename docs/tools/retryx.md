@@ -1,6 +1,18 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.4.3 时长校验和取消报告补丁 · 技术栈：Go · 版本目标：0.4.3
+> 状态：v0.5.0 区分策略结果与命令退出码 · 技术栈：Go · 版本目标：0.5.0
+
+## v0.5.0 策略结果与命令退出码
+
+脚本需要同时判断「任务是否通过」和「最后一次命令返回什么」。[recur 的条件和报告](https://github.com/dbohdan/recur) 分别记录条件结果和各次退出码。Retryx 沿用现有 `ok`、`result.final_exit_code` 和 `result.history[].exit_code` 表达这两个结果，保留直接运行命令的简单用法，不增加表达式语言或兼容开关。
+
+每次执行完成后，按以下顺序判定。总超时和外部取消另见 §8。
+
+1. `--fail-on-exit` 命中立即失败，优先于所有重试条件。
+2. `--retry-on-stderr` 命中，或非零退出码符合重试范围时，继续尝试。次数耗尽则失败。
+3. 其余情况下，退出码 0 表示成功。非零退出码表示失败且无需再试，报告 `not_retryable`，即使这次恰好用完次数也一样。
+
+策略失败时，Retryx 透传命令的非零码。命令返回 0 时，Retryx 自身改为退出 1。这样 shell 的条件执行和 JSON 的 `ok` 一致，历史仍能区分「命令报错」和「命令正常退出但未通过策略」。旧版在后者会退出 0，脚本升级后应检查失败分支。
 
 ## v0.4.3 时长校验
 
@@ -84,7 +96,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.4.3`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.5.0`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -101,8 +113,8 @@ retryx [选项] -- 命令 [命令参数...]
 | `--seed <N>` | | uint64 | （未设置，仍随机） | 诊断用十进制种子。`0` 有效。必须与 `--jitter` 同用。缺省不固定种子。同一种子多实例会削弱并发打散。见 §3.3.1 |
 | `--timeout <duration>` | `-t` | duration | `0`（无超时） | 单次尝试超时；超时后终止子进程，该次退出码视为 `124`；`0` 表示不超时 |
 | `--timeout-total <duration>` | | duration | `0`（无超时） | 全局超时（所有尝试 + 所有延迟总和）；超时后立即终止当前子进程并结束重试循环，退出码 `124` |
-| `--retry-on-exit <codes>` | | []int | （空=非0全重试） | 仅这些退出码触发重试（白名单）；逗号分隔整数列表，如 `1,2,3`；命令退出码不在列表中 → 视为最终结果（成功或失败均不再重试） |
-| `--fail-on-exit <codes>` | | []int | （空） | 遇到这些退出码立即终止、不再重试（黑名单，对齐 K8s PodFailurePolicy `NotIn`）；逗号分隔整数列表 |
+| `--retry-on-exit <codes>` | | []int | （空=非零全重试） | 用逗号分隔退出码，如 `1,2,3`。仅筛选非零退出码。允许填写 `0`，但它本身不触发重试。仅填 `0` 时，没有非零码能通过此筛选 |
+| `--fail-on-exit <codes>` | | []int | （空） | 逗号分隔。命中立即失败，包括 `0`。优先于退出码重试和 stderr 匹配 |
 | `--retry-on-stderr <regex>` | | string | （空） | stderr 的完整行匹配该正则时触发重试（即使退出码为 0）；正则为 Go RE2 语法；单行匹配上限 1 MiB（超过的行透传但不匹配，见 §8.5）；空字符串表示不启用 |
 
 **选项优先级与冲突裁决**：
@@ -181,14 +193,14 @@ retryx -- curl -sf https://example.com/health
 retryx --max-attempts 5 --delay 2s --backoff exponential --jitter --timeout 30s -- npm run build
 # → 退避序列: ~2s, ~4s, ~8s, ~16s（±25% jitter）
 # → 单次超时 30s，超时退出码视为 124 并继续重试
-# → 退出码: 成功=0 / 全部失败=透传最后一次退出码
+# → 成功退出 0，耗尽时透传最后一次非零码
 ```
 
 示例 3 — 退出码白名单 + 全局超时：
 
 ```bash
 retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
-# → 仅退出码 1 或 126 触发重试；其它退出码（含 0）为最终结果
+# → 仅退出码 1 或 126 触发重试。0 成功，其余非零码立即失败，报告 not_retryable
 # → 全局 60s 超时后无论状态立即终止，退出码 124
 ```
 
@@ -197,7 +209,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.4.3","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.5.0","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -227,7 +239,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -262,7 +274,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -286,7 +298,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -309,7 +321,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -346,13 +358,14 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
-| `retries_exhausted` | 透传最后一次命令退出码 | 所有尝试均失败，重试次数耗尽 |
+| `retries_exhausted` | 透传末次非零码，末次为 0 时退出 1 | 仍符合重试条件，但已用完尝试次数 |
+| `not_retryable` | 透传非零码 | 非零码不在 `--retry-on-exit` 范围内，且没有命中停止规则或 stderr 重试规则 |
 | `timeout` | 124 | `--timeout-total` 全局超时触发 |
 | `interrupted` | 130 或 143 | Retryx 收到中断或终止信号，或调用方取消调度 |
 | `command_not_found` | 127 | PATH 未命中（`exec.ErrNotFound`）、显式路径不存在（`fs.ErrNotExist`），或 `exec.ErrDot`。不可执行与目录不是此码 |
 | `usage_error` | 2 | flag 解析失败、非法选项组合、`--max-attempts < 1`、`--seed` 缺值/重复/非法/溢出或未与 `--jitter` 同用 |
 | `invalid_input` | 3 | duration 格式非法、正则表达式编译失败 |
-| `fail_on_triggered` | 透传该次命令退出码 | `--fail-on-exit` 黑名单命中，立即终止 |
+| `fail_on_triggered` | 透传非零码，命中 0 时退出 1 | `--fail-on-exit` 命中，立即失败 |
 | `resource_error` | 1 | 历史或完整JSON私有存储创建/写入/读取失败，停止后续尝试，不输出截断业务报告 |
 
 ## 5. 双轨输出规则
@@ -384,9 +397,9 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 
 | 场景 | retryx 退出码 |
 |------|---------------|
-| 任一次尝试命令退出码 0 且不触发 stderr 重试 | **0**（成功，立即停止） |
-| 重试耗尽（全部失败） | **透传最后一次命令退出码** |
-| `--fail-on-exit` 命中 | **透传该次命令退出码** |
+| 命令退出 0，未命中 `--fail-on-exit` 或 stderr 重试规则 | **0**（成功，立即停止） |
+| 重试耗尽或 `--fail-on-exit` 命中 | **透传末次非零码，末次为 0 时退出 1** |
+| 非零码不在重试范围且未命中其他规则 | **透传该次命令退出码** |
 | `--timeout-total` 全局超时 | **124** |
 | 最后一次单次 `--timeout` 超时且重试耗尽 | **124** |
 | 找到但无法启动 | **126**（进入重试判定；耗尽或不再重试时透传 126） |
@@ -579,7 +592,8 @@ xutils-go/
 | 退出码 | 测试场景 |
 |--------|----------|
 | 0 | 命令首次成功 / 重试后成功 |
-| 透传 | 重试耗尽，透传最后一次退出码（如 1、2、自定义码） |
+| 1 | 命令退出 0 但命中停止规则，或 stderr 一直匹配直至次数耗尽。JSON 记录原始 0 和具体失败原因 |
+| 透传 | 非零命令退出码 9 未命中 `--retry-on-exit 7` 时只执行一次，报告 `not_retryable`。命中 7 并耗尽次数则透传 7，报告 `retries_exhausted` |
 | 2 | `--max-attempts 0` / 未知 flag / 缺少 `--` / `--seed` 缺值、重复、非法、溢出或未启用 `--jitter`（夹具不得启动） |
 | 3 | `--delay notaduration` / `--retry-on-stderr "[invalid"` |
 | 124 | `--timeout-total 1s` + 命令 `sleep 10` |
@@ -604,9 +618,9 @@ xutils-go/
 
 | 退出码 | 含义 | retryx 触发场景 |
 |--------|------|----------------|
-| 0 | 成功 | 任一次尝试命令退出码 0（且不触发 `--retry-on-stderr`） |
-| 1 | 一般失败 | 本工具历史/结果暂存资源故障、输出失败或临时文件清理失败；也可能由命令透传 |
-| 透传 | 最后一次命令退出码 | 重试耗尽（全部失败），透传最后一次命令退出码（可能是 1、2、或任意非0值） |
+| 0 | 成功 | 命令退出 0 且没有命中停止规则或 stderr 重试规则 |
+| 1 | 一般失败 | 策略失败且命令退出 0，暂存资源故障、输出失败或临时文件清理失败，也可能由命令透传 |
+| 透传 | 最后一次命令退出码 | 重试耗尽、命中停止规则或未通过退出码筛选时，透传末次非零码 |
 | 2 | 用法错误 | 未知 flag、缺少 `--`、`--max-attempts < 1`、`--backoff` 非法值、`--backoff-factor < 1`、`--fail-on-exit` 与 `--retry-on-exit` 格式非法、`--seed` 缺值、重复、非十进制 uint64、溢出，或给出 `--seed` 但未启用 `--jitter` |
 | 3 | 输入无效 | `--delay`/`--timeout`/`--timeout-total`/`--max-delay` duration 格式非法、`--retry-on-stderr` 正则编译失败 |
 | 10-63 | 工具自定义 | 暂无自定义（占位保留，retryx 未占用任何自定义退出码） |
@@ -615,9 +629,9 @@ xutils-go/
 | 127 | 命令未找到 | `exec.LookPath` 返回 `exec.ErrNotFound`（PATH 未命中）或 `fs.ErrNotExist`（显式路径不存在）。`exec.ErrDot` 维持 127 且不进入重试 |
 | 130、143 | 取消 | 收到中断退出 130，Unix 收到 SIGTERM 退出 143。子命令也可能自行返回相同数字 |
 
-v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗尽后透传 126。实际可能出现的退出码：**0、2、3、124、126、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。相对 v0.2.2，不可执行的显式路径与目录不再误报为 127。v0.3.0 不新增退出码；`--seed` 的用法错误仍是 2，且发生在启动子进程之前。
+v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗尽后透传 126。实际可能出现的退出码：**0、1、2、3、124、126、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。相对 v0.2.2，不可执行的显式路径与目录不再误报为 127。v0.3.0 不新增退出码；`--seed` 的用法错误仍是 2，且发生在启动子进程之前。
 
-> **"透传"与固定退出码的关系**：retryx 的退出码空间分为两层——retryx 自身错误用固定码（2/3/124/127），命令执行结果用透传码。若命令最后一次退出码恰好为 2/3/124/127，调用方无法从退出码单独区分是 retryx 错误还是命令透传——这是**有意设计**（对齐 shell `timeout` 命令行为），`--json` 轨的 `error.code` 字段可消歧。
+> 仅看退出码无法区分命令返回 1 和命令返回 0 但策略失败。其他固定码也可能与命令退出码相同。需要区分时请检查 `--json` 的 `error.code` 和 `result.final_exit_code`。
 
 ### 15.1 v0.3.1 专属平台验收
 

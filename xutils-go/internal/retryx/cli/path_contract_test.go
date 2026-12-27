@@ -28,7 +28,7 @@ func TestExec_ExplicitPathClassification(t *testing.T) {
 			}{
 				{"默认重试", nil, 2, "retries_exhausted"},
 				{"126白名单", []string{"--retry-on-exit", "126"}, 2, "retries_exhausted"},
-				{"白名单未中", []string{"--retry-on-exit", "1"}, 1, ""},
+				{"白名单未中", []string{"--retry-on-exit", "1"}, 1, "not_retryable"},
 				{"黑名单优先", []string{"--retry-on-exit", "126", "--fail-on-exit", "126"}, 1, "fail_on_triggered"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -39,11 +39,7 @@ func TestExec_ExplicitPathClassification(t *testing.T) {
 					if code != 126 || env.OK || env.Result == nil || env.Result.AttemptsUsed != tc.attempts || env.Result.FinalExitCode != 126 {
 						t.Fatalf("明确存在对象应126且参与判定：code=%d env=%+v", code, env)
 					}
-					if tc.machine == "" {
-						if env.Error != nil {
-							t.Fatalf("不应报耗尽：%+v", env.Error)
-						}
-					} else if env.Error == nil || env.Error.Code != tc.machine {
+					if env.Error == nil || env.Error.Code != tc.machine {
 						t.Fatalf("error=%+v", env.Error)
 					}
 				})

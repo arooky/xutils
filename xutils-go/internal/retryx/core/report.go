@@ -9,7 +9,7 @@ import "time"
 // 工具元信息：envelope 与 --version 同源，避免第二份字面量。
 const (
 	ToolName    = "retryx"
-	Version     = "0.4.3"
+	Version     = "0.5.0"
 	CommandName = "retryx"
 )
 
@@ -28,6 +28,7 @@ const (
 // machine code（设计文档 §4.3）。
 const (
 	CodeRetriesExhausted = "retries_exhausted"
+	CodeNotRetryable     = "not_retryable"
 	CodeTimeout          = "timeout"
 	CodeInterrupted      = "interrupted"
 	CodeCommandNotFound  = "command_not_found"

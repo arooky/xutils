@@ -17,8 +17,12 @@ func ShouldRetry(exitCode int, stderrMatched bool, retryOnExit, failOnExit []int
 }
 
 func exitCodeRetryable(exitCode int, retryOnExit []int) bool {
+	// --retry-on-exit 只筛选失败码。即使显式列出 0，也不重复执行已成功的操作。
+	if exitCode == ExitOK {
+		return false
+	}
 	if len(retryOnExit) == 0 {
-		return exitCode != 0
+		return true
 	}
 	for _, c := range retryOnExit {
 		if c == exitCode {

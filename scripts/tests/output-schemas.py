@@ -122,7 +122,7 @@ def contract(tool, executable, schemas, cwd):
 
     env = fresh_repository(cwd) if tool in ("gitwhy", "gitrecent") else None
 
-    def run(*args, text="", code=0, lines=0):
+    def run(*args, text="", code=0, lines=0, expected_stderr=None):
         nonlocal positive
         if tool == "watchfile":
             proc = observe(executable, cwd, *args)
@@ -130,7 +130,9 @@ def contract(tool, executable, schemas, cwd):
             proc = subprocess.run([executable, *args], cwd=cwd, env=env, timeout=20,
                                   input=text.encode(), capture_output=True)
         check(proc.returncode == code, (args, proc.returncode, proc.stderr[:300]))
-        if tool == "watchfile" and args:
+        if expected_stderr is not None:
+            check(proc.stderr == expected_stderr, (args, proc.stderr[:300]))
+        elif tool == "watchfile" and args:
             check(proc.stderr.splitlines() == [b"child-output"], proc.stderr[:300])
         elif code >= 2 and proc.stderr:
             check(proc.stderr.startswith((tool + ":").encode()), (args, proc.stderr[:300]))
@@ -886,6 +888,17 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "retryx":
         row = run("--json", "--", sys.executable, "-I", "-c", "pass")
         malformed(row, "attempts_used", -1)
+        for rule, program, status, child_code, reason, count, err in (
+                (("--fail-on-exit", "0"), "pass", 1, 0, "fail_on_triggered", 1, b""),
+                (("--retry-on-stderr", "TEMP"), "import sys;sys.stderr.write('TEMP')",
+                 1, 0, "retries_exhausted", 2, b"TEMPTEMP"),
+                (("--retry-on-exit", "7"), "raise SystemExit(9)", 9, 9, "not_retryable", 1, b"")):
+            failed = run("--json", "--max-attempts", "2", "--delay", "0", *rule, "--",
+                         sys.executable, "-I", "-c", program, code=status, expected_stderr=err)
+            check(not failed["ok"] and failed["error"]["code"] == reason
+                  and failed["result"]["attempts_used"] == count
+                  and failed["result"]["final_exit_code"] == child_code, "策略结论与末次子码须独立报告")
+            reject({**failed, "error": None})
         child = ("--", sys.executable, "-I", "-c", "from pathlib import Path; Path('started').touch()")
         for option in ("--delay", "--max-delay", "--timeout", "--timeout-total"):
             invalid = run("--json", option + "=", *child, code=3)

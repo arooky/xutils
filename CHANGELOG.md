@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
 | 从变量传入时长 | [retryx 0.4.3](#retryx) 拒绝空的时长参数。要使用默认值请省略选项。另见 [timex 0.7.1](#timex) 的最小时长 |
 | 根据 HTTP 响应执行下一条命令 | [waitx 0.11.3](#waitx) 遇到正文中断时会阻止误触发，反向等待也一样 |
 | 把命令结果交给下游处理 | [exitx 0.5.0](#exitx) 将 Unix 终止信号单独报告。[urlx 0.11.0](#urlx) 解码后可检查字节能否表示为 UTF-8 |
@@ -391,10 +392,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## retryx
 
-- **[0.4.3](docs/tools/retryx.md#v043-时长校验)** `--delay`、`--max-delay`、`--timeout` 和 `--timeout-total` 显式传空串时，以前按零处理，现在返回 3 且不启动命令。需要零时长请写 `0`，要使用默认值请省略整个选项。缺少参数值返回 2，`--` 后的子命令参数仍原样传入。Retryx 收到取消信号后，JSON 的 `error.code` 为 [`interrupted`](docs/tools/retryx.md#v043-取消报告)。子命令自行返回 130 或 143 仍按重试策略处理。
+- **[0.5.0](docs/tools/retryx.md)** 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。JSON 保留 `final_exit_code: 0`。非零码未命中任何重试条件时仍透传原码，并报告 `not_retryable`。
 
 <details>
-<summary>retryx 的较早版本（3 条）</summary>
+<summary>retryx 的较早版本（4 条）</summary>
+
+- **[0.4.3](docs/tools/retryx.md#v043-时长校验)** `--delay`、`--max-delay`、`--timeout` 和 `--timeout-total` 显式传空串时，以前按零处理，现在返回 3 且不启动命令。需要零时长请写 `0`，要使用默认值请省略整个选项。缺少参数值返回 2，`--` 后的子命令参数仍原样传入。Retryx 收到取消信号后，JSON 的 `error.code` 为 [`interrupted`](docs/tools/retryx.md#v043-取消报告)。子命令自行返回 130 或 143 仍按重试策略处理。
 
 - **0.4.2** 帮助改用可重复执行的命令，提醒重试可能重复产生副作用。
 - **0.4.1** Windows 更新至 x/sys 0.49.0。Linux 同步版本号，未链接这次更新的三项依赖。重试、退避、进程隔离、JSON 字段、默认行为和退出码不变。后台进程和临时空间限制仍适用。

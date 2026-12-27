@@ -53,7 +53,7 @@ func TestArtifact_CompleteContract(t *testing.T) {
 		}{
 			{"成功", nil, []string{"-exit", "0"}, 0, 1, ""},
 			{"白名单中", []string{"--retry-on-exit", "7"}, []string{"-exit", "7"}, 7, 3, "retries_exhausted"},
-			{"白名单未中", []string{"--retry-on-exit", "1"}, []string{"-exit", "7"}, 7, 1, ""},
+			{"白名单未中", []string{"--retry-on-exit", "1"}, []string{"-exit", "7"}, 7, 1, "not_retryable"},
 			{"黑名单否决匹配", []string{"--retry-on-exit", "7", "--fail-on-exit", "7", "--retry-on-stderr", "limited"}, []string{"-exit", "7", "-stderr", "limited"}, 7, 1, "fail_on_triggered"},
 			{"stderr成功码仍重试", []string{"--retry-on-stderr", "limited"}, []string{"-exit", "0", "-stderr", "limited", "-succeed-on", "2"}, 0, 2, ""},
 			{"stderr白名单外仍重试", []string{"--retry-on-exit", "1", "--retry-on-stderr", "limited"}, []string{"-exit", "7", "-stderr", "limited", "-succeed-on", "2"}, 0, 2, ""},

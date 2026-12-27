@@ -49,6 +49,12 @@ func FormatAttemptFailed(attempt, max, exitCode int, timedOut, willRetry bool, n
 	var suffix string
 	if timedOut {
 		suffix = fmt.Sprintf("retryx: attempt %d/%d failed (exit %d, timed out)", attempt, max, exitCode)
+	} else if exitCode == 0 {
+		suffix = fmt.Sprintf("retryx: 第 %d/%d 次命令退出码为 0，但未通过重试规则", attempt, max)
+		if willRetry {
+			suffix += fmt.Sprintf("，%s 后重试", nextDelay)
+		}
+		return suffix
 	} else {
 		suffix = fmt.Sprintf("retryx: attempt %d/%d failed (exit %d)", attempt, max, exitCode)
 	}

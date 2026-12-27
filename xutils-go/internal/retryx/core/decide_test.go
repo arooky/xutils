@@ -27,6 +27,9 @@ func TestShouldRetry_Whitelist(t *testing.T) {
 	if retry {
 		t.Fatal("成功且未命中白名单不应重试")
 	}
+	if retry, fail := ShouldRetry(0, false, []int{0}, nil); retry || fail {
+		t.Fatal("--retry-on-exit 0 不应把成功改为重试")
+	}
 }
 
 func TestShouldRetry_FailOnVeto(t *testing.T) {

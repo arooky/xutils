@@ -9,7 +9,7 @@ if ($needRetryx) {
     Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.4.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.5.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
         -CliArgs @('--help') `
@@ -67,7 +67,7 @@ if ($needRetryx) {
         -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            if ($o.version -ne '0.4.3' -or $null -eq $o.result) { return $false }
+            if ($o.version -ne '0.5.0' -or $null -eq $o.result) { return $false }
             if ($o.PSObject.Properties.Name -contains 'seed') { return $false }
             if ($o.result.PSObject.Properties.Name -contains 'seed') { return $false }
             $script:RetryxSeedDelays = @($o.result.history | ForEach-Object { [string]$_.delay_before_ms })
