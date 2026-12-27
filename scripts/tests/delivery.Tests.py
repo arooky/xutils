@@ -246,13 +246,19 @@ class Delivery(unittest.TestCase):
             preview = (root / "预览.html").read_text("utf-8")
             home = (root / "site/index.html").read_text("utf-8")
             for text in (source, guide, preview, home):
+                self.assertNotIn("/dev/tty", text)
+                self.assertNotIn("@APT_GUIDE@", text)
+            pages = [source, guide]
+            for name in ("home", "install"):
+                section = re.search(rf'<section id="{name}">(.*?)</section>', preview, re.S)
+                self.assertIsNotNone(section, name)
+                pages.append(section[1])
+            for text in (*pages, home):
                 self.assertIn("scoop bucket add xutils https://github.com/arooky/scoop-xutils.git", text)
                 self.assertIn("scoop install xutils/xutils-all", text)
                 self.assertIn(CFG["site_url"] + "/apt/xutils.sources", text)
                 self.assertIn("sudo apt install xutils-all", text)
-                self.assertNotIn("/dev/tty", text)
-                self.assertNotIn("@APT_GUIDE@", text)
-            for text in (source, guide):
+            for text in pages:
                 self.assertTrue(any(f"scoop install xutils/{tool}" in text for tool in d.TOOLS))
                 self.assertTrue(any(f"sudo apt install xutils-{tool}" in text for tool in d.TOOLS))
             self.assertFalse((root / "site/apt").exists())
