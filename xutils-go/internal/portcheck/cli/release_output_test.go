@@ -88,10 +88,11 @@ func runSingleBrokenPipe(t *testing.T, bin string, args []string, want int, befo
 		gate(r)
 	}
 	err = cmd.Wait()
+	elapsed, ctxErr := time.Since(start), ctx.Err()
 	exit := cmd.ProcessState.ExitCode()
-	releaseEvidence(t, args, nil, nil, diag.Bytes(), exit, time.Since(start))
-	if ctx.Err() != nil {
-		t.Fatal(ctx.Err())
+	releaseEvidence(t, args, nil, nil, diag.Bytes(), exit, elapsed)
+	if ctxErr != nil {
+		t.Fatal(ctxErr)
 	}
 	assertSinglePipeResult(t, err, diag.String(), want, before)
 }
@@ -167,15 +168,16 @@ func runReleaseDiagnosticFailure(t *testing.T, failing func() *os.File) {
 			}
 			start := time.Now()
 			err := cmd.Run()
+			elapsed, ctxErr := time.Since(start), ctx.Err()
+			cancel()
 			_ = f.Close()
 			if cmd.ProcessState == nil {
 				t.Fatal(err)
 			}
-			releaseEvidence(t, args, []byte(input), out.Bytes(), nil, cmd.ProcessState.ExitCode(), time.Since(start))
-			if ctx.Err() != nil {
-				t.Fatal(ctx.Err())
+			releaseEvidence(t, args, []byte(input), out.Bytes(), nil, cmd.ProcessState.ExitCode(), elapsed)
+			if ctxErr != nil {
+				t.Fatal(ctxErr)
 			}
-			cancel()
 			if err == nil || cmd.ProcessState.ExitCode() != 1 {
 				t.Errorf("batch=%v both=%v exit=%v out=%q", batch, both, err, out.String())
 			}

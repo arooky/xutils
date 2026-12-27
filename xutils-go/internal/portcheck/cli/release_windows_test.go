@@ -50,8 +50,9 @@ func TestReleaseWindowsCtrlC(t *testing.T) {
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE, HideWindow: true}
 	out, err := cmd.CombinedOutput()
+	ctxErr := ctx.Err()
 	t.Logf("专有控制台真实Ctrl+C证据：\n%s", out)
-	if err != nil || ctx.Err() != nil {
-		t.Fatalf("控制台helper失败：%v；超时=%v", err, ctx.Err())
+	if err != nil || ctxErr != nil {
+		t.Fatalf("控制台helper失败：%v；超时=%v", err, ctxErr)
 	}
 }

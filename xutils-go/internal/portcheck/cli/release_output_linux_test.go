@@ -43,12 +43,13 @@ func TestReleaseSingleOutputFullDevice(t *testing.T) {
 		cmd.Stdout, cmd.Stderr = f, &diag
 		start := time.Now()
 		err = cmd.Run()
-		_ = f.Close()
-		releaseEvidence(t, c.args, nil, nil, diag.Bytes(), cmd.ProcessState.ExitCode(), time.Since(start))
-		if ctx.Err() != nil {
-			t.Fatal(ctx.Err())
-		}
+		elapsed, ctxErr := time.Since(start), ctx.Err()
 		cancel()
+		_ = f.Close()
+		releaseEvidence(t, c.args, nil, nil, diag.Bytes(), cmd.ProcessState.ExitCode(), elapsed)
+		if ctxErr != nil {
+			t.Fatal(ctxErr)
+		}
 		if err == nil || cmd.ProcessState.ExitCode() != c.want || strings.Count(diag.String(), "输出错误（io_error）") != 1 || !strings.Contains(diag.String(), "no space left on device") {
 			t.Errorf("args=%v exit=%v want=%d diag=%q", c.args, err, c.want, diag.String())
 		}

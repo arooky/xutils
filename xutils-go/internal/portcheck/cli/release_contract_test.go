@@ -121,6 +121,7 @@ func (s *releaseServer) expect(t *testing.T, n int) {
 
 var releaseSeq atomic.Int64
 
+// 进程结束时记录耗时，检查期限后再写日志和证据。
 func releaseEvidence(t *testing.T, args []string, in, out, errb []byte, exit int, elapsed time.Duration) {
 	t.Helper()
 	meta := map[string]any{"测试": t.Name(), "参数": args, "stdin字节": len(in), "stdin_sha256": fmt.Sprintf("%x", sha256.Sum256(in)), "退出码": exit, "耗时毫秒": elapsed.Milliseconds(), "产物": os.Getenv("PORTCHECK_TEST_BINARY"), "提交": os.Getenv("PORTCHECK_TEST_SHA")}
@@ -157,7 +158,8 @@ func releaseRun(t *testing.T, bin string, args []string, in []byte, want int) (s
 			t.Fatal(err)
 		}
 	}
-	releaseEvidence(t, args, in, out.Bytes(), errb.Bytes(), exit, time.Since(start))
+	elapsed := time.Since(start)
+	defer releaseEvidence(t, args, in, out.Bytes(), errb.Bytes(), exit, elapsed)
 	if ctx.Err() != nil {
 		t.Fatalf("进程超时：%v", ctx.Err())
 	}
@@ -400,7 +402,8 @@ func TestReleaseDoesNotWaitForStdin(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			releaseEvidence(t, c.args, nil, out.Bytes(), errb.Bytes(), exit, time.Since(start))
+			elapsed := time.Since(start)
+			defer releaseEvidence(t, c.args, nil, out.Bytes(), errb.Bytes(), exit, elapsed)
 			if ctx.Err() != nil || exit != c.exit {
 				t.Fatalf("exit=%d timeout=%v", exit, ctx.Err())
 			}
@@ -475,7 +478,8 @@ func TestReleaseBrokenPipe(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			releaseEvidence(t, args, input, saved, errb.Bytes(), exit, time.Since(start))
+			elapsed := time.Since(start)
+			defer releaseEvidence(t, args, input, saved, errb.Bytes(), exit, elapsed)
 			if exit != 1 || ctx.Err() != nil || !strings.Contains(errb.String(), "输出错误（io_error）") {
 				t.Fatalf("exit=%d err=%q", exit, errb.String())
 			}
@@ -514,7 +518,8 @@ func TestReleaseBrokenPipe(t *testing.T) {
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			releaseEvidence(t, c.args, []byte(c.input), nil, errb.Bytes(), exit, time.Since(start))
+			elapsed := time.Since(start)
+			defer releaseEvidence(t, c.args, []byte(c.input), nil, errb.Bytes(), exit, elapsed)
 			if ctx.Err() != nil || exit != c.exit {
 				t.Fatalf("exit=%d want=%d", exit, c.exit)
 			}
@@ -565,7 +570,8 @@ func releaseSignalScenario(t *testing.T, bin string, want int, send func(int) er
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	releaseEvidence(t, args, input, out.Bytes(), errb.Bytes(), exit, time.Since(start))
+	elapsed := time.Since(start)
+	defer releaseEvidence(t, args, input, out.Bytes(), errb.Bytes(), exit, elapsed)
 	if ctx.Err() != nil || exit != want || time.Since(sent) > 3*time.Second {
 		t.Fatalf("信号退出=%d want=%d timeout=%v", exit, want, ctx.Err())
 	}
