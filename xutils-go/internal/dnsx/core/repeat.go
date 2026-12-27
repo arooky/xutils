@@ -23,9 +23,10 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 	repeatOpts.Compare = false
 	repeatOpts.Repeat = 0
 
+	deadline, hasDeadline := ctx.Deadline()
 	for i := 0; i < n; i++ {
-		// 即使上一轮成功，剩余预算也可能已耗尽。只补历史，不再调用解析器。
-		if err := ctx.Err(); err != nil {
+		// 网络读可能先于取消通知超时。总期限已到时只补历史，不再启动下一轮。
+		if err := ctx.Err(); err != nil || hasDeadline && time.Until(deadline) <= 0 {
 			if err == context.Canceled {
 				interrupted = true
 				break

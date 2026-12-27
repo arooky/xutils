@@ -315,6 +315,26 @@ func TestRepeatTimeoutBetweenQueries(t *testing.T) {
 	})
 }
 
+// 截止时间已到，但计时器尚未通知 Done，Err 仍为 nil。
+type expiredDeadline struct{ context.Context }
+
+func (expiredDeadline) Deadline() (time.Time, bool) { return time.Unix(0, 0), true }
+
+func TestRepeatDeadlineBeforeNotification(t *testing.T) {
+	out := Lookup(expiredDeadline{context.Background()}, Options{
+		Name: "synthetic.test", Types: []string{"A"}, Repeat: 2,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			t.Fatal("总预算已用完，不应再调用解析器")
+			return nil, nil
+		},
+	})
+	r := out.Report
+	if out.ExitCode != ExitTimeout || r == nil || len(r.Attempts) != 2 ||
+		r.Attempts[0].Status != AttemptNotStarted || r.Attempts[1].Status != AttemptNotStarted {
+		t.Fatalf("未开始的查询不应计为单轮超时：%+v %+v", out, r)
+	}
+}
+
 func TestRepeatTimeoutBeforeDeadline(t *testing.T) {
 	calls := 0
 	out := Lookup(context.Background(), Options{
