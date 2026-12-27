@@ -49,7 +49,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.7.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());
@@ -184,11 +184,18 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void UnknownChildOption_IsForwardedWithExplicitAndImplicitCommand(bool separator)
+    public void UnknownChildOption_OnlyForwardedWithSeparator(bool separator)
     {
         using WorkDir work = WorkDir.Create();
         string[] delimiter = separator ? ["--"] : [];
         CliResult result = TimexProcess.Run(["--json", .. delimiter, _helper.ExePath, "--journal", work.Journal, "--t11-invalid"]);
+        if (!separator)
+        {
+            Assert.Equal(2, result.Exit);
+            Assert.Equal(0, work.ParentStarts);
+            Assert.Equal("usage_error", TimexProcess.Envelope(result.StdOut).GetProperty("error").GetProperty("code").GetString());
+            return;
+        }
         Assert.Equal(0, result.Exit);
         Assert.Equal(1, work.ParentStarts);
         Assert.Contains("--t11-invalid", File.ReadAllText(work.Journal));
@@ -476,9 +483,7 @@ internal static class TimexProcess
 
     internal static JsonElement Envelope(string stdout)
     {
-        int start = stdout.IndexOf('{');
-        Assert.True(start >= 0, $"stdout 没有 JSON：{stdout}");
-        using JsonDocument doc = JsonDocument.Parse(stdout[start..]);
+        using JsonDocument doc = JsonDocument.Parse(stdout);
         return doc.RootElement.Clone();
     }
 

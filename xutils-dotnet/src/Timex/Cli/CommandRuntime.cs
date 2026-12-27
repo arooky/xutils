@@ -3,7 +3,7 @@ using System.CommandLine.Parsing;
 
 namespace Timex;
 
-/// <summary>工具选项集合（--runs / --warmup / --timeout / --resources / 自动采样 与被计时命令参数），供运行骨架统一读值。</summary>
+/// <summary>工具选项集合（--runs / --warmup / --timeout / --resources / 自动采样），供运行骨架统一读值。</summary>
 internal sealed record ToolOptions(
     Option<int> Runs,
     Option<int> Warmup,
@@ -13,8 +13,7 @@ internal sealed record ToolOptions(
     Option<string> MinTime,
     Option<string> MaxRuns,
     Option<bool> DiscardChildOutput,
-    Option<string> ChildOutputDir,
-    Argument<string[]> Command);
+    Option<string> ChildOutputDir);
 
 /// <summary>
 /// 命令运行骨架：解析后的执行编排与双轨输出/错误映射（conventions §3）。
@@ -23,34 +22,22 @@ internal sealed record ToolOptions(
 internal static class CommandRuntime
 {
     /// <summary>
-    /// 执行计时编排：还原命令 token、校验选项、跑计时、双轨输出，并映射退出码。
+    /// 执行计时编排：校验选项、跑计时、双轨输出，并映射退出码。
     /// 被计时命令非 0 退出时 timex 仍返回 0（退出码透传语义：退出码只进结果数据）。
     /// </summary>
     internal static async Task<int> ExecuteAsync(
         ParseResult parseResult,
         GlobalOptions globals,
         ToolOptions tools,
-        string[] rawArgs,
-        string[] explicitCommand,
-        ResponseFileCache responses,
+        string[] tokens,
         CancellationToken ct)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            // -- 分隔优先；未用分隔符时从原始 args 还原命令 token 序列
-            string[] tokens = explicitCommand.Length > 0
-                ? explicitCommand
-                : CommandBinding.Restore(rawArgs, parseResult, tools.Command, responses);
             if (tokens.Length == 0 || tokens[0].Length == 0)
             {
                 throw TimexException.UsageError("缺少要计时的命令；用法：timex [options] -- COMMAND [ARGS...]");
-            }
-            // 未用 -- 分隔时，以 - 开头的首 token 更可能是写错的 flag 而非命令名：
-            // 报用法错误（2）而不是当作命令去启动（真要计时此类命令，用 -- 显式分隔）
-            if (explicitCommand.Length == 0 && tokens[0].StartsWith('-'))
-            {
-                throw TimexException.UsageError($"未知选项 '{tokens[0]}'；若它是要计时的命令，请用 -- 分隔：timex [options] -- {tokens[0]} ...");
             }
 
             // 采样选项在启动子进程之前校验：缺项/重复/冲突为 2，非法时长或轮次上限为 3
@@ -78,7 +65,7 @@ internal static class CommandRuntime
             // 环境快照采集（Cli 层副作用）：每次调用尽力捕获一次（异常降级为 null），注入 Core 供 JSON 轨 result.environment 输出
             EnvironmentDto? env = EnvironmentProbe.TryCapture();
             TimexResult result;
-            using (ChildOutput? output = OpenChildOutput(parseResult, tools, explicitCommand.Length > 0))
+            using (ChildOutput? output = OpenChildOutput(parseResult, tools, ctx.Json))
             {
                 result = await CommandTimer.ExecuteAsync(
                     tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures,
@@ -87,7 +74,7 @@ internal static class CommandRuntime
 
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope(result)
-                : ctx.Quiet ? result.ToQuietLine() : result.ToHumanBlock(ctx.Color, collectResources, showEnvironment: ctx.Verbose >= 1));
+                : ctx.Quiet ? result.ToQuietLine() : result.ToHumanBlock(ctx.Color, collectResources, showEnvironment: ctx.Verbose >= 1, excludeFailures: excludeFailures));
             FailedRunNote(ctx, result);
             // 计时成功即 0：被计时命令自身的非 0 退出码只体现在结果数据中
             return ExitCodes.Success;
@@ -103,15 +90,15 @@ internal static class CommandRuntime
         }
     }
 
-    private static ChildOutput? OpenChildOutput(ParseResult parsed, ToolOptions tools, bool separated)
+    private static ChildOutput? OpenChildOutput(ParseResult parsed, ToolOptions tools, bool json)
     {
         OptionResult? discard = parsed.GetResult(tools.DiscardChildOutput);
         OptionResult? directory = parsed.GetResult(tools.ChildOutputDir);
         // 布尔选项缺席时 SCL 仍会生成隐式结果，不能把它当作请求丢弃输出。
         bool discardSpecified = discard is { Implicit: false };
         bool directorySpecified = directory is { Implicit: false };
-        if (!discardSpecified && !directorySpecified) return null;
-        if (!separated || (discardSpecified && directorySpecified)
+        if (!discardSpecified && !directorySpecified) return json ? ChildOutput.ForwardToStderr() : null;
+        if ((discardSpecified && directorySpecified)
             || discard is { IdentifierTokenCount: > 1 } || directory is { IdentifierTokenCount: > 1 })
             throw TimexException.UsageError("请只选一次 --discard-child-output 或 --child-output-dir，并使用 -- 分隔命令。");
         if (discardSpecified) return ChildOutput.Discard();
@@ -138,7 +125,7 @@ internal static class CommandRuntime
                 "child_output_error" => "请确认目录可写、文件名未占用，且后台进程没有继续使用输出管道。",
                 "cancelled" => "已取消计时，未生成完整计时结果。",
                 "timeout" => "已达到单轮时限；可调整 --timeout 后重新测量。",
-                _ => "用 timex --help 检查用法；runner 选项放前，并用 -- 隔离被测命令及参数。",
+                _ => "用 timex --help 检查用法；请在被测命令前加 --。",
             });
         }
         return exitCode;
@@ -210,8 +197,9 @@ internal static class CommandRuntime
         {
             return;
         }
-        Console.Error.WriteLine(
-            $"{JsonOut.ToolName}: {nonzero} 轮以非 0 退出（计时本身仍成功；默认计入统计，可用 --exclude-failures 排除）");
+        string statsNote = result.Statistics.Count < result.Runs
+            ? "已从统计中排除" : "默认计入统计，可用 --exclude-failures 排除";
+        Console.Error.WriteLine($"{JsonOut.ToolName}: {nonzero} 轮以非 0 退出（计时本身仍成功，{statsNote}）");
         if (ctx.Verbose == 0)
         {
             return;

@@ -6,7 +6,7 @@
 
 | 工具 | 输入和输出 | 子进程状态 | 时限和取消 |
 |---|---|---|---|
-| [Timex](../tools/timex.md) | `--` 后逐项传参，子进程继承三条流。即使使用 `--json`，子进程输出也会与报告共用 stdout | 计时成功返回 0，`timings[].exit_code` 保存子进程退出码 | 单轮超时返回 124，Ctrl+C 或 Ctrl+Break 取消返回 1。父进程仍在运行时终止所属进程树 |
+| [Timex](../tools/timex.md) | 须用 `--` 分隔被测命令。默认继承三条流，`--json` 下子进程两路输出默认写 stderr，stdout 仅含报告 | 计时成功返回 0，`timings[].exit_code` 保存子进程退出码 | 单轮超时返回 124，Ctrl+C 或 Ctrl+Break 取消返回 1。父进程仍在运行时终止所属进程树 |
 | [Retryx](../tools/retryx.md) | 各次尝试共用 stdin，读完后不重放。文本模式保留子进程 stdout，JSON 模式将其转往 stderr | 按策略判定成败。策略失败而子码为 0 时返回 1，保留末次子码。区分真实的 126、127 和启动错误 | Unix 转发 SIGINT、SIGTERM 到进程组并清理，返回 130、143。Windows 取消私有 Job 返回 130。正常结束时 Unix 保留后台进程，Windows 关闭 Job 并清理 |
 | [Runx](../tools/runx.md) | 继承 stdin，按字节捕获双流。`--tee` 只写 stderr，JSON 报告独占 stdout | 子进程正常退出时，`result.exit_code` 保存原值。子码为零时返回 0，否则返回 1 | 超时返回 124，取消返回 1，子码为 `null`。父进程存活时终止进程树。父进程已退出而后代持有管道时，取消会在有限时间内关闭读端，后代可能仍在运行 |
 | [Exitx](../tools/exitx.md) | `run --` 继承 stdin，子进程双流都写到 stderr，stdout 只给出解释 | 解释成功返回 0。正常退出给出 `result.code`。Unix 直接子进程因信号终止时给出 `result.signal.name`、`result.signal.number`，省略 `code` | 不提供包装命令超时或进程树清理 |
@@ -20,6 +20,7 @@
 每个工具都检查身份、正常启动后返回非零值、子码 126 和 127、缺失命令及启动前参数错误。下面几组容易混淆的行为需要分别核对。
 
 - Timex 的 `invalid-before-spawn` 和 `invalid-runs-before-spawn` 分别覆盖 `--` 前未知选项和 `--runs 0`。均应返回 2，且未产生子进程的参数或就绪标记。
+- Timex 的 `io-nonzero`、`exit-126` 和 `exit-127` 要求 stdout 只含计时报告。子进程两路输出合并到 stderr 时允许交错，逐字节核对每一路的内容与内部顺序。
 - Retryx 的 `retry-stdin` 第一次读完输入后返回 7，第二次读到 EOF 后成功。Retryx 和 Waitx 逐项比较参数，保留空串、引号前反斜杠、尾部空白与选项字面量。
 - Exitx 的 `io-nonzero` 检查真实 stdin 和子进程双流的字节去向。区分按退出码解释和按 Unix 信号解释时，另查[工具用例](../../xutils-go/internal/exitx/cli/)。
 - Waitx 的 `wait-timeout-scope` 使用 50 ms 的等待预算。条件满足后让命令运行 150 ms，再显式释放，检查它能正常结束。

@@ -3,16 +3,21 @@ using System.Diagnostics;
 
 namespace Timex;
 
-/// <summary>一次计时共用两个原字节目标。默认继承时不创建此对象。</summary>
+/// <summary>各轮复用子进程输出目标。未重定向的流由子进程直接继承。</summary>
 internal sealed class ChildOutput : IDisposable
 {
     private readonly Stream stdout;
-    private readonly Stream stderr;
+    private readonly Stream? stderr;
+    internal bool RedirectError => stderr is not null;
+    internal string Mode { get; }
     private volatile bool failed;
 
-    private ChildOutput(Stream stdout, Stream stderr) => (this.stdout, this.stderr) = (stdout, stderr);
+    private ChildOutput(string mode, Stream stdout, Stream? stderr)
+        => (Mode, this.stdout, this.stderr) = (mode, stdout, stderr);
 
-    internal static ChildOutput Discard() => new(Stream.Null, Stream.Null);
+    // 子进程 stderr 直接继承，仅转发 stdout 原始字节，不经文本解码或合并缓冲。
+    internal static ChildOutput ForwardToStderr() => new("stderr", Console.OpenStandardError(), null);
+    internal static ChildOutput Discard() => new("discard", Stream.Null, Stream.Null);
 
     internal static ChildOutput Create(string directory)
     {
@@ -30,7 +35,7 @@ internal sealed class ChildOutput : IDisposable
         try
         {
             var output = new FileStream(outPath, options);
-            try { return new ChildOutput(output, new FileStream(errPath, options)); }
+            try { return new ChildOutput("files", output, new FileStream(errPath, options)); }
             catch { output.Dispose(); throw; }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
@@ -43,12 +48,12 @@ internal sealed class ChildOutput : IDisposable
 
     internal Task Drain(Process process, CancellationTokenSource activity)
     {
-        // 匿名管道的同步读取可能阻塞。两个专用读者互不等待，也不占用超时和取消使用的线程池。
+        // 匿名管道的同步读取可能阻塞。各管道的专用读者互不等待，也不占用超时和取消使用的线程池。
         Task Start(Stream source, Stream target) => Task.Factory.StartNew(
             () => Transfer(source, target, activity), CancellationToken.None,
             TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        return Task.WhenAll(Start(process.StandardOutput.BaseStream, stdout),
-                            Start(process.StandardError.BaseStream, stderr));
+        Task output = Start(process.StandardOutput.BaseStream, stdout);
+        return stderr is null ? output : Task.WhenAll(output, Start(process.StandardError.BaseStream, stderr));
     }
 
     private void Transfer(Stream source, Stream target, CancellationTokenSource activity)
@@ -82,6 +87,6 @@ internal sealed class ChildOutput : IDisposable
     public void Dispose()
     {
         try { stdout.Dispose(); }
-        finally { stderr.Dispose(); }
+        finally { stderr?.Dispose(); }
     }
 }

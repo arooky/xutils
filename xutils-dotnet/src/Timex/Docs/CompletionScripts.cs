@@ -34,6 +34,7 @@ internal static class CompletionScripts
                 esac
             done
             if (( ! after )); then
+                (( children )) && return 0
                 case "$pending" in
                     --child-output-dir) mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
                     --completion) COMPREPLY=( $(compgen -W 'bash zsh pwsh' -- "$cur") ); return ;;
@@ -47,17 +48,18 @@ internal static class CompletionScripts
                     --runs=*|--warmup=*|--timeout=*|--min-time=*|--max-runs=*) return ;;
                 esac
                 if (( artifact )); then COMPREPLY=( $(compgen -W '--help -h' -- "$cur") ); return; fi
-                if [[ "$cur" == -* ]]; then
+                if [[ -z "$cur" || "$cur" == -* ]]; then
                     local flag; local -a available=()
                     for flag in $flags; do
                         (( runs )) && [[ "$flag" == --min-time || "$flag" == --max-runs ]] && continue
                         (( sampling )) && [[ "$flag" == --runs ]] && continue
-                        (( isolated || children )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
-                        (( children || runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        (( isolated )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
+                        (( runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                         available+=("$flag")
                     done
                     COMPREPLY=( $(compgen -W "${available[*]}" -- "$cur") ); return
                 fi
+                return 0
             fi
             if (( children )); then mapfile -t COMPREPLY < <(compgen -f -- "$cur"); return; fi
             # type -P只查PATH，不执行候选，也不把只有shell内部实现的名称当作外部命令。
@@ -100,6 +102,7 @@ internal static class CompletionScripts
                 esac
             done
             if (( ! after )); then
+                (( children )) && return 0
                 case "$pending" in
                     --child-output-dir) _files -/; return ;;
                     --completion) compadd -- bash zsh pwsh; return ;;
@@ -110,17 +113,18 @@ internal static class CompletionScripts
                     --runs=*|--warmup=*|--timeout=*|--min-time=*|--max-runs=*) return ;;
                 esac
                 if (( artifact )); then compadd -- --help -h; return; fi
-                if [[ "$cur" == -* ]]; then
+                if [[ -z "$cur" || "$cur" == -* ]]; then
                     local flag
                     for flag in $flags; do
                         (( runs )) && [[ "$flag" == --min-time || "$flag" == --max-runs ]] && continue
                         (( sampling )) && [[ "$flag" == --runs ]] && continue
-                        (( isolated || children )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
-                        (( children || runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        (( isolated )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
+                        (( runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                         available+=("$flag")
                     done
                     compadd -- $available; return
                 fi
+                return 0
             fi
             if (( children )); then _files; else _command_names -e; fi
         }
@@ -161,6 +165,7 @@ internal static class CompletionScripts
             $flags=@('--runs','--warmup','--timeout','--resources','--exclude-failures','--discard-child-output','--child-output-dir','--min-time','--max-runs','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
             $values=$null;$prefix=''
             if(!$after){
+                if($children){return}
                 if($pending -eq '--completion'){$values=@('bash','zsh','pwsh')}
                 elseif($pending -eq '--child-output-dir'){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) | Where-Object ResultType -eq ProviderContainer;return}
                 elseif($pending){return}
@@ -168,11 +173,11 @@ internal static class CompletionScripts
                 elseif($wordToComplete -match '^--(runs|warmup|timeout|min-time|max-runs)='){return}
                 if($null -eq $values){
                     if($artifact){$values=@('--help','-h')}
-                    elseif($wordToComplete.StartsWith('-')){
+                    elseif(!$wordToComplete -or $wordToComplete.StartsWith('-')){
                         $values=@($flags|Where-Object{
                             !($runs -and $_ -in @('--min-time','--max-runs')) -and !($sampling -and $_ -eq '--runs') -and
-                            !(($isolated -or $children) -and $_ -in @('--discard-child-output','--child-output-dir')) -and
-                            !(($children -or $runs -or $sampling -or $isolated) -and $_ -in @('--completion','--man'))
+                            !($isolated -and $_ -in @('--discard-child-output','--child-output-dir')) -and
+                            !(($runs -or $sampling -or $isolated) -and $_ -in @('--completion','--man'))
                         })
                     }
                 }
@@ -183,6 +188,7 @@ internal static class CompletionScripts
                 }}
                 return
             }
+            if(!$after){return}
             if($children){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete);return}
             # 只查应用程序元数据，不建议别名/函数/cmdlet，不执行候选命令。
             $pattern=[System.Management.Automation.WildcardPattern]::Escape($wordToComplete)+'*'

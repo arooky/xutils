@@ -45,7 +45,7 @@
 | [检查进程是否继承了变量](tools/envx.md) | `envx --check PATH` | 只看是否设置或为空，避免输出变量原值 |
 | [核对两个环境的差异](tools/driftx.md) | `driftx check --scope path paths.json` | 先按手册保存一份 PATH 快照，稍后与当前环境对照 |
 | [保留一次运行的输出](tools/runx.md) | `runx --out run-demo -- git --version` | 将报告和两路输出写入新目录。使用不含敏感参数的命令 |
-| [量一次运行需要多久](tools/timex.md) | `timex -- git --version` | 查看耗时和退出码。预热也会执行程序 |
+| [量一次运行需要多久](tools/timex.md) | `timex -- git --version` | 用 `--` 分隔被测命令。加 `--json` 后子进程输出转到 stderr |
 | [等文件出现后继续](tools/waitx.md) | `waitx --timeout 2s file ready.txt` | 空文件也算存在。等待写入内容加 `--non-empty`，超时返回 124 |
 | [让偶发失败的操作再试一次](tools/retryx.md) | `retryx --max-attempts 2 -- git --version` | 默认首次返回 0 即停。设了判定规则时以 retryx 退出码为准，只重试可安全重复的操作 |
 | [解释退出码](tools/exitx.md) | `exitx 124` | 查看常见含义，最终以原程序的约定为准 |

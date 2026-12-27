@@ -7,7 +7,7 @@ namespace Timex.Tests;
 /// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
 /// 通过 Console 重定向在进程内调用 Program.Run；Console 为进程级共享状态，所有用例经全局锁串行执行。
 /// 被计时命令一律用跨平台夹具（Windows cmd /c、Unix /bin/sh -c），
-/// 其自身 stdout 直接继承测试进程句柄（timex 不重定向子进程输出），故不参与断言。
+/// 被测命令字节流走系统句柄，不经 Console.SetOut/Error，另用独立进程验证。
 /// </summary>
 public partial class CliTests
 {
@@ -81,7 +81,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.7.1\n", r.StdOut);
+        Assert.Equal("timex 0.8.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -170,7 +170,7 @@ public partial class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.7.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -883,13 +883,12 @@ public partial class CliTests
     }
 
     [Fact]
-    public void WithoutSeparator_CommandTokensRestoredInOrder()
+    public void WithoutSeparator_DoNotStartCommand()
     {
-        // 未用 -- 分隔：命令 token 按原始书写顺序还原（含 timex 不认识的 flag）
         CliResult r = Run(["--runs", "1", "--no-color", .. Fixtures.Echo.Tokens()]);
-        Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Contains($"Command: {CommandTimer.FormatCommand(Fixtures.Echo.File, Fixtures.Echo.Args)}", r.StdOut);
-        Assert.Contains("Exit code: 0", r.StdOut);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Empty(r.StdOut);
+        Assert.Contains(" -- ", r.StdErr);
     }
 
     // ---- 非 0 退出的被计时命令：timex 自身仍以 0 退出 ----
@@ -926,7 +925,18 @@ public partial class CliTests
         JsonElement statistics = result.GetProperty("statistics");
         Assert.Equal(0, statistics.GetProperty("count").GetInt32());
         Assert.Equal(2, statistics.GetProperty("nonzero_runs").GetInt32());
-        Assert.Equal(0.0, statistics.GetProperty("avg_ms").GetDouble());
+        foreach (string metric in new[] { "min_ms", "max_ms", "avg_ms", "median_ms", "stddev_ms", "p95_ms", "p99_ms" })
+            Assert.Equal(JsonValueKind.Null, statistics.GetProperty(metric).ValueKind);
+        Assert.Equal(0.0, statistics.GetProperty("total_ms").GetDouble());
+    }
+
+    [Fact]
+    public void Quiet_ExcludedOnlyRun_DoesNotReportZeroMilliseconds()
+    {
+        CliResult r = Run(["-q", "--exclude-failures", "--", .. Fixtures.ExitThree.Tokens()]);
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("N/A\n", r.StdOut);
+        Assert.Empty(r.StdErr);
     }
 
     [Fact]
@@ -937,6 +947,9 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Success, r.Exit);
         Assert.Contains("nonzero", r.StdOut);
         Assert.Contains("5 轮以非 0 退出", r.StdErr);
+        Assert.Contains("测量 5 轮，参与统计 0 轮，非 0 退出 5 轮", r.StdOut);
+        Assert.Contains("没有可统计的成功轮次", r.StdOut);
+        Assert.DoesNotContain("avg", r.StdOut);
     }
 
     // ---- v0.5 自动采样：选项校验（启动子进程前失败）与双轨形状 ----

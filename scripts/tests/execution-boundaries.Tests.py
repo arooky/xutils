@@ -23,6 +23,24 @@ class ContractTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_timex_stderr_preserves_each_stream_without_global_order(self):
+        out, err = gate.OUT, gate.ERR
+        # Linux 上 exit-126、exit-127 的实测顺序。另覆盖两路都有分段的情况。
+        merged = out[:65536] + err + out[65536:]
+        for data in (out + err, err + out, merged, err[:3] + out[:7] + err[3:] + out[7:]):
+            self.assertTrue(gate.timex_streams_match(data))
+        invalid = {
+            '丢失末字节': merged[:-1],
+            '重复末字节': merged + merged[-1:],
+            '等长替换': merged[:65536] + b'!' + merged[65537:],
+            '等长重复整路': out + out,
+            'stdout 内乱序': out[:2][::-1] + merged[2:],
+            'stderr 内乱序': merged[:65536] + err[:2][::-1] + merged[65538:],
+        }
+        for reason, data in invalid.items():
+            with self.subTest(reason=reason):
+                self.assertFalse(gate.timex_streams_match(data))
+
     def test_source_versions_ignore_comments_but_reject_real_duplicates(self):
         cases = [
             ('retryx', 'xutils-go/internal/retryx/core/report.go', '// Version = "0.0.1"\n',

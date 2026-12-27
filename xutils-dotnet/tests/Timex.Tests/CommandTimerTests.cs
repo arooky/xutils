@@ -187,8 +187,8 @@ public class CommandTimerTests
         TimexResult result = await CommandTimer.ExecuteAsync(
             Fixtures.Echo.File, Fixtures.Echo.Args, runs: 3, warmup: 0, timeout: null, CancellationToken.None);
         double[] durations = [.. result.Timings.Select(t => t.DurationMs)];
-        Assert.All(durations, d => Assert.InRange(d, result.Statistics.MinMs, result.Statistics.MaxMs));
+        Assert.All(durations, d => Assert.InRange(d, result.Statistics.MinMs!.Value, result.Statistics.MaxMs!.Value));
         Assert.Equal(durations.Sum(), result.Statistics.TotalMs, 3);
-        Assert.Equal(durations.Average(), result.Statistics.AvgMs, 3);
+        Assert.Equal(durations.Average(), result.Statistics.AvgMs!.Value, 3);
     }
 }

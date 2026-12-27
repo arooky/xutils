@@ -14,6 +14,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
 | 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
+| 解析计时报告 | [timex 0.8.0](#timex) 被测命令前必须写 `--`。 |
 | 等待文件删除 | [waitx 0.12.0](#waitx) `--invert file` 只在路径不存在时满足。 |
 | 从变量传入时长 | [retryx 0.4.3](#retryx) 拒绝空的时长参数。要使用默认值请省略选项。另见 [timex 0.7.1](#timex) 的最小时长 |
 | 根据 HTTP 响应执行下一条命令 | [waitx 0.11.3](#waitx) 遇到正文中断时会阻止误触发，反向等待也一样 |
@@ -379,10 +380,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## timex
 
-- **[0.7.1](docs/tools/timex.md#22-工具选项)** 每轮开始前都会检查取消和超时状态。若 `--timeout` 或 `--min-time` 指定的正时长不足 0.0001 毫秒，程序返回 3，不再启动预热或正式计时。请提高时长或省略该选项。
+- **[0.8.0](docs/tools/timex.md)** 被测命令前必须写 `--`。使用 `--json` 时 stdout 只含计时报告，子进程输出默认写入 stderr。需要区分两路输出时用 `--child-output-dir`。`--exclude-failures` 排除全部样本时，平均值等统计量为 `null`，静默输出为 `N/A`。
 
 <details>
-<summary>timex 的较早版本（4 条）</summary>
+<summary>timex 的较早版本（5 条）</summary>
+
+- **[0.7.1](docs/tools/timex.md#22-工具选项)** 每轮开始前都会检查取消和超时状态。若 `--timeout` 或 `--min-time` 指定的正时长不足 0.0001 毫秒，程序返回 3，不再启动预热或正式计时。请提高时长或省略该选项。
 
 - **0.7.0** 默认继承子进程输出。加 `--discard-child-output` 可丢弃子进程输出，`--child-output-dir` 可将两路输出分开保存，避免混入计时 JSON。
 - **0.6.2** 帮助先说明被测命令和依赖。重复测量和预热都会实际启动程序。

@@ -60,14 +60,14 @@ public class StatisticsTests
     }
 
     [Fact]
-    public void EmptyInput_ReturnsAllZeroSummary()
+    public void EmptyInput_HasZeroTotalAndNoEstimates()
     {
         TimingStatistics s = CommandTimer.ComputeStatistics([]);
         Assert.Equal(0, s.Count);
-        Assert.Equal(0, s.MinMs);
-        Assert.Equal(0, s.MaxMs);
-        Assert.Equal(0, s.AvgMs);
-        Assert.Equal(0, s.MedianMs);
+        Assert.Null(s.MinMs);
+        Assert.Null(s.MaxMs);
+        Assert.Null(s.AvgMs);
+        Assert.Null(s.MedianMs);
         Assert.Equal(0, s.TotalMs);
         // 空输入不足 20 样本：百分位无定义，为 null
         Assert.Null(s.P95Ms);
@@ -99,10 +99,10 @@ public class StatisticsTests
     // ---- stddev_ms：样本标准差（N-1 无偏估计），全部用合成数据确定性断言 ----
 
     [Fact]
-    public void Stddev_EmptyInput_IsZero()
+    public void Stddev_EmptyInput_IsNull()
     {
         TimingStatistics s = CommandTimer.ComputeStatistics([]);
-        Assert.Equal(0, s.StddevMs);
+        Assert.Null(s.StddevMs);
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public class StatisticsTests
         TimingStatistics empty = CommandTimer.ComputeStatistics(failed, excludeFailures: true);
         Assert.Equal(0, empty.Count);
         Assert.Equal(2, empty.NonzeroRuns);
-        Assert.Equal(0, empty.AvgMs);
+        Assert.Null(empty.AvgMs);
         Assert.Null(empty.P95Ms);
     }
 }

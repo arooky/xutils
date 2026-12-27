@@ -84,18 +84,16 @@ def product(name, options, child=None, expected=0, **kw):
     return call(name, [exe, *options, *(['--', *child] if child else [])], expected, **kw)
 
 def body(r):
-    # 子进程直接继承双流；只在已知的子输出之后解析timex envelope。
     text = r.stdout.decode('utf-8')
-    start = text.index('{"tool":"timex"')
-    o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.7.1' and o['command'] == 'timex'
+    o = json.loads(text)
+    assert o['tool'] == 'timex' and o['version'] == '0.8.0' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
-    assert o['tool']=='timex' and o['version']=='0.7.1' and o['command']=='timex'
+    assert o['tool']=='timex' and o['version']=='0.8.0' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -104,9 +102,13 @@ def verify_stats(b, excluded=False):
     s = b['statistics']
     assert s['count'] == len(xs)
     assert s['nonzero_runs'] == sum(t['exit_code'] != 0 for t in ts)
+    if not xs:
+        assert s['total_ms'] == 0
+        assert all(s[k] is None for k in ('min_ms','max_ms','avg_ms','median_ms','stddev_ms','p95_ms','p99_ms'))
+        return
     xs.sort()
-    metrics = dict(min_ms=min(xs, default=0), max_ms=max(xs, default=0), total_ms=sum(xs),
-        avg_ms=statistics.mean(xs) if xs else 0, median_ms=statistics.median(xs) if xs else 0,
+    metrics = dict(min_ms=min(xs), max_ms=max(xs), total_ms=sum(xs),
+        avg_ms=statistics.mean(xs), median_ms=statistics.median(xs),
         stddev_ms=statistics.stdev(xs) if len(xs)>1 else 0)
     for k, v in metrics.items():
         assert abs(s[k]-v) <= .000501, (k, s[k], v)
@@ -160,27 +162,30 @@ for name in ['1s','man','completion','--man']:
     shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
 env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.7.1' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.8.0' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
 for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
  'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',
- 'timex --json --discard-child-output -- git --version','timex --json --child-output-dir . -- git --version',
+ 'timex --json -- git --version', 'timex --json --discard-child-output -- git --version','timex --json --child-output-dir . -- git --version',
  'timex --completion bash > timex-completion.bash','timex --man > timex.1']:
     assert example in helptext
 for index, options in enumerate([[], ['--runs','5','--warmup','1'], ['--timeout','5s'], ['--min-time','500ms','--max-runs','20']],1):
     product('help-current-example-'+str(index),options,['git','--version'])
+r=product('help-current-example-5',['--json'],['git','--version'])
+assert body(r)['child_output']=='stderr' and r.stderr.startswith(b'git version ')
 split=run/'split';split.mkdir()
-for index, options in enumerate([['--discard-child-output'], ['--child-output-dir','.']],5):
+for index, options in enumerate([['--discard-child-output'], ['--child-output-dir','.']],6):
     r=product('help-current-example-'+str(index),['--json',*options],['git','--version'],cwd=split)
     assert not r.stderr and json.loads(r.stdout)['ok'] and body(r)['timings'][0]['exit_code']==0
-    if index==5: assert not list(split.iterdir())
+    assert body(r)['child_output']==('discard' if index==6 else 'files')
+    if index==6: assert not list(split.iterdir())
 saved=(split/'stdout.bin').read_bytes()
 assert saved.startswith(b'git version ') and (split/'stderr.bin').read_bytes()==b''
 failed(product('split-conflict',['--json','--child-output-dir','.'],['git','--version'],expected=1,cwd=split),'child_output_error')
 assert (split/'stdout.bin').read_bytes()==saved
-completion=product('help-current-example-7',['--completion','bash']);assert completion.stdout.startswith(b'# timex') and not completion.stderr
+completion=product('help-current-example-8',['--completion','bash']);assert completion.stdout.startswith(b'# timex') and not completion.stderr
 (run/'timex-completion.bash').write_bytes(completion.stdout)
-manual=product('help-current-example-8',['--man']);assert manual.stdout.startswith(b'.TH TIMEX 1') and not manual.stderr
+manual=product('help-current-example-9',['--man']);assert manual.stdout.startswith(b'.TH TIMEX 1') and not manual.stderr
 (run/'timex.1').write_bytes(manual.stdout)
 gitrepo=run/'gitrepo';gitrepo.mkdir();template=run/'git-template';template.mkdir()
 call('prepare-private-git',['git','init','--template='+str(template),str(gitrepo)],preparation=True)
@@ -240,28 +245,35 @@ b=body(product('long-valid-timeout',['--json','--timeout','100000m'],[h]))
 assert b['runs']==1
 raw_input=run/'raw-inherited-input.bin';raw_payload=bytes(range(256))*128
 raw_code="import os,sys,pathlib;b=sys.stdin.buffer.read();pathlib.Path(sys.argv[1]).write_bytes(b);os.write(1,b'\\xffRAW-OUT\\n'+b);os.write(2,b'\\xfeRAW-ERR\\n'+b[::-1])"
-raw=product('raw-child-streams',['--json'],[sys.executable,'-c',raw_code,str(raw_input)],stdin=raw_payload)
-raw_start=raw.stdout.index(b'{"tool":"timex"')
-assert raw.stdout[:raw_start]==b'\xffRAW-OUT\n'+raw_payload and raw.stderr==b'\xfeRAW-ERR\n'+raw_payload[::-1]
+raw=product('raw-child-streams',[],[sys.executable,'-c',raw_code,str(raw_input)],stdin=raw_payload)
+assert raw.stdout.startswith(b'\xffRAW-OUT\n'+raw_payload) and raw.stderr==b'\xfeRAW-ERR\n'+raw_payload[::-1]
 assert raw_input.read_bytes()==raw_payload
-assert json.loads(raw.stdout[raw_start:])['ok']
+# 两路输出无跨流顺序保证。分别核对大块二进制数据，双流小样本另测。
+for fd in (1,2):
+    emit=f'import sys,os;os.write({fd},sys.stdin.buffer.read())'
+    raw=product('raw-json-'+str(fd),['--json'],[sys.executable,'-c',emit],stdin=raw_payload)
+    assert body(raw)['child_output']=='stderr' and raw.stderr==raw_payload
 
-# 真实子argv：重复值/响应来源按绑定身份恢复，隐式双重归属按父确认的兼容契约保留。
+# 分隔符两侧允许同值。省略边界时必须在启动前拒绝。
 for label, options in [('separate',['--timeout','1s']),('equal',['--timeout=1s']),('colon',['--timeout:1s'])]:
     argvfile=run/('binding-'+label+'.json');expected=['--argv',str(argvfile),'字面 空格','--child=value']
-    b=body(call('binding-'+label,[exe,'--json',*options,'1s',*expected]))
+    b=body(call('binding-'+label,[exe,'--json',*options,'--','1s',*expected]))
     assert json.loads(argvfile.read_text(encoding='utf-8'))==expected and b['runs']==1
 argvfile=run/'legacy-implicit.json';j=run/'legacy-implicit.journal'
 expected=['--argv',str(argvfile),'--journal',str(j),'--runs','2']
-b=body(call('legacy-implicit-dual-ownership',[exe,'--json','1s',*expected]))
-assert b['runs']==2 and len(j.read_text().splitlines())==2 and json.loads(argvfile.read_text())==expected
+failed(call('legacy-implicit-dual-ownership',[exe,'--json','1s',*expected],expected=2),'usage_error')
+assert not argvfile.exists() and not j.exists()
 for mixed in [False,True]:
     argvfile=run/('response-'+str(mixed)+'.json');rsp=run/('response-'+str(mixed)+'.rsp')
     expected=['--argv',str(argvfile)]
-    rsp.write_text(('' if mixed else '--json\n--runs 2\n')+'1s\n--argv "'+str(argvfile)+'"\n',encoding='utf-8')
-    args=([exe,'--json','--timeout','1s'] if mixed else [exe])+['@'+str(rsp)]
-    b=body(call('response-'+str(mixed),args))
+    rsp.write_text('--timeout 1s\n' if mixed else '--json\n--runs 2\n',encoding='utf-8')
+    args=[exe,*(['--json'] if mixed else []),'@'+str(rsp)]
+    b=body(call('response-'+str(mixed),[*args,'--','1s',*expected]))
     assert b['runs']==(1 if mixed else 2) and json.loads(argvfile.read_text())==expected
+rsp=run/'implicit.rsp'
+rsp.write_text('--json\n1s\n--journal "'+str(j)+'"\n',encoding='utf-8')
+failed(call('response-implicit',[exe,'@'+str(rsp)],expected=2),'usage_error')
+assert not j.exists()
 for name in ['man','completion','--man']:
     argvfile=run/('literal-'+name.strip('-')+('-flag' if name.startswith('-') else '')+'.json')
     expected=['--argv',str(argvfile),'@must-remain-literal.rsp','--json=literal']
@@ -276,6 +288,8 @@ for exclude in [False,True]:
     opts=['--json','--runs','3']+(['--exclude-failures'] if exclude else [])
     b=body(product('nonzero-'+str(exclude),opts,[h,'--exit','7']))
     assert all(t['exit_code']==7 for t in b['timings']);verify_stats(b,exclude)
+quiet=product('excluded-empty-quiet',['-q','--exclude-failures'],[h,'--exit','7'])
+assert quiet.stdout.strip()==b'N/A'
 for reason,options,expected_runs in [('min_time',['--min-time','1ms','--max-runs','1'],1),
  ('max_runs',['--min-time','30m','--max-runs','3'],3)]:
     j=run/(reason+'.journal')
@@ -294,7 +308,7 @@ child=[h,'--argv',str(argvfile),'--stdin',str(inputfile),'--emit',*forward]
 r=product('argv-stdin-streams',['--json'],child,stdin='输入🙂\n第二行\r\n'.encode())
 assert json.loads(argvfile.read_text(encoding='utf-8'))==child[1:]
 assert inputfile.read_bytes()=='输入🙂\n第二行\r\n'.encode()
-assert r.stdout.startswith('继承stdout-你好-🙂'.encode()) and r.stderr.decode('utf-8').strip()=='继承stderr-你好-🙂'
+assert sorted(r.stderr.decode('utf-8').splitlines())==['继承stderr-你好-🙂','继承stdout-你好-🙂']
 body(r)
 for opts,name in [(['-q','-vv'],'quiet'),(['-q','--json','-vv'],'quiet-json'),(['-v'],'verbose'),(['-vv','--resources'],'verbose-resources')]:
     r=product(name,opts,[h,'--resource'])

@@ -57,6 +57,7 @@ public class ChildOutputTests(SamplingHelperFixture helper) : IClassFixture<Samp
         Assert.Empty(result.StdErr);
         using var doc = JsonDocument.Parse(result.StdOut);
         var body = doc.RootElement.GetProperty("result");
+        Assert.Equal(discard ? "discard" : "files", body.GetProperty("child_output").GetString());
         Assert.Equal(2, body.GetProperty("statistics").GetProperty("nonzero_runs").GetInt32());
         Assert.Equal(3, work.ParentStarts);
         Assert.Contains("literal", File.ReadAllText(work.Journal));
@@ -73,6 +74,27 @@ public class ChildOutputTests(SamplingHelperFixture helper) : IClassFixture<Samp
                     Assert.True(expected.AsSpan().SequenceEqual(actual.AsSpan(i * expected.Length, expected.Length)));
             }
         }
+    }
+
+    [Fact]
+    public void Json_DefaultKeepsReportSeparateThroughWarmupsAndFailedRuns()
+    {
+        using WorkDir work = WorkDir.Create();
+        string source = Path.Combine(work.Root, "out");
+        string error = Path.Combine(work.Root, "err");
+        const int size = 1024 * 1024 + 1;
+        File.WriteAllText(source, new string('{', size));
+        File.WriteAllText(error, new string('!', size));
+        var result = TimexProcess.Run("--json", "--runs", "2", "--warmup", "1", "--",
+            helper.ExePath, "--journal", work.Journal, "--raw-stdout", source, "--raw-stderr", error, "--exit-code", "7");
+        Assert.Equal(0, result.Exit);
+        var body = TimexProcess.Envelope(result.StdOut).GetProperty("result");
+        Assert.Equal("stderr", body.GetProperty("child_output").GetString());
+        Assert.Equal(2, body.GetProperty("statistics").GetProperty("nonzero_runs").GetInt32());
+        Assert.Equal(3, work.ParentStarts);
+        Assert.Equal(6 * size, result.StdErr.Length);
+        Assert.Equal(3 * size, result.StdErr.AsSpan().Count('{'));
+        Assert.Equal(3 * size, result.StdErr.AsSpan().Count('!'));
     }
 
     [Fact]

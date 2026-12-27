@@ -1,4 +1,4 @@
-"""Timex原生子进程三流继承及自身报告断管；全部数据来自自建夹具。"""
+"""Timex 原生子进程字节转发、输出隔离及自身报告断管；全部数据来自自建夹具。"""
 import argparse
 import base64
 import hashlib
@@ -23,7 +23,7 @@ for name, data in [('empty', b''), ('binary', b'\xef\xbb\xbf' + bytes(range(256)
                    ('unicode', ('中文😀\x00\x1a' * 4096).encode('utf-8'))]:
     source, stderr_source = root / (name + '.out'), root / (name + '.err')
     source.write_bytes(data)
-    stderr_source.write_bytes(data[::-1])
+    stderr_source.write_bytes(b"")
     stdin_copy, argv_copy = root / (name + '.stdin'), root / (name + '.argv.json')
     args = ['--journal', str(root / (name + '.journal')), '--raw-stdout', str(source),
             '--raw-stderr', str(stderr_source), '--stdin-copy', str(stdin_copy),
@@ -32,16 +32,44 @@ for name, data in [('empty', b''), ('binary', b'\xef\xbb\xbf' + bytes(range(256)
                        capture_output=True, env=env, creationflags=flags, timeout=30)
     (root / (name + '.stdout')).write_bytes(r.stdout)
     (root / (name + '.stderr')).write_bytes(r.stderr)
-    suffix = r.stdout[len(data):]
-    body = json.loads(suffix.decode('utf-8', 'strict'))
-    rows.append(dict(name=name, code=r.returncode, stdout_prefix_exact=r.stdout.startswith(data),
-                     stderr_exact=r.stderr == data[::-1], stdin_exact=stdin_copy.read_bytes() == data,
+    body = json.loads(r.stdout.decode('utf-8', 'strict'))
+    rows.append(dict(name=name, code=r.returncode, stderr_exact=r.stderr == data,
+                     stdin_exact=stdin_copy.read_bytes() == data,
                      argv_exact=json.loads(argv_copy.read_text(encoding='utf-8')) == args,
-                     own_report_utf8_no_bom=not suffix.startswith(b'\xef\xbb\xbf'),
                      child_exit=body['result']['timings'][0]['exit_code'],
-                     passed=r.returncode == 0 and r.stdout.startswith(data) and r.stderr == data[::-1]
+                     passed=r.returncode == 0 and r.stderr == data and body['result']['child_output'] == 'stderr'
                      and stdin_copy.read_bytes() == data and json.loads(argv_copy.read_text(encoding='utf-8')) == args
-                     and not suffix.startswith(b'\xef\xbb\xbf') and body['result']['timings'][0]['exit_code'] == 3))
+                     and body['result']['timings'][0]['exit_code'] == 3))
+    # 文本模式继承两路输出，保证二进制前缀和 stderr 未被改写。
+    stderr_source.write_bytes(data[::-1])
+    r = subprocess.run([str(exe), '--', str(child), '--journal', str(root / (name + '.text.journal')),
+                        '--raw-stdout', str(source), '--raw-stderr', str(stderr_source)],
+                       capture_output=True, env=env, creationflags=flags, timeout=30)
+    rows.append(dict(name=name + '-text', code=r.returncode,
+                     passed=r.returncode == 0 and r.stdout.startswith(data)
+                     and b'Command:' in r.stdout[len(data):] and r.stderr == data[::-1]))
+# 两个来源使用不重叠的字节集，分别核对多轮内容，不对交错顺序作假设。
+source, errors = root / 'forward.out', root / 'forward.err'
+out_data, err_data = bytes(range(128)) * 8192, bytes(range(128, 256)) * 8192
+source.write_bytes(out_data)
+errors.write_bytes(err_data)
+journal = root / 'forward.journal'
+r = subprocess.run([str(exe), '--json', '--warmup', '1', '--runs', '3', '--exclude-failures', '--',
+                    str(child), '--journal', str(journal), '--raw-stdout', str(source),
+                    '--raw-stderr', str(errors), '--exit-code', '7'],
+                   capture_output=True, env=env, creationflags=flags, timeout=30)
+(root / 'forward.stdout').write_bytes(r.stdout)
+(root / 'forward.stderr').write_bytes(r.stderr)
+report = json.loads(r.stdout.decode('utf-8', 'strict'))['result']
+stats = report['statistics']
+rows.append(dict(name='forward', code=r.returncode,
+                 passed=r.returncode == 0 and report['child_output'] == 'stderr'
+                 and report['runs'] == 3 and report['warmup_runs'] == 1
+                 and len(report['timings']) == 3 and all(t['exit_code'] == 7 for t in report['timings'])
+                 and stats['count'] == 0 and stats['nonzero_runs'] == 3 and stats['avg_ms'] is None
+                 and r.stderr.translate(None, bytes(range(128, 256))) == out_data * 4
+                 and r.stderr.translate(None, bytes(range(128))) == err_data * 4))
+
 # 同一批二进制数据覆盖真实的双管道及 stdin 继承，严格从首字节解析唯一报告。
 payload = bytes(range(256)) * 8192
 source, errors = root / 'large.out', root / 'large.err'
@@ -60,6 +88,7 @@ for name, options in [('discard', ['--discard-child-output']), ('split', ['--chi
                 if name == 'split' else not (root/'stdout.bin').exists() and not (root/'stderr.bin').exists())
     rows.append(dict(name=name, code=r.returncode, files_exact=files_ok, stdin_exact=copy.read_bytes() == payload,
                      passed=files_ok and copy.read_bytes() == payload and r.returncode == 0 and not r.stderr
+                     and doc['result']['child_output'] == ('files' if name == 'split' else 'discard')
                      and doc['ok'] and doc['result']['timings'][0]['exit_code'] == 3))
 for name, args, channel in [
     ('own-stdout-broken', ['--help'], 'stdout'),

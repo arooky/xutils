@@ -7,13 +7,13 @@ namespace Timex.Tests;
 public partial class CliTests
 {
     [Fact]
-    public void Help_ExplainsExplicitBoundaryAndRetainedImplicitAmbiguity()
+    public void Help_ExplainsRequiredBoundaryAndJsonRouting()
     {
         CliResult r = Run("-h");
         Assert.Equal(0, r.Exit);
         Assert.Empty(r.StdErr);
-        Assert.Contains("计时选项放前，用 -- 隔离被测参数", r.StdOut);
-        Assert.Contains("同名选项可能同时影响计时与子命令", r.StdOut);
+        Assert.Contains("必须用 -- 分隔被测命令及其参数", r.StdOut);
+        Assert.Contains("子进程输出转到 stderr，stdout 只写一份报告", r.StdOut);
     }
 
     [Theory]
@@ -26,7 +26,7 @@ public partial class CliTests
         Assert.Equal(0, r.Exit);
         Assert.Empty(r.StdErr);
         Assert.StartsWith("# timex", r.StdOut);
-        var root = RootCommand.Build([], [], new ResponseFileCache(), out _);
+        var root = RootCommand.Build([], out _);
         foreach (Option option in root.Options)
             foreach (string name in option.Aliases.Prepend(option.Name).Where(name => Regex.IsMatch(name, "^-{1,2}[A-Za-z0-9]")))
                 Assert.Contains(name, r.StdOut);
@@ -73,7 +73,7 @@ public partial class CliTests
         Assert.StartsWith(".TH TIMEX 1", r.StdOut);
         Assert.Contains(JsonOut.ToolVersion, r.StdOut);
         string unescaped = r.StdOut.Replace("\\-", "-");
-        foreach (Option option in RootCommand.Build([], [], new ResponseFileCache(), out _).Options)
+        foreach (Option option in RootCommand.Build([], out _).Options)
             Assert.Contains(option.Name, unescaped);
         foreach (string code in new[] { "0", "1", "2", "3", "4", "5", "10-63", "124" })
             Assert.Contains(".B " + code + "\n", unescaped.Replace("\r\n", "\n"));

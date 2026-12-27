@@ -46,11 +46,17 @@ internal static class Program
         string[] explicitCommand = separator < 0 ? [] : args[(separator + 1)..];
 
         // 装配完整根命令（RootCommand 为本命名空间的装配器，与 System.CommandLine.RootCommand 同名）
-        var responses = new ResponseFileCache();
-        var root = RootCommand.Build(args, explicitCommand, responses, out GlobalOptions globals);
-
-        ParseResult parseResult = ParserInput.Parse(root, timexArgs, responses);
-        responses.Freeze();
+        var root = RootCommand.Build(explicitCommand, out GlobalOptions globals);
+        // 明确提供根标识，防止首个用户参数与程序同名时被解析器吞掉。
+        ParseResult parseResult = root.Parse([root.Name, .. timexArgs]);
+        if (separator < 0 && parseResult.UnmatchedTokens.Count > 0)
+        {
+            // 省略分隔符时，git --version 等不得触发 timex 自己的版本或帮助。
+            string item = parseResult.UnmatchedTokens[0];
+            string problem = item.StartsWith('-') ? $"未知选项 '{item}'" : "缺少命令分隔符";
+            return CommandRuntime.Fail(RunContext.From(parseResult, globals), "usage_error",
+                $"{problem}，请使用 timex [options] -- COMMAND [ARGS...]。", ExitCodes.Usage);
+        }
         // --help / -V 即使伴随解析错误也应生效，与内置 HelpAction 的 ClearsParseErrors 语义一致
         // （该属性对自定义动作不可设置，故在此手动短路）
         if (parseResult.Action is TimexHelpAction or VersionAction)

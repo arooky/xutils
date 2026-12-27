@@ -25,16 +25,16 @@ internal sealed record SamplingSummary(
 
 /// <summary>
 /// 计时轮次的统计摘要（JSON schema：count, min_ms, max_ms, avg_ms, median_ms, stddev_ms, total_ms, p95_ms, p99_ms）。
-/// 仅统计计时轮次，预热轮次不参与。stddev_ms 为样本标准差（N-1 无偏估计，count<2 时为 0）。
+/// 仅统计计时轮次，预热轮次不参与。stddev_ms 为样本标准差（N-1 无偏估计，单个样本时为 0，空集时为 null）。
 /// p95_ms/p99_ms 为线性插值百分位数，样本不足 20 时为 null（统计意义不足）。
 /// </summary>
 internal sealed record TimingStatistics(
-    int Count, double MinMs, double MaxMs,
-    double AvgMs, double MedianMs, double StddevMs, double TotalMs,
+    int Count, double? MinMs, double? MaxMs,
+    double? AvgMs, double? MedianMs, double? StddevMs, double TotalMs,
     double? P95Ms = null, double? P99Ms = null, int NonzeroRuns = 0);
 
 /// <summary>
-/// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources, environment，以及可选 sampling）。
+/// timex 的 result（JSON schema：command, child_output, runs, warmup_runs, timings[], statistics, resources, environment，以及可选 sampling）。
 /// 人类轨与机器轨共用该数据模型（conventions §3.1：禁止两套逻辑）。
 /// resources 为顶层可空聚合（CPU 取各轮平均、峰值类取各轮最大；未开 --resources 或平台不支持采集时为 null）。
 /// environment 为环境快照（JSON 轨恒定输出；由 Cli 层采集注入，Core 不读环境）。
@@ -45,17 +45,23 @@ internal sealed record TimexResult(
     IReadOnlyList<RunTiming> Timings, TimingStatistics Statistics,
     ResourceSnapshot? Resources = null,
     EnvironmentDto? Environment = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SamplingSummary? Sampling = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SamplingSummary? Sampling = null,
+    string ChildOutput = "inherit")
 {
     /// <summary>
     /// 人类轨报告：单轮时为紧凑三行（命令 / 耗时 / 退出码），多轮时为逐轮表格 + 统计摘要。
     /// 颜色仅用于段标题与非 0 退出码的强调，无色时信息不丢失（conventions §3.3）。
     /// 环境段仅在 -v 及以上（showEnvironment）时追加，默认人类轨不显示。
     /// </summary>
-    internal string ToHumanBlock(bool color, bool resourcesRequested = false, bool showEnvironment = false)
+    internal string ToHumanBlock(bool color, bool resourcesRequested = false, bool showEnvironment = false, bool excludeFailures = false)
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("Command:", color)} {Command}\n");
+        if (excludeFailures)
+        {
+            sb.Append($"测量 {Runs} 轮，参与统计 {Statistics.Count} 轮，非 0 退出 {Statistics.NonzeroRuns} 轮。\n");
+            if (Statistics.Count == 0) sb.Append("没有可统计的成功轮次。\n");
+        }
         if (Timings.Count <= 1)
         {
             // 单轮：无需表格与统计摘要
@@ -90,7 +96,7 @@ internal sealed record TimexResult(
                 ("stddev", Statistics.StddevMs, "ms"),
                 ("p95", Statistics.P95Ms, "ms"),
                 ("p99", Statistics.P99Ms, "ms"),
-                ("total", Statistics.TotalMs, "ms"),
+                ("total", Statistics.Count > 0 ? Statistics.TotalMs : null, "ms"),
                 ("nonzero", Statistics.NonzeroRuns > 0 ? Statistics.NonzeroRuns : null, "runs"),
             })
             {
@@ -184,7 +190,7 @@ internal sealed record TimexResult(
     }
 
     /// <summary>-q 形态：只输出平均耗时的毫秒数（便于 <c>$(timex -q -- cmd)</c> 直接参与计算）。</summary>
-    internal string ToQuietLine() => $"{Statistics.AvgMs:F1}";
+    internal string ToQuietLine() => Statistics.AvgMs is double avg ? FormatMs(avg) : "N/A";
 
     /// <summary>耗时统一保留一位小数（毫秒），人类轨各列以此对齐。</summary>
     private static string FormatMs(double milliseconds) => $"{milliseconds:F1}";

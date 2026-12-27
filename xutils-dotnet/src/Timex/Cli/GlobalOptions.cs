@@ -21,11 +21,11 @@ internal sealed record GlobalOptions(
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "输出 JSON 计时结果",
+            Description = "只向 stdout 写 JSON 报告，子进程输出默认去 stderr",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只显示平均耗时（毫秒）",
+            Description = "只显示平均耗时（毫秒），无样本时显示 N/A",
         };
         // -v 可叠加（-vv）：计数型选项，级别 = 出现次数
         var verboseOption = new Option<int>("--verbose", "-v")

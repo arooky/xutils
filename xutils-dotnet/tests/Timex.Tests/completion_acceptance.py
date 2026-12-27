@@ -53,12 +53,12 @@ cases = [
     ('时长由用户输入', ['--timeout', ''], []),
     ('等号数值不冒充选项', ['--runs=2'], []),
     ('显式分隔后外部命令', ['--', 'tmx_app_p'], [application]),
-    ('隐式外部命令', ['tmx_app_p'], [application]),
+    ('分隔前不建议外部命令', ['tmx_app_p'], []),
     ('分隔后不建议runner', ['--', 'child', '--ru'], []),
     ('分隔后的completion是命令名', ['--', '--comp'], []),
     ('shell函数不能直接执行', ['--', 'tmx_builtin_p'], []),
     ('shell别名不能直接执行', ['--', 'tmx_alias_p'], []),
-    ('旧隐式runner选项保持', ['child', '--ru'], ['--runs']),
+    ('不接受隐式命令', ['child', '--ru'], []),
 ]
 
 

@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:timex:output:0.7.1",
-  "title": "timex 0.7.1 执行时间统计",
-  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "$id": "urn:xutils:timex:output:0.8.0",
+  "title": "timex 0.8.0 执行时间统计",
+  "description": "标准输出仅含单个计时报告。child_output 说明被测程序的输出去向。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "timex"},
-    "version": {"const": "0.7.1"},
+    "version": {"const": "0.8.0"},
     "command": {"enum": ["timex"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -36,9 +36,10 @@
     },
     "result": {
       "type": "object",
-      "required": ["command", "runs", "warmup_runs", "timings", "statistics", "resources", "environment"],
+      "required": ["command", "child_output", "runs", "warmup_runs", "timings", "statistics", "resources", "environment"],
       "properties": {
         "command": {"type": "string", "minLength": 1},
+        "child_output": {"enum": ["stderr", "discard", "files"]},
         "runs": {"type": "integer", "minimum": 1},
         "warmup_runs": {"type": "integer", "minimum": 0},
         "timings": {"type": "array", "items": {"$ref": "#/$defs/timing"}},
@@ -65,12 +66,28 @@
         "nonzero_runs": {"type": "integer", "minimum": 0},
         "p95_ms": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
         "p99_ms": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
-        "min_ms": {"type": "number", "minimum": 0},
-        "max_ms": {"type": "number", "minimum": 0},
-        "avg_ms": {"type": "number", "minimum": 0},
-        "median_ms": {"type": "number", "minimum": 0},
-        "stddev_ms": {"type": "number", "minimum": 0},
+        "min_ms": {"type": ["number", "null"], "minimum": 0},
+        "max_ms": {"type": ["number", "null"], "minimum": 0},
+        "avg_ms": {"type": ["number", "null"], "minimum": 0},
+        "median_ms": {"type": ["number", "null"], "minimum": 0},
+        "stddev_ms": {"type": ["number", "null"], "minimum": 0},
         "total_ms": {"type": "number", "minimum": 0}
+      },
+      "if": {"properties": {"count": {"const": 0}}},
+      "then": {
+        "properties": {
+          "min_ms": {"type": "null"}, "max_ms": {"type": "null"},
+          "avg_ms": {"type": "null"}, "median_ms": {"type": "null"},
+          "stddev_ms": {"type": "null"}, "total_ms": {"const": 0},
+          "p95_ms": {"type": "null"}, "p99_ms": {"type": "null"}
+        }
+      },
+      "else": {
+        "properties": {
+          "min_ms": {"type": "number"}, "max_ms": {"type": "number"},
+          "avg_ms": {"type": "number"}, "median_ms": {"type": "number"},
+          "stddev_ms": {"type": "number"}
+        }
       }
     },
     "environment": {

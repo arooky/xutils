@@ -1,16 +1,22 @@
 old = '0.6.0'
-version = "0.7.1"
+version = "0.8.0"
 occurrences = 2
 
 [[edit]]
-at = 17
+at = 5
+remove = 1
 text = '''
+# JSON 模式直接解析完整 stdout。子进程两路输出默认都去 stderr。
+'''
 
+[[edit]]
+at = 18
+text = '''
     Invoke-Case -Name '丢弃子进程输出后只显示 JSON' -Exe $Timex -Expect 0 `
         -CliArgs (@('--json', '--discard-child-output') + $timexEcho) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.timings[0].exit_code -eq 0
+            $r.StdErr.Length -eq 0 -and $o.result.child_output -ceq 'discard' -and $o.ok -eq $true -and $o.result.timings[0].exit_code -eq 0
         }
 
     Invoke-Case -Name '拒绝同时丢弃和保存子进程输出' -Exe $Timex -Expect 2 `
@@ -19,4 +25,53 @@ text = '''
             $o = $r.StdOut | ConvertFrom-Json
             $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
         }
+
+    Invoke-Case -Name '省略分隔符时不执行命令或误报版本' -Exe $Timex -Expect 2 `
+        -CliArgs @('--json', 'git', '--version') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.error.code -ceq 'usage_error' -and $o.error.message -match ' -- '
+        }
+
+'''
+
+[[edit]]
+at = 25
+remove = 3
+text = '''
+            $o = $r.StdOut | ConvertFrom-Json
+'''
+
+[[edit]]
+at = 29
+text = '''
+                $r.StdErr.TrimEnd() -ceq 'hello' -and $o.result.child_output -ceq 'stderr' -and
+'''
+
+[[edit]]
+at = 37
+remove = 3
+text = '''
+            $o = $r.StdOut | ConvertFrom-Json
+'''
+
+[[edit]]
+at = 53
+remove = 3
+text = '''
+            $o = $r.StdOut | ConvertFrom-Json
+'''
+
+[[edit]]
+at = 62
+remove = 3
+text = '''
+            $o = $r.StdOut | ConvertFrom-Json
+'''
+
+[[edit]]
+at = 71
+remove = 3
+text = '''
+            $o = $r.StdOut | ConvertFrom-Json
 '''

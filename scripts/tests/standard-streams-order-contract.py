@@ -1,4 +1,4 @@
-"""标准流真实普通文件/管道顺序与 Timex 继承输出回归；只创建本次私有夹具。"""
+"""标准流真实普通文件/管道顺序与 Timex 输出分流回归；只创建本次私有夹具。"""
 import argparse
 import base64
 import hashlib
@@ -86,12 +86,12 @@ def main():
                         error = (root / (name + '.stderr')).read_bytes()
                     row.update(exit_code=result.returncode, stdout_base64=base64.b64encode(output).decode(), stderr_base64=base64.b64encode(error).decode())
                     assert result.returncode == 0, row
-                    assert output.count(b'child-out\n') == count, row
                     diagnostics = output if route == 'merged' else error
+                    assert (diagnostics if json_mode else output).count(b'child-out\n') == count, row
                     assert diagnostics.count(b'child-err\n') == count, row
                     if json_mode:
-                        # 子进程字节保持原样，JSON 结果位于这些字节之后。
-                        start = output.index(b'{"tool":"timex"')
+                        # 仅调用方主动合并标准流时才会有前缀。
+                        start = output.index(b'{"tool":"timex"') if route == 'merged' else 0
                         envelope = json.loads(output[start:])
                         assert envelope['ok'] and envelope['result']['runs'] == count
                         assert all(t['exit_code'] == 7 for t in envelope['result']['timings'])
@@ -122,11 +122,17 @@ def main():
                             result = subprocess.run(argv, stdout=out, stderr=out if route == 'merged' else err, timeout=30, creationflags=flags)
                         output = (root / (name + '.stdout')).read_bytes()
                         error = (root / (name + '.stderr')).read_bytes()
-                    prefix = (binary_out + binary_err) * count if route == 'merged' else binary_out * count
-                    row.update(exit_code=result.returncode, stdout_base64=base64.b64encode(output).decode(), stderr_base64=base64.b64encode(error).decode(), expected_prefix_base64=base64.b64encode(prefix).decode())
-                    assert result.returncode == 0 and output[:len(prefix)] == prefix, row
-                    assert error == (b'' if route == 'merged' else binary_err * count), row
-                    envelope = json.loads(output[len(prefix):])
+                    size = len(binary_out) + len(binary_err)
+                    start = size * count if route == 'merged' else 0
+                    data = output[:start] if route == 'merged' else error
+                    row.update(exit_code=result.returncode, stdout_base64=base64.b64encode(output).decode(),
+                               stderr_base64=base64.b64encode(error).decode())
+                    assert result.returncode == 0 and len(data) == size * count, row
+                    assert route != 'merged' or not error, row
+                    for i in range(0, len(data), size):
+                        assert data[i:i+size] in (binary_out + binary_err, binary_err + binary_out), row
+                    envelope = json.loads(output[start:])
+                    assert envelope['result']['child_output'] == 'stderr'
                     assert envelope['ok'] and envelope['result']['runs'] == count
                     assert all(t['exit_code'] == 7 for t in envelope['result']['timings'])
                 check(name, binary_case)

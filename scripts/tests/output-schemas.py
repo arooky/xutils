@@ -875,13 +875,30 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "timex":
         row = run("--json", "--", sys.executable, "-I", "-c", "pass")
         malformed(row, "runs", 0)
+        malformed(row, "child_output", "inherit")
+        noisy = run("--json", "--", sys.executable, "-I", "-c",
+                    "import sys;sys.stdout.buffer.write(b'x');sys.exit(7)", expected_stderr=b"x")
+        check(noisy["ok"] and noisy["result"]["child_output"] == "stderr"
+              and noisy["result"]["timings"][0]["exit_code"] == 7, "子进程输出不能混入计时报告")
+        excluded = run("--json", "--exclude-failures", "--", sys.executable, "-I", "-c", "raise SystemExit(7)")
+        stats = excluded["result"]["statistics"]
+        check(stats["count"] == 0 and stats["avg_ms"] is None, "无有效样本不能报告平均耗时为零")
+        broken = deepcopy(excluded)
+        broken["result"]["statistics"]["avg_ms"] = 0
+        reject(broken)
+        implicit = run("--json", sys.executable, "-I", "-c",
+                       "from pathlib import Path; Path('started').touch()", code=2)
+        check(implicit["error"]["code"] == "usage_error" and not (cwd / "started").exists(),
+              "缺少 -- 不得启动被测程序")
         invalid = run("--json", "--timeout", "0.00001ms", "--", sys.executable, "-I", "-c",
                       "from pathlib import Path; Path('started').touch()", code=3)
         check(invalid["error"]["code"] == "invalid_duration" and not (cwd / "started").exists(),
               "不可表示的时长不能启动被测程序")
         cmd = (sys.executable, "-I", "-c", "import sys;sys.stdout.buffer.write(b'x');sys.stderr.buffer.write(b'y')")
-        run("--json", "--discard-child-output", "--", *cmd)
-        run("--json", "--child-output-dir", ".", "--", *cmd)
+        discard = run("--json", "--discard-child-output", "--", *cmd)
+        files = run("--json", "--child-output-dir", ".", "--", *cmd)
+        check(discard["result"]["child_output"] == "discard" and files["result"]["child_output"] == "files",
+              "计时报告应标明输出去向")
         run("--json", "--child-output-dir", ".", "--", *cmd, code=1)
         check((cwd / "stdout.bin").read_bytes() == b"x" and (cwd / "stderr.bin").read_bytes() == b"y",
               "子进程分流和已有文件保护")

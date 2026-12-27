@@ -21,6 +21,7 @@ internal static class RootCommand
           timex --runs 5 --warmup 1 -- git --version
           timex --timeout 5s -- git --version
           timex --min-time 500ms --max-runs 20 -- git --version
+          timex --json -- git --version
           timex --json --discard-child-output -- git --version
           下一例请在空目录执行，计时报告以外的输出分别保存到两个文件。
           timex --json --child-output-dir . -- git --version
@@ -33,15 +34,13 @@ internal static class RootCommand
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color（颜色顺序与运行期一致，conventions §3.3）。
     /// </summary>
-    /// <param name="rawArgs">原始命令行参数（含 -- 之后部分），供未分隔时还原命令 token。</param>
     /// <param name="explicitCommand">-- 之后显式传入的被计时命令 token 序列。</param>
     internal static System.CommandLine.RootCommand Build(
-        string[] rawArgs, string[] explicitCommand, ResponseFileCache responses, out GlobalOptions globals)
+        string[] explicitCommand, out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand("给外部命令计时，支持预热、重复测量和自动采样。")
         {
-            // 物理分隔符前只接受runner选项；隐式命令的未知参数仍按既有契约转发。
-            TreatUnmatchedTokensAsErrors = Array.IndexOf(rawArgs, "--") >= 0,
+            TreatUnmatchedTokensAsErrors = true,
         };
         GlobalOptions attached = GlobalOptions.AttachTo(root);
         globals = attached;
@@ -66,12 +65,12 @@ internal static class RootCommand
         };
         var discardOption = new Option<bool>("--discard-child-output")
         {
-            Description = "丢弃被测命令的两路输出，需用 -- 分隔",
+            Description = "丢弃被测命令的两路输出",
             Arity = ArgumentArity.Zero,
         };
         var outputDirOption = new Option<string>("--child-output-dir")
         {
-            Description = "在已有目录新建 stdout.bin 与 stderr.bin，不覆盖，需用 -- 分隔",
+            Description = "在已有目录新建 stdout.bin 与 stderr.bin，不覆盖",
             Arity = ArgumentArity.ExactlyOne, HelpName = "dir",
         };
         var resourcesOption = new Option<bool>("--resources")
@@ -94,12 +93,6 @@ internal static class RootCommand
             Description = "自动采样最多轮数（1..100000）",
             HelpName = "N",
         };
-        // 被计时命令及其参数：未用 -- 分隔时由该参数收集（timex 不解释其内容）
-        var commandArgument = new Argument<string[]>("command")
-        {
-            Description = "要计时的外部命令及其参数；请放在 -- 后",
-            Arity = Array.IndexOf(rawArgs, "--") >= 0 ? ArgumentArity.Zero : ArgumentArity.ZeroOrMore,
-        };
         root.Options.Add(runsOption);
         root.Options.Add(warmupOption);
         root.Options.Add(timeoutOption);
@@ -109,10 +102,9 @@ internal static class RootCommand
         root.Options.Add(excludeFailuresOption);
         root.Options.Add(minTimeOption);
         root.Options.Add(maxRunsOption);
-        root.Arguments.Add(commandArgument);
         var tools = new ToolOptions(
             runsOption, warmupOption, timeoutOption, resourcesOption, excludeFailuresOption,
-            minTimeOption, maxRunsOption, discardOption, outputDirOption, commandArgument);
+            minTimeOption, maxRunsOption, discardOption, outputDirOption);
 
         // -V/--version：输出 "timex <semver>"（conventions §1.2）
         for (int i = root.Options.Count - 1; i >= 0; i--)
@@ -133,7 +125,7 @@ internal static class RootCommand
         {
             int? documentation = DocumentationMode.TryExecute(parseResult, attached, tools, explicitCommand);
             return documentation is int exitCode ? Task.FromResult(exitCode)
-                : CommandRuntime.ExecuteAsync(parseResult, attached, tools, rawArgs, explicitCommand, responses, ct);
+                : CommandRuntime.ExecuteAsync(parseResult, attached, tools, explicitCommand, ct);
         });
 
         return root;

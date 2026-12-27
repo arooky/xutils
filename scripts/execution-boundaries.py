@@ -33,6 +33,26 @@ def require(value, message):
         raise ValueError(message)
 
 
+def timex_streams_match(data):
+    """允许两路按任意粒度交错，但各路的字节和顺序必须完整。"""
+    if len(data) != len(OUT) + len(ERR):
+        return False
+    # 两路可能出现相同字节。保留所有可行的 stdout 前缀长度，避免贪心误判。
+    prefixes = {0}
+    for offset, byte in enumerate(data):
+        following = set()
+        for i in prefixes:
+            j = offset - i
+            if i < len(OUT) and OUT[i] == byte:
+                following.add(i + 1)
+            if j < len(ERR) and ERR[j] == byte:
+                following.add(i)
+        if not following:
+            return False
+        prefixes = following
+    return len(OUT) in prefixes
+
+
 def digest(path):
     with Path(path).open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -394,8 +414,9 @@ def worker(spec):
             if tool != 'watchfile':
                 require((root / 'stdin').read_bytes() == PAYLOAD, 'stdin未原样继承')
             if tool == 'timex':
-                require(out.startswith(OUT) and err == ERR, 'Timex三流继承错误')
-                body = json.loads(out[len(OUT):])
+                require(timex_streams_match(err), 'Timex 子进程双流未原样写入 stderr')
+                body = json.loads(out)
+                require(body['result']['child_output'] == 'stderr', 'Timex 未标明子进程输出去向')
                 require(body['ok'] and body['result']['timings'][0]['exit_code'] == target, 'Timex非0结果错误')
             elif tool == 'runx':
                 body = json.loads(out)

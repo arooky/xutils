@@ -1,111 +1,36 @@
-using System.CommandLine;
-using Timex;
-
 namespace Timex.Tests;
 
-public class CommandBindingTests
+public partial class CliTests
 {
     [Theory]
-    [InlineData("--timeout", "1s", "1s")]
-    [InlineData("--timeout=1s", "1s")]
-    [InlineData("--timeout:1s", "1s")]
-    [InlineData("--runs", "2", "2")]
-    [InlineData("-vv", "--timeout", "1s", "1s")]
-    public void EqualOptionValue_DoesNotBecomeAnExtraCommandArgument(params string[] prefix)
+    [InlineData("git", "--version")]
+    [InlineData("git", "--help")]
+    [InlineData("git", "--runs", "5")]
+    [InlineData("timex", "--version")]
+    [InlineData("--runs", "1", "timex")]
+    public void MissingSeparator_DoesNotTreatChildOptionsAsTimingActions(params string[] args)
     {
-        string[] args = [.. prefix, "--child=value", "中文 空格", "--runs", "2"];
-        var responses = new ResponseFileCache();
-        var root = RootCommand.Build(args, [], responses, out _);
-        var parsed = ParserInput.Parse(root, args, responses);
-        responses.Freeze();
-        var command = (Argument<string[]>)root.Arguments.Single();
-        Assert.Equal(new[] { prefix[^1], "--child=value", "中文 空格", "--runs", "2" },
-            CommandBinding.Restore(args, parsed, command, responses));
+        var result = Run(["--json", .. args]);
+        Assert.Equal(2, result.Exit);
+        Assert.Empty(result.StdErr);
+        var error = Envelope(result.StdOut).GetProperty("error");
+        Assert.Equal("usage_error", error.GetProperty("code").GetString());
+        Assert.Contains(" -- ", error.GetProperty("message").GetString());
     }
 
     [Fact]
-    public void ResponseOrigin_UsesBoundArgumentsAndDoesNotReopenDeletedFile()
+    public void ResponseFile_CanSetOptionsButCannotSupplyTheCommand()
     {
-        string temporary = Directory.CreateTempSubdirectory("timex-response-").FullName;
-        try
-        {
-            string file = Path.Combine(temporary, "命令 文件.rsp");
-            File.WriteAllText(file, "1s\n--child=value\n\"中文 空格\"\n");
-            string[] args = ["--timeout", "1s", "@" + file];
-            var responses = new ResponseFileCache();
-            var root = RootCommand.Build(args, [], responses, out _);
-            var parsed = ParserInput.Parse(root, args, responses);
-            Assert.Empty(parsed.Errors);
-            responses.Freeze();
-            Assert.Equal(1, responses.FileReadCount);
-            File.Delete(file);
-            Assert.Equal(new[] { "1s", "--child=value", "中文 空格" },
-                CommandBinding.Restore(args, parsed, (Argument<string[]>)root.Arguments.Single(), responses));
-            Assert.Equal(1, responses.FileReadCount);
-        }
-        finally { Directory.Delete(temporary, recursive: true); }
-    }
+        using WorkDir work = WorkDir.Create();
+        string file = Path.Combine(work.Root, "timex.rsp");
+        File.WriteAllText(file, "--runs 2");
+        var result = Run(["--json", "@" + file, "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(0, result.Exit);
+        Assert.Equal(2, Envelope(result.StdOut).GetProperty("result").GetProperty("runs").GetInt32());
 
-    [Fact]
-    public void OptionResponseBeforePhysicalCommand_IsReadOnlyOnceEvenDuringSourceLookup()
-    {
-        string temporary = Directory.CreateTempSubdirectory("timex-response-options-").FullName;
-        try
-        {
-            string file = Path.Combine(temporary, "前置选项.rsp");
-            File.WriteAllText(file, "--timeout 1s\n");
-            string[] args = ["@" + file, "1s", "--child=value", "中文 空格"];
-            var responses = new ResponseFileCache();
-            var root = RootCommand.Build(args, [], responses, out _);
-            var parsed = ParserInput.Parse(root, args, responses);
-            Assert.Empty(parsed.Errors);
-            responses.Freeze();
-            File.Delete(file);
-            Assert.Equal(new[] { "1s", "--child=value", "中文 空格" },
-                CommandBinding.Restore(args, parsed, (Argument<string[]>)root.Arguments.Single(), responses));
-            Assert.Equal(1, responses.FileReadCount);
-        }
-        finally { Directory.Delete(temporary, recursive: true); }
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void FirstUserArgumentMatchingRootName_IsKeptWithImplicitDualOwnership(bool leadingOption)
-    {
-        var responses = new ResponseFileCache();
-        var root = RootCommand.Build([], [], responses, out _);
-        string[] args = [.. leadingOption ? new[] { "--no-color" } : [], root.Name,
-            "--child=value", "中文 空格", "--runs", "2"];
-        var parsed = ParserInput.Parse(root, args, responses);
-        responses.Freeze();
-        Assert.Empty(parsed.Errors);
-        var command = (Argument<string[]>)root.Arguments.Single();
-        Assert.Equal(root.Name, parsed.GetResult(command)!.Tokens[0].Value);
-        Assert.Equal(2, parsed.GetValue((Option<int>)root.Options.Single(option => option.Name == "--runs")));
-        Assert.Equal(new[] { root.Name, "--child=value", "中文 空格", "--runs", "2" },
-            CommandBinding.Restore(args, parsed, command, responses));
-    }
-
-    [Fact]
-    public void ResponseFirstCommandMatchingRootName_IsKeptWithoutReopening()
-    {
-        string temporary = Directory.CreateTempSubdirectory("timex-response-root-").FullName;
-        try
-        {
-            var responses = new ResponseFileCache();
-            var root = RootCommand.Build([], [], responses, out _);
-            string file = Path.Combine(temporary, "同名命令.rsp");
-            File.WriteAllText(file, root.Name + "\n--child=value\n\"中文 空格\"\n");
-            string[] args = ["@" + file];
-            var parsed = ParserInput.Parse(root, args, responses);
-            responses.Freeze();
-            File.Delete(file);
-            Assert.Empty(parsed.Errors);
-            Assert.Equal(new[] { root.Name, "--child=value", "中文 空格" },
-                CommandBinding.Restore(args, parsed, (Argument<string[]>)root.Arguments.Single(), responses));
-            Assert.Equal(1, responses.FileReadCount);
-        }
-        finally { Directory.Delete(temporary, recursive: true); }
+        File.WriteAllText(file, "--runs 2 git --version");
+        result = Run("--json", "@" + file);
+        Assert.Equal(2, result.Exit);
+        Assert.Equal("usage_error", Envelope(result.StdOut).GetProperty("error").GetProperty("code").GetString());
     }
 }

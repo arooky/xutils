@@ -34,7 +34,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | 本机回环验证可达状态和重复项。坏行在探测前整体拒绝 |
 | [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
 | [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 以 `ok` 判断策略是否成功。策略失败时即使 `final_exit_code` 为 0，外层也返回非零 |
-| [Timex](../schemas/timex-output.schema.json) | 计时报告 | 默认继承子进程输出，使用静默命令或显式分离输出 |
+| [Timex](../schemas/timex-output.schema.json) | 计时报告 | stdout 仅一份 JSON。`child_output` 标明子进程输出去向，默认 stderr，可丢弃或分文件保存 |
 | [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 查询项数组保留同名参数和顺序。解码结果的 `output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | `file` 默认检查存在，`non_empty: true` 表示要求非空普通文件。稳定时间仅用于非单次、非反转的文件观察 |
 | [Watchfile](../schemas/watchfile-output.schema.json) | 每个事件一行 | 用本地临时文件触发一次事件，逐行验证 |

@@ -8,8 +8,7 @@ namespace Timex;
 
 /// <summary>
 /// 命令计时的执行骨架：进程启动 + 挂钟计时 + 超时终止；统计计算为纯函数（便于单测）。
-/// 被计时命令默认继承 timex 的句柄。未显式要求隔离时，被计时命令的
-/// 输出行为与直接调用一致（conventions §3.1：timex 自身的结果数据仍走 stdout）。
+/// 标准输入总是继承。文本计时默认继承两路输出，JSON 计时默认转发标准输出。
 /// </summary>
 internal static class CommandTimer
 {
@@ -98,7 +97,7 @@ internal static class CommandTimer
         {
             UseShellExecute = false,
             RedirectStandardOutput = childOutput is not null,
-            RedirectStandardError = childOutput is not null,
+            RedirectStandardError = childOutput?.RedirectError == true,
         };
         foreach (string arg in args)
         {
@@ -332,7 +331,7 @@ internal static class CommandTimer
         int reportedRuns = sampling is null ? runs : timings.Count;
         return new TimexResult(
             FormatCommand(fileName, args), reportedRuns, warmup, timings,
-            ComputeStatistics(timings, excludeFailures), aggregate, environment, samplingSummary);
+            ComputeStatistics(timings, excludeFailures), aggregate, environment, samplingSummary, childOutput?.Mode ?? "inherit");
     }
 
     /// <summary>
@@ -340,7 +339,7 @@ internal static class CommandTimer
     /// （偶数轮次取中间两值平均），stddev 以 Welford 在线算法在同一遍循环中累积
     /// （数值稳定，避免“平方和 − 均值平方”的灾难性抵消）。p95/p99 在排序副本上以线性插值求得
     /// （样本不足 20 时为 null）。汇总值同样保留三位小数，
-    /// 与逐轮耗时的精度一致，避免除法引入浮点尾差污染机器轨。空输入返回全 0 摘要。
+    /// 与逐轮耗时的精度一致，避免除法引入浮点尾差污染机器轨。空集总耗时为 0，其他耗时统计量为 null。
     /// </summary>
     internal static TimingStatistics ComputeStatistics(IReadOnlyList<RunTiming> timings, bool excludeFailures = false)
     {
@@ -350,7 +349,7 @@ internal static class CommandTimer
             : timings;
         if (forStats.Count == 0)
         {
-            return new TimingStatistics(0, 0, 0, 0, 0, 0, 0, NonzeroRuns: nonzero);
+            return new TimingStatistics(0, null, null, null, null, null, 0, NonzeroRuns: nonzero);
         }
         double min = double.MaxValue;
         double max = double.MinValue;

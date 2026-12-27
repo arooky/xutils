@@ -16,7 +16,7 @@ internal static class DocumentationMode
         bool duplicate = new Option[] { options.Completion, options.Man }
             .Any(option => parsed.GetResult(option) is OptionResult { IdentifierTokenCount: > 1 });
         if (manualSpecified && !manual || shell is not null && manualSpecified || duplicate
-            || explicitCommand.Length > 0 || parsed.GetValue(tools.Command) is { Length: > 0 }
+            || explicitCommand.Length > 0
             || parsed.UnmatchedTokens.Count > 0 || timing.Any(option => parsed.GetResult(option) is { Implicit: false }))
         {
             return CommandRuntime.Fail(RunContext.From(parsed, options), "usage_error",

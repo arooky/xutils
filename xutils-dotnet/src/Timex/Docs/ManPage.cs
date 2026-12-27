@@ -59,16 +59,18 @@ internal static class ManPage
         资源采集是尽力而为，不能将未采到的单轮峰值称作精确测量。
         .TP
         .B \-\-exclude\-failures
-        非0退出轮次仍记录，但不进入耗时统计；不补成功轮，不改变采样预算。
+        记录非 0 退出轮次，从耗时统计中排除。保留总轮数、统计轮数与非 0 退出轮数，不补成功轮。
+        .br
+        无可统计轮次时，count 与 total_ms 为 0，其他耗时指标为 null。计时完成仍返回 0。
         .TP
         .B \-q, \-\-quiet
-        只输出平均毫秒数；抑制timex的配置/进度提示。
+        只输出平均毫秒数，无可统计轮次时显示 N/A。抑制 timex 的配置与进度提示。
         .TP
         .B \-v, \-\-verbose
         显示执行配置、失败轮次与环境信息；\-vv追加逐轮资源提示。
         .TP
         .B \-\-json
-        输出JSON计时结果，与默认文本来自相同结果模型。
+        标准输出只写一份 JSON 报告。默认将被测命令的标准输出转到标准错误。
         .TP
         .B \-\-no\-color
         不使用颜色；尊重NO_COLOR，重定向时自动禁色。
@@ -88,23 +90,18 @@ internal static class ManPage
         .br
         每轮启动前检查取消与单轮时限。已取消返回 1，已到期返回 124。
         .SH ARGUMENTS
-        推荐将timex选项放在命令前，用物理 \-\- 隔离命令及其参数。
+        计时选项必须放在命令前，用命令行中的 \-\- 分隔命令及其参数。
         .br
-        物理 \-\- 后的空参数、引号、@名称及等号选项均原样交给子进程。
+        分隔符后的空参数、引号、@名称及等号选项均原样交给子进程。
         .br
-        旧隐式入口保留：未写分隔符时，命令后的已知timex选项仍会影响计时。
-        .br
-        某些选项还会一并转发，存在双重归属；本版未消除这一兼容歧义。
-        .br
-        既有SCL响应文件调用保留，仅缓存本次读取结果，不为定位参数再次读文件。
-        .br
-        响应文件中的命令与物理参数按绑定身份定位，不按相同字符串值猜位置。
-        .br
-        隐式命令的首项即使同名为timex也保留，不当作解析器根标识丢弃。
+        旧脚本请在被测命令前补上 \-\-，响应文件仅用于传入计时选项。
         .SH STANDARD STREAMS
-        默认继承标准输入、输出和错误。选择丢弃或保存输出时，计时包括排空两路管道。
+        标准输入始终继承。文本模式默认继承两路输出。
         .br
-        默认与报告共用通道。需要纯 JSON 时，可丢弃或分开保存子进程输出。
+        JSON 模式下，result.child_output 表明子进程输出的去向。
+        默认 stderr 转发标准输出的原始字节，标准错误直接继承。两路可交错，请勿合并到报告。
+        .br
+        discard 丢弃两路输出，files 按流分别保存。转发、丢弃和保存时间都计入测量。
         .br
         直接子进程结束后最多等 3 秒收尾。单轮时限仍适用。timex 不解释重定向符。
         .br
@@ -150,6 +147,7 @@ internal static class ManPage
         timex --runs 5 --warmup 1 -- git --version
         timex --timeout 5s -- git --version
         timex --min-time 500ms --max-runs 20 -- git --version
+        timex --json -- git --version
         timex --json --discard-child-output -- git --version
         timex --json --child-output-dir . -- git --version
         timex --completion bash > timex-completion.bash
