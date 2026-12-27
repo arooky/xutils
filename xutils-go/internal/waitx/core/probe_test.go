@@ -42,14 +42,14 @@ func TestProbeFileExistsAndContains(t *testing.T) {
 	}
 }
 
-func TestProbeFileEmptyConvention(t *testing.T) {
+func TestProbeFileExistence(t *testing.T) {
 	dir := t.TempDir()
 	empty := filepath.Join(dir, "empty.txt")
 	if err := os.WriteFile(empty, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	r := probeFile(context.Background(), empty, "")
-	if !r.OK || !r.Empty || r.Message != "exists" {
+	if !r.OK || r.Message != "exists" {
 		t.Fatalf("0 字节普通文件正向仍 exists：%+v", r)
 	}
 	full := filepath.Join(dir, "full.txt")
@@ -57,12 +57,12 @@ func TestProbeFileEmptyConvention(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = probeFile(context.Background(), full, "")
-	if !r.OK || r.Empty {
-		t.Fatalf("非空文件不应标 Empty：%+v", r)
+	if !r.OK {
+		t.Fatalf("非空文件也满足存在条件：%+v", r)
 	}
 	r = probeFile(context.Background(), dir, "")
-	if !r.OK || r.Empty {
-		t.Fatalf("目录不算空文件：%+v", r)
+	if !r.OK {
+		t.Fatalf("目录也满足存在条件：%+v", r)
 	}
 }
 

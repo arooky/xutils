@@ -28,6 +28,7 @@ type Options struct {
 	StableFor    time.Duration
 	Once         bool
 	Invert       bool
+	NonEmpty     bool
 	Contains     string
 	ExpectStatus []int
 	Insecure     bool
@@ -76,6 +77,7 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		Target:      target,
 		Once:        opts.Once,
 		Invert:      opts.Invert,
+		NonEmpty:    opts.NonEmpty,
 		IntervalMs:  DurationMs(opts.Interval),
 		StableForMs: TimeoutMsPtr(opts.StableFor),
 		TimeoutMs:   TimeoutMsPtr(opts.Timeout),
@@ -249,17 +251,11 @@ func probeTimeout(opts Options, remaining time.Duration) time.Duration {
 }
 
 // applyInvert 翻转正向探测结果（设计文档 §2.3.1）。权限失败不因 invert 变成功。
-// file 无 --contains 时，0 字节普通文件视为条件为否。
 func applyInvert(opts Options, r ProbeResult) ProbeResult {
 	if !opts.Invert {
 		return r
 	}
 	if r.PermError || r.incomplete {
-		return r
-	}
-	if opts.Kind == KindFile && opts.Contains == "" && r.Empty {
-		r.OK = true
-		r.Message = "empty"
 		return r
 	}
 	r.OK = !r.OK

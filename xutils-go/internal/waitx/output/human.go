@@ -50,12 +50,27 @@ func FormatReady(kind, target string, elapsed time.Duration) string {
 }
 
 // FormatWaiting 开始等待的进度。
-func FormatWaiting(kind, target string, timeout, interval time.Duration) string {
+func FormatWaiting(kind, target string, timeout, interval time.Duration, invert bool) string {
 	to := "none"
 	if timeout > 0 {
 		to = timeout.String()
 	}
-	return fmt.Sprintf("waitx: waiting for %s %s (timeout %s, interval %s)", kind, target, to, interval)
+	var condition string
+	switch kind {
+	case "pid":
+		condition = "等待 PID 退出"
+		if invert {
+			condition = "等待 PID 出现"
+		}
+	case "name":
+		condition = "等待同名进程出现"
+		if invert {
+			condition = "等待同名进程全部退出"
+		}
+	default:
+		return fmt.Sprintf("waitx: waiting for %s %s (timeout %s, interval %s)", kind, target, to, interval)
+	}
+	return fmt.Sprintf("waitx: %s %s（超时 %s，间隔 %s）", condition, target, to, interval)
 }
 
 // FormatProbe 单次探测进度。

@@ -10,7 +10,7 @@
 | [Retryx](../tools/retryx.md) | 各次尝试共用 stdin，读完后不重放。文本模式保留子进程 stdout，JSON 模式将其转往 stderr | 按策略判定成败。策略失败而子码为 0 时返回 1，保留末次子码。区分真实的 126、127 和启动错误 | Unix 转发 SIGINT、SIGTERM 到进程组并清理，返回 130、143。Windows 取消私有 Job 返回 130。正常结束时 Unix 保留后台进程，Windows 关闭 Job 并清理 |
 | [Runx](../tools/runx.md) | 继承 stdin，按字节捕获双流。`--tee` 只写 stderr，JSON 报告独占 stdout | 子进程正常退出时，`result.exit_code` 保存原值。子码为零时返回 0，否则返回 1 | 超时返回 124，取消返回 1，子码为 `null`。父进程存活时终止进程树。父进程已退出而后代持有管道时，取消会在有限时间内关闭读端，后代可能仍在运行 |
 | [Exitx](../tools/exitx.md) | `run --` 继承 stdin，子进程双流都写到 stderr，stdout 只给出解释 | 解释成功返回 0。正常退出给出 `result.code`。Unix 直接子进程因信号终止时给出 `result.signal.name`、`result.signal.number`，省略 `code` | 不提供包装命令超时或进程树清理 |
-| [Waitx](../tools/waitx.md) | 探测不读 stdin。条件满足后直接执行命令。文本模式的 stdout 只保留子输出，JSON 模式将子输出转往 stderr | 透传子码并记录 `exec.exit_code`。找不到命令返回 127，启动失败返回 126 | 超时 124 只约束探测。等待时取消不会启动命令，执行时取消清理私有组或 Job，返回 130 或 143。正常结束时两平台均保留后台进程 |
+| [Waitx](../tools/waitx.md) | 探测不读 stdin。空文件算存在，`--non-empty` 另行要求非空。条件满足后直接执行命令。文本模式的 stdout 只保留子输出，JSON 模式将子输出转往 stderr | 透传子码并记录 `exec.exit_code`。找不到命令返回 127，启动失败返回 126 | 超时 124 只约束探测。等待时取消不会启动命令，执行时取消清理私有组或 Job，返回 130 或 143。正常结束时两平台均保留后台进程 |
 | [Watchfile](../tools/watchfile.md) | 从参数读取监视路径。`--json --then` 的 stdout 只写逐行事件，子命令双流都写到 stderr | `then_exit_code` 记录实际子码。单次模式下子命令非零返回 1，缺失或启动失败返回 4。持续模式继续监视 | `--once --timeout` 约束等候变化，截止前收到的变化仍可触发命令。收到停止请求后不再启动新命令，等待已启动命令结束 |
 
 进程主动脱离进程组或 Job 时，清理行为受系统和运行库限制。组外哨兵应始终存活。

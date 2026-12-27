@@ -13,7 +13,7 @@ import (
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.11.3"
+	Version     = "0.12.0"
 	CommandName = "waitx"
 )
 
@@ -80,6 +80,7 @@ type WaitReport struct {
 	Satisfied   bool        `json:"satisfied"`
 	Once        bool        `json:"once"`
 	Invert      bool        `json:"invert"`
+	NonEmpty    bool        `json:"non_empty,omitempty"`
 	Attempts    int         `json:"attempts"`
 	ElapsedMs   float64     `json:"elapsed_ms"`
 	TimeoutMs   *float64    `json:"timeout_ms"`

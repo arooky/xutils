@@ -10,6 +10,12 @@ import (
 )
 
 func TestInvertUnobservedFileCannotSucceed(t *testing.T) {
+	for _, nonEmpty := range []bool{false, true} {
+		testUnobservedFile(t, nonEmpty)
+	}
+}
+
+func testUnobservedFile(t *testing.T, nonEmpty bool) {
 	path := filepath.Join(t.TempDir(), "ready")
 	put := func() {
 		t.Helper()
@@ -20,8 +26,12 @@ func TestInvertUnobservedFileCannotSucceed(t *testing.T) {
 	put()
 	check := func(label string, ctx context.Context, open func(string) (*os.File, error), want int) {
 		t.Helper()
-		result := Wait(context.Background(), Options{Kind: KindFile, Target: path, Once: true, Invert: true, Contains: "ready",
-			Probe: func(context.Context) ProbeResult { return inspectFile(ctx, path, "ready", false, open) }})
+		opts := Options{Kind: KindFile, Target: path, Once: true, Invert: true, NonEmpty: nonEmpty}
+		if !nonEmpty {
+			opts.Contains = "ready"
+		}
+		opts.Probe = func(context.Context) ProbeResult { return inspectFile(ctx, opts, open) }
+		result := Wait(context.Background(), opts)
 		if result.ExitCode != want || result.Report.Satisfied != (want == 0) {
 			t.Errorf("%s: %d %+v", label, result.ExitCode, result.Report)
 		}
@@ -44,7 +54,11 @@ func TestInvertUnobservedFileCannotSucceed(t *testing.T) {
 	if err := os.WriteFile(path, []byte("done"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	check("已无内容", ctx, openForProbe, ExitOK)
+	if nonEmpty {
+		check("仍非空", ctx, openForProbe, ExitNotReady)
+	} else {
+		check("已无指定内容", ctx, openForProbe, ExitOK)
+	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}

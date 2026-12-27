@@ -1,6 +1,14 @@
 # waitx — 等到条件成立
 
-> 状态：v0.11.3 HTTP 响应完整性与正文窗口 · 技术栈：Go · 版本目标：0.11.3
+> 状态：v0.12.0 文件存在与非空条件 · 技术栈：Go · 版本目标：0.12.0
+
+## v0.12.0 文件存在与非空条件
+
+标记文件常用零字节表达完成，导出文件则可能先创建再写入。`waitx --once file ready.txt` 只检查路径存在，`waitx --once --non-empty file ready.txt` 才要求普通文件至少有一个字节。条件满足时默认输出 `ready` 并返回 0，单次不满足返回 1。二者都不能证明写入已结束。
+
+同机核对 Git for Windows 自带的 `test.exe`。`test -e ready.txt` 与 `test -s ready.txt` 均无输出，路径缺失时均返回 1。普通文件为零字节时分别返回 0、1，一个字节时均返回 0。waitx 同样区分存在和大小，但 `--non-empty` 还要求可以打开的普通文件，避免把目录长度、设备或无法确认的状态用作启动下游的依据。轮询稳定性与内容匹配另行选择。
+
+兼容性变化见 §2.3.1。旧脚本若希望文件消失或清空后继续，须将 `--invert file` 改为 `--invert --non-empty file`。等待指定 PID 退出和等待同名进程出现仍是两种不同任务，帮助和进度提示均写明方向，`--invert` 同步改变提示。
 
 ## v0.11.3 HTTP 响应完整性与正文窗口
 
@@ -20,7 +28,7 @@ Linux 的 `/proc/<pid>/comm` 在名字之后附加一个 LF。给受控进程命
 
 ## v0.11.0 文件稳定观察
 
-用于等待本地导出文件。先创建 ready.txt，再运行 `waitx file ready.txt --stable-for 500ms --interval 100ms --timeout 5s`。普通文件须在至少两次成功采样之间保持同一文件身份、长度和修改时间，且首末采样间隔达到指定时长。允许空文件，可组合 --contains，此时每次采样也必须在原内容窗口内命中。任一条件不满足、路径消失、替换、不可读或内容检查失败均重新计时。沿用轮询间隔及总超时，后续命令仅在条件满足后执行。
+用于等待本地导出文件。先创建 ready.txt，再运行 `waitx file ready.txt --stable-for 500ms --interval 100ms --timeout 5s`。普通文件须在至少两次成功采样之间保持同一文件身份、长度和修改时间，且首末采样间隔达到指定时长。默认允许空文件。组合 `--non-empty` 时每次采样均须非空，组合 `--contains` 时每次采样均须在原内容窗口内命中。任一条件不满足、路径消失、替换、不可读或内容检查失败均重新计时。沿用轮询间隔及总超时，后续命令仅在条件满足后执行。
 
 只支持 file，不能与 --once 或 --invert 组合，违反返回用法错误 2。--stable-for 接受正的 Go duration，格式错误、非正或溢出返回 invalid_input / 3。仅启用时 JSON result 增加 stable_for_ms，数值为要求的稳定毫秒数，last_message 标示本轮探测结果。成功 0，未在时限内稳定 124，未启用不增加字段。普通存在性检查仍接受目录。
 
@@ -143,7 +151,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.11.3` |
+| `-V, --version` | 版本，输出 `waitx 0.12.0` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -154,6 +162,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `--timeout <duration>` | `-t` | duration | `30s` | 总**等待**墙钟。`0` 表示不限时（可被 Ctrl+C 打断）。非法格式 → 退出码 **3**。负值 → 退出码 **2**。不约束 `--` 子进程 |
 | `--interval <duration>` | `-i` | duration | `1s` | 失败探测之后、下一次探测之前的间隔。必须 `> 0`；`0` 或负值 → 退出码 **2**。非法格式 → 退出码 **3** |
 | `--once` | | bool | `false` | 只探测一次，不等待：满足 → 0（若有 `--` 则再 exec），不满足 → **1**（不 spawn）。与 `--timeout` / `--interval` 的组合见下 |
+| `--non-empty` | | bool | `false` | 仅 `file`，要求可打开的普通文件大小大于 0。可配合 `--stable-for` 或 `--invert`。与 `--contains` 同用或用于其他类型返回 2 |
 | `--stable-for <duration>` | | duration | 不启用 | 仅 `file`，稳定时长须为正，不能与 `--once` 或 `--invert` 合用。须在总截止前确认稳定 |
 | `--contains <text>` | | string | （空=不启用） | `file` / `http`：目标内容须含该 **字面量子串**（UTF-8，非正则）。空字符串 → 退出码 **2**。用于 `tcp` / `pid` / `unix` / `name` / `udp` → 退出码 **2** |
 | `--expect-status <codes>` | | []int | （空=任意 2xx） | 仅 `http`：逗号分隔精确状态码，如 `200` 或 `200,204`。空=200–299。用于非 http → 退出码 **2**。非整数 → 退出码 **3** |
@@ -161,7 +170,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `--method <GET\|HEAD>` | | string | `GET` | 仅 `http`：探测方法。缺省 **GET**（与 v0.4 兼容）。大小写不敏感，规范化为大写。未知 method（含 POST/PUT/PATCH/DELETE/空串）→ 退出码 **2**。用于 file/tcp/pid/unix/name/udp → 退出码 **2** |
 | `--header <Name>:<Value>` | | []string | （空=不另加头） | 仅 `http`：自定义请求头，**可重复**，按出现顺序全部发送（同名多次则多次 Add）。以第一个 `:` 分割；名称与值两端空白 trim。缺 `:` 或 trim 后名称为空 → 退出码 **3**。空值合法（`X-Token:`）。用于 file/tcp/pid/unix/name/udp → 退出码 **2** |
 | `--user <name:password>` | | string | （空=不加认证） | 仅 `http`：HTTP Basic。以第一个 `:` 分割；用户名 trim 后必须非空。缺 `:` 或空用户 → 退出码 **3**。空密码合法（`name:`）。发出 `Authorization: Basic <base64(user:password)>`（UTF-8）。用于 file/tcp/pid/unix/name/udp → 退出码 **2**。与 `--header` 同现时 `--user` 覆盖 `Authorization`。JSON / 人类轨 / `-v` 不得打印明文密码（可打 username） |
-| `--invert` | | bool | `false` | 等到条件为**否**（§2.3.1）。缺省不加，file/tcp/http 与 v0.3 相同。`pid` 缺省等到不存在，加本 flag 等到存在。`udp` 缺省等到应答，加本 flag 等到无应答。可与 `--once` / `--` 组合 |
+| `--invert` | | bool | `false` | 等到条件为**否**（§2.3.1）。仅翻转可判定结果。`pid` 缺省等到不存在，加本 flag 等到存在。`udp` 缺省等到应答，加本 flag 等到无应答。可与 `--once` / `--` 组合 |
 
 Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1m30s`）。
 
@@ -176,9 +185,10 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 
 ### 2.3 各 kind 规则
 
-#### `file <path>` — 等到路径存在（可选内容子串）
+#### `file <path>` — 等到路径存在（可选非空、内容或稳定性条件）
 
 - 满足条件：路径存在（`os.Stat` 成功，跟随符号链接，文件或目录均可）。
+- `--non-empty` 根据打开句柄的大小判定，空白或单个零字节也算有内容。先排除特殊文件，再打开目标，确认是普通文件。重新检查路径指向同一文件且长度、修改时间均未变后才使用该大小，不扫描内容。`--contains` 的子串必须非空，已隐含内容要求，两者不叠加。
 - `--contains`：路径必须是可读取的普通文件（或可打开的符号链接目标）；内容按 UTF-8 解释，含给定子串即满足。目录或非文件 → 本探测视为未满足（继续等），不立即报退出码 3。
 - 内容窗口：文件 ≤ 1 MiB 读全部；更大则只读 **尾部 1 MiB**（日志「Application started」场景）。未在窗口内找到不算满足。
 - 权限不足（存在但 `--contains` 打开失败为 permission）→ 该探测记 `permission_denied`；`--once` 时退出码 **5**，等待模式继续重试直到超时（权限可能稍后恢复）。
@@ -280,7 +290,9 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 
 | kind | invert 满足（条件为否） | invert 未满足（条件仍为是） |
 |------|-------------------------|------------------------------|
-| `file` | 路径不存在，**或**为 0 字节普通文件（空约定见下） | 路径存在且不是 0 字节普通文件（非空文件、目录、非普通文件） |
+| `file` | 路径不存在 | 路径存在，含空文件、目录和特殊文件 |
+| `file --non-empty` | 路径不存在或普通文件大小为 0 | 普通文件大小大于 0 |
+| `file --contains` | 路径不存在或完整采样窗口内未命中 | 窗口内命中指定子串 |
 | `tcp` | 连不上（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | TCP 三次握手成功 |
 | `http` | 非期望状态、连接或 TLS 失败、响应头超时，或完整正文的窗口未命中 | 正向探测满足，或已收到期望状态但正文读取失败 |
 | `pid` | 该 PID **存在**（`alive`；含权限不足仍视为存在） | 该 PID 不存在（`not found`） |
@@ -288,15 +300,11 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 | `name` | 可见进程的名字读取完整且 **零匹配**（`not found`） | 至少有一个匹配进程（`alive`） |
 | `udp` | 收不到应答（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | 收到任意 UDP 应答（`replied`） |
 
-**file 空约定**（本版必须写死，禁止实现时另猜）：
+文件探测有三种结果，满足、未满足和无法判断。仅前两种可以翻转。
 
-- 「空」= 跟随符号链接后的目标是 **普通文件** 且 `Size()==0`。
-- 目录即使没有子项也**不算**空（目录 `Size` 跨平台不可靠；invert 等的是文件消失或被清空，不是 emptyx 的空目录）。
-- 非普通文件（管道、设备等）不算空；invert 等到路径消失才满足。
-- 路径不存在（含断链：`os.Stat` 得 `IsNotExist`）算条件为否。
-- 文件探测须得到可靠结果才可翻转。首次检查确认不存在、读到不含指定内容的稳定窗口，沿用原反向语义。若读取失败、打开后文件身份改变、采样被取消或超时，则本次观察未完成，不得据此返回成功或执行后续命令。单次模式未就绪为 1，权限不足仍为 5，连续等待保留重试、超时及信号语义。
-- `--contains` 与 `--invert` 可组合：翻转「存在且含子串」的整个条件。无 `--contains` 时才单独启用「0 字节也算否」；有 `--contains` 时 0 字节文件通常缺子串，翻转后同样满足。
-- 权限不足**不**因 invert 变成成功：`--once` 仍退出码 **5**，等待模式继续重试直到超时。
+- 默认跟随符号链接。首次 `os.Stat` 确认目标不存在（包括断链），允许反向成功。空文件依旧存在，只有显式要求 `--non-empty` 或非空子串时，空文件才不满足正向条件。
+- `--non-empty` 和 `--contains` 遇目录或特殊文件报告 `not a regular file`。打开或读取失败、打开后路径被替换、观察被中断时同样无法判断。正反向均不放行，不执行后续命令。单次返回 1，权限不足返回 5，持续等待则重试至满足条件、超时或收到信号。
+- 网络反向成功只说明本次探测没有满足所选条件。拒绝连接、解析失败或单次无应答均无法证明服务已停止。达到总截止时间或 HTTP 正文读取不完整时，不得启动后续命令。
 
 `--once` + `--invert`：条件为否 → **0**；条件仍为是 → **1**（不 spawn）。等待模式：直到条件为否或墙钟超时 **124**。`--` 仍仅在本应退出 **0** 之后 spawn。
 
@@ -521,7 +529,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -545,7 +553,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -573,7 +581,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -600,7 +608,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -627,7 +635,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -660,7 +668,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -684,7 +692,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -708,7 +716,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -737,7 +745,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -764,7 +772,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.11.3",
+  "version": "0.12.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -802,6 +810,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 | `attempts` | integer | 非空 | 实际探测次数 |
 | `elapsed_ms` | float | 非空 | 墙钟耗时（毫秒）；不含 `--` 子进程耗时 |
 | `timeout_ms` | float | 可空 | 配置的 `--timeout`，0 时为 `null`。单次检查按 §2.2 限制探测 |
+| `non_empty` | bool | 可省略 | 仅启用 `--non-empty` 时报告 `true`，只用于 `file`。`last_message` 报告观察结果 `empty` 或 `non-empty`，稳定性检查优先报告其进展 |
 | `stable_for_ms` | float | 可省略 | 仅启用 `--stable-for` 时报告要求的稳定时长 |
 | `interval_ms` | float | 非空 | 配置的间隔（`--once` 时仍报告配置值） |
 | `last_message` | string | 非空 | 最后一次探测的简短说明（如 `exists` / `empty` / `not found` / `connected` / `status 200` / `connection refused` / `alive` / `replied` / `timeout` / `port unreachable`） |
@@ -916,9 +925,9 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/waitx     ./cmd/waitx
 | `linux-x64` | `waitx` |
 
 - 历史版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `waitx 0.11.3`。
+- `-V/--version` 输出 `waitx 0.12.0`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
-- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
+- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file 存在和非空条件的正反向执行次数、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 
 ## v0.10.0 任务帮助、补全与执行取消
 

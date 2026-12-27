@@ -11,7 +11,7 @@ import (
 func TestCompletionIsStandaloneAndHasNoExecutionSideEffects(t *testing.T) {
 	for _, shell := range []string{"bash", "zsh", "pwsh"} {
 		out, err, code := runCLI("--completion", shell)
-		if code != 0 || err != "" || !strings.Contains(out, "--timeout") || !strings.Contains(out, "--completion") {
+		if code != 0 || err != "" || !strings.Contains(out, "--timeout") || !strings.Contains(out, "--completion") || !strings.Contains(out, "--non-empty") {
 			t.Fatalf("shell=%s code=%d stderr=%s", shell, code, err)
 		}
 		if strings.Contains(out, "waitx --help") || strings.Contains(out, "exec.Command") {
@@ -90,6 +90,15 @@ func TestTaskHelpShowsRelevantOptionsWithoutProtocolHistory(t *testing.T) {
 		}
 		if kind != "http" && strings.Contains(out, "--header") {
 			t.Fatalf("%s帮助不应列HTTP请求头", kind)
+		}
+		if strings.Contains(out, "--non-empty") != (kind == "file") {
+			t.Fatalf("%s 帮助中的文件条件范围错误", kind)
+		}
+		switch kind {
+		case "tcp", "http", "udp", "unix":
+			if !strings.Contains(out, "不能据此确认服务已停止") {
+				t.Fatalf("%s 缺少反向探测说明", kind)
+			}
 		}
 	}
 }

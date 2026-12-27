@@ -238,9 +238,9 @@ func TestApplyInvert(t *testing.T) {
 	if got.OK {
 		t.Fatalf("存在文件 invert 应不满足：%+v", got)
 	}
-	got = applyInvert(fileOpts, ProbeResult{OK: true, Message: "exists", Empty: true})
+	got = applyInvert(Options{Kind: KindFile, Invert: true, NonEmpty: true}, ProbeResult{Message: "empty"})
 	if !got.OK || got.Message != "empty" {
-		t.Fatalf("空文件 invert 应满足：%+v", got)
+		t.Fatalf("空文件 --non-empty --invert 应满足：%+v", got)
 	}
 	got = applyInvert(fileOpts, ProbeResult{OK: false, Message: "permission denied", PermError: true})
 	if got.OK || !got.PermError {
@@ -278,7 +278,7 @@ func TestApplyInvert(t *testing.T) {
 	if got.OK {
 		t.Fatalf("udp 已应答 invert 应不满足：%+v", got)
 	}
-	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists", Empty: true})
+	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists"})
 	if !got.OK || got.Message != "exists" {
 		t.Fatalf("无 invert 时空文件仍是正向存在：%+v", got)
 	}

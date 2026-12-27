@@ -14,6 +14,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
 | 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
+| 等待文件删除 | [waitx 0.12.0](#waitx) `--invert file` 只在路径不存在时满足。 |
 | 从变量传入时长 | [retryx 0.4.3](#retryx) 拒绝空的时长参数。要使用默认值请省略选项。另见 [timex 0.7.1](#timex) 的最小时长 |
 | 根据 HTTP 响应执行下一条命令 | [waitx 0.11.3](#waitx) 遇到正文中断时会阻止误触发，反向等待也一样 |
 | 把命令结果交给下游处理 | [exitx 0.5.0](#exitx) 将 Unix 终止信号单独报告。[urlx 0.11.0](#urlx) 解码后可检查字节能否表示为 UTF-8 |
@@ -407,10 +408,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## waitx
 
-- **[0.11.3](docs/tools/waitx.md#v0113-http-响应完整性与正文窗口)** HTTP 状态码符合预期后，若正文截断、读取超时或解压失败，反向等待不会再误触发后续命令。仅判断状态码时不再缓存正文，匹配正文时只保留末尾 1 MiB。
+- **[0.12.0](docs/tools/waitx.md)** `--invert file` 只在路径不存在时满足。要等待普通文件被清空或删除，请加 `--non-empty`。
 
 <details>
-<summary>waitx 的较早版本（6 条）</summary>
+<summary>waitx 的较早版本（7 条）</summary>
+
+- **[0.11.3](docs/tools/waitx.md#v0113-http-响应完整性与正文窗口)** HTTP 状态码符合预期后，若正文截断、读取超时或解压失败，反向等待不会再误触发后续命令。仅判断状态码时不再缓存正文，匹配正文时只保留末尾 1 MiB。
 
 - **[0.11.2](docs/tools/waitx.md#v0112-linux-进程名与反向判断)** 在 Linux 按完整的进程名匹配，保留末尾空格和换行。进程信息读取不全且没有确认命中时，`--invert` 不再把目标视为不存在并触发后续命令。
 - **[0.11.1](docs/tools/waitx.md#等待截止与后续命令)** 修复最后一次探测可能在总时限到期后仍判为就绪并启动命令的问题。到期返回 124，`--invert` 同样适用。脚本应单独处理超时。单次检查和已经启动的命令保持原有行为。

@@ -13,7 +13,7 @@ func TestOpenedFileDeterminesWindow(t *testing.T) {
 	if err := os.WriteFile(p, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	r := inspectFile(context.Background(), p, "ready", false, func(name string) (*os.File, error) {
+	r := inspectFile(context.Background(), Options{Target: p, Contains: "ready"}, func(name string) (*os.File, error) {
 		if err := os.Rename(name, name+".old"); err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func TestStabilityObservations(t *testing.T) {
 	var s stability
 	check := func(dt time.Duration, ok bool) {
 		t.Helper()
-		sample := inspectFile(context.Background(), p, "yes", true, openForProbe)
+		sample := inspectFile(context.Background(), Options{Target: p, Contains: "yes"}, openForProbe)
 		r := s.sample(sample, start.Add(dt*time.Second), 2*time.Second)
 		if r.OK != ok {
 			t.Fatalf("时刻 %d 结果 %+v", dt, r)

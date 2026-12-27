@@ -23,17 +23,17 @@ type ProbeResult struct {
 	Detail     string
 	file       os.FileInfo
 	incomplete bool // 读取中断或观察对象发生变化，不能据此判断反向条件成立。
-	Empty      bool // 普通文件且 Size==0；供 --invert 空约定使用
 }
 
 // ProbeFunc 可注入的探测；nil 时按 Kind 使用真实探测。
 type ProbeFunc func(ctx context.Context) ProbeResult
 
 func probeFile(ctx context.Context, path, contains string) ProbeResult {
-	return inspectFile(ctx, path, contains, false, openForProbe)
+	return inspectFile(ctx, Options{Target: path, Contains: contains}, openForProbe)
 }
 
-func inspectFile(ctx context.Context, path, contains string, stable bool, open func(string) (*os.File, error)) ProbeResult {
+func inspectFile(ctx context.Context, opts Options, open func(string) (*os.File, error)) ProbeResult {
+	path, contains := opts.Target, opts.Contains
 	if err := ctx.Err(); err != nil {
 		return fileError(err)
 	}
@@ -47,17 +47,15 @@ func inspectFile(ctx context.Context, path, contains string, stable bool, open f
 		}
 		return fileError(err)
 	}
-	empty := fi.Mode().IsRegular() && fi.Size() == 0
-	if contains == "" && !stable {
+	if contains == "" && !opts.NonEmpty && opts.StableFor == 0 {
 		return ProbeResult{
 			OK:      true,
 			Message: "exists",
-			Empty:   empty,
 			Detail:  fmt.Sprintf("size %d mode %s", fi.Size(), fi.Mode()),
 		}
 	}
 	if !fi.Mode().IsRegular() {
-		return ProbeResult{OK: false, Message: "not a regular file", Detail: fi.Mode().String()}
+		return ProbeResult{OK: false, Message: "not a regular file", Detail: fi.Mode().String(), incomplete: true}
 	}
 	f, err := open(path)
 	if err != nil {
@@ -91,6 +89,12 @@ func inspectFile(ctx context.Context, path, contains string, stable bool, open f
 	}
 	if err := ctx.Err(); err != nil {
 		return fileError(err)
+	}
+	if opts.NonEmpty {
+		if info.Size() == 0 {
+			return ProbeResult{Message: "empty"}
+		}
+		return ProbeResult{OK: true, Message: "non-empty", file: info}
 	}
 	if contains == "" {
 		return ProbeResult{OK: true, Message: "exists", file: info}
@@ -361,7 +365,7 @@ func realProbe(opts Options) ProbeFunc {
 	switch opts.Kind {
 	case KindFile:
 		return func(ctx context.Context) ProbeResult {
-			return inspectFile(ctx, opts.Target, opts.Contains, opts.StableFor > 0, openForProbe)
+			return inspectFile(ctx, opts, openForProbe)
 		}
 	case KindTCP:
 		return func(ctx context.Context) ProbeResult {

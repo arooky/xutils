@@ -28,6 +28,7 @@ type Options struct {
 	stableSet    bool
 	Once         bool
 	Invert       bool
+	NonEmpty     bool
 	Contains     string
 	ExpectStatus string
 	Insecure     bool
@@ -103,6 +104,9 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode in
 		}, core.ExitUsage)
 	}
 
+	if opts.NonEmpty && (kind != core.KindFile || opts.containsSet) {
+		return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--non-empty 只用于 file，不能与 --contains 合用"}, core.ExitUsage)
+	}
 	var stable time.Duration
 	if opts.stableSet {
 		if kind != core.KindFile || opts.Once || opts.Invert {
@@ -236,7 +240,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode in
 	quiet := opts.Quiet || opts.JSON
 	var obs core.Observer
 	if !quiet {
-		obs = &progressObserver{w: stderr, color: color, verbose: opts.Verbose}
+		obs = &progressObserver{w: stderr, color: color, verbose: opts.Verbose, invert: opts.Invert}
 	}
 
 	sigCh := make(chan os.Signal, 1)
@@ -251,6 +255,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode in
 		StableFor:    stable,
 		Once:         opts.Once,
 		Invert:       opts.Invert,
+		NonEmpty:     opts.NonEmpty,
 		Contains:     opts.Contains,
 		ExpectStatus: expect,
 		Insecure:     opts.Insecure,
@@ -286,6 +291,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "未就绪时的检查间隔（必须大于0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
 	fs.BoolVar(&opts.Invert, "invert", false, "等待相反条件；各类型含义见类型帮助")
+	fs.BoolVar(&opts.NonEmpty, "non-empty", false, "file 要求可打开的普通文件大小大于 0，不能与 --contains 合用")
 	fs.StringVar(&opts.StableFor, "stable-for", "", "file 同一普通文件大小和修改时间持续不变的时长，不与 --once、--invert 合用")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
@@ -398,7 +404,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, helpHeader)
-	printFlagGroup(w, fs, "等待与执行", []string{"timeout", "interval", "once", "invert", "stable-for"})
+	printFlagGroup(w, fs, "等待与执行", []string{"timeout", "interval", "once", "invert", "non-empty", "stable-for"})
 	printFlagGroup(w, fs, "输出", []string{"json", "quiet", "verbose", "no-color"})
 	fmt.Fprintln(w, "内容与HTTP筛选：使用 waitx file --help 或 waitx http --help 查看。")
 	printFlagGroup(w, fs, "帮助与补全", []string{"help", "version", "completion"})
@@ -416,7 +422,7 @@ func printFlagGroup(w io.Writer, fs *pflag.FlagSet, label string, names []string
 
 func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
 	texts := map[core.Kind]string{
-		core.KindFile: "等待路径出现；--contains还要求普通文件内容含给定文本。",
+		core.KindFile: "等待路径出现，空文件也算存在。--invert 等待路径消失。",
 		core.KindTCP:  "等待TCP连接成功；目标写作主机:端口，IPv6地址用方括号。",
 		core.KindHTTP: "等待HTTP返回2xx；可指定方法、状态码、请求头和内容文本。",
 		core.KindPid:  "等待指定PID退出；--invert改为等待该PID出现。",
@@ -427,7 +433,12 @@ func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
 	fmt.Fprintf(w, "waitx %s — %s\n\n用法：waitx [选项] %s <目标> [-- 命令 [参数...]]\n\n", kind, texts[kind], kind)
 	printFlagGroup(w, fs, "等待与输出", []string{"timeout", "interval", "once", "invert", "json", "quiet", "verbose", "no-color"})
 	if kind == core.KindFile {
-		printFlagGroup(w, fs, "内容筛选", []string{"contains", "stable-for"})
+		printFlagGroup(w, fs, "文件条件", []string{"non-empty", "contains", "stable-for"})
+		fmt.Fprintln(w, "--non-empty 可配合 --stable-for 等到文件非空且稳定。配合 --invert 时等待路径消失或文件清空。")
+		fmt.Fprintln(w, "目录、特殊文件或无法完成采样时，--non-empty 和 --contains 正反向均不放行。")
+	}
+	if kind == core.KindTCP || kind == core.KindUnix || kind == core.KindUDP || kind == core.KindHTTP {
+		fmt.Fprintln(w, "--invert 表示探测条件未满足，不能据此确认服务已停止。")
 	}
 	if kind == core.KindHTTP {
 		printFlagGroup(w, fs, "HTTP筛选", []string{"contains", "expect-status", "method", "header", "user", "insecure"})
@@ -526,10 +537,11 @@ type progressObserver struct {
 	w       io.Writer
 	color   bool
 	verbose int
+	invert  bool
 }
 
 func (o *progressObserver) Waiting(kind, target string, timeout, interval time.Duration) {
-	output.WriteProgress(o.w, output.FormatWaiting(kind, target, timeout, interval), output.KindWait, o.color)
+	output.WriteProgress(o.w, output.FormatWaiting(kind, target, timeout, interval, o.invert), output.KindWait, o.color)
 }
 
 func (o *progressObserver) Probe(attempt int, kind, target, message string, ok bool) {
