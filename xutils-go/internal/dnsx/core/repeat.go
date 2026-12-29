@@ -54,6 +54,9 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		default: // 包含 NODATA 和 NXDOMAIN，均以空集合参加比较。
 			status = AttemptCompleted
 			report.Completed++
+			if len(recs) > 0 {
+				report.WithRecords++
+			}
 		}
 		// lookupChannel 已将无记录统一为非 nil 的空切片，复制时保留它。
 		recs = slices.Clone(recs)

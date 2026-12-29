@@ -1126,7 +1126,8 @@ def contract(tool, executable, schemas, cwd):
         run("--json", "--once", "file", "absent", code=1)
     elif tool == "dnsx":
         single = run("--json", "127.0.0.1")
-        check({"requested", "completed", "attempts"}.isdisjoint(single["result"]), "单次查询不应伪造轮次")
+        check({"requested", "completed", "with_records", "attempts"}.isdisjoint(single["result"]), "单次查询不应伪造轮次")
+        reject({**single, "result": {**single["result"], "with_records": 0}})
         malformed(single, "records", False)
 
         def check_attempts(row, completed, total):
@@ -1136,6 +1137,12 @@ def contract(tool, executable, schemas, cwd):
                 expected += ["timeout"] + ["not_started"] * (total - completed - 1)
             check(result["requested"] == total and result["completed"] == completed
                   and [a["status"] for a in result["attempts"]] == expected, "逐轮状态与实际应答不符")
+            check(result["with_records"] == sum(a["status"] == "completed" and bool(a["records"])
+                                                for a in result["attempts"]), "只统计完成且非空的轮次")
+            malformed(row, "with_records", -1)
+            bad = deepcopy(row)
+            del bad["result"]["with_records"]
+            reject(bad)
             malformed(row, "completed", -1)
             malformed(row, "requested", "1")
             for value in ("unknown", None):

@@ -244,7 +244,7 @@ func TestRepeatTimeoutHistory(t *testing.T) {
 						t.Errorf("历史未清理：%v %v", files, err)
 					}
 				}()
-				if r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.success {
+				if r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.success || r.WithRecords != tc.success {
 					t.Fatalf("轮次统计错误：%+v", r.RepeatSummary)
 				}
 				if r.AttemptCount() != tc.repeat || (r.history.file != nil) != (tc.limit == 1) {

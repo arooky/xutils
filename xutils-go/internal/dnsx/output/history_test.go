@@ -152,7 +152,8 @@ func TestRepeatStatusAfterSpill(t *testing.T) {
 				t.Fatal(a)
 			}
 		}
-		const expected = "attempt 1: timeout\nattempt 2: failed\nattempt 3: completed\nattempt 4: completed\ncompleted: 2/4\nmatch: false\nelapsed: 0s\n"
+		const expected = "已完成 2/4 轮，其中 0 轮有所求记录。无法判断整组是否一致。\n" +
+			"attempt 1: timeout\nattempt 2: failed\nattempt 3: completed\n  无所求记录\nattempt 4: completed\n  无所求记录\ncompleted: 2/4\nmatch: false\nelapsed: 0s\n"
 		if text.String() != expected {
 			t.Fatalf("逐轮结果：%q", text.String())
 		}

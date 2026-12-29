@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:dnsx:output:0.13.0",
-  "title": "dnsx 0.13.0 地址与记录",
+  "$id": "urn:xutils:dnsx:output:0.14.0",
+  "title": "dnsx 0.14.0 地址与记录",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "dnsx"},
-    "version": {"const": "0.13.0"},
+    "version": {"const": "0.14.0"},
     "command": {"enum": ["dnsx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -47,6 +47,7 @@
         "system": {"type": "array", "items": {"$ref": "#/$defs/record"}},
         "requested": {"type": "integer", "minimum": 2},
         "completed": {"type": "integer", "minimum": 0},
+        "with_records": {"type": "integer", "minimum": 0, "description": "已完成且至少含一条所求记录的轮数"},
         "attempts": {
           "type": "array",
           "minItems": 2,
@@ -67,7 +68,8 @@
       "dependentRequired": {
         "requested": ["attempts"],
         "completed": ["attempts"],
-        "attempts": ["requested", "completed", "match"]
+        "with_records": ["attempts"],
+        "attempts": ["requested", "completed", "with_records", "match"]
       }
     },
     "record": {

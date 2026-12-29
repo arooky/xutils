@@ -1,12 +1,20 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.13.0 重复查询状态 · 技术栈：Go · 版本目标：0.13.0
+> 状态：v0.14.0 记录与一致性 · 技术栈：Go · 版本目标：0.14.0
 
 ## 现行契约
 
 先看[解析规则](#23-解析规则)，区分系统解析、指定服务器与记录类型。重复查询或跨服务器比较按记录数据集合判断，查询失败和集合不同都可能返回 1，结合[退出码](#3-退出码表)与[JSON 结果](#4-json-输出)判读。
 
 [批处理](#25-stdin-批处理)按输入顺序输出。大批量或多次重复查询的暂存和输出边界见[资源验收口径](#10-012资源验收口径)。示例见[当前帮助](#24-当前帮助与真实示例)。
+
+## v0.14.0 分开判断记录与一致性
+
+在回环 DNS 服务上用 `dig @127.0.0.1 -p 5353 demo.test A` 查看本次应答和记录。沿用 §2.3 的单次应答口径。要判断是否连续取得同一地址，用 `dnsx --server 127.0.0.1:5353 --type A --repeat 2 demo.test`。每轮是一次逻辑查询，不能用 DNS 报文数或重试次数代替。
+
+单独看 `match` 会把两轮空集合与两轮同地址混淆，单独看 `records` 又只有首轮。默认结果先说明整组能否比较、集合是否一致和有记录的情况，再逐轮列出状态。只有已完成的空轮次才写“无所求记录”。比较系统与指定服务器时，两个空集合匹配也明确提示。保留 `-q`、退出码和 `match` 的原有含义。
+
+重复查询在完成每轮时累计 `with_records`，只计状态为 `completed` 且所求记录非空的轮次。即使一轮有多个地址，也只加一。满足 `0 ≤ with_records ≤ completed ≤ requested`。不从首轮推测后续结果，不重读历史，不增加解析调用。单次查询和 `--compare-system` 均省略该字段。未完成全部轮次时不能把 `match=false` 解释成记录有差异。验收覆盖两轮皆空、同地址、一空一有、首轮或第二轮超时、未开始尾段和磁盘暂存。
 
 ## v0.13.0 重复查询状态
 
@@ -128,7 +136,7 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，与任何执行参数冲突退出2 |
-| `-V, --version` | 版本，输出 `dnsx 0.13.0` |
+| `-V, --version` | 版本，输出 `dnsx 0.14.0` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -259,7 +267,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -281,7 +289,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -303,7 +311,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -325,7 +333,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -348,7 +356,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -369,7 +377,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -391,7 +399,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -413,7 +421,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -445,7 +453,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -467,7 +475,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -493,7 +501,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -517,12 +525,12 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 }
 ```
 
-`--repeat` 全部相同（自建桩；不把公网当门禁）。`records` 为第一次查询；`attempts` 长度 n；`match` 为 bool。未开 `--repeat` 时省略 `requested`、`completed` 与 `attempts`。
+`--repeat` 全部相同（自建桩；不把公网当门禁）。`records` 为第一次查询；`attempts` 长度 n；`match` 为 bool。未开 `--repeat` 时省略 `requested`、`completed`、`with_records` 与 `attempts`。
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -536,6 +544,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
     "server": "127.0.0.1:5353",
     "requested": 2,
     "completed": 2,
+    "with_records": 2,
     "attempts": [
       {"status": "completed", "records": [{"type": "A", "value": "192.0.2.1"}]},
       {"status": "completed", "records": [{"type": "A", "value": "192.0.2.1"}]}
@@ -551,7 +560,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -565,6 +574,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
     "server": "127.0.0.1:5353",
     "requested": 2,
     "completed": 2,
+    "with_records": 2,
     "attempts": [
       {"status": "completed", "records": [{"type": "A", "value": "192.0.2.1"}]},
       {"status": "completed", "records": [{"type": "A", "value": "192.0.2.99"}]}
@@ -583,8 +593,8 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧凑 envelope（`SetEscapeHTML(false)`，无缩进），例如两个名字：
 
 ```json
-{"tool":"dnsx","version":"0.13.0","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
-{"tool":"dnsx","version":"0.13.0","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
+{"tool":"dnsx","version":"0.14.0","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
+{"tool":"dnsx","version":"0.14.0","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
 ```
 
 没有外包数组，没有末尾汇总对象。某一名字失败仍输出该名字的完整 envelope，然后继续下一个名字，直到中断或输出失败。
@@ -614,6 +624,7 @@ stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧�
 | `system` | object[] | 仅比较模式 | 系统通道 `{type, value}` 数组（**无** `ttl`）。非比较模式省略 |
 | `requested` | int | 仅 `--repeat` | 指定轮数，等于 `attempts` 长度 |
 | `completed` | int | 仅 `--repeat` | 状态为 `completed` 的轮数，可以为 0 |
+| `with_records` | int | 仅 `--repeat` | 已完成且取得至少一条所求记录的轮数，可以为 0 |
 | `attempts` | object[] | 仅 `--repeat` | 每项有 `status` 和 `records`。后者始终为数组，无记录时为 `[]` |
 | `attempts[].status` | string | 每项必有 | `completed`、`failed`、`timeout`、`not_started`，含义见[重复查询状态](#v0130-重复查询状态) |
 | `match` | bool | 比较或 `--repeat` | 比较：两侧所求类型 RDATA 集合是否相等。`--repeat`：各次集合是否全部相等。超时或查找失败时为 `false`。**不比较 TTL**。查找模式省略 |
@@ -640,7 +651,7 @@ stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧�
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
-| 人类轨 | 查找：可选 `CNAME:` 链分组 + 按所求类型分组列出记录值（开 `--ttl` 时在 value 旁 `ttl=<n>`），末行 `elapsed: <duration>`；比较：`system:` / `server:` 两侧分组（server 侧可先打 `CNAME:`；开 `--ttl` 时仅 server 侧记录带 `ttl=`）+ `match: true\|false` + `elapsed:`；`--repeat`：`attempt 1:` … `attempt n:` 分组 + `match: true\|false` + `elapsed:`；`-q` 时查找每行一个所求类型记录值（不含链、不含 `ttl=`）、比较 / `--repeat` 只打一行 `true`/`false` | `-v`/`-vv` 查找摘要；用法/输入错误 |
+| 人类轨 | 查找：可选 `CNAME:` 链分组 + 按所求类型分组列出记录值（开 `--ttl` 时在 value 旁 `ttl=<n>`），末行 `elapsed: <duration>`；比较：`system:` / `server:` 两侧分组（server 侧可先打 `CNAME:`；开 `--ttl` 时仅 server 侧记录带 `ttl=`）+ `match: true\|false` + `elapsed:`；`--repeat`：先说明有记录的情况与能否判定一致，再按 `attempt 1:` … `attempt n:` 分组 + `match: true\|false` + `elapsed:`；`-q` 时查找每行一个所求类型记录值（不含链、不含 `ttl=`）、比较 / `--repeat` 只打一行 `true`/`false` | `-v`/`-vv` 查找摘要；用法/输入错误 |
 | `--json` | 单名字：单个缩进 envelope。批量：每名一行紧凑 envelope | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内 |
 
 成功与「有解释结果的失败」（NXDOMAIN、比较不匹配等）人类轨仍在 **stdout** 写结果块，退出码表达语义。颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。
@@ -722,6 +733,7 @@ elapsed: 1.2ms
 `--repeat` 示意（桩上两次相同）：
 
 ```
+记录集合一致，2 轮均有所求记录。
 attempt 1: completed
   A:
     192.0.2.1
@@ -802,7 +814,7 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/dnsx     ./cmd/dnsx
 | `linux-x64` | `dnsx` |
 
 - 当前版本以 [core.Version](../../xutils-go/internal/dnsx/core/report.go) 为准。保留 `dnsx-v0.12.1`、`dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `dnsx 0.13.0`。
+- `-V/--version` 输出 `dnsx 0.14.0`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

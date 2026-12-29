@@ -61,7 +61,7 @@ func TestNoDataJSONRecords(t *testing.T) {
 		env := mustOneEnvelope(t, out)
 		r := env.Result
 		if exit != core.ExitOK || diag != "" || !env.OK || env.Error != nil || r == nil || r.Match == nil || !*r.Match ||
-			r.RepeatSummary == nil || r.Requested != 2 || r.Completed != 2 ||
+			r.RepeatSummary == nil || r.Requested != 2 || r.Completed != 2 || r.WithRecords != 0 ||
 			r.Records == nil || len(r.Records) != 0 || len(r.Attempts) != 2 {
 			t.Fatalf("重复空应答应匹配且首轮为空数组：exit=%d stdout=%s stderr=%q", exit, out, diag)
 		}
@@ -71,6 +71,38 @@ func TestNoDataJSONRecords(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestRepeatPresenceAndAgreement(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		first string
+		exit  int
+	}{
+		{0, "记录集合一致，2 轮均无所求记录。", 0},
+		{1, "记录集合不同，2 轮中有 1 轮取得所求记录。", 1},
+		{2, "记录集合一致，2 轮均有所求记录。", 0},
+	} {
+		calls := 0
+		lookup := func(context.Context, string, string) ([]net.IP, error) {
+			calls++
+			if calls <= 2-tc.count {
+				return nil, nil
+			}
+			return []net.IP{net.ParseIP("192.0.2.1"), net.ParseIP("192.0.2.2")}, nil
+		}
+		args := []string{"--type", "A", "--repeat", "2", "demo.test"}
+		out, _, exit := runInjected(lookup, args...)
+		if exit != tc.exit || !strings.HasPrefix(out, tc.first+"\n") || calls != 2 {
+			t.Fatalf("实际查询次数 %d，退出 %d，输出 %q", calls, exit, out)
+		}
+		calls = 0
+		out, _, exit = runInjected(lookup, append([]string{"--json"}, args...)...)
+		r := mustOneEnvelope(t, out).Result
+		if exit != tc.exit || r == nil || r.RepeatSummary == nil || r.WithRecords != tc.count || r.Completed != 2 {
+			t.Fatalf("应按轮数而非记录条数统计：%q", out)
+		}
+	}
 }
 
 func TestHelpAndVersion(t *testing.T) {
@@ -92,7 +124,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.13.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.14.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -308,7 +340,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.13.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.14.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -421,7 +453,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.13.0" || env.Result.Server != addr {
+	if env.Version != "0.14.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -555,7 +587,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.13.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.14.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -681,7 +713,7 @@ func TestJSONSOAStub(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.13.0" || env.Result == nil || len(env.Result.Records) != 1 {
+	if env.Version != "0.14.0" || env.Result == nil || len(env.Result.Records) != 1 {
 		t.Fatalf("%+v", env)
 	}
 	rec := env.Result.Records[0]

@@ -23,7 +23,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Sizex](../schemas/sizex-output.schema.json) | 大小统计 | 路径字节数非负，损坏清单须拒绝 |
 | [Pidofx](../schemas/pidofx-output.schema.json) | 查询进程 | 仅匹配命令行时 `queries` 为 null。`--show-command-line` 显式回显，未读到为 null。`command_line_unavailable` 表示不可读的数量 |
 | [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | TCP 监听记录的 PID 未确认时为 `null`。`--explain` 的 `evidence.bindings` 按监听地址列出已确认 PID 和未归属记录数。关键数据不可读时不能将缺失字段视为空列表 |
-| [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 本地字面地址可离线检查，记录与显式解析器诊断分开 |
+| [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 重复查询的 `with_records` 只计已完成且有记录的轮次，单次查询省略。分别核对集合一致性和各轮是否启动 |
 | [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | `inspect` 与 `find` 的 `encoding_basis` 描述判定依据，`ascii` 和 `empty` 不能确定来源编码。预检备份冲突时 `result` 为 null，写入时才发现的冲突保留逐文件结果 |
 | [Exitx](../schemas/exitx-output.schema.json) | 数字解释、`last` 和 `run` | 正常退出核对有符号、无符号、十六进制与匹配列表。Unix 信号终止单列信号编号和名称 |
 | [Gitrecent](../schemas/gitrecent-output.schema.json) | 提交与文件汇总 | 路径列表为纯文本或NUL时不套用JSON信封 |

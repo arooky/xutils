@@ -397,11 +397,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## dnsx
 
-- **[0.13.0](docs/tools/dnsx.md#v0130-重复查询状态)** 重复查询现在分别标记每次完成、失败、超时或尚未开始的状态，并汇总请求次数与完成次数。总时限耗尽仍返回 124，已经取得的记录会保留。
+- **[0.14.0](docs/tools/dnsx.md#v0140-分开判断记录与一致性)** 重复查询报告有记录的轮数，区分记录集合一致、无记录和未完成。
 
 <details>
-<summary>dnsx 的较早版本（5 条）</summary>
+<summary>dnsx 的较早版本（6 条）</summary>
 
+- **[0.13.0](docs/tools/dnsx.md#v0130-重复查询状态)** 重复查询现在分别标记每次完成、失败、超时或尚未开始的状态，并汇总请求次数与完成次数。总时限耗尽仍返回 124，已经取得的记录会保留。
 - **[0.12.4](docs/tools/dnsx.md#v0124-重复查询超时)** `--repeat` 超时仍返回 124 和 `match=false`。首轮有结果时保留记录，超时和未执行轮次的 `records` 由 `null` 修正为 `[]`。请通过 `error.code` 判断超时，空数组也可能表示查询成功但没有记录。
 - **[0.12.3](docs/tools/dnsx.md#v0123-截断应答)** 指定服务器时，UDP 应答截断后在剩余时间内改用 TCP 查询一次。若仍截断，丢弃部分记录并返回 `lookup_failed`（退出 1）。超时仍退出 124，超时历史保持原样。
   单查无所选类型的记录仍返回 `no_records`（退出 1），单查和批量对应行的 `records` 改为 `[]`。`--repeat` 把 NODATA 和 NXDOMAIN 都视为空集合，两次空集合仍匹配（`match=true`，退出 0）。首轮和各次尝试的空集合、查找失败的记录都用 `[]` 表示。脚本请按 `error.code` 和 `match` 判断结果，避免依赖 `null`。

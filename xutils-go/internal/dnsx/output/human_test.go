@@ -229,7 +229,7 @@ func TestFormatResultRepeat(t *testing.T) {
 		Name:          "dnsx-stub.test",
 		Types:         []string{"A"},
 		Records:       []core.Record{{Type: "A", Value: "192.0.2.1"}},
-		RepeatSummary: &core.RepeatSummary{Requested: 2, Completed: 2},
+		RepeatSummary: &core.RepeatSummary{Requested: 2, Completed: 2, WithRecords: 2},
 		Attempts: []core.Attempt{
 			{Status: core.AttemptCompleted, Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
 			{Status: core.AttemptCompleted, Records: []core.Record{{Type: "A", Value: "192.0.2.1"}}},
@@ -238,7 +238,7 @@ func TestFormatResultRepeat(t *testing.T) {
 		ElapsedMs: 1.2,
 	}
 	got := FormatResult(rep, false)
-	if !strings.Contains(got, "attempt 1: completed\n  A:\n    192.0.2.1") {
+	if !strings.HasPrefix(got, "记录集合一致，2 轮均有所求记录。") || !strings.Contains(got, "attempt 1: completed\n  A:\n    192.0.2.1") {
 		t.Fatalf("attempt 1：%q", got)
 	}
 	if !strings.Contains(got, "attempt 2: completed") || !strings.Contains(got, "completed: 2/2\nmatch: true") {

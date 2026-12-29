@@ -185,6 +185,7 @@ func WriteResult(w io.Writer, r *core.LookupReport, quiet bool) error {
 	}
 	return stageAndPublish(w, r, func(w io.Writer) error {
 		var b strings.Builder
+		writeRepeatVerdict(&b, r)
 		writeCNAMEChain(&b, r.CNAME, "")
 		if _, e := io.WriteString(w, b.String()); e != nil {
 			return e
@@ -192,7 +193,7 @@ func WriteResult(w io.Writer, r *core.LookupReport, quiet bool) error {
 		index := 0
 		if e := r.EachAttemptRun(func(a core.Attempt, copies int) error {
 			b.Reset()
-			writeRecordGroups(&b, a.Records, "  ")
+			writeAttemptRecords(&b, a)
 			groups := b.String()
 			for i := 0; i < copies; i++ {
 				index++

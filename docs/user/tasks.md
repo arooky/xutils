@@ -32,7 +32,7 @@
 | [已知进程名](tools/pidofx.md) | `pidofx --paths python` | 核对 PID 和路径。只知道启动参数时加 `--command-line` |
 | [已知进程号](tools/proctree.md) | `proctree --pid 1234 --ancestors` | 沿父进程查启动来源。把 1234 换成实际 PID |
 | [服务是否能连通](tools/portcheck.md) | `portcheck 127.0.0.1:8080` | 查看连接结果和耗时。超时或 UDP 无应答不能证明端口已关闭 |
-| [域名解析到哪里](tools/dnsx.md) | `dnsx localhost` | 查看系统解析结果。可指定 DNS 服务器进一步核对 |
+| [域名解析到哪里](tools/dnsx.md) | `dnsx localhost` | 查看系统解析结果。重复查询时先看完成轮数和有记录的轮数，两轮都没有记录也可能一致 |
 | [链接中的参数或转义字符](tools/urlx.md) | `urlx 'https://example.org/docs?q=hello'` | 在本机查看主机、路径和查询参数 |
 
 查不到监听者时，先看权限提示和 `--diagnostics`。同一 PID 可能被重用，继续排查前请重新核对名称和路径。详见[从端口追溯启动来源](task-chains.md#核对本机监听)。

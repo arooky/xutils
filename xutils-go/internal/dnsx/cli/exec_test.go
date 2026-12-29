@@ -163,7 +163,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.13.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.14.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -448,7 +448,7 @@ func TestExec_RepeatTimeoutRecords(t *testing.T) {
 			r := env.Result
 			if env.OK || env.Error == nil || env.Error.Code != "timeout" || r == nil ||
 				r.Match == nil || *r.Match || len(r.Attempts) != tc.repeat ||
-				r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.answered ||
+				r.RepeatSummary == nil || r.Requested != tc.repeat || r.Completed != tc.answered || r.WithRecords != tc.answered ||
 				r.Records == nil || len(r.Records) != tc.answered {
 				t.Fatal(stdout.String())
 			}

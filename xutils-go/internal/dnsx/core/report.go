@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.13.0"
+	Version     = "0.14.0"
 	CommandName = "dnsx"
 )
 
@@ -74,8 +74,9 @@ const (
 
 // RepeatSummary 仅在 --repeat 时出现。未完成任何一轮时也要明确输出 0。
 type RepeatSummary struct {
-	Requested int `json:"requested"`
-	Completed int `json:"completed"`
+	Requested   int `json:"requested"`
+	Completed   int `json:"completed"`
+	WithRecords int `json:"with_records"` // 已完成且至少有一条所求记录的轮数，每轮最多计一次。
 }
 
 // Attempt 是 --repeat 的一个历史位置，包含整体到期后未执行的空项。

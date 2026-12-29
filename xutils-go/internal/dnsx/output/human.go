@@ -80,6 +80,9 @@ func formatCompare(report *core.LookupReport, quiet bool) string {
 		return "false"
 	}
 	var b strings.Builder
+	if *report.Match && len(report.Records) == 0 {
+		b.WriteString("记录集合一致，系统和指定服务器均无所求记录。\n")
+	}
 	b.WriteString("system:\n")
 	sys := []core.Record{}
 	if report.System != nil {
@@ -106,13 +109,34 @@ func formatRepeat(report *core.LookupReport, quiet bool) string {
 		return "false"
 	}
 	var b strings.Builder
+	writeRepeatVerdict(&b, report)
 	writeCNAMEChain(&b, report.CNAME, "")
 	for i, att := range report.Attempts {
 		fmt.Fprintf(&b, "attempt %d: %s\n", i+1, att.Status)
-		writeRecordGroups(&b, att.Records, "  ")
+		writeAttemptRecords(&b, att)
 	}
 	writeRepeatSummary(&b, report)
 	return b.String()
+}
+
+func writeRepeatVerdict(b *strings.Builder, r *core.LookupReport) {
+	switch {
+	case r.Completed != r.Requested:
+		fmt.Fprintf(b, "已完成 %d/%d 轮，其中 %d 轮有所求记录。无法判断整组是否一致。\n", r.Completed, r.Requested, r.WithRecords)
+	case r.Match == nil || !*r.Match:
+		fmt.Fprintf(b, "记录集合不同，%d 轮中有 %d 轮取得所求记录。\n", r.Completed, r.WithRecords)
+	case r.WithRecords == 0:
+		fmt.Fprintf(b, "记录集合一致，%d 轮均无所求记录。\n", r.Completed)
+	default:
+		fmt.Fprintf(b, "记录集合一致，%d 轮均有所求记录。\n", r.Completed)
+	}
+}
+
+func writeAttemptRecords(b *strings.Builder, a core.Attempt) {
+	if a.Status == core.AttemptCompleted && len(a.Records) == 0 {
+		b.WriteString("  无所求记录\n")
+	}
+	writeRecordGroups(b, a.Records, "  ")
 }
 
 func writeRepeatSummary(b *strings.Builder, report *core.LookupReport) {
