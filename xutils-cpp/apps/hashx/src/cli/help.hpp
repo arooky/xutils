@@ -137,6 +137,7 @@ inline std::string_view help_examples(std::string_view command) {
   hashx manifest --directories demo --json
 
 --directories 把空目录和中间目录一起写入 v2 清单，保存结构时请用 --json。
+--json 要求根路径和写入清单的路径均为合法 UTF-8，否则返回 3。只保存成功生成的清单。
 缺省不进入目录链接；--follow 允许进入并防止循环。结果输出到标准输出，可用重定向保存。
 )";
     if (command == "verify") return R"(
@@ -145,6 +146,7 @@ inline std::string_view help_examples(std::string_view command) {
   hashx verify --root . SHA256SUMS
   hashx verify --root . --json SHA256SUMS
 --root 指定相对路径的起点，不限制绝对路径。请先核对清单中的路径。
+GNU 行的文件名不能含 NUL，Windows 还要求合法 UTF-8。违反时整份清单返回 3。
 逐项结果见 result.files，mismatch 表示不符，missing 表示缺失。
 
 另准备一个含文件的 demo 目录，下面会生成清单并立即核对。

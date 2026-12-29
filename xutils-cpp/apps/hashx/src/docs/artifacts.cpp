@@ -368,9 +368,11 @@ NUL 清单须非空，每条路径都要以 NUL 结尾。零字节、空项或�
 .B manifest [-L|--follow] [--directories] [--exclude 模式] 目录
 生成按路径排序的清单。默认不进入目录链接，--follow进入并检测循环。
 --directories 记录空目录和中间目录，配合 --json 保存为 v2 清单。
+--json 要求根路径和清单中的路径均为合法 UTF-8。无法无损保存时返回 3，result 为 null。
 .TP
 .B verify [--root 目录] [--strict] [--exclude 模式] 清单
 接受JSON目录清单或GNU校验和行；精确的 - 从标准输入读取。
+GNU 行的文件名不能含 NUL，Windows 还要求合法 UTF-8。违反时整份清单返回 3。
 下载后先从可信渠道取得 SHA256SUMS。每行是完整的 SHA-256 摘要、两个空格和文件名。
 先检查路径。--root 指定相对路径的起点，不限制绝对路径。内容相符不能证明来源可信。
 每项显示 OK 或 FAILED。用 -v 在标准错误查看失败原因，或在 JSON 的 result.files 中区分 mismatch 与 missing。

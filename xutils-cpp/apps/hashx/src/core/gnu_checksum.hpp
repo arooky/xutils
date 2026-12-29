@@ -26,7 +26,7 @@ struct ParseGnuResult {
 };
 
 // 解析 GNU md5sum/sha256sum 行文本：`<hex>  <path>` 或 `<hex> *<path>`。
-// 剥 UTF-8 BOM；空行跳过；不支持行首 `\` 转义。
+// 路径中禁止 NUL，Windows 还要求合法 UTF-8。剥文件头 BOM；空行跳过；不支持行首 `\` 转义。
 ParseGnuResult parse_gnu_checksum(std::string_view text);
 ParseGnuResult parse_gnu_checksum_stream(std::istream& input);
 

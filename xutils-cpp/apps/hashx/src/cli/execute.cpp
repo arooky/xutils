@@ -290,14 +290,29 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
         report.error = output::ErrorInfo{"invalid_exclude", *bad};
         return report;
     }
+    // JSON 逐行写出后无法撤回。先确认每个要保存的路径都能无损表示，文本仍保留原字节。
+    const auto accept_path = [&](std::string_view path) {
+        if (!opts.json || core::valid_utf8(path)) return true;
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_input", "路径不是合法 UTF-8，无法生成可复核的 JSON 清单"};
+        return false;
+    };
+    if (!accept_path(root)) return report;
     const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude, opts.progress_callback,
                                             directories ? &report.directories : nullptr);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
+    if (opts.json) {
+        for (const auto& path : report.directories) {
+            if (!accept_path(path)) return report;
+        }
+    }
     for (const auto& f : walked.files) {
+        if (!accept_path(f.path)) return report;
         report.files.push_back(output::ManifestFileJson{f.path, f.size, f.hash});
     }
     for (const auto& e : walked.errors) {
+        if (!accept_path(e.path)) return report;
         report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
     }
     if (walked.exit_code != 0) {

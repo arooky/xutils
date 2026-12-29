@@ -53,6 +53,32 @@ TEST_CASE("parse_gnu_checksum 两空格与星号") {
     CHECK(up.file.files[0].hash == hex);
 }
 
+TEST_CASE("GNU 行不得把带 NUL 的路径截成另一项") {
+    const std::string digest(64, 'a');
+    for (const auto& path : {std::string(1, '\0') + "abc", std::string("abc") + '\0' + ".bak",
+                             std::string("abc") + '\0'}) {
+        const auto parsed = hashx::core::parse_gnu_checksum(digest + "  ok\r\n" + digest + " *" + path);
+        CHECK_FALSE(parsed.ok);
+        CHECK(parsed.error_code == "invalid_manifest");
+        CHECK(parsed.error_message.find("NUL") != std::string::npos);
+        CHECK(parsed.file.files.empty());
+    }
+}
+
+TEST_CASE("GNU 路径按平台保留可无损读取的名字") {
+    const std::string digest(64, 'a');
+    const std::string name = "x\xff.txt";
+    const auto parsed = hashx::core::parse_gnu_checksum(digest + "  " + name + "\n");
+#ifdef _WIN32
+    CHECK_FALSE(parsed.ok);
+    CHECK(parsed.error_code == "invalid_manifest");
+#else
+    REQUIRE(parsed.ok);
+    CHECK(parsed.file.files[0].path == name);
+#endif
+    CHECK(hashx::core::parse_gnu_checksum(digest + "  x\xef\xbf\xbd.txt\n").ok);
+}
+
 TEST_CASE("parse_gnu_checksum 空行跳过、非法与混长度") {
     constexpr const char* sha = "deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196";
     constexpr const char* md5 = "900150983cd24fb0d6963f7d28e17f72";

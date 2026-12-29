@@ -1,6 +1,7 @@
 #include "gnu_checksum.hpp"
 
 #include "algorithm.hpp"
+#include "fsx.hpp"
 #include "stream_read.hpp"
 #include <sstream>
 
@@ -71,6 +72,10 @@ ParseGnuResult parse_gnu_checksum_stream(std::istream& input) {
         if (!derived || length + 1 >= line.size() || line[length] != ' ' ||
             (line[length + 1] != ' ' && line[length + 1] != '*')) failure = "GNU 清单行不是合法校验和格式";
         else if (length + 2 == line.size()) failure = "GNU 清单行缺少路径";
+        else if (line.find('\0', length + 2) != std::string_view::npos) failure = "GNU 清单行的路径不能包含 NUL";
+#ifdef _WIN32
+        else if (!valid_utf8(line.substr(length + 2))) failure = "Windows 上的 GNU 清单路径必须是合法 UTF-8";
+#endif
         else if (algorithm && *algorithm != *derived) failure = "GNU 清单含多种摘要长度";
         if (!failure.empty()) return false;
         algorithm = derived;

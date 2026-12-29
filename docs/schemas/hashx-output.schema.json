@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:hashx:output:0.14.3",
-  "title": "hashx 0.14.3 文件摘要及校验",
+  "$id": "urn:xutils:hashx:output:0.14.4",
+  "title": "hashx 0.14.4 文件摘要及校验",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "hashx"},
-    "version": {"const": "0.14.3"},
+    "version": {"const": "0.14.4"},
     "command": {"enum": ["hash", "compare", "manifest", "verify", "duplicates", "diff"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -82,6 +82,7 @@
       }
     },
     "manifest": {
+      "description": "文件、根目录、跳过项和 v2 目录路径须能以 UTF-8 无损保存。无法表示时返回 invalid_input，result 为 null。",
       "anyOf": [{"type": "object", "required": ["schema", "algorithm", "root", "file_count", "files", "errors"], "properties": {"schema": {"const": "hashx/manifest/v1"}, "algorithm": {"type": "string", "minLength": 1}, "root": {"type": "string"}, "file_count": {"type": "integer", "minimum": 0}, "files": {"type": "array", "items": {"type": "object", "required": ["path", "size", "hash"], "properties": {"path": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}}}, {"type": "object", "required": ["schema", "algorithm", "root", "file_count", "files", "errors", "directory_count", "directories"], "properties": {"schema": {"const": "hashx/manifest/v2"}, "algorithm": {"type": "string", "minLength": 1}, "root": {"type": "string"}, "file_count": {"type": "integer", "minimum": 0}, "files": {"type": "array", "items": {"type": "object", "required": ["path", "size", "hash"], "properties": {"path": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}, "directory_count": {"type": "integer", "minimum": 0}, "directories": {"type": "array", "items": {"type": "string", "minLength": 1}}}}]
     },
     "verify": {

@@ -1,5 +1,5 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.14.3")
+set(HASHX_VERSION_VALUE "0.14.4")
 
 find_package(blake3 CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)

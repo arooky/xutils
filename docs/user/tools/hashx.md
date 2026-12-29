@@ -19,6 +19,8 @@ hashx verify --root . --json SHA256SUMS
 
 `-v` 在标准错误中指出失败文件和原因。脚本可读 `result.files` 中每项的 `path` 与 `status`。`match` 是相符，`mismatch` 是不符，`missing` 是缺失。读取失败时检查 `error`，不要只看第一项。
 
+如果 GNU 校验和行的文件名中夹有 NUL，或 Windows 上的文件名无法按 UTF-8 解码，整份清单返回 3，JSON 的错误码为 `invalid_manifest`，不会给出任何匹配项。请重新取得完整清单，避免删除坏字节后核对了另一个文件。
+
 ### 只有一个可信的 SHA-256 值
 
 可将完整摘要、两个空格和文件名写成一行 GNU 格式的 `SHA256SUMS`，再用上面的命令核对。例如 `before.txt` 只有三个字节 `abc`，没有换行或 BOM，对应的清单是
@@ -66,6 +68,8 @@ hashx manifest --directories backup --json > after.json
 hashx diff --manifests --renames before.json after.json
 hashx verify --root backup --strict after.json
 ```
+
+每次生成清单后，确认返回 0 再继续。根路径或需要保存的路径含非法 UTF-8 字节时，`manifest --json` 返回 3，错误码为 `invalid_input`。这时重定向得到的文件只含错误报告。请核实文件名并修正编码，或用 `--exclude` 排除确定不需要的子项。文件名中合法的替换字符 U+FFFD 可以正常保存和核对。
 
 比较只读取两份 JSON 清单，即使原目录已移走也能运行。输出列出文件的新增、删除、修改、未变数量及目录变化。相同返回 0，有差异返回 1。`-q` 只列差异，`--json` 便于脚本处理。`--renames` 把大小和摘要相同的删除与新增路径放在一组，多份同内容文件不会逐对配对。候选无法证明文件真的改了名。
 

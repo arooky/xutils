@@ -27,6 +27,9 @@ struct PathInfo {
     int exit_code = kExitNotFound;
 };
 
+// 校验字节序列本身，合法的 U+FFFD 与其他 Unicode 字符一样保留。
+bool valid_utf8(std::string_view s);
+
 std::filesystem::path utf8_to_path(std::string_view utf8);
 
 // 普通文件 size（跟随文件符号链接）。失败返回 nullopt。

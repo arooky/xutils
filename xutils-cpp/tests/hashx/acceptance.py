@@ -23,10 +23,10 @@ exe, repo = a.executable.resolve(), a.repo.resolve()
 a.out.mkdir(parents=True, exist_ok=False)
 records, groups = [], []
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-version = '0.14.3'
+version = '0.14.4'
 
 def run(args, expected=0, body=b'', cwd=repo):
-    result = subprocess.run([str(exe), *map(str, args)], input=body, cwd=cwd,
+    result = subprocess.run([str(exe), *args], input=body, cwd=cwd,
                             capture_output=True, timeout=45)
     records.append(dict(args=list(map(str, args)), cwd=str(cwd), exit=result.returncode,
                         stdin_bytes=len(body), stdout=base64.b64encode(result.stdout).decode(),
@@ -209,11 +209,98 @@ def common_tasks():
         for name, (body, _) in before.items(): assert (root/name).read_bytes() == body
         assert not list(root.glob('hashx-work-*'))
 
+def gnu_paths():
+    with tempfile.TemporaryDirectory(prefix='hashx-gnu-') as temp:
+        root = Path(temp)
+        (root/'abc').write_bytes(b'abc')
+        (root/'abc.bak').write_bytes(b'other')
+        digest = hashlib.sha256(b'abc').hexdigest().encode()
+        for source in ('sums', '-'):
+            args = ['verify', '--root', '.', source]
+            def check(payload, code):
+                if source != '-':
+                    (root/source).write_bytes(payload)
+                    payload = b''
+                data = jr(args, code, payload, root)
+                if code == 3:
+                    assert data['result'] is None and data['error']['code'] == 'invalid_manifest'
+                    text = run(args, 3, payload, root)
+                    assert not text.stdout and b'NUL' in text.stderr
+                else:
+                    assert [f['status'] for f in data['result']['files']] == ['mismatch' if code else 'match']
+            for eol in (b'\n', b'\r\n'):
+                ok = digest + b'  abc' + eol
+                bad = digest + b'  abc\0.bak' + eol
+                check(ok, 0)
+                check(digest + b' *abc.bak' + eol, 1)
+                check(bad, 3)
+                check(ok + bad + ok, 3)
+        rows = jr(['hash', '--files0-from', '-'], body=b'abc\0abc.bak\0', cwd=root)['result']['files']
+        assert [row['path'] for row in rows] == ['abc', 'abc.bak']
+
+def manifest_names():
+    with tempfile.TemporaryDirectory(prefix='hashx-names-') as temp:
+        root = Path(temp)
+        tree = root/'tree'
+        tree.mkdir()
+        valid_name = 'x\ufffd.txt'
+        valid = {valid_name: b'a\n', '中文.txt': b'normal\n'}
+        def round_trip(flags, files, directories=()):
+            raw = run(['manifest', 'tree', *flags, '--json'], cwd=root).stdout
+            data = json.loads(raw)['result']
+            assert data.get('directories', []) == list(directories)
+            assert data['file_count'] == len(files)
+            assert {f['path']: (f['size'], f['hash']) for f in data['files']} == {
+                path: (len(content), hashlib.sha256(content).hexdigest()) for path, content in files.items()}
+            report = jr(['verify', '-'], body=raw, cwd=root)['result']
+            assert report['checked'] == report['matched'] == len(files) + len(directories)
+        def reject(*args):
+            error = jr(['manifest', *args], 3, cwd=root)
+            assert error['result'] is None and error['error']['code'] == 'invalid_input'
+            assert 'UTF-8' in error['error']['message']
+        for name, content in valid.items():
+            (tree/name).write_bytes(content)
+        (tree/'空\ufffd').mkdir()
+        round_trip([], valid)
+        round_trip(['--directories'], valid, ['空\ufffd'])
+        invalid = b'x\xff.txt'
+        if os.name == 'nt':
+            row = hashlib.sha256(valid[valid_name]).hexdigest().encode() + b'  ' + invalid + b'\n'
+            data = jr(['verify', '--root', 'tree', '-'], 3, row, root)
+            assert data['result'] is None and data['error']['code'] == 'invalid_manifest'
+            return
+        raw_path = tree/os.fsdecode(invalid)
+        raw_payload = b'raw\nbytes\n'
+        raw_path.write_bytes(raw_payload)
+        reject('tree')
+        reject('--directories', 'tree')
+        reject(b'tree/' + invalid)
+        round_trip(['--exclude', 'x*'], {'中文.txt': valid['中文.txt']})
+        for name in valid:
+            (tree/name).unlink()
+        (tree/'空\ufffd').rmdir()
+        reject('tree')
+        # Linux GNU 行直接按字节打开文件，无需替换或转码。
+        gnu = run(['manifest', 'tree'], cwd=root).stdout
+        assert gnu == hashlib.sha256(raw_payload).hexdigest().encode() + b'  ' + invalid + b'\n'
+        assert run(['verify', '--root', 'tree', '-'], body=gnu, cwd=root).stdout == invalid + b': OK\n'
+        raw_path.unlink()
+        raw_path.mkdir()
+        reject('--directories', 'tree')
+        reject(b'tree/' + invalid)
+        # v1 不收录空目录，v2 排除后也不应阻止清单生成。
+        (tree/'中文.txt').write_bytes(valid['中文.txt'])
+        round_trip([], {'中文.txt': valid['中文.txt']})
+        round_trip(['--directories', '--exclude', 'x*'], {'中文.txt': valid['中文.txt']})
+        raw_path.rmdir()
+        raw_path.symlink_to(tree, target_is_directory=True)
+        reject('tree')
+
 def security():
     with tempfile.TemporaryDirectory(prefix='hashx-security-') as temp:
         root = Path(temp)
         (root/'data').write_bytes(b'abc')
-        invalid_paths = ['../escape', '/absolute', 'a/../escape']
+        invalid_paths = ['../escape', '/absolute', 'a/../escape', 'data\0.bak']
         if os.name == 'nt': invalid_paths += ['C:/absolute', 'C:relative', '\\absolute']
         for path in invalid_paths:
             body = json.dumps(dict(tool='hashx', command='manifest', result=dict(schema='hashx/manifest/v1',
@@ -323,7 +410,8 @@ def resources():
         diff = json.loads(stdout.read_bytes())['result']
         assert all(diff[key] == [] for key in ('added', 'removed', 'changed', 'errors'))
 
-for name, action in [('全部根子帮助例', examples), ('两项用户任务', common_tasks), ('离线清单与目录结构', offline_tasks), ('安全负例', security),
+for name, action in [('全部根子帮助例', examples), ('两项用户任务', common_tasks), ('离线清单与目录结构', offline_tasks),
+                     ('GNU 清单路径', gnu_paths), ('JSON 清单路径原地复核', manifest_names), ('安全负例', security),
                      *(([('资源与输入范围', resources)]) if a.resource else [])]:
     try: action(); groups.append(dict(name=name, status='passed'))
     except Exception as error: groups.append(dict(name=name, status='failed', error=repr(error)))
