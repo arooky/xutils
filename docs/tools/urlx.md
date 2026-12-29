@@ -1,12 +1,18 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.12.0 分解报告遮蔽密码 · 技术栈：Go · 版本目标：0.12.0
+> 状态：v0.12.1 区分反斜杠与控制字符 · 技术栈：Go · 版本目标：0.12.1
 
 ## 现行契约
 
 [解析网址](#22-解析规则)、[编解码](#23-encode--decode-规则)、[合并相对地址](#24-join-规则)和[修改分量](#25-set-规则)都在本地完成。静态补全用[独立选项](#211-静态补全)。
 
 批量输入见[标准输入](#26-stdin-批处理)。解析成功的[JSON](#4-json-输出)隐藏密码，但路径和查询仍可能包含敏感值。§2.0 说明保留动作名和错误诊断的兼容变化。
+
+## v0.12.1 区分反斜杠与控制字符
+
+分解文本和诊断沿用 Go `strconv.QuoteRune` 的转义记法，同时把原文中的每个反斜杠显示为 `\\`。按输入扫描一次，避免再次转义已生成的序列。`%5Cn` 显示为 `\\n`，`%0A` 显示为 `\n`。验收同时覆盖查询键值、路径、片段、非法字节与控制字符，以及两种输入相邻的批处理。
+
+只在写出可读字段时应用此规则。JSON 和 JSONL 按标准 JSON 编码，解析模型、密码遮蔽、`-q` 的完整地址和各项显式转换保持原样。分解字段含非法 UTF-8 时，JSON 可能以 U+FFFD 替换，核对字节应使用 `decode --json` 的 `output_hex`。
 
 ## v0.12.0 分解报告遮蔽密码
 
@@ -163,7 +169,7 @@ v0.9.1 兼容说明（不新增 flag，envelope `version` 升为 `0.9.1`）：�
 | `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；join 为 base/ref；set 为 input 与覆盖键；`-vv` 在 parse 上追加 query 项数 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.7） |
-| `-V, --version` | 版本，输出 `urlx 0.12.0` |
+| `-V, --version` | 版本，输出 `urlx 0.12.1` |
 | `--completion <shell>` | 独立输出 Bash、Zsh 或 PowerShell 补全，见 §2.1.1 |
 | `--normalize` | parse / join / set：对输出 `normalized` / `resolved` / `href` 做额外规范化（§2.2）；缺省关。encode / decode 忽略 |
 | `--set <key>=<value>` | 可重复。仅默认 parse 入口（含 stdin `-`）：按 §2.5 覆盖 query，输出与动词 `set` 相同（一行 `href` / SetReport）。encode / decode / join / 动词 `set` 出现本旗标 → **2**。pflag `StringArray`，不按逗号拆 |
@@ -456,14 +462,14 @@ v0.9 实际可能出现的退出码：**0、1、2、3**。退出码 4 / 5 / 124 
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.12.0"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.12.1"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
 
 成功 parse（`urlx --json "https://user@example.com:8443/api?a=1#result"`）：
 
 ```json
 {
   "tool": "urlx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -491,7 +497,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -507,7 +513,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "encode",
   "ok": true,
   "result": {
@@ -523,7 +529,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "join",
   "ok": true,
   "result": {
@@ -541,7 +547,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "set",
   "ok": true,
   "result": {
@@ -684,13 +690,13 @@ https://example.com/search?q=xutils
 成功行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.12.0","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
+{"tool":"urlx","version":"0.12.1","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
 ```
 
 失败行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.12.0","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
+{"tool":"urlx","version":"0.12.1","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
 ```
 
 读 stdin 失败时**不是** JSONL 流：输出单个 indented envelope，`ok=false`，`error.code=io_error`。
@@ -758,8 +764,8 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/urlx     ./cmd/urlx
 | `win-x64` | `urlx.exe` |
 | `linux-x64` | `urlx` |
 
-- 目标版本 `0.12.0`，保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `urlx 0.12.0`。
+- 目标版本 `0.12.1`，保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `urlx 0.12.1`。
 - 项目位置：`xutils-go/cmd/urlx/` + `xutils-go/internal/urlx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 parse `--set` 与动词 set 的 href 相同）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

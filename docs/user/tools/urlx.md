@@ -30,9 +30,13 @@ $ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /resu
 urlx --json 'https://example.org/a%20b?q=1'
 ```
 
-用机器输出核对路径与查询数据的边界。分解文本把字段内的换行、制表符和 ESC 分别显示成 `\n`、`\t` 和 `\x1b`，一个字段保持一行。JSON 解码后仍能取到原字符。重复参数保留原顺序，字面加号仍是加号。
+分解文本把字段内的换行、制表符和 ESC 分别显示成 `\n`、`\t` 和 `\x1b`，把原有的反斜杠显示成 `\\`。比较 `?q=first%0Asecond` 和 `?q=first%5Cnsecond` 时，数一数字母 n 前的反斜杠。一个表示真实换行，两个表示原文里有反斜杠和字母 n。
+
+脚本请读取 JSON 或批量 JSONL。用 JSON 解析器解码一次即可区分上述两个值。重复参数保留原顺序，字面加号仍是加号。
 
 ## 保留解码后的原始字节
+
+分解报告里的路径或查询值出现 `�` 时，请核对 `input` 或 `raw_query` 中的百分号编码。将相应片段交给 `decode`，可以区分残缺的字节和合法的 U+FFFD。
 
 ```sh
 urlx --json decode '%E6'

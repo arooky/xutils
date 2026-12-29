@@ -49,7 +49,7 @@ func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
 	fmt.Fprintln(w, Colorize(DisplayField(line), kind, color))
 }
 
-// DisplayField 只为人类轨转义控制字符，保留中文等可读文本。JSON 交给编码器处理。
+// DisplayField 在人类轨同时转义反斜杠和控制字符，避免字面量冒充转义序列。
 func DisplayField(s string) string {
 	var b strings.Builder
 	start := 0
@@ -62,7 +62,7 @@ func DisplayField(s string) string {
 				continue
 			}
 		}
-		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+		if r == '\\' || unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
 			b.WriteString(s[start:i])
 			quoted := strconv.QuoteRune(r)
 			b.WriteString(quoted[1 : len(quoted)-1])

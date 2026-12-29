@@ -419,11 +419,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## urlx
 
-- **[0.12.0](docs/tools/urlx.md#v0120-分解报告遮蔽密码)** 分解 URL 时，密码字段和地址副本同步遮蔽。文本字段中的换行和控制字符会转义。路径和查询参数仍可能包含敏感信息。
+- **[0.12.1](docs/tools/urlx.md#v0121-区分反斜杠与控制字符)** 分解文本和诊断把反斜杠显示成 `\\`，从而区分字面 `\n` 与真实换行。JSON、精简地址及显式转换的内容不变。
 
 <details>
-<summary>urlx 的较早版本（5 条）</summary>
+<summary>urlx 的较早版本（6 条）</summary>
 
+- **[0.12.0](docs/tools/urlx.md#v0120-分解报告遮蔽密码)** 分解 URL 时，密码字段和地址副本同步遮蔽。文本字段中的换行和控制字符会转义。路径和查询参数仍可能包含敏感信息。
 - **[0.11.0](docs/tools/urlx.md#v0110-区分解码字节与可显示文本)** `decode --json` 新增 `output_utf8`。如果为 `false`，说明字节无法完整表示为 UTF-8 文本，请从 `output_hex` 还原原始字节。文本模式仍直接输出原字节。
 - **0.10.0** 单独运行 `--completion bash`、`--completion zsh` 或 `--completion pwsh` 生成静态补全脚本，按当前操作提示选项和枚举值。补全不解析或回显 URL，不读取历史、访问网络或执行输入。解析、编码和管道用法不变。
 - **0.9.5** 帮助先演示离线解析完整地址，并用引号保护查询参数和片段。

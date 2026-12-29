@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:urlx:output:0.12.0",
-  "title": "urlx 0.12.0 地址解析与百分号编解码",
+  "$id": "urn:xutils:urlx:output:0.12.1",
+  "title": "urlx 0.12.1 地址解析与百分号编解码",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "urlx"},
-    "version": {"const": "0.12.0"},
+    "version": {"const": "0.12.1"},
     "command": {"enum": ["urlx", "encode", "decode"]},
     "ok": {"type": "boolean"},
     "result": {},

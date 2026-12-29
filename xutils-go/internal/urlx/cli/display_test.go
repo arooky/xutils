@@ -35,6 +35,30 @@ func TestDisplayKeepsFieldsOnOneLine(t *testing.T) {
 	}
 }
 
+func TestDisplayDistinguishesEscapeText(t *testing.T) {
+	const source = "https://u:mark@example.org/中%5Cn%0A?%5Ct=%09&q=%5Cx1b&q=%1B&q=%5Cxe6&q=%E6#%5Cu2028%E2%80%A8"
+	body, diag, code := runCLI(source)
+	if code != 0 || strings.Contains(body+diag, "mark") {
+		t.Fatalf("分解失败或泄漏密码 %d %q %q", code, body, diag)
+	}
+	for _, field := range []string{`path: /中\\n\n`, `  \\t = \t`, `  q = \\x1b`, `  q = \x1b`, `  q = \\xe6`, `  q = \xe6`, `fragment: \\u2028\u2028`} {
+		if !strings.Contains(body, field+"\n") {
+			t.Errorf("缺少 %q，得到 %q", field, body)
+		}
+	}
+	const urls = "https://a.test/a?q=first%5Cnsecond\nhttps://a.test/a?q=first%0Asecond\n"
+	text, _, code := runCLIStdin(strings.NewReader(urls), "-")
+	if code != 0 || strings.Count(text, `q = first\\nsecond`) != 1 || strings.Count(text, `q = first\nsecond`) != 1 {
+		t.Fatalf("批量分解不能混淆两行 %d %q", code, text)
+	}
+	raw, _, code := runCLIStdin(strings.NewReader(urls), "--json", "-")
+	rows := decodeJSONL(t, raw)
+	if code != 0 || len(rows) != 2 || parseResult(t, rows[0]).Query[0].Value != `first\nsecond` ||
+		parseResult(t, rows[1]).Query[0].Value != "first\nsecond" {
+		t.Fatalf("显示转义不得进入 JSONL %d %q", code, raw)
+	}
+}
+
 func TestDisplayDiagnosticsAndJSONLines(t *testing.T) {
 	const input = "//user:mark@h/%0A?key=+&key=2\n//user:mark@h/\x1b[31m\n"
 	body, diag, code := runCLIStdin(strings.NewReader(input), "--json", "-")
