@@ -295,6 +295,12 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 }
 
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
+	if (len(args) == 1 && args[0] == "-h") ||
+		(len(args) == 2 && ((args[0] == "-h" && args[1] == "--no-color") ||
+			(args[0] == "--no-color" && args[1] == "-h"))) {
+		fmt.Fprint(stdout, shortHelp)
+		return opts, nil, core.ExitOK, true
+	}
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
@@ -319,7 +325,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
 	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定；仅目录递归子项）")
-	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
+	fs.BoolVarP(&opts.Help, "help", "h", false, "单独用 -h 查看短帮助，--help 查看完整参考")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
 	fs.StringArrayVar(&opts.Fields, "field", nil, "JSONL 顶层字段 KEY=VALUE，可重复，全部满足才命中")

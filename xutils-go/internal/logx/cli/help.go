@@ -1,5 +1,26 @@
 package cli
 
+const shortHelp = `logx  查找日志消息，统计命中或跟随新增内容
+
+用法  logx [选项] 文件或目录，也可用 - 读取管道
+
+示例  第一条查看命中行，第二条只看命中数
+  echo "connection refused" | logx --contains refused -
+  echo "connection refused" | logx --stats -q -
+
+  --contains 文本      只看包含该文本的消息
+  -C 行数              查看命中前后的记录
+  -f                   持续跟随，用 Ctrl+C 停止
+  --input-format jsonl 按行读取 JSON 对象
+  --json               输出报告，跟随时每条一行
+
+没有命中也会成功。JSONL 读取跳过空行。
+严格检查请先校验原始日志，校验失败就停止。
+重定向的消息可能保留控制字符和敏感内容。
+
+更多筛选、分组、时限与退出码见 logx --help
+`
+
 // 帮助先展示用户任务，再列完整选项和边界；选项默认值从实际解析器生成。
 const helpHeader = `logx — 筛选、合并和跟随文本或 JSONL 日志事件
 
@@ -10,6 +31,10 @@ const helpHeader = `logx — 筛选、合并和跟随文本或 JSONL 日志事�
 示例：从管道筛选消息
   echo "connection refused" | logx --contains refused -
   末尾的 - 表示读入管道。时间和级别缺失时各显示一个 -，没有命中也返回 0。
+
+单独用 -h 查看一屏示例，--help 查看完整参考。
+JSONL 读取会跳过空行。若空行也应报错，请先逐行校验，成功后再统计同一份原始日志。
+--json 选择报告格式。不要把上游的校验报告当作日志事件。
 
 默认读完退出，按文本解析并输出人类可读时间线；无过滤、无上下文。
 path 可为普通文件或目录；目录递归普通文件，不进入子目录链接。
