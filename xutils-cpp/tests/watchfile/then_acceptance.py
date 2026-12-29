@@ -79,6 +79,74 @@ def publish_stream(root, watch, proc, error):
         wait_count(5 + i)
 
 
+def check_inotify_paths(exe, folder):
+    # Linux 原始文件名可含任意非 NUL、非斜杠字节。用真实可执行文件监视独立目录。
+    bad = b"a\xffb.txt"
+    valid = "中文\n\uFFFDb.txt".encode()
+    with tempfile.TemporaryDirectory(prefix="watchfile-root-") as temp:
+        (Path(temp) / os.fsdecode(bad)).mkdir()
+        proc = subprocess.run([exe, bad, "--json", "--once", "--timeout", "200ms", "--initial", "--then",
+                               "--", sys.executable, "-B", str(Path(__file__).resolve()), "--child", "root"],
+                              cwd=temp, capture_output=True, timeout=8)
+        assert proc.returncode == 3 and not proc.stderr and not (Path(temp) / "runs").exists(), proc
+        body = json.loads(proc.stdout.decode())
+        assert body["ok"] is False and body["result"] is None and body["error"]["code"] == "invalid_input", body
+    for case, old, new, accepted in [
+        ("bad-create", None, bad, False),
+        ("bad-before", bad, b"after.txt", False),
+        ("bad-after", b"before.txt", bad, False),
+        ("good-create", None, valid, True),
+        ("good-rename", valid, "新\n名.txt".encode(), True),
+    ]:
+        for then in (True, False):
+            name = case + ("-then" if then else "-only")
+            with tempfile.TemporaryDirectory(prefix="watchfile-name-") as temp:
+                root = Path(temp)
+                watch = root / "watch"
+                watch.mkdir()
+                if old:
+                    (watch / os.fsdecode(old)).touch()
+                command = [exe, "watch", "-vv", "--json", "--once", "--timeout", "6s", "--debounce", "0"]
+                if then:
+                    command += ["--then", "--", sys.executable, "-B", str(Path(__file__).resolve()), "--child", name]
+                error = folder / (name + ".stderr")
+                with error.open("wb") as err:
+                    proc = subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=err)
+                    try:
+                        wait_for(proc, lambda: b"watchfile: root=" in error.read_bytes(), "未建立监视")
+                        target = watch / os.fsdecode(new)
+                        if old:
+                            (watch / os.fsdecode(old)).rename(target)
+                        else:
+                            target.touch()
+                        data, _ = proc.communicate(timeout=8)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait()
+                (folder / (name + ".stdout")).write_bytes(data)
+                diagnostics = error.read_bytes()
+                runs = root / "runs"
+                launches = runs.read_bytes() if runs.exists() else b""
+                expected = then and accepted
+                assert launches == (b"x" if expected else b""), (name, launches)
+                assert diagnostics.count(b"child-out") == diagnostics.count(b"child-err") == int(expected), name
+                assert proc.returncode == (0 if accepted else 3), (name, proc.returncode, diagnostics)
+                assert data.endswith(b"\n") and data.count(b"\n") == 1, (name, data)
+                body = json.loads(data.decode("utf-8"))
+                assert body["tool"] == "watchfile" and body["ok"] is accepted, body
+                if accepted:
+                    result = body["result"]
+                    assert body["error"] is None and result["backend"] == "inotify", body
+                    assert result["kind"] == ("renamed" if old else "created"), body
+                    assert result["path"] == new.decode() and result["old_path"] == (old and old.decode()), body
+                    assert result["then_exit_code"] == (0 if then else None), body
+                else:
+                    assert body["result"] is None and body["error"]["code"] == "invalid_input", body
+                    assert "UTF-8" in body["error"]["message"] and "\uFFFD" not in body["error"]["message"], body
+                print(name, "ok", flush=True)
+
+
 def run_case(name, exe, args, folder):
     folder.mkdir()
     pending = name.startswith("pending")
@@ -217,6 +285,8 @@ def main():
         kernel.GetConsoleWindow.restype = ctypes.c_void_p
         ctypes.windll.user32.ShowWindow(ctypes.c_void_p(kernel.GetConsoleWindow()), 0)
     try:
+        if sys.platform == "linux":
+            check_inotify_paths(exe, root)
         results = [run_case(name, command, flags, root / name) for name, command, flags in cases]
         return 0 if all(results) else 1
     finally:

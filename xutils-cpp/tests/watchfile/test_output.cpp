@@ -1,3 +1,4 @@
+#include "core/fsx.hpp"
 #include "output/envelope.hpp"
 
 #include <doctest/doctest.h>
@@ -58,6 +59,42 @@ TEST_CASE("健康事件双轨与then_failed单个JSON保持") {
     CHECK(body["error"]["code"] == "then_failed");
     CHECK(body["result"]["then_exit_code"] == 7);
     CHECK(body["result"].at("overflowed") == true);
+    CHECK(err.str().empty());
+}
+
+TEST_CASE("路径与差异正文严格检查 UTF-8，合法替代字符和换行保持原样") {
+    using watchfile::core::valid_utf8_text;
+    CHECK(valid_utf8_text("中文\n\xef\xbf\xbd\xf4\x8f\xbf\xbf"));
+    CHECK_FALSE(valid_utf8_text(std::string_view("a\0b", 3)));
+    CHECK_FALSE(valid_utf8_text("\xc0\x80"));
+    CHECK_FALSE(valid_utf8_text("\xed\xa0\x80"));
+    CHECK_FALSE(valid_utf8_text("\xf4\x90\x80\x80"));
+    CHECK_FALSE(valid_utf8_text("\xe4\xb8"));
+}
+
+TEST_CASE("JSON 异常输出保留单个失败对象，不回显坏字节") {
+    std::ostringstream out, err;
+    std::string code;
+    SUBCASE("其他字段序列化失败") {
+        watchfile::output::EventResult event;
+        event.path = "probe.txt";
+        event.backend = "poll";
+        event.include_diff = event.has_diff = true;
+        event.diff = "\xff";
+        watchfile::output::RenderOptions render;
+        render.json = true;
+        CHECK_FALSE(watchfile::output::write_event(out, err, event, render));
+        code = "serialization_failed";
+    }
+    SUBCASE("诊断中有坏字节，保留原错误码") {
+        watchfile::output::write_error_envelope(out, "usage_error", "参数 \xff");
+        code = "usage_error";
+    }
+    const auto body = nlohmann::json::parse(out.str());
+    CHECK(body.at("ok") == false);
+    CHECK(body.at("result").is_null());
+    CHECK(body.at("error").at("code") == code);
+    CHECK(out.str().find("\xef\xbf\xbd") == std::string::npos);
     CHECK(err.str().empty());
 }
 

@@ -15,7 +15,8 @@ inline constexpr std::string_view kHelpDescription = R"(监视文件或目录变
 
 默认合并连续变化，路径取本批最后一条。--debounce 0 可逐条查看。
 监视事件可能遗漏时，先向 stderr 警告再执行 --then。请重新扫描目录。
---json 的 result.overflowed 表示本批是否收到溢出通知。)";
+--json 的 result.overflowed 表示本批是否收到溢出通知。
+--json 要求监视路径和报告的新旧路径均为有效 UTF-8，否则退出 3，本批不执行 --then。)";
 
 inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
 
@@ -71,7 +72,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   0 成功（Ctrl+C 优雅停止，或 --once 收到事件且 --then 未失败）
   1 一般性失败 / 结果为否（--once 下 --then 命令非 0；原成功路径写入或刷新标准流失败）
   2 用法错误（含 --initial 无 --then、--ext 缺值、--poll 缺值）
-  3 输入无效（非法 duration，含超出毫秒上限；空路径、空或非法 --exclude glob、空或非法 --ext 后缀、--poll 小于 50ms、非目标平台）
+  3 输入无效（含 --json 路径编码错误、非法或超出毫秒上限的 duration、空路径、空或非法 --exclude glob、空或非法 --ext 后缀、--poll 小于 50ms、非目标平台）
   4 资源不存在（路径或 --then 命令找不到；监视根被删）
   5 权限不足（无法建立内核监视，或 --poll 下列出监视根被拒绝）
   124 超时（--once --timeout 到期无事件；被 --ext 滤掉的不算）

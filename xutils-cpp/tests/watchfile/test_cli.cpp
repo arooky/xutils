@@ -642,6 +642,7 @@ TEST_CASE("--help 含两个真实任务、十条负例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExamplePoll)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("result.overflowed") != std::string::npos);
+    CHECK(out.find("有效 UTF-8，否则退出 3，本批不执行 --then") != std::string::npos);
     CHECK(out.find("重新扫描目录") != std::string::npos);
 }
 

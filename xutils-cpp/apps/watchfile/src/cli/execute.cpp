@@ -134,6 +134,20 @@ int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const ou
     }
     auto batch = pending.take();
 
+    // 先保留整批的溢出警告，即使末条路径无法交付也要提醒重新扫描。
+    if (batch.overflowed) {
+        output::write_human_error(std::cerr, "监视事件可能遗漏，请重新扫描目录");
+        if (!output::flush_standard_streams()) {
+            return core::kExitNo;
+        }
+    }
+    // 防抖确定了实际报告的路径。生成差异标题或启动命令前，两端必须能原样写入 JSON。
+    if (render.json && (!core::valid_utf8_text(batch.path) ||
+                        (batch.old_path && !core::valid_utf8_text(*batch.old_path)))) {
+        emit_fail(render, "invalid_input", "事件路径含无效 UTF-8，本批未执行命令");
+        return core::kExitInvalid;
+    }
+
     output::EventResult ev;
     ev.time = output::format_rfc3339();
     ev.kind = batch.kind;
@@ -153,13 +167,6 @@ int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const ou
         ev.diff_truncated = diff.truncated;
     }
 
-    // 子命令可能长时间阻塞。警告先送到 stderr，刷新失败时不再启动命令。
-    if (ev.overflowed) {
-        output::write_human_error(std::cerr, "监视事件可能遗漏，请重新扫描目录");
-        if (!output::flush_standard_streams()) {
-            return core::kExitNo;
-        }
-    }
     if (opts.then_flag) {
         std::optional<int> code;
         const int rc = invoke_then(opts, render, code);
@@ -200,6 +207,10 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
     if (opts.path.empty()) {
         emit_fail(render, "invalid_input", "路径为空");
+        return core::kExitInvalid;
+    }
+    if (render.json && !core::valid_utf8_text(opts.path)) {
+        emit_fail(render, "invalid_input", "监视路径含无效 UTF-8");
         return core::kExitInvalid;
     }
 

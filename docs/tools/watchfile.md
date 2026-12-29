@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.9.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.9.0 · 日期：2026-12-29
+> 状态：v0.9.1 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.9.1 · 日期：2026-12-30
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -10,6 +10,14 @@
 > 早期设计。v0.5 已发布 `--hash`。v0.6 只做 **`--diff`**：对普通文本文件记住上一拍 UTF-8 正文，本拍输出有限 unified diff（`result.diff`，与人类轨同源一块）。输出硬上限 **4096 字节**，超出截断并设 `truncated=true`。二进制 / 无法当 UTF-8 解码 → **无 `diff` 字段**（不塞 hex）。目录事件、新建无旧内容、删除无新内容：**省略** `diff` / `truncated`（不写空对象、不写 null）。缺省不加 `--diff`，与 v0.5 兼容。可与 `--hash` / `--once` / `--timeout` 组合。不做完整 `.gitignore`、轮询降级、macOS FSEvents、git diff 全家桶、把整文件正文无上限打到 stdout。不改 encx / diffline / hashx。v0.6.1 不新增 flag、不升 minor、不改依赖：`--debounce` / `--timeout` 在 `std::stoull` 成功后若无法安全落入 `std::chrono::milliseconds::rep`（含 `ms` / `s` / `m` 换算），收成 `invalid_input` / 退出码 3。`0` / `0ms` / `0s` / `0m` 仍合法。v0.6.2 仍不新增 flag、不升 minor、不改依赖：Windows 按 CommandLineToArgvW 规则转义引号前与结束引号前的反斜杠，子进程 argv 与传入字节一致；Linux 用 CLOEXEC 管道上的 exec errno 区分启动失败与真实退出码，`waitpid` 遇 `EINTR` 重试，只在拿到该子进程状态后解码。成功启动后自行退出 126/127 仍保留 `then_exit_code`。保留 v0.6.1 的 duration 上限。不改 Ctrl+C 策略、timeout 范围、事件流，也不改 Windows 上成功 `CreateProcessW` 之后的退出码解释。v0.7.0 只新增可重复 **`--ext`**：按 basename 最后后缀做大小写敏感白名单，只过滤事件。`txt` 与 `.txt` 等价并精确去重。在 `--exclude` 之后、`--hash` / `--diff` / debounce 之前丢弃未命中事件；被滤事件不计 `count`、不触发 `--then` / `--once`、不延长防抖。`renamed` 任一侧命中即保留，但 `--exclude` 任一侧命中仍先排除。`overflow` / `watch_gone` 与 `--initial` 不受过滤。不新增 JSON 字段。不按后缀裁剪内核目录注册和目录 rename 维护；`--diff` 启动预读不变，`--ext` 不是读取隔离。不做完整 `.gitignore`、SkipDir、轮询降级、macOS FSEvents。v0.7.1 不新增 flag、不升 minor、不改依赖：`--ext` 与 `--exclude` 用 CLI11 `type_size(1)`、`allow_extra_args(false)` 与 `TakeAll`，每次恰好一个值且可重复；位置路径不再被向量选项吞掉。后缀白名单与 glob 语义不变。smoke 的 `--initial --then` 空闲命令在 Windows 用 `cmd.exe /c exit 0`，在 POSIX 用 `sh -c "exit 0"`，仍断言退出码 124。
 
 </details>
+
+## v0.9.1 执行命令前检查 JSON 路径
+
+任务是收到一次变化后执行命令，并让脚本从同一条 JSON 读取文件名和执行状态。`watchfile demo` 默认只显示事件。加 `--json --once --then -- 命令` 后，事件要能标识原文件。按 Linux 后端源码和 `then_acceptance.py` 的真实目录用例，inotify 可以报告含单字节 `FF` 的文件名，严格 JSON 序列化无法将这类字节写成 UTF-8。若用替代字符修补，结果可能指向另一个确实带有 `U+FFFD` 的文件。
+
+`--json` 在打开监视和 `--initial` 前检查监视路径。过滤与防抖后，先刷新已有的溢出警告，再检查本批将写出的 `path` 及非空 `old_path`，通过后才生成差异标题、执行 `--then`。路径无效时输出一行 `ok=false`、`result=null`、`error.code=invalid_input` 的 JSON，退出 3，不执行本批命令。已经执行的初始命令和早先批次不受影响。检查只针对报告保留的路径，逐条判断可用 `--debounce 0`。合法换行按 JSON 转义，合法的 `U+FFFD` 原样保留。普通文本与 `-q` 的路径输出保持原有行为。
+
+序列化先生成完整字符串再写出。其他字段若触发 JSON 编码异常，返回 `serialization_failed` 和退出码 1。错误诊断自身含非法字节时保留原错误码并省略原文。编码检查不能预防管道中途关闭，也无法撤销已经启动的命令。
 
 ## v0.9.0 合并后仍能判断本批是否收到溢出通知
 
@@ -141,7 +149,7 @@ v0.8.1 兼容：仅 Windows `--diff` / `--hash` 文件打开改用允许 `FILE_S
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。不传 `--poll` 时该行与 v0.7.1 相同。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.9.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.9.1` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -385,9 +393,9 @@ watchfile . --poll 100ms --once --timeout 200ms
 | 退出码 | 含义 | watchfile 触发场景 |
 |--------|------|-------------------|
 | 0 | 成功 | Ctrl+C 优雅停止；`--once` 收到至少一批事件且 `--then` 未失败（或未使用） |
-| 1 | 一般性失败 / 结果为否 | `--once` + `--then` 子进程已启动并以非 0 退出（含 126/127，以及 `--initial` 的初始一次）；原成功路径写入或刷新标准流失败 |
+| 1 | 一般性失败 / 结果为否 | `--once` + `--then` 子进程已启动并以非 0 退出（含 126/127，以及 `--initial` 的初始一次）、事件序列化失败、原成功路径写入或刷新标准流失败 |
 | 2 | 用法错误 | 缺 path、未知 flag、`--then` 无 `--` 或无命令、有多余 `--` 参数但无 `--then`、`--timeout` 未配 `--once`、`--exclude` 缺值、`--ext` 缺值、`--initial` 无 `--then` |
-| 3 | 输入无效 | 非法 duration（含超出 `milliseconds` 可表示范围）、空 path、空或非法 `--exclude` glob、空或非法 `--ext` 后缀、`--poll` 为 0 或小于 50ms 或非法时长、macOS 等非目标平台（`unsupported_platform`） |
+| 3 | 输入无效 | `--json` 的监视路径或报告路径编码无效、非法 duration（含超出 `milliseconds` 可表示范围）、空 path、空或非法 `--exclude` glob、空或非法 `--ext` 后缀、`--poll` 为 0 或小于 50ms 或非法时长、macOS 等非目标平台（`unsupported_platform`） |
 | 4 | 资源不存在 | path 启动时不存在；`--then` 启动失败（找不到命令，或 exec / `CreateProcessW` 失败，含 `--initial`）；监视根目录被删（`watch_gone`）。已成功启动后退出 126/127 **不是** 4 |
 | 5 | 权限不足 | 打不开监视（`CreateFile`/`ReadDirectoryChangesW` 失败，或 `inotify_init`/`inotify_add_watch` 失败，含 `--recursive` 初始 walk 的 `ENOSPC`/`EACCES`）；`--poll` 列出监视根被拒绝 |
 | 10-63 | 工具自定义 | 暂无占用（本版不占用自定义段） |
@@ -397,7 +405,7 @@ watchfile . --poll 100ms --once --timeout 200ms
 
 报错策略：
 
-- 用法/输入错误（2/3）发生在打开监视之前：`result=null`。
+- 用法和参数错误发生在打开监视之前，报告路径编码错误发生在出批时。两者均返回 `result=null`。
 - 路径不存在、命令不存在、平台不支持、监视打不开：`result=null`。
 - `--once` 下 `--initial` 的 `--then` 非 0：`result=null`，`error.code=then_failed`。
 - `--once --timeout` 到期：`result=null`，`error.code=timeout`。
@@ -414,7 +422,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -436,7 +444,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -479,12 +487,13 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 ### 4.3 错误码（error.code）
 
-`usage_error` · `invalid_input` · `unsupported_platform` · `not_found` · `command_not_found` · `then_failed` · `watch_gone` · `permission_denied` · `timeout`
+`usage_error` · `invalid_input` · `serialization_failed` · `unsupported_platform` · `not_found` · `command_not_found` · `then_failed` · `watch_gone` · `permission_denied` · `timeout`
 
 | code | 退出码 | 场景 |
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag、缺 path、`--then`/`--timeout` 组合错误、`--exclude` 缺值、`--ext` 缺值、`--initial` 无 `--then` |
-| `invalid_input` | 3 | 空 path、非法 duration（含超出 `milliseconds` 可表示范围）、空或非法 `--exclude` glob、空或非法 `--ext` 后缀、`--poll` 为 0 或小于 50ms 或非法时长 |
+| `invalid_input` | 3 | 监视路径或报告路径编码无效、空 path、非法 duration（含超出 `milliseconds` 可表示范围）、空或非法 `--exclude` glob、空或非法 `--ext` 后缀、`--poll` 为 0 或小于 50ms 或非法时长 |
+| `serialization_failed` | 1 | 路径检查通过后事件仍无法编码为 JSON，`result=null`，命令可能已经执行 |
 | `unsupported_platform` | 3 | 非 Windows/Linux（含 macOS） |
 | `not_found` | 4 | 启动时 path 不存在 |
 | `command_not_found` | 4 | `--then` 启动失败（找不到命令，或 exec / `CreateProcessW` 失败；含 `--initial`）。已成功启动后的退出码不是这个错误 |
@@ -655,7 +664,9 @@ xutils-cpp/
 - §2.5 示例 8：隔离临时目录，`--diff --once --timeout 200ms` → **124**。
 - §2.5 示例 9：隔离临时目录，`--ext txt --once --timeout 200ms` → **124**。
 - §2.5 示例 10：隔离临时目录，`--poll 100ms --once --timeout 200ms` → **124**，stdout 空。
-- `-V` → `watchfile 0.9.0`。
+- `-V` → `watchfile 0.9.1`。
+- Linux 原生监视创建、改名前后两端，含非法字节 `FF` 的路径应退出 3，错误可解析且目录外无执行标记。中文、换行、合法 `U+FFFD` 应原样读回。有无 `--then` 各测一次，命令只为可交付的事件执行一次。另测无效监视路径下的 `--initial`。
+- 双平台固定事件源覆盖合并溢出后末条路径非法、仅旧名非法、非法路径被排除。单测验证其他字段序列化异常与诊断含坏字节时仍只写一条失败记录。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2；`--ext` 缺值 → 2；`--initial` 无 `--then` → 2。
 - `--debounce -1ms` 或 `abc` → 3。
 - `--debounce` / `--timeout`：每种单位恰好可表示与正常值（含 `0` / `0ms` / `0s` / `0m`）被接受（缺失路径仍为 **4** / `not_found`，不打开监视）；超过一单位与超长数字 → **3**，`--json` 时 `invalid_input`、`result=null`。
@@ -664,7 +675,7 @@ xutils-cpp/
 - `--ext ""`、`--ext .`、`--ext txt,md`、`--ext "*.txt"` → **3**；`--json` 时 `invalid_input`、`result=null`。`--ext txt` 与 `--ext .txt` 配缺失路径仍为 **4**（值已被接受，监视未因后缀校验打开失败）。
 - `--ext txt <缺失路径> --json`、`--ext=txt <缺失路径> --json`、路径在 `--ext` 前或后、重复 `--ext txt --ext md`：退出 **4**，`not_found`，`result=null`。路径不被当成第二个后缀。`--ext txt --json`（无 path）仍为 **2** / `usage_error`。`--ext "*.txt" <缺失路径> --json` 与 `--ext=txt,md <缺失路径> --json` 仍为 **3** / `invalid_input`。
 - `--exclude *.tmp <缺失路径> --json` 与 `--exclude=*.log <缺失路径> --json` 同样为 **4** / `not_found`。glob 语义不变。
-- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`），`overflowed=false`。`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.9.0`。
+- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`），`overflowed=false`。`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.9.1`。
 - `--poll 0`、`--poll 0ms`、`--poll 49ms` → **3**，`--json` 时 `invalid_input`。`--poll` 缺值 → **2**。`--poll 50ms` 配缺失路径 → **4**（值已被接受）。
 - 临时目录 `--poll 100ms --once --timeout 8s --debounce 0`：创建、修改、删除各一次。人类轨含对应 kind 与 `probe.txt`；`--json` 时 `kind` 精确为 `created` / `modified` / `deleted`，`backend=poll`，`path` 为 `probe.txt`，`old_path` 为 null，无 `hash` / `diff` / `truncated`。`-v` 人类轨含 `backend=poll`。
 - `--poll 100ms --recursive`：写入 `nested/probe.txt` 后 `path` 为 `nested/probe.txt`（含 `/`，不含 `\`）。Windows 与 Linux 都如此。
@@ -703,14 +714,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.9.0`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.9.1`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.9.0`。
+- `-V/--version` 输出 `watchfile 0.9.1`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

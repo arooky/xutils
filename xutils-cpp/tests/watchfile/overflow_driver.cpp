@@ -18,6 +18,10 @@ public:
         if (name == "last") events_ = {created, overflow};
         if (name == "twice") events_ = {overflow, overflow, modified};
         if (name == "normal") events_ = {created, modified};
+        const RawEvent bad{EventKind::Created, "a\xff.txt", {}};
+        if (name == "bad-last") events_ = {overflow, bad};
+        if (name == "bad-old") events_ = {{EventKind::Renamed, "new.txt", bad.path}};
+        if (name == "filtered") events_ = {bad, modified};
     }
 
     WaitResult wait(std::chrono::milliseconds timeout) override {

@@ -184,12 +184,13 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## watchfile
 
-- **[0.9.0](docs/tools/watchfile.md#v090-合并后仍能判断本批是否收到溢出通知)** 事件合并后仍能看到溢出通知。每批 JSON 新增 `result.overflowed`，收到溢出通知时，在启动 `--then` 之前向标准错误发出警告。旧记录缺少该字段，不能据此排除事件遗漏。
-- Linux 上的重命名通知分两次读取时，watchfile 会尝试配对新旧路径，避免将被 `--exclude` 排除的改名误报为删除并触发后续命令。
+- **[0.9.1](docs/tools/watchfile.md#v091-执行命令前检查-json-路径)** 使用 `--json` 时，监视路径或本批报告的新旧路径含无效 UTF-8 会返回 3，本批不会启动 `--then`。
 
 <details>
-<summary>watchfile 的较早版本（7 条）</summary>
+<summary>watchfile 的较早版本（9 条）</summary>
 
+- **[0.9.0](docs/tools/watchfile.md#v090-合并后仍能判断本批是否收到溢出通知)** 事件合并后仍能看到溢出通知。每批 JSON 新增 `result.overflowed`，收到溢出通知时，在启动 `--then` 之前向标准错误发出警告。旧记录缺少该字段，不能据此排除事件遗漏。
+- Linux 上的重命名通知分两次读取时，watchfile 会尝试配对新旧路径，避免将被 `--exclude` 排除的改名误报为删除并触发后续命令。
 - **[0.8.7](docs/tools/watchfile.md#v087-连续变化和递归正文缓存)** 连续保存文件时，每批只保留最后一条事件和累计次数。递归监视用最多 32 MiB 保存差异快照。若 `diff_cache_limited` 为真且缺少旧内容，请缩小监视范围后再比较。
 
 - **[0.8.6](docs/tools/watchfile.md#v086-停止与命令输出)** 收到停止请求后仍输出待处理的事件，但不再为它们启动新的 `--then` 命令。使用 `--json` 时子命令的标准输出转入标准错误，脚本可逐行读取标准输出中的事件。

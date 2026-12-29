@@ -11,6 +11,8 @@
 
 namespace watchfile::core {
 
+// 路径与差异正文共用。拒绝 NUL、过长编码、代理码点、越界和截断序列。
+bool valid_utf8_text(std::string_view s);
 std::filesystem::path utf8_to_path(std::string_view utf8);
 std::string path_to_utf8(const std::filesystem::path& p);
 

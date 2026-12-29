@@ -15,63 +15,6 @@
 namespace watchfile::core {
 namespace {
 
-bool valid_utf8_text(std::string_view s) {
-    std::size_t i = 0;
-    while (i < s.size()) {
-        const auto c = static_cast<unsigned char>(s[i]);
-        if (c == 0) {
-            return false;
-        }
-        std::size_t need = 0;
-        if (c <= 0x7F) {
-            need = 1;
-        } else if ((c & 0xE0) == 0xC0) {
-            if (c < 0xC2) {
-                return false;
-            }
-            need = 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            need = 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            if (c > 0xF4) {
-                return false;
-            }
-            need = 4;
-        } else {
-            return false;
-        }
-        if (i + need > s.size()) {
-            return false;
-        }
-        for (std::size_t k = 1; k < need; ++k) {
-            const auto cc = static_cast<unsigned char>(s[i + k]);
-            if ((cc & 0xC0) != 0x80) {
-                return false;
-            }
-        }
-        if (need == 3) {
-            const auto c1 = static_cast<unsigned char>(s[i + 1]);
-            if (c == 0xE0 && c1 < 0xA0) {
-                return false;
-            }
-            if (c == 0xED && c1 >= 0xA0) {
-                return false;
-            }
-        }
-        if (need == 4) {
-            const auto c1 = static_cast<unsigned char>(s[i + 1]);
-            if (c == 0xF0 && c1 < 0x90) {
-                return false;
-            }
-            if (c == 0xF4 && c1 > 0x8F) {
-                return false;
-            }
-        }
-        i += need;
-    }
-    return true;
-}
-
 std::string utf8_prefix(std::string_view s, std::size_t max_bytes) {
     if (s.size() <= max_bytes) {
         return std::string(s);

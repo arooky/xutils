@@ -11,11 +11,11 @@ warning = "watchfile: 监视事件可能遗漏，请重新扫描目录"
 child = [sys.executable, "-B", "-c", "import sys; print('child', file=sys.stderr)"]
 
 
-def run(name, *flags, debounce="1ms"):
+def run(name, *flags, debounce="1ms", expected=0):
     proc = subprocess.run([driver, name, "--ext", "txt", "--debounce", debounce,
                            *flags, "--then", "--", *child], cwd=root, capture_output=True,
                           encoding="utf-8", timeout=8)
-    assert proc.returncode == 0, (name, proc)
+    assert proc.returncode == expected, (name, proc)
     return proc.stdout.splitlines(), proc.stderr.splitlines()
 
 
@@ -41,3 +41,15 @@ with tempfile.TemporaryDirectory(prefix="watchfile-overflow-") as root:
     assert [(b["kind"], b["overflowed"], b["count"]) for b in batches] == [
         ("overflow", True, 1), ("modified", False, 1)], batches
     assert errors == [warning, "child", "child"], errors
+
+    for name in ("bad-last", "bad-old"):
+        (Path(root) / name).mkdir()
+        output, errors = run(name, "--once", "--json", expected=3)
+        assert len(output) == 1 and errors == ([warning] if name == "bad-last" else []), (output, errors)
+        body = json.loads(output[0])
+        assert body["ok"] is False and body["result"] is None and body["error"]["code"] == "invalid_input", body
+
+    (Path(root) / "filtered").mkdir()
+    output, errors = run("filtered", "--once", "--json", "--exclude", "a*")
+    result = json.loads(output[0])["result"]
+    assert result["path"] == "b.txt" and result["count"] == 1 and errors == ["child"], (result, errors)

@@ -3,6 +3,7 @@
 #endif
 #include "envelope.hpp"
 
+#include "core/fsx.hpp"
 #include "version.hpp"
 
 #include <nlohmann/json.hpp>
@@ -170,6 +171,10 @@ std::string format_human_time() {
 }
 
 void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
+    // 诊断可能引用参数或系统提供的原始字节。保留错误码，避免在错误通道再次抛出编码异常。
+    if (!core::valid_utf8_text(message)) {
+        message = "诊断信息含无效 UTF-8，已省略原文";
+    }
     dump(out, envelope(false, nlohmann::ordered_json(nullptr), ErrorInfo{std::string(code), std::string(message)}));
 }
 
@@ -186,7 +191,14 @@ bool write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
             err_info = ErrorInfo{"then_failed",
                                  "--then 命令退出码 " + std::to_string(*ev.then_exit_code)};
         }
-        dump(out, envelope(!then_failed, result_json(ev), err_info));
+        try {
+            dump(out, envelope(!then_failed, result_json(ev), err_info));
+        } catch (const nlohmann::ordered_json::type_error&) {
+            // dump() 先生成完整字符串，序列化失败时还没有写出半行。
+            write_error_envelope(out, "serialization_failed", "无法将监视事件编码为 JSON");
+            out.flush();
+            return false;
+        }
         out.flush();
         return static_cast<bool>(out);
     }
