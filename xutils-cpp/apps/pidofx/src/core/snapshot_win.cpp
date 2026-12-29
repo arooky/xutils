@@ -236,6 +236,7 @@ std::optional<std::uint64_t> query_rss_bytes(std::uint32_t pid) {
 Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader) {
     Snapshot s;
     s.platform = "windows";
+    const auto self = GetCurrentProcessId();
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) {
         s.error_code = "permission_denied";
@@ -257,6 +258,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
     do {
         ProcessRecord r;
         r.pid = pe.th32ProcessID;
+        r.is_query_process = r.pid == self;
         if (with_parent) {
             r.ppid = pe.th32ParentProcessID;
             r.ppid_available = true;

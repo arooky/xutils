@@ -308,10 +308,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## pidofx
 
-- **[0.7.1](docs/tools/pidofx.md#v071-按命中进程读取附加信息)** 按名称或命令行筛选进程时，只为命中的进程查询路径、启动时间和内存信息。查询少量进程时读取的系统信息更少。
+- **[0.7.2](docs/tools/pidofx.md#v072-命令行搜索中的查询进程)** 用 `--command-line` 查找进程时，查询器不再因自己的搜索参数而命中。按名称执行 `pidofx pidofx` 仍可找到自身。
 
 <details>
-<summary>pidofx 的较早版本（4 条）</summary>
+<summary>pidofx 的较早版本（5 条）</summary>
+
+- **[0.7.1](docs/tools/pidofx.md#v071-按命中进程读取附加信息)** 按名称或命令行筛选进程时，只为命中的进程查询路径、启动时间和内存信息。查询少量进程时读取的系统信息更少。
 
 - **0.7.0** 新增 `--parent --diagnostics`。`ppid_status` 可区分父进程号确为 0 和读取失败时的占位 0。默认输出和整数 `ppid` 不变。枚举中断时丢弃残缺快照，权限不足返回 5，其他中断返回 1。未匹配也返回 1，可通过 JSON 中的 `io_error` 和 `no_match` 区分。
 - **0.6.5** 中文帮助先演示如何查询工具自身的 PID。

@@ -1,6 +1,6 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.7.1 按命中进程读取附加信息 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.7.1 · 日期：2026-12-22
+> 状态：v0.7.2 排除查询器自身的命令行误命中 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.7.2 · 日期：2026-12-29
 
 v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `pidofx --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
@@ -19,6 +19,12 @@ v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。`--paths` 只附带路径字符串，`--started` 只附带启动时刻，`--memory` 只附带 RSS 字节，不组树。
 
 </details>
+
+## v0.7.2 命令行搜索中的查询进程
+
+Linux 上用 `pgrep -f 标记`（procps-ng 4.0.4）搜索运行后生成的唯一标记，没有目标时标准输出为空，返回 1。查询参数本身不构成目标。`pidofx --command-line 标记` 沿用这一点，同时保留按字面名称自查的用法。只有查询器自己的 PID 跳过命令行子串匹配。其他进程即使同名或属于父进程，也照常匹配。命令行读取受限仍可能漏掉目标。
+
+若旧脚本唯一的结果来自查询器自己的参数，升级后会得到 `no_match` 和退出码 1。检查工具自身请用 `pidofx pidofx`。JSON 字段和可选信息的采集范围不变。
 
 ## v0.7.1 按命中进程读取附加信息
 
@@ -96,7 +102,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 | `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**；有 `--parent` / `--paths` / `--started` / `--memory` 时也不打印 ppid / 路径 / 启动时刻 / RSS |
 | `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--parent` / `--paths` / `--started` / `--memory` 时附加列紧挨 PID（见 §2.2.2–§2.2.5）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `-v` 行的 `name`，无色时仍打印 name，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.7.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.7.2` |
 
 **不提供 `--dry-run`**：pidofx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -128,7 +134,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 
 有该 flag 时：
 
-- **匹配** = 名字规则（§2.2）**或** cmdline **子串**命中（并集）。多 name 仍为查询并集；同 pid 去重、按 pid 升序。
+- **匹配**为名字规则（§2.2）或命令行子串命中。查询器自身仅参与名字匹配。多个查询词取并集，同 PID 去重并按 PID 升序输出。
 - **Windows** cmdline 子串：**ASCII 大小写不敏感**（与 `name_matches` 的 ASCII 折叠一致，不做完整 Unicode case fold）。
 - **Linux** cmdline 子串：**大小写敏感**。
 - 读不到的 cmdline 视为空字符串 `""`：不走子串命中，名字仍可命中。
@@ -397,7 +403,7 @@ pidofx --json pidofx
 
 ```bash
 pidofx --command-line pidofx
-# → stdout: 至少一行 PID（名字或 cmdline 子串命中）
+# → stdout: 至少一行 PID（自身按名字命中）
 # → 退出码 0
 ```
 
@@ -514,7 +520,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -534,7 +540,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -554,7 +560,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -574,7 +580,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -594,7 +600,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -614,7 +620,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -634,7 +640,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "pidofx",
   "ok": false,
   "result": null,
@@ -790,7 +796,7 @@ xutils-cpp/
 
 - §2.5 十三条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
 - `--help` 文本含这十三条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `pidofx 0.7.1`。
+- `-V` → `pidofx 0.7.2`。
 - 示例 2：进程对象**不得**含 `command_line` 键，也**不得**含 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 4：每个 process 的 `command_line` 为 string，无 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 5：人类轨每行两列十进制整数（`pid<TAB>ppid`）。
@@ -805,14 +811,14 @@ xutils-cpp/
 - 未知 flag → 2；无进程名 → 2。
 - 空名字 → 3。
 - `no-such-pidofx-name-xyz` → 1。
-- argv 带唯一 token：无 `--command-line` → 1；有 `--command-line` → 0（cmdline 子串命中）。
+- 父进程启动后生成唯一标记。用 `--command-line` 搜索，在受控目标启动前、携带标记运行时、退出后依次无匹配、仅命中目标 PID、无匹配。多词中包含 `pidofx` 时仍按名称命中自身。
 - 示例 13：真实命中仍含整数 `ppid`，开启诊断才附 `ppid_status`，至少一个自发现读数可用。
 - 真实枚举至少一项后注入正常结束、权限拒绝与一般 I/O 失败，检查进程集合、错误码及双轨输出。另验证 `ppid=0` 的两种来源、诊断开关、quiet、非法组合与自发现。
 - 5（快照失败）无法构造则 skip 并注明。Windows 本机常规权限下 `CreateToolhelp32Snapshot` 不会失败，禁止把退出 5 写成必过用例。
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.7.1`、显式父进程读取状态及默认省略、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，保留 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。本版不修改发行配置。
+`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.7.2`、显式父进程读取状态及默认省略、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，保留 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。本版不修改发行配置。
 
 ## 9. 发布
 

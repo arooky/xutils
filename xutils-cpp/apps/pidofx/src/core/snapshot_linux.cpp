@@ -144,6 +144,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
+    const auto self = static_cast<std::uint32_t>(getpid());
     DIR* dir = opendir("/proc");
     if (dir == nullptr) {
         s.error_code = "permission_denied";
@@ -169,6 +170,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
         const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
         ProcessRecord r;
         r.pid = pid;
+        r.is_query_process = pid == self;
         r.name = read_comm(pid);
         if (r.name.empty()) {
             continue;

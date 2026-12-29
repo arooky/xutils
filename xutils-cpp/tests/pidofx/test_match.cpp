@@ -83,6 +83,19 @@ TEST_CASE("select_matches 有 match_command_line 名字或子串并集") {
     CHECK(hits[1].pid == 2);
 }
 
+TEST_CASE("查询进程只按名命中，其他同名进程仍可按命令行命中") {
+    auto self = rec(8, "pidofx.exe", "pidofx.exe --command-line marker");
+    self.is_query_process = true;
+    const std::vector<ProcessRecord> rows{self, rec(9, "pidofx.exe", "pidofx.exe marker")};
+    const auto hits = select_matches(rows, {"marker"}, true, true);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().pid == 9);
+    const auto both = select_matches(rows, {"marker", "PIDOFX"}, true, true);
+    REQUIRE(both.size() == 2);
+    CHECK(both.front().pid == 8);
+    CHECK(both.front().command_line == self.command_line);
+}
+
 TEST_CASE("select_matches 透传 ppid 且不按父进程过滤") {
     const std::vector<ProcessRecord> rows{rec(20, "child.exe", {}, 10), rec(10, "parent.exe", {}, 1)};
     const auto hits = select_matches(rows, {"child"}, true);

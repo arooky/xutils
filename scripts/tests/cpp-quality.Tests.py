@@ -106,6 +106,8 @@ class GateTests(unittest.TestCase):
     def test_missing_tests(self):
         with self.assertRaisesRegex(ValueError, "缺少必需.*encx_backup_plan"):
             quality.check_suite({"hashx_tests"}, ET.Element("testsuite"), True, False)
+        with self.assertRaisesRegex(ValueError, "缺少必需.*pidofx_command_line"):
+            quality.check_suite({"pidofx_tests"}, ET.Element("testsuite"), False, False)
         with self.assertRaisesRegex(ValueError, "缺少必需.*watchfile_then_control"):
             quality.check_suite({"watchfile_tests", "watchfile_help_tasks", "watchfile_prepared_diff"},
                                 ET.Element("testsuite"), False, False)

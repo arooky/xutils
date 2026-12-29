@@ -235,6 +235,7 @@ TEST_CASE("--help 含十三条示例与退出码表") {
     CHECK(out.find("当前可见") != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
+    CHECK(out.find("当前 pidofx 只按进程名匹配") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -352,26 +353,6 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
     CHECK_FALSE(j["result"]["processes"][0].contains("started_at"));
     CHECK_FALSE(j["result"]["processes"][0].contains("rss_bytes"));
-}
-
-TEST_CASE("唯一 token 仅 --command-line 命中") {
-    constexpr const char* token = "pidofx-cmdline-token-v02";
-    const auto without = run_pidofx({token});
-    CHECK(without.exit_code == 1);
-    const auto with = run_pidofx({"--json", "--command-line", token});
-    REQUIRE(with.exit_code == 0);
-    const auto j = nlohmann::json::parse(strip_cr(with.out));
-    CHECK(j["ok"] == true);
-    CHECK(j["result"]["match_count"].get<int>() >= 1);
-    bool saw_token = false;
-    for (const auto& p : j["result"]["processes"]) {
-        CHECK(p.contains("command_line"));
-        const auto cl = p["command_line"].get<std::string>();
-        if (cl.find(token) != std::string::npos) {
-            saw_token = true;
-        }
-    }
-    CHECK(saw_token);
 }
 
 TEST_CASE("-v --command-line 人类轨三列") {

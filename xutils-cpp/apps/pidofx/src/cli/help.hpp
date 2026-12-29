@@ -57,6 +57,7 @@ inline constexpr std::string_view kHelpFooter = R"(
 --parent --diagnostics 在父进程号后附读取状态，JSON 字段为 ppid_status。
 available 表示成功读取（可以为 0），unavailable 表示读不到，父进程号以 0 占位。
 Linux 按进程名匹配时最多使用 15 字节（TASK_COMM_LEN 含结尾空字符）。
+--command-line 也查其他进程的命令行。当前 pidofx 只按进程名匹配。
 -v 附进程名，与 --command-line 合用时还会显示命令行。
 路径、启动时间或内存留空表示无法读取，JSON 中为 null。
 

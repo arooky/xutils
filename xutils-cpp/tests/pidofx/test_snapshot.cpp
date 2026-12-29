@@ -28,6 +28,9 @@ TEST_CASE("枚举只读匹配所需信息，按去重后的命中列表补取可
     const auto it = std::find_if(snap.processes.begin(), snap.processes.end(),
                                  [&](const auto& row) { return row.pid == self; });
     REQUIRE(it != snap.processes.end());
+    CHECK(it->is_query_process);
+    CHECK(std::count_if(snap.processes.begin(), snap.processes.end(),
+                        [](const auto& row) { return row.is_query_process; }) == 1);
     CHECK(it->command_line.empty());
     CHECK(it->exe_path.empty());
     CHECK(it->started_at.empty());

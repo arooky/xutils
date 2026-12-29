@@ -29,7 +29,7 @@
 | 手上的线索 | 从这里开始 | 下一步 |
 | --- | --- | --- |
 | [端口被占用](tools/ownx.md) | `ownx 8080` | 查监听者的 PID 和名称 |
-| [已知进程名](tools/pidofx.md) | `pidofx --paths python` | 核对同名程序的 PID 和路径 |
+| [已知进程名](tools/pidofx.md) | `pidofx --paths python` | 核对 PID 和路径。只知道启动参数时加 `--command-line` |
 | [已知进程号](tools/proctree.md) | `proctree --pid 1234 --ancestors` | 沿父进程查启动来源。把 1234 换成实际 PID |
 | [服务是否能连通](tools/portcheck.md) | `portcheck 127.0.0.1:8080` | 检查自己服务的 TCP 连接和耗时 |
 | [域名解析到哪里](tools/dnsx.md) | `dnsx localhost` | 查看系统解析结果。可指定 DNS 服务器进一步核对 |
