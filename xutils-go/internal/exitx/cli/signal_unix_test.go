@@ -41,11 +41,16 @@ func TestRealRunnerUnixSignalExitCode(t *testing.T) {
 		}
 	}
 	stdout, stderr, exit = runCLI("-v", "run", "--", bin)
-	if exit != 0 || stdout != "命令："+bin+"\n终止信号：SIGTERM（15）\n" || !strings.Contains(stderr, "signal=SIGTERM number=15") || strings.Contains(stderr, "bits=") {
+	if exit != 0 || stdout != "终止信号：SIGTERM（15），来自直接子进程的等待状态。\n" || !strings.Contains(stderr, "signal=SIGTERM number=15") || strings.Contains(stderr, "bits=") {
 		t.Fatalf("exit=%d out=%s err=%s", exit, stdout, stderr)
 	}
 	stdout, stderr, exit = runCLI("-q", "run", "--", bin)
 	if exit != 0 || stdout != "SIGTERM\n" || stderr != "" {
 		t.Fatalf("exit=%d out=%s err=%s", exit, stdout, stderr)
+	}
+	stdout, stderr, exit = runCLI("run", "--", helperPath(t), "exit", "143")
+	if exit != 0 || stderr != "" || !strings.HasPrefix(stdout, "正常退出，退出码：143") ||
+		!strings.Contains(stdout, "按 Shell 约定") || strings.Contains(stdout, "终止信号：") {
+		t.Fatalf("数字 143 不能证明进程被终止：exit=%d out=%s err=%s", exit, stdout, stderr)
 	}
 }

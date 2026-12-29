@@ -15,10 +15,10 @@ const canaryVal = "exitx-canary-SECRET-7f3a"
 func TestCLIBoundsExactBytes(t *testing.T) {
 	t.Setenv(canaryEnv, canaryVal)
 
-	human42 := "值：\n  0x2A\n  42\n  42\n\n未收录的常见码。\n"
+	human42 := "42  当前范围未收录。\n十六进制 0x2A\n"
 	json42 := `{
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -35,7 +35,7 @@ func TestCLIBoundsExactBytes(t *testing.T) {
 `
 	jsonMin := `{
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -52,7 +52,7 @@ func TestCLIBoundsExactBytes(t *testing.T) {
 `
 	jsonEmpty := `{
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "exitx",
   "ok": false,
   "result": null,

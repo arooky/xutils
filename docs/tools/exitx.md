@@ -1,6 +1,6 @@
 # exitx — 退出码解释器
 
-> 状态：v0.5.0 退出状态与信号 · 技术栈：Go · 版本目标：0.5.0
+> 状态：v0.6.0 数字惯例与实际信号 · 技术栈：Go · 版本目标：0.6.0
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -10,6 +10,12 @@
 > 分期依据：v0.3 已发布（`last` 读 `LASTEXITCODE`）。v0.4 只做动词 **`exitx run -- <argv>`**：不经 shell spawn 该命令，取其退出码，再用现有解释表输出（与对显式数字调用同一数据模型；JSON `command=run`，含 `argv` 与 `code`）。exitx 自身退出码仍按解释规则：解释成功恒 **0**，子进程码只出现在 `result`（不透传；对齐 runx「真实码在 result」）。缺 `--` 或 argv 空 → **2**。找不到可执行文件 → **4**。可与 `--domain` 组合。不做 sqlite 域、HRESULT 百科、errno 全家桶。不要做成 runx（不计耗时、不计字节、不 `--out`/`--tee`）或 retryx。子进程是 I/O。不改 runx。v0.4.1 不新增 flag、不升 minor：把已进 master 的状态码边界、`last` 与 `run` 回归收成补丁。当时未定义的 Unix 信号终止自 v0.5.0 起见 §2.1.4。
 
 </details>
+
+## v0.6.0 区分惯例与实际信号
+
+用 `exitx 124` 查询数字时，第一行列出名称、解释来源与含义。参考 [systemd-analyze exit-status 的并列展示](https://github.com/systemd/systemd/blob/main/man/systemd-analyze.xml#L497-L515)，保留多种可能解释和稳定顺序。未命中当前范围时仍显示进制换算。有符号和无符号的十进制相同时只列一次，不扩展匹配表。
+
+对照 §2.1.4 的等待状态，在 Unix 直接运行 `exitx run -- sh -c 'exit 143'` 会得到正常退出码。数字命中 `SIGTERM` 仅说明 Shell 惯例。只有等待状态明确为信号终止时才报告实际编号。Windows 只报告进程状态和不同数值视图，不推断进程自行退出。默认结果不再复述命令参数，`--json` 中的 `argv` 仍保留原始参数，脚本须按 `code` 或 `signal` 区分。`-q` 可能同名，解释成功均返回 0。
 
 ## v0.5.0 识别 Unix 子进程的终止信号
 
@@ -119,7 +125,7 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。解释规则、退
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--domain <token>` | 只列出指定域（§2.1.1）；可与 `last` / `run` 组合 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `exitx 0.5.0` |
+| `-V, --version` | 版本，输出 `exitx 0.6.0` |
 
 **不提供 `--dry-run`**：查表本身不改系统状态；`run` 的副作用由被跑命令负责（对齐 retryx / waitx）。`--dry-run` 无意义、不实现。
 
@@ -162,7 +168,7 @@ exitx last
 - 名称恰好 `LASTEXITCODE`（大小写按操作系统环境块惯例；Go `os.LookupEnv`）。不读 `LastExitCode`、`ERRORLEVEL`、`?`。
 - 用 `LookupEnv` 区分「未设置」与「空值」。未设置、空 / 仅空白、非十进制整数（含 `0x` 十六进制、`1.5`、`foo`）、超出 §2.2 十进制 32 位范围 → `error.code="no_last"`，退出码 **3**。`result` 为 `null`。
 - 合法值：trim 后的有符号/无符号**十进制整数**，范围与显式 `<code>` 的十进制分支相同（非负 ≤ `uint32`；负值落入 `int32` 再按补码转 uint32）。**不**接受 `0x`/`0X` 十六进制（那不是十进制整数）。
-- 解析成功后的查表、`--domain` 过滤、人类轨值块、`-q`、JSON `result` 字段与 `exitx <该十进制字面量>` **完全相同**。唯一差别：envelope `command` 为 `"last"`；`result.input` 为 trim 后的环境值。
+- 解析成功后的查表、`--domain` 过滤、人读结果、`-q`、JSON `result` 字段与 `exitx <该十进制字面量>` **完全相同**。唯一差别：envelope `command` 为 `"last"`；`result.input` 为 trim 后的环境值。
 - `last` 后面再跟位置参数 → 用法错误（退出码 **2**），`command` 为 `"last"`。
 - 禁止 Attach 父进程、禁止读 PowerShell 运行时内部状态、禁止扫描控制台历史。环境是 I/O：测试必须 `Setenv` / `Unsetenv`，不得把「上一次退出码」当成纯函数。
 
@@ -197,7 +203,7 @@ exitx run -- sh -c "exit 1"
   - `argv`：`--` 后原始 token（未 LookPath 解析前的用户写法）
   - `code`：子进程退出码（Go `ExitCode()`，含 0；非 omitempty）
   - `input`：该码的十进制字面量（`strconv.Itoa`，与 `exitx <该字面量>` / `last` 同位）
-- `--domain` 过滤、人类轨值块、`-q` 每行一个 name 与显式数字调用相同。人类轨在值块前多两行同源字段：`命令：`（argv 空格拼接）与 `退出码：`（十进制 `code`）。`-q` 仍只输出 name，不含命令行。
+- `--domain` 过滤和 `-q` 每行一个 name 的规则与显式数字调用相同，普通结果先标明子进程退出码。完整参数见 `--json` 的 `argv`。
 - 子进程 stdin 继承 exitx；stdout 与 stderr **都转到 exitx 的 stderr**，保证 stdout 只放解释结果 / JSON envelope。不计耗时、不计字节、不捕获落盘。
 - cwd 与环境变量继承 exitx 自身。无超时控制、不杀进程树、不注入额外环境变量。
 - 子进程是 I/O：命令级测试必须真实 spawn（或注入 `Runner` 测 LookPath 失败）；不得把 spawn 当成纯函数。`ExplainRun`（argv + 已取得的码 → report）是纯函数并单测。
@@ -217,7 +223,7 @@ exitx --json run -- sh -c 'kill -TERM "$$"'
 ```json
 {
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "run",
   "ok": true,
   "result": {
@@ -271,7 +277,7 @@ v0.4 **不支持** `-` 从 stdin 逐行读入。参数 `-` 按字面码处理（
 
 ```bash
 exitx 127
-# → stdout: 值块 + POSIX/shell command_not_found
+# → stdout: POSIX/shell command_not_found
 # → 退出码: 0
 ```
 
@@ -287,7 +293,7 @@ exitx --json 0xC0000005
 
 ```bash
 exitx --domain posix 1
-# → stdout: 值块 + POSIX/shell general_error（不含 Win32）
+# → stdout: POSIX/shell general_error（不含 Win32）
 # → 退出码: 0
 ```
 
@@ -295,7 +301,7 @@ exitx --domain posix 1
 
 ```bash
 LASTEXITCODE=1 exitx last
-# → stdout: 值块 + POSIX/shell general_error + Win32 ERROR_INVALID_FUNCTION（与 exitx 1 相同）
+# → stdout: POSIX/shell general_error + Win32 ERROR_INVALID_FUNCTION（与 exitx 1 相同）
 # → JSON command: last；result.input: "1"
 # → 退出码: 0
 ```
@@ -312,7 +318,7 @@ exitx last
 
 ```bash
 exitx run -- cmd /c exit 1
-# → stdout: 命令行 + 退出码 1 + 值块（与 exitx 1 相同）
+# → stdout: 退出码 1 和多种来源的含义
 # → 退出码: 0（解释成功；不透传 1）
 ```
 
@@ -359,7 +365,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -388,7 +394,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "run",
   "ok": true,
   "result": {
@@ -422,7 +428,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "exitx",
   "ok": false,
   "result": null,
@@ -478,37 +484,27 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
-| 人类轨 | 信号终止见 §2.1.4；`run` 正常退出时先命令行+退出码，再值块（hex / unsigned / signed）+ 按域列出 name 与 meaning；无匹配时写「未收录的常见码」；`-q` 时每行一个 name（无匹配则为 `unknown`） | `-v`/`-vv` 解析摘要；用法/输入错误 / `no_last` / `command_not_found`；`run` 时子进程 stdout/stderr |
+| 人类轨 | 信号终止见 §2.1.4。数字结果先列出名称、来源和含义，再给进制换算。无匹配时提示当前范围未收录；`-q` 时每行一个 name（无匹配则为 `unknown`） | `-v`/`-vv` 解析摘要；用法/输入错误 / `no_last` / `command_not_found`；`run` 时子进程 stdout/stderr |
 | `--json` | 单个 envelope | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内；`run` 时子进程 stdout/stderr |
 
 颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。人类轨 stdout 不用颜色（管道友好）。
 
-人类轨默认形态（示意，`exitx 0xC0000005`）：
+`exitx 0xC0000005` 的默认结果如下。
 
-```
-值：
-  0xC0000005
-  3221225477
-  -1073741819
-
-Windows NTSTATUS:
-  STATUS_ACCESS_VIOLATION
-    进程试图读写无效内存。
+```text
+0xC0000005  STATUS_ACCESS_VIOLATION（Windows NTSTATUS）  进程试图读写无效内存。
+有符号 -1073741819  无符号 3221225477
 ```
 
-`run` 人类轨在值块前增加（示意）：
+Windows 上 `exitx run -- cmd /c exit 1` 显示两种解释。
 
-```
-命令：cmd /c exit 1
-退出码：1
-
-值：
-  0x1
-  1
-  1
+```text
+退出码：1  general_error（POSIX/shell）  一般性错误（结果为否）。
+  ERROR_INVALID_FUNCTION（Windows Win32）  不正确的函数。
+十六进制 0x1
 ```
 
-码 `1` 缺省可同时列出 POSIX/shell 与 Windows Win32 两块。`--domain posix 1`、`--domain posix last`（`LASTEXITCODE=1`）与 `--domain posix run -- cmd /c exit 1` 只输出 POSIX/shell 块。有匹配的域才输出对应块。
+`--domain posix 1`、`--domain posix last`（`LASTEXITCODE=1`）与 `--domain posix run -- cmd /c exit 1` 只输出 POSIX/shell 解释。
 
 ## 5. 平台与编码规则
 
@@ -574,8 +570,8 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/exitx     ./cmd/exitx
 | `win-x64` | `exitx.exe` |
 | `linux-x64` | `exitx` |
 
-- 源码版本 `0.5.0`。保留附注标签 `exitx-v0.4.1`，不覆盖 `exitx-v0.4.0`。
-- `-V/--version` 输出 `exitx 0.5.0`。
+- 源码版本 `0.6.0`。保留附注标签 `exitx-v0.4.1`，不覆盖 `exitx-v0.4.0`。
+- `-V/--version` 输出 `exitx 0.6.0`。
 - 项目位置：`xutils-go/cmd/exitx/` + `xutils-go/internal/exitx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 `LASTEXITCODE=1`、未设置、`run -- cmd /c exit 1`）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

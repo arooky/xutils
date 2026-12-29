@@ -85,7 +85,7 @@ func posixMatches(bits uint32) []Match {
 		return []Match{{
 			Domain:  DomainPOSIX,
 			Name:    name,
-			Meaning: fmt.Sprintf("被信号 %d（128+%d）终止。", n, n),
+			Meaning: fmt.Sprintf("按 Shell 约定可表示信号 %d（128+%d），仅凭数字无法确认。", n, n),
 		}}
 	}
 	return nil

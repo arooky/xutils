@@ -34,7 +34,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -85,7 +85,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(js), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Command != core.CommandLast || env.Version != "0.5.0" || !env.OK || env.Result == nil || env.Result.Input != "1" {
+		if env.Command != core.CommandLast || env.Version != "0.6.0" || !env.OK || env.Result == nil || env.Result.Input != "1" {
 			t.Fatalf("envelope=%+v", env)
 		}
 	})
@@ -122,7 +122,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitOK {
 			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
 		}
-		if !strings.Contains(out, "命令：") || !strings.Contains(out, "退出码：1") {
+		if strings.Contains(out, "命令：") || !strings.Contains(out, "退出码：1") {
 			t.Errorf("应含命令/退出码头：%q", out)
 		}
 		if !strings.Contains(out, "general_error") {
@@ -143,7 +143,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != core.CommandRun || env.Version != "0.5.0" || env.Error != nil || env.Result == nil {
+		if !env.OK || env.Command != core.CommandRun || env.Version != "0.6.0" || env.Error != nil || env.Result == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Code == nil || *env.Result.Code != 1 || env.Result.Input != "1" {

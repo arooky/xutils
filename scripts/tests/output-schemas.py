@@ -1079,6 +1079,11 @@ def contract(tool, executable, schemas, cwd):
         lookup = run("--json", "127")
         malformed(lookup, "matches", {})
         reject({**lookup, "command": "run"})
+        unknown = run("--json", "42")["result"]
+        check(unknown["matches"] == [] and unknown["value"]["hex"] == "0x2A", "未知码仍保留位模式")
+        windows_status = run("--json", "-1073741819")["result"]
+        check(windows_status["value"] == {"signed": -1073741819, "unsigned": 3221225477, "hex": "0xC0000005"}
+              and "signal" not in windows_status, "高位 Windows 状态应保留两种数值")
         env = {**os.environ, "LASTEXITCODE": "127"}
         last = run("--json", "last")
         check(last["command"] == "last" and last["result"] == lookup["result"], "按环境值解释相同退出码")
@@ -1089,6 +1094,9 @@ def contract(tool, executable, schemas, cwd):
         check(normal["command"] == "run" and normal["result"]["code"] == 143
               and normal["result"]["argv"] == list(child) and "signal" not in normal["result"],
               "主动退出 143 应保留原码")
+        matches = normal["result"]["matches"]
+        check(any(m["name"] == "SIGTERM" and "约定" in m["meaning"] for m in matches),
+              "数字匹配应说明按约定解释，避免与实际终止信号混淆")
         malformed(normal, "code", "143")
         if sys.platform.startswith("linux"):
             killed = run("--json", "run", "--", sys.executable, "-I", "-c",

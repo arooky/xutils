@@ -17,10 +17,10 @@ var catalog = []catalogEntry{
 	{126, DomainPOSIX, "command_not_executable", "找到命令但无法执行。"},
 	{127, DomainPOSIX, "command_not_found", "命令未找到。"},
 	{128, DomainPOSIX, "invalid_exit_argument", "无效的 exit 参数。"},
-	{130, DomainPOSIX, "SIGINT", "被 SIGINT（Ctrl+C，信号 2）终止。"},
-	{137, DomainPOSIX, "SIGKILL", "被 SIGKILL（信号 9）终止。"},
-	{139, DomainPOSIX, "SIGSEGV", "被 SIGSEGV（信号 11）终止。"},
-	{143, DomainPOSIX, "SIGTERM", "被 SIGTERM（信号 15）终止。"},
+	{130, DomainPOSIX, "SIGINT", "按 Shell 约定可表示 SIGINT（Ctrl+C，信号 2），仅凭数字无法确认。"},
+	{137, DomainPOSIX, "SIGKILL", "按 Shell 约定可表示 SIGKILL（信号 9），仅凭数字无法确认。"},
+	{139, DomainPOSIX, "SIGSEGV", "按 Shell 约定可表示 SIGSEGV（信号 11），仅凭数字无法确认。"},
+	{143, DomainPOSIX, "SIGTERM", "按 Shell 约定可表示 SIGTERM（信号 15），仅凭数字无法确认。"},
 	{255, DomainPOSIX, "out_of_range", "退出码超出范围（常为 -1 截断为 8 位）。"},
 
 	// Win32（一小撮；9009 是 cmd.exe 惯例，不是 winerror.h 官方码）

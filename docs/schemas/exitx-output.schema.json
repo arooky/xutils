@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:exitx:output:0.5.0",
-  "title": "exitx 0.5.0 退出状态解释",
+  "$id": "urn:xutils:exitx:output:0.6.0",
+  "title": "exitx 0.6.0 退出状态解释",
   "description": "每次解释输出一个对象。run 的数字退出状态和 Unix 终止信号互斥。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "exitx"},
-    "version": {"const": "0.5.0"},
+    "version": {"const": "0.6.0"},
     "command": {"enum": ["exitx", "last", "run"]},
     "ok": {"type": "boolean"},
     "result": {},

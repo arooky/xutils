@@ -478,11 +478,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## exitx
 
-- **[0.5.0](docs/tools/exitx.md#v050-识别-unix-子进程的终止信号)** Unix 下，`run` 可以区分子进程主动返回退出码和收到终止信号。脚本请先检查 `result.signal`，有信号时不再依赖 `result.code`。数字查询、`last` 和 `run` 各自提供对应的 JSON 结构。
+- **[0.6.0](docs/tools/exitx.md#v060-区分惯例与实际信号)** 优先解释状态含义与来源，区分退出码惯例和直接观察到的终止信号。
 
 <details>
-<summary>exitx 的较早版本（2 条）</summary>
+<summary>exitx 的较早版本（3 条）</summary>
 
+- **[0.5.0](docs/tools/exitx.md#v050-识别-unix-子进程的终止信号)** Unix 下，`run` 可以区分子进程主动返回退出码和收到终止信号。脚本请先检查 `result.signal`，有信号时不再依赖 `result.code`。数字查询、`last` 和 `run` 各自提供对应的 JSON 结构。
 - **0.4.3** 首例用 127 演示如何解释退出状态，区分被查询的值和本次查询的退出码。
 - **0.4.2** 结果、帮助、版本或诊断首次写入失败或写入不完整时停止。原成功状态改为 1，已有非零状态和 Unix SIGPIPE 不变。子进程的标准输出和标准错误仍转到调用方标准错误。解释范围不涵盖所有系统错误码。
 

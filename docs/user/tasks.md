@@ -49,7 +49,7 @@
 | [量一次运行需要多久](tools/timex.md) | `timex -- git --version` | 用 `--` 分隔被测命令。加 `--json` 后子进程输出转到 stderr |
 | [等文件出现后继续](tools/waitx.md) | `waitx --timeout 2s file ready.txt` | 空文件也算存在。等待写入内容加 `--non-empty`，超时返回 124 |
 | [让偶发失败的操作再试一次](tools/retryx.md) | `retryx --max-attempts 2 -- git --version` | 默认首次返回 0 即停。设了判定规则时以 retryx 退出码为准，只重试可安全重复的操作 |
-| [解释退出码](tools/exitx.md) | `exitx 124` | 查看常见含义，最终以原程序的约定为准 |
+| [解释退出码](tools/exitx.md) | `exitx 127` | 数字只能提示惯例。要确认 Unix 直接子进程是否由信号终止，用 `exitx run` 观察该次执行 |
 
 ## Git 查询
 

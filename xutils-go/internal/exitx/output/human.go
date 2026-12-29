@@ -3,7 +3,7 @@ package output
 import (
 	"fmt"
 	"io"
-	"strconv"
+	"runtime"
 	"strings"
 
 	"github.com/xutils/xutils-go/internal/exitx/core"
@@ -56,7 +56,7 @@ func FormatResult(report *core.ExplainReport, quiet bool) string {
 		if quiet {
 			return signal.Name
 		}
-		return fmt.Sprintf("命令：%s\n终止信号：%s（%d）", strings.Join(report.Argv, " "), signal.Name, signal.Number)
+		return fmt.Sprintf("终止信号：%s（%d），来自直接子进程的等待状态。", signal.Name, signal.Number)
 	}
 	if quiet {
 		if len(report.Matches) == 0 {
@@ -70,56 +70,53 @@ func FormatResult(report *core.ExplainReport, quiet bool) string {
 	}
 
 	var b strings.Builder
-	if report.Argv != nil || report.Code != nil {
-		b.WriteString("命令：")
-		b.WriteString(strings.Join(report.Argv, " "))
-		b.WriteByte('\n')
-		b.WriteString("退出码：")
-		if report.Code != nil {
-			b.WriteString(strconv.Itoa(*report.Code))
+	v := report.Value
+	hexInput := strings.HasPrefix(report.Input, "0x") || strings.HasPrefix(report.Input, "0X")
+	if report.Code != nil {
+		// Windows 只能取得状态值，不能据此断言子进程自行退出。
+		if runtime.GOOS != "windows" {
+			b.WriteString("正常退出，")
 		}
-		b.WriteString("\n\n")
+		fmt.Fprintf(&b, "退出码：%d", *report.Code)
+	} else if hexInput {
+		b.WriteString(v.Hex)
+	} else {
+		b.WriteString(report.Input)
 	}
-	b.WriteString("值：\n")
-	b.WriteString("  ")
-	b.WriteString(report.Value.Hex)
-	b.WriteByte('\n')
-	b.WriteString("  ")
-	b.WriteString(strconv.FormatUint(uint64(report.Value.Unsigned), 10))
-	b.WriteByte('\n')
-	b.WriteString("  ")
-	b.WriteString(strconv.FormatInt(int64(report.Value.Signed), 10))
-
-	writeDomain := func(title, domain string) {
-		var hits []core.Match
-		for _, m := range report.Matches {
-			if m.Domain == domain {
-				hits = append(hits, m)
-			}
-		}
-		if len(hits) == 0 {
-			return
-		}
-		b.WriteString("\n\n")
-		b.WriteString(title)
-		b.WriteByte('\n')
-		for _, m := range hits {
-			b.WriteString("  ")
-			b.WriteString(m.Name)
-			b.WriteByte('\n')
-			b.WriteString("    ")
-			b.WriteString(m.Meaning)
-		}
-	}
-	writeDomain("POSIX/shell:", core.DomainPOSIX)
-	writeDomain("Windows Win32:", core.DomainWin32)
-	writeDomain("Windows NTSTATUS:", core.DomainNTStatus)
-	writeDomain("errno:", core.DomainErrno)
-
 	if len(report.Matches) == 0 {
-		b.WriteString("\n\n未收录的常见码。")
+		b.WriteString("  当前范围未收录。")
+	}
+	for i, m := range report.Matches {
+		if i != 0 {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "  %s（%s）  %s", m.Name, domainLabel(m.Domain), m.Meaning)
+	}
+	if v.Signed < 0 {
+		b.WriteByte('\n')
+		if !hexInput {
+			fmt.Fprintf(&b, "%s  ", v.Hex)
+		}
+		fmt.Fprintf(&b, "有符号 %d  无符号 %d", v.Signed, v.Unsigned)
+	} else if hexInput {
+		fmt.Fprintf(&b, "\n十进制 %d", v.Unsigned)
+	} else {
+		fmt.Fprintf(&b, "\n十六进制 %s", v.Hex)
 	}
 	return b.String()
+}
+
+func domainLabel(domain string) string {
+	switch domain {
+	case core.DomainPOSIX:
+		return "POSIX/shell"
+	case core.DomainWin32:
+		return "Windows Win32"
+	case core.DomainNTStatus:
+		return "Windows NTSTATUS"
+	default:
+		return domain
+	}
 }
 
 // FormatError 带 exitx: 前缀的错误行。
