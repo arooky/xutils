@@ -77,6 +77,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 		}
 	}
 	before, names := mustRead(t, left), varsDirectoryNames(t, dir)
+	preview := filepath.Join(dir, "new.json")
 	modes := []struct {
 		name    string
 		flags   []string
@@ -99,7 +100,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				wantExit := 1
 				switch command {
 				case "snapshot":
-					args = append(args, "--dry-run", left)
+					args = append(args, "--dry-run", preview)
 					wantExit = 0
 				case "diff":
 					args = append(args, left, right)
@@ -112,7 +113,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				}
 				if mode.json {
 					env := decodeEnvelope(t, out)
-					if env.Command != command || env.Version != "0.11.2" || env.OK != (wantExit == 0) || env.Result == nil {
+					if env.Command != command || env.Version != "0.12.0" || env.OK != (wantExit == 0) || env.Result == nil {
 						t.Fatalf("envelope=%+v", env)
 					}
 					if wantExit == 1 && (env.Error == nil || env.Error.Code != core.CodeNotIdentical) {
@@ -121,7 +122,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 					switch command {
 					case "snapshot":
 						rep := varsDecodeSnapshot(t, out)
-						if rep.Written || !rep.DryRun || rep.EnvTotal != 22 || rep.EnvSet != 6 || rep.File != left || rep.Snapshot.Schema != "driftx.snapshot.v1" || !slices.Equal(rep.Scope, []string{"env"}) {
+						if rep.Written || !rep.DryRun || rep.EnvTotal != 22 || rep.EnvSet != 6 || rep.File != preview || rep.Snapshot.Schema != "driftx.snapshot.v1" || !slices.Equal(rep.Scope, []string{"env"}) {
 							t.Fatalf("snapshot=%+v", rep)
 						}
 					case "diff", "check":
@@ -149,9 +150,9 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				} else {
 					var want string
 					if command == "snapshot" {
-						want = "file     " + left + "\nwritten  false\nos       linux\npath     0\ntools    0/0 found\nenv      6/22 set\n"
+						want = "file     " + preview + "\nwritten  false\nos       linux\npath     0\ntools    0/0 found\nenv      6/22 set\n"
 						if mode.quiet {
-							want = left + "\n"
+							want = preview + "\n"
 						}
 					} else if mode.quiet {
 						want = "env CustomChanged\nenv CustomGone\nenv CustomAdded\n"
@@ -287,21 +288,24 @@ func TestVarsHelpExamples10And11Contract(t *testing.T) {
 		return lookup(name)
 	}
 	t.Run("example10_snapshot_scope_env_vars_file", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		varsWriteFixture(t, "vars.txt", mustRead(t, vars))
 		args := []string{"snapshot", "--scope", "env", "--vars-file", "vars.txt", "env.json"}
 		out, errb, exit := runCLIWith(p, args...)
 		if exit != 0 || errb != "" || !strings.Contains(out, "file     env.json") || !strings.Contains(out, "env      3/17 set") {
 			t.Fatalf("example10 human exit=%d stdout=%q stderr=%q", exit, out, errb)
 		}
-		doc, e := core.ReadDocument(base)
+		doc, e := core.ReadDocument("env.json")
 		if e != nil || len(doc.Env) != 17 || doc.Env[16].Name != "Custom" || doc.Env[16].Value == nil || *doc.Env[16].Value != "synthetic-example-value" || len(doc.Path) != 0 || len(doc.Tools) != 0 {
 			t.Fatalf("example10 document=%+v error=%v", doc, e)
 		}
+		args[len(args)-1] = "second.json"
 		out, _, exit = runCLIWith(p, append([]string{"--json"}, args...)...)
 		if exit != 0 {
 			t.Fatalf("example10 JSON exit=%d output=%s", exit, out)
 		}
 		rep := varsDecodeSnapshot(t, out)
-		if !rep.Written || rep.EnvTotal != 17 || rep.EnvSet != 3 || rep.File != "env.json" {
+		if !rep.Written || rep.EnvTotal != 17 || rep.EnvSet != 3 || rep.File != "second.json" {
 			t.Fatalf("example10 JSON=%+v", rep)
 		}
 	})

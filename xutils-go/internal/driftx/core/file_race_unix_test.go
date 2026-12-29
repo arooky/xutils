@@ -33,7 +33,7 @@ func TestFileSwapToFIFOIsBounded(t *testing.T) {
 		statPath = swap
 		lstatPath = swap
 		if kind == "write" {
-			if err := ensureWritableFile(p); !errors.Is(err, errNotRegularFile) {
+			if err := writeSnapshotBytes(p, []byte("must-not-write")); !errors.Is(err, errSnapshotConflict) {
 				t.Fatalf("应拒绝替换后的FIFO：%v", err)
 			}
 			return

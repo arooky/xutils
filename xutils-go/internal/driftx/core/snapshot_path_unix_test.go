@@ -5,7 +5,6 @@ package core
 import (
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -18,7 +17,6 @@ func TestSnapshotOperandThroughLink(t *testing.T) {
 		{"existing", "jump/../plain", "plain"},
 		{"create", "jump/../plain", "plain"},
 		{"backslash", "jump/../snap", "file\\name"},
-		{"replace-error", "jump/../plain", "plain"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -44,36 +42,15 @@ func TestSnapshotOperandThroughLink(t *testing.T) {
 			if tc.name == "absolute" {
 				operand = root + "/" + operand
 			}
-			real, err := os.Stat("实际")
-			if err != nil {
-				t.Fatal(err)
-			}
-			orig := replaceSnapshot
-			t.Cleanup(func() { replaceSnapshot = orig })
-			injected := errors.New("模拟替换失败")
-			replaceSnapshot = func(tmp, path string) error {
-				parent, _ := filepath.Split(tmp)
-				if parent == "" {
-					parent = "."
+			want := "old"
+			err := writeSnapshotBytes(operand, []byte("new"))
+			if tc.name == "create" {
+				if err != nil {
+					t.Fatal(err)
 				}
-				info, err := os.Stat(parent)
-				if err != nil || !os.SameFile(real, info) {
-					t.Errorf("临时文件 %q 未放在实际父目录：%v", tmp, err)
-				}
-				if tc.name == "replace-error" {
-					return injected
-				}
-				return orig(tmp, path)
-			}
-			want := "new"
-			err = writeSnapshotBytes(operand, []byte(want))
-			if tc.name == "replace-error" {
-				if !errors.Is(err, injected) {
-					t.Fatalf("期望替换失败，得到 %v", err)
-				}
-				want = "old"
-			} else if err != nil {
-				t.Fatal(err)
+				want = "new"
+			} else if !errors.Is(err, errSnapshotConflict) {
+				t.Fatalf("应保留真实目录中的条目：%v", err)
 			}
 			for name, expected := range map[string]string{dest: want, operand: want, tc.target: "other"} {
 				if got, err := os.ReadFile(name); err != nil || string(got) != expected {
@@ -102,8 +79,8 @@ func TestSnapshotOperandInvalidParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, code string }{
-		{"jump/../broken", CodeNotFound},
-		{"jump/../cycle", CodeInvalidPath},
+		{"jump/../broken", CodeSnapshotConflict},
+		{"jump/../cycle", CodeSnapshotConflict},
 		{"data/../data", CodeInvalidPath},
 		{"absent/../data", CodeNotFound},
 	} {

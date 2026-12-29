@@ -137,4 +137,4 @@ driftx snapshot --scope env --env-state-only --vars-file vars.txt state.json
 driftx check --use-snapshot-scope state.json
 ```
 
-前两条分别检查文件与进程。最后一条可在稍后执行。状态快照还会核对默认变量，忽略非空值之间的变化。文件名和变量名仍可见。
+前两条分别检查文件与进程。`state.json` 必须是新文件名。若要更新基线，请另存到新路径，成功后再用 `check` 读取新快照。状态快照还会核对默认变量，忽略非空值之间的变化。文件名和变量名仍可见。

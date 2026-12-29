@@ -16,7 +16,7 @@ func TestActualOSBrokenPipeEveryOutputBranch(t *testing.T) {
 	h.run(0, "snapshot", "--scope", "path", "env.json")
 	h.run(0, "snapshot", "--scope", "path", "before.json")
 	h.run(0, "snapshot", "--scope", "path", "after.json")
-	cases := [][]string{{"--help"}, {"snapshot", "target", "--help"}, {"diff", "left", "right", "--help"}, {"check", "base", "--help"}, {"--version"}, {"--completion", "bash"}, {"--completion", "zsh"}, {"--completion", "pwsh"}, {"--json", "--unknown"}, {"--json", "unknown"}, {"--json", "diff", "missing", "after.json"}, {"snapshot", "--scope", "path", "--dry-run", "env.json"}, {"snapshot", "--scope", "path", "--dry-run", "--json", "env.json"}, {"snapshot", "--scope", "path", "--dry-run", "-q", "env.json"}, {"diff", "--scope", "path", "before.json", "after.json"}, {"diff", "--json", "before.json", "after.json"}, {"check", "--scope", "path", "env.json"}, {"check", "--scope", "path", "--json", "env.json"}}
+	cases := [][]string{{"--help"}, {"snapshot", "target", "--help"}, {"diff", "left", "right", "--help"}, {"check", "base", "--help"}, {"--version"}, {"--completion", "bash"}, {"--completion", "zsh"}, {"--completion", "pwsh"}, {"--json", "--unknown"}, {"--json", "unknown"}, {"--json", "diff", "missing", "after.json"}, {"snapshot", "--scope", "path", "--dry-run", "new.json"}, {"snapshot", "--scope", "path", "--dry-run", "--json", "new.json"}, {"snapshot", "--scope", "path", "--dry-run", "-q", "new.json"}, {"diff", "--scope", "path", "before.json", "after.json"}, {"diff", "--json", "before.json", "after.json"}, {"check", "--scope", "path", "env.json"}, {"check", "--scope", "path", "--json", "env.json"}}
 	for i, args := range cases {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
 			read, write, e := os.Pipe()

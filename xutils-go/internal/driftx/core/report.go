@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.11.2"
+	Version  = "0.12.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
@@ -26,6 +26,7 @@ const (
 const (
 	CodeUsageError       = "usage_error"
 	CodeInvalidPath      = "invalid_path"
+	CodeSnapshotConflict = "snapshot_conflict"
 	CodeNotAFile         = "not_a_file"
 	CodeInvalidSnapshot  = "invalid_snapshot"
 	CodeNotFound         = "not_found"

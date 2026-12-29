@@ -1,14 +1,22 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.11.2 快照实际写入目录 · 技术栈：Go · 版本目标：0.11.2
+> 状态：v0.12.0 快照只新建文件 · 技术栈：Go · 版本目标：0.12.0
+
+## v0.12.0 保留已有快照与链接
+
+保存一份可供 `check` 使用的基线时，`driftx snapshot paths.json` 成功后给出文件名、写入状态和采集摘要。重复执行或指定末端链接时，预览和写入均拒绝该路径，返回 3 和 `snapshot_conflict`，提示另选文件名。依赖覆盖的脚本应为每次采集分配新路径，保存成功后再切换基线。已有 v1、v2 快照和读取行为保持兼容。
+
+对照 Go 1.27.5 的 `src/os/file.go`，`O_CREATE | O_EXCL` 要求目标不存在，而 `Rename` 可以替换已有文件。直接独占创建最终文件会让读取者看到未写完的快照。先写同目录临时文件并刷盘、关闭，再由禁止覆盖的系统调用发布，兼顾完整可读和保留旧文件。选择新文件名比覆盖后尝试还原更容易保留两次采集的证据，本版不提供覆盖开关。
+
+如果目标硬链接已经创建，清理草稿时却出错，错误消息会明确提示快照已保存并给出临时路径。先核对结果，不再按临时名自动删除或重试发布。
 
 ## v0.11.2 快照实际写入目录
 
-在 Linux 私有目录中令 `jump` 指向 `real/sub`、`real/snap` 指向 `data.json`，并在当前目录和 `real` 下各准备一个 `data.json`。`readlink jump/../snap` 读出的链接文本相对 `real` 生效，`driftx snapshot --scope path jump/../snap` 应只更新 `real/data.json`。旧版在计算链接父目录和临时文件目录时先折叠了 `jump/..`，可能覆盖当前目录的同名文件。
+Linux 按原顺序访问目录组件。假设 `jump` 指向 `real/sub`，则 `jump/../snap` 在 `real` 中查找。若 `real/snap` 是链接，本版拒绝写入，既不跟随它，也不替换当前目录的同名文件。
 
-Unix 按原顺序访问目录组件。相对链接的目标从实际父目录继续查找，反斜杠是文件名字符。临时文件和最终替换使用同一目录前缀，不能按字面路径选取另一目录。缺失目录或悬空链接返回 4，普通文件作为中间目录返回 3。Windows 使用既有系统路径规则。
+临时文件与最终路径使用同一父目录前缀，保留 Unix 的反斜杠文件名。Windows 使用系统路径规则。调用者应控制父目录，本工具不锁定其他进程对父目录或中间链接的修改。
 
-写入临时文件、刷盘、关闭后，在请求替换前再次检查取消。此时已收到取消就删除本次临时文件并保存原快照。替换已经提交后不回滚。路径中的目录和链接应由调用者控制，本工具不锁住其他进程的目录更名和链接修改。
+写入临时文件、刷盘、关闭后，在发布前再次检查取消。收到取消时清理本次临时文件，发布成功后不回滚。
 
 ## 0.11.1 校验显式传入的工具清单路径
 
@@ -53,7 +61,7 @@ Unix 按原顺序访问目录组件。相对链接的目标从实际父目录继
 
 ## v0.8.1 日常使用
 
-根帮助首例为 `driftx snapshot --scope path env.json`。在新建的私有空目录里保存 PATH 快照。已有同名文件将被替换，路径可能包含个人信息。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
+根帮助首例为 `driftx snapshot --scope path env.json`。在新建的私有空目录里保存 PATH 快照。已有同名文件时需要改名，路径可能包含个人信息。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## 0.8.0 比较可信度与 PATH
 
@@ -87,7 +95,7 @@ snapshot、diff 和 check 均接受以下两个独立布尔开关。
 
 两项常用任务：保存当前选定范围的环境快照；用 diff/check 判断两份快照或当前环境是否发生变化。保留原命令、位置参数、JSON 字段/顺序、变量原值和检查类0/1。新增独立管理选项 `--completion bash|zsh|pwsh`，只输出脚本；与业务/管理选项或位置参数冲突退出2。根帮助引导任务，snapshot/diff/check 各自提供相关选项、至少两条实跑示例及恢复提示。stdin 与多目标仍按原命令面。
 
-先复现安全违约：Windows覆盖受限快照，临时文件与最终文件不得扩大原目标DACL；创建临时文件时传入显式受保护的目标DACL，不能写完后补ACL。新文件仍系统默认DACL，Unix仍0644受umask影响。Unix使用非阻塞打开并对已打开句柄验证普通文件，防止stat后交换FIFO造成阻塞；保留原有指向普通文件的链接。
+Windows 新文件沿用父目录的默认 DACL，Unix 按 `0644` 和 umask 创建。已有目标的权限和内容都应原样保留。读取时在支持的系统上以非阻塞方式打开并复查句柄类型，避免路径检查后被换成 FIFO 而卡住。
 
 版本探测总时限覆盖直接进程、子孙与管道排空。独立Unix进程组/Windows Job限定本次拥有的树；Windows挂起创建、先入Job再恢复，失败先终止尚未执行的子进程。超时终止拥有的树、关闭泄漏管道兜底，仍version=null并沿用警告与成功采集语义。辅助探测不能成为持久后台服务入口；取消细节依据实证和规范确定，不暗改其他工具正常结束契约。
 
@@ -161,7 +169,7 @@ verify 只读验证项目环境要求，检查工具、可选版本、变量状�
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 写摘要（snapshot：主机名与时间；diff：变更的左右值） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
-| `--dry-run` | **仅 snapshot**：采集但不写文件。与 `diff` / `check` 同现时忽略（二者都不修改系统状态；check 本身也不落盘） |
+| `--dry-run` | **仅 snapshot**：检查目标名，成功时采集但不写文件。与 `diff` / `check` 同现时忽略（二者都不修改系统状态；check 本身也不落盘） |
 | `--scope <token>` | **snapshot、diff 与 check**：采集/比较范围，取值 `path` / `tools` / `env`（§2.1.1） |
 | `--env-state-only` | 仅记录或比较环境变量的名称和状态，显式指定须包含 env 范围，见 §4.6 |
 | `--native-path` | 采集和比较 PATH 时使用上文原生规则 |
@@ -171,7 +179,7 @@ verify 只读验证项目环境要求，检查工具、可选版本、变量状�
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.11.2` |
+| `-V, --version` | 版本，输出 `driftx 0.12.0` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -309,17 +317,11 @@ driftx snapshot --scope env --vars-file vars.txt env.json
 
 - `<file>` 必需；恰好一个路径。Windows 上同时接受 `/` 与 `\`。
 - 单独 `-`、空串、仅空白 → `error.code="invalid_path"`，退出码 **3**（本版不从 stdin 写快照）。
-- 路径指向已有目录，或跟随链接后不是普通文件（FIFO、设备、指向它们的符号链接）→ `error.code="not_a_file"`，退出码 **3**。不打开该路径。
-- 父目录不存在 → `error.code="not_found"`，退出码 **4**。
-- 无权写入 → `error.code="permission_denied"`，退出码 **5**。
-- 已有普通文件：**覆盖**（不交互）。覆盖是 I/O。先解析实际写入目标，在该目标所在目录创建临时文件，把完整 JSON 写入、`Sync`、关闭后，再原子替换该目标。Windows 使用 `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）；其他平台使用同目录 `rename`。替换之前的任何失败，以及替换本身失败，都必须保留目标原字节并删除本次临时文件。禁止先删除旧目标再重试替换。只读目标仍为 `permission_denied`（退出码 5），不替换。
-- **新文件**（请求路径不存在，且该路径不是已存在的符号链接）：临时文件模式 `0644`，受 umask 影响。创建后不再 chmod 抬高权限。
-- **已有普通文件的权限**：临时文件在写入任何快照字节之前，权限位（`mode & 0777`）不得宽于该文件。以目标权限位创建，并在写入前 chmod 到该权限位（抵消 umask 清位；不会在文件已含数据后才放宽）。替换后目标权限位与覆盖前相同。不复制 setuid / setgid / sticky。`0600` 不得变成 `0644`。Windows 覆盖时在创建临时文件时绑定已有目标的受保护 DACL，避免引入更宽的父目录继承权限。新文件使用默认 DACL。
-- **文件符号链接**（含相对链接与链接链）：跟随到最终非符号链接。相对目标相对于链接所在目录的物理目录解析（先解析父目录里的符号链接），不相对于进程工作目录。Unix 将请求路径和链接目标中的 `..` 留给系统按顺序解析，Windows 继续显式解析链接目标的目录部分。最终文件缺失仍是断链。临时文件建在最终普通文件所在目录，原子替换的是该文件；原始链接节点与链接文本保持不变。链接链逐级跟随，最多 40 跳。成环或超过上限则失败，退出码 **3**（`invalid_path`），不修改链上任何节点，不创建临时文件。
-- **断链**：链上某一跳的目标不存在则失败，退出码 **4**（`not_found`）。不创建缺失目标，不把符号链接换成普通文件。
-- **目录**：请求路径经跟随（`stat`）后是目录，含指向目录的符号链接 → `not_a_file`，退出码 **3**。不删除目录，不替换链接。下层写入在确认目标是目录时直接失败，不创建临时文件、不删除目录。
-- **非普通文件**：请求路径经跟随（`stat`）后不是普通文件（FIFO、字符设备、套接字，含指向它们的符号链接）→ `not_a_file`，退出码 **3**。不打开该路径，不创建临时文件，不修改 FIFO 或链接。目标不存在时仍按新普通文件创建。
-- `--dry-run`：仍采集并出报告，`written=false`，不创建/不覆盖文件。
+- 在参数和清单校验后、环境采集和版本探测前，用 `Lstat` 检查最后一个分量。已有普通文件（含硬链接、只读文件）或任何末端符号链接（含链、环、断链）返回 `snapshot_conflict` 和退出码 **3**。不读取旧文件，也不解析末端链接。
+- 已有目录、FIFO、设备和套接字返回 `not_a_file` 和退出码 **3**，不打开该路径。
+- `--dry-run` 通过检查后正常采集并报告 `written=false`。不创建文件，不保留名字，不保证实际可写。
+- 实际写入重新检查目标名。父目录不存在返回 `not_found` 和退出码 **4**，无权创建文件返回 `permission_denied` 和退出码 **5**。
+- 在目标同目录独占创建临时文件，Unix 采用 `0644` 并受 umask 约束，Windows 采用系统默认 DACL。完整写入、`Sync` 和关闭成功后，Linux 优先使用 `renameat2(RENAME_NOREPLACE)`。若返回 `EINVAL`、`ENOSYS` 或 `EOPNOTSUPP`，尝试为同目录临时文件创建目标硬链接，成功后移除本次临时名。Windows 使用 `MoveFileExW(MOVEFILE_WRITE_THROUGH)`，不请求替换。预检与发布之间其他进程占用名字也不能覆盖。失败时清理本次临时文件，系统报告已存在时映射到 `snapshot_conflict`。文件系统不支持安全发布时返回错误，禁止降级到覆盖式重命名。
 - 缺少 `<file>`、多余位置参数、未知 flag、未知子命令、非法 `--scope`、显式 `--env-state-only` 但不含 env、`--tools-file` / `--vars-file` 缺值 → 退出码 **2**。
 - `--tools-file` / `--vars-file` 指向的清单不存在 → 退出码 **4**（先于采集与写快照）。vars-file 内容/上限无效、非普通文件、权限与其他读失败按 §2.1.4 返回 **3 / 4 / 5**；`--dry-run` 或关闭 env 也不跳过清单校验。
 - 采集本身：某个工具未找到、某个变量未设置、某个版本探测失败 **不是失败**，记入文档后退出 **0**。
@@ -485,7 +487,7 @@ PATH：`LookupEnv("PATH")` 后按 `os.PathListSeparator` 硬拆（Windows `;`，
 | 0 | 成功 / 结果为是 | snapshot 已采集（dry-run 未写盘也算成功；个别工具版本探测失败仍算成功）；diff / check 无差异，verify 全部满足 |
 | 1 | 一般性失败 / 结果为否 | diff/check 有差异或 verify 未满足（完整 result）；本工具stdout输出失败（stderr诊断） |
 | 2 | 用法错误 | 未知子命令、未知 flag、缺参数、多余参数、非法 `--scope`、显式 `--env-state-only` 但不含 env、`--tools-file` / `--vars-file` 缺值 |
-| 3 | 输入无效 | 空路径（含显式空 vars-file）、`-`、非普通文件、非法 JSON、错误 schema、非法项目规则；vars-file 编码/BOM/名称/PATH/上限无效或其他读取失败（§2.1.4） |
+| 3 | 输入无效 | 快照输出名冲突、空路径（含显式空 vars-file）、`-`、非普通文件、非法 JSON、错误 schema、非法项目规则；vars-file 编码/BOM/名称/PATH/上限无效或其他读取失败（§2.1.4） |
 | 4 | 资源不存在 | 要求文件、快照或基线、父目录或不存在的 `--tools-file` / `--vars-file` |
 | 5 | 权限不足 | 读/写被拒绝（含 tools-file / vars-file） |
 | 10-63 | 暂无占用 | 预留 |
@@ -506,7 +508,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -542,7 +544,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -579,7 +581,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "command": "check",
   "ok": false,
   "result": {
@@ -622,15 +624,16 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 
 ### 4.3 错误码（error.code）
 
-`usage_error` · `invalid_path` · `not_a_file` · `invalid_snapshot` · `not_found` · `permission_denied` · `not_identical` · `invalid_requirements` · `requirements_not_met`
+`usage_error` · `invalid_path` · `snapshot_conflict` · `not_a_file` · `invalid_snapshot` · `not_found` · `permission_denied` · `not_identical` · `invalid_requirements` · `requirements_not_met`
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
 | `usage_error` | 2 | 未知子命令 / 未知 flag / 缺参 / 多余参数 / 非法 `--scope` / 显式 `--env-state-only` 但不含 env / `--tools-file` 或 `--vars-file` 缺值 |
 | `invalid_path` | 3 | 空路径、仅空白、单独 `-`；`--tools-file` 空/`-`/非法 UTF-8；`--vars-file` 显式空路径、非法 UTF-8/BOM/名称/赋值/行内注释、PATH 任意大小写、原始字节或有效行超界 |
-| `not_a_file` | 3 | 路径是目录或其他非普通文件（快照、基线、`--tools-file`、`--vars-file`；含 FIFO、设备、socket、指向它们的符号链接），打开前拒绝 |
+| `snapshot_conflict` | 3 | 快照输出名已被普通文件或链接占用，请换新路径 |
+| `not_a_file` | 3 | 目录或其他非普通文件，包括读取时跟随链接后遇到的 FIFO、设备和套接字 |
 | `invalid_snapshot` | 3 | 非法 JSON、错误 schema、缺字段；vars-file 其他读失败沿既有 mapFSError 映射 |
-| `not_found` | 4 | 要求文件、快照或基线、父目录或不存在的 `--tools-file` / `--vars-file`（含断链） |
+| `not_found` | 4 | 要求文件、输入快照、基线、清单或输出父目录不存在。读取时包含断链 |
 | `permission_denied` | 5 | 读/写权限不足（含 `--tools-file` / `--vars-file`） |
 | `invalid_requirements` | 3 | 要求文件格式、内容或大小不合要求 |
 | `requirements_not_met` | 1 | 至少一项不符合或无法确认（保留完整报告） |
@@ -742,8 +745,8 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` | `driftx` |
 
-- 当前版本 `0.11.2`，目标本地附注标签 `driftx-v0.11.2`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `driftx 0.11.2`。
+- 当前版本 `0.12.0`，目标本地附注标签 `driftx-v0.12.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `driftx 0.12.0`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含三条状态快照示例；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 
@@ -752,7 +755,7 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o d
 | 平台 | 必须运行的门禁 | 验证口径 |
 |------|----------------|----------|
 | Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.8.0` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
-| Linux / 普通用户 | 在临时 clone（含当前待验收提交）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与原子替换 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
+| Linux / 普通用户 | 在临时 clone（含当前待验收提交）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与禁止覆盖的发布操作 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
 | macOS / arm64 | 目标交叉编译可记录，运行验证尚未完成 | **macOS 未验**；交叉编译成功不代表运行通过 |
 
 Windows / Linux 的实际通过结论须以全量运行日志确认；未附运行证据时不得写成已通过，不能从设计或“本地交付”字样推断。
@@ -761,14 +764,14 @@ Windows / Linux 的实际通过结论须以全量运行日志确认；未附运�
 
 `internal/driftx/cli/binary_acceptance*_test.go` 补充进程级验收；普通全量测试独立构建待测程序，专项通过 `DRIFTX_ACCEPT_BINARY` 显式指定本次 `dist/driftx.exe`（Windows）或 `dist/driftx`（Linux）的绝对路径，再执行 `go test -count=1 -v ./internal/driftx/...`。该环境键仅由测试读取，不是产品选项。验收日志逐进程记录产物路径、参数、工作目录、期望与实际退出码，单个命令上限 5 秒；完整模块 test/vet 仍是独立必需门禁。
 
-所有产品子进程使用清空后的合成环境；假工具验证显式探测与冻结 argv。11 条帮助示例逐条执行，使用临时同名文件及匹配 scope 的前置快照。专项同时覆盖语法与原始字节/去重前行数上限、错误优先级、双轨与静默、schema/scope、Linux 普通用户的特殊文件拒绝和权限。可注入探针的既有测试负责证明唯一采集、精确查询顺序、失败零采集，以及 Sync/原子替换故障时旧字节与临时文件清理；进程测试验证实际产物行为，两者联合取证。
+所有产品子进程使用清空后的合成环境；假工具验证显式探测与冻结 argv。11 条帮助示例逐条执行，使用临时同名文件及匹配 scope 的前置快照。专项同时覆盖语法与原始字节/去重前行数上限、错误优先级、双轨与静默、schema/scope、Linux 普通用户的特殊文件拒绝和权限。可注入探针的既有测试负责证明唯一采集、精确查询顺序、失败零采集，以及 Sync/禁止覆盖的发布操作故障时旧字节与临时文件清理；进程测试验证实际产物行为，两者联合取证。
 
 ## 9. 实现与测试要点
 
 - 分层对齐 urlx：`cli` 装配 pflag / 颜色 / 调度；`core` 产出 `SnapshotReport` / `DiffReport` / `CheckReport`；`output` 只渲染。采集通过可注入 `Probe`（LookupEnv / LookPath / VersionOf / Now / Hostname / GOOS / 分隔符）；v0.6 只向现有 `CaptureConfig` 注入 `ExtraVars`，不枚举/修改环境，不按基线名字扩大查询。
 - PATH 拆分与路径规范化、`--scope` 解析、tools-file / vars-file 字节解析与有序去并为纯函数并单测；`LookupEnv`、`LookPath`、读清单、版本 spawn、写文件、时钟为 I/O。`--scope` 关闭 `tools` 或未 `--probe-version` 时测试探针不得被 spawn；关闭 env 不查询冻结或额外变量，仍校验显式 vars-file。`check` 在坏基线或任一清单失败时不得调用 `CaptureEx`。
-- Unix 上 FIFO、指向 FIFO 的符号链接与临时目录里的套接字，在 `diff` 两侧、`--tools-file`、`--vars-file`、snapshot 目标和 `check` 基线上须在打开前返回 `not_a_file`（退出码 3）；FIFO 仍是 FIFO，且没有残留临时文件。diff 自身不打开 vars-file，即使它是 FIFO/socket。字符设备用可注入的文件元数据验证，不打开、不扫描、不清理真实 `/dev`。用例放在 `t.TempDir()`，并加超时，避免回归时卡死。
-- 写快照是 I/O。覆盖测试须先放入旧字节：临时目录中正常覆盖后内容为新文档且无 `.driftx-*.tmp`；`Sync` 失败与替换失败（目标为目录）时旧字节或目录保留，临时文件不残留。相对文件链接与链接链只更新最终普通文件，链接文本不变；`s -> real/sub` 且 `link -> s/../t.json` 时新内容落在 `real/t.json`，字面 `./t.json` 不得被创建或覆盖。失败后链接与旧目标原字节都不变。断链不创建目标、不把链接换成普通文件。指向目录的链接保持 `not_a_file`，目录与链接都保留。Unix 上 `0600` 覆盖后仍为 `0600`，且替换前临时文件权限不宽于 `0600`；新文件与同目录按 `0644` 创建（受 umask）的权限一致。Windows 上可构造的文件链接须实跑。禁止把写盘当纯函数，禁止用真实秘密当夹具。
+- Unix 上，读取 FIFO、指向 FIFO 的链接、套接字都应在打开前拒绝。写入遇到末端链接时按 `snapshot_conflict` 处理。保留特殊文件，用合成元数据验证设备拒绝。
+- 核对同名二次保存、硬链接、相对和绝对链接、断链、成环链接、路径中目录链接与 `..`。已有文件的字节、权限和链接文本保持不变。注入 `Sync` 失败、取消，以及预检后才创建文件和链接的竞争者。确保不残留 `.driftx-*.tmp`，新文件可读回。
 - 命令级：进程内 `cli.RunWith` 注入完整合成 Probe，不把真实 PATH / 环境写成快照。需要真实子进程的版本夹具清空继承环境，只留启动所需白名单和合成变量。版本探测用 testdata 夹具覆盖成功首行 / stderr 首行 / 非零 / 超时。`--tools-file` 覆盖注释/空行/去重/缺文件/目录。
 - vars-file 解析单测：严格 UTF-8、开头单 BOM / 内部或重复 BOM 拒绝、LF / CRLF / CR、trim、空行 / 整行注释、纯 ASCII 名称、赋值 / 值 / 行内注释 / NUL / 非 ASCII 拒绝、PATH 全部大小写变体拒绝。原始 1,048,576 字节（含 BOM）与 4096 有效行的恰好上限 / 超一边界；重复冻结名或额外名仍计入去重前行数，空行 / 注释不计数。
 - vars-file 路径与 CLI 单测：未给 vs Changed 显式空（含 `--vars-file=`）、仅空白 / `-`、缺值 2、后值覆盖且不读取前文件、缺失 4、权限 5、目录 / 非普通文件打开前 `not_a_file` / 3、其他读失败沿 mapFSError 为 `invalid_snapshot` / 3。关闭 env 与 dry-run 仍读校验；diff 对空、缺失、坏内容、FIFO/socket 清单完全忽略且零清单读取。
@@ -777,7 +780,7 @@ Windows / Linux 的实际通过结论须以全量运行日志确认；未附运�
 - diff / check 复用现有有序并集，冻结优先、额外左再右、精确身份；默认人类轨只列变量名字与变化，默认 v1 比较的 JSON / verbose 保留原值。状态模式见 §4.6。无新选项时对照 v0.5 合成 golden，stdout/stderr/磁盘字节均不变（除 version）；默认 v1 不新增 metadata 或磁盘 scope。
 - `--help` 示例均有对应测试（临时目录 + 合成探针；示例 6 与 9 写 `extra.txt`；新增 10、11 预先写 `vars.txt`，11 的基线由 10 创建，覆盖相同 / 合成差异）。逗号分隔与重复 `--scope` 用单测覆盖；所有夹具禁止真实秘密。
 - 跨平台显式用例：Windows `/` `\` PATH 条目视为相同；Unix 冒号拆分；CRLF JSON 与 tools-file 可读，vars-file 三种换行；空值 vs 未设置，Windows 查询大小写语义 vs 精确键身份。
-- 门禁按 §8.1：Windows PowerShell 全量 test/vet/优化 build/smoke；Linux 普通用户临时 clone 全量运行及 FIFO/socket/权限/原子替换；macOS 未验，不将交叉编译当作实跑。
+- 门禁按 §8.1：Windows PowerShell 全量 test/vet/优化 build/smoke；Linux 普通用户临时 clone 全量运行及 FIFO/socket/权限/禁止覆盖的发布操作；macOS 未验，不将交叉编译当作实跑。
 - 交叉点（最小）：见 §7.2。
 
 ## 10. v0.4 范围冻结
@@ -796,8 +799,8 @@ check 固定参数 → 完整基线 → tools-file → vars-file → 唯一一�
 
 ## 13. 0.7 安全实现依据与实证
 
-微软[文件安全](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)说明默认新文件继承父目录DACL，[新对象安全描述符](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors-for-new-objects)说明SE_DACL_PROTECTED阻止继承。本实现通过CreateFile的SecurityAttributes在创建时绑定目标DACL，避免数据落盘前存在宽松窗口。沿用MoveFileEx原子替换，不引入ReplaceFile的部分失败契约。
+微软[文件安全](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)说明默认新文件继承父目录DACL，[新对象安全描述符](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors-for-new-objects)说明SE_DACL_PROTECTED阻止继承。新快照在受控目录中创建，已存在的快照不进入临时文件创建阶段。
 
-Go[os/exec](https://pkg.go.dev/os/exec)说明非文件Writer的Wait会等待复制管道；因此本版持有并排空管道，独立deadline负责关闭读端并终止拥有的组/Job，不把直接进程退出当成探测结束。Unix非阻塞打开后验证句柄类型，普通文件链接、UTF-8与原子替换契约保持。
+Go[os/exec](https://pkg.go.dev/os/exec)说明非文件Writer的Wait会等待复制管道；因此本版持有并排空管道，独立deadline负责关闭读端并终止拥有的组/Job，不把直接进程退出当成探测结束。Unix非阻塞打开后验证句柄类型，保留普通文件链接的读取行为。
 
 使用合成环境验证 Windows 写入后 DACL 不扩大、探测超时生效和 Linux 文件被换为 FIFO 时不会阻塞。取消测试只终止本次创建的子进程。

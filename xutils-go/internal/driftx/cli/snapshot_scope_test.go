@@ -127,9 +127,7 @@ func TestUseSnapshotScopePathModeAndEmptyToolList(t *testing.T) {
 			doc.NativePath = nil
 			doc.Path = []string{"/synth/a", "/synth/b"}
 		}
-		if e := core.WriteDocument("state", doc); e != nil {
-			t.Fatal(e)
-		}
+		writeSnap(t, "state", doc)
 		out, stderr, code := runCLIWith(p, "check", "--use-snapshot-scope", "--json", "--diagnostics", "state")
 		if code != 0 || stderr != "" || strings.Contains(out, "path_mode_unknown") != legacy {
 			t.Fatal(code, out, stderr)

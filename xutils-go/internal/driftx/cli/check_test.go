@@ -129,9 +129,7 @@ func TestCheckScopeAndNoInference(t *testing.T) {
 	if doc.Env[1].Name != "HOME" {
 		t.Fatalf("env[1]=%s", doc.Env[1].Name)
 	}
-	if err := core.WriteDocument(full, doc); err != nil {
-		t.Fatal(err)
-	}
+	writeSnap(t, full, doc)
 	if _, _, exit := runCLIWith(p, "check", "--scope", "path", full); exit != 0 {
 		t.Fatal("scope path 应忽略 env")
 	}
@@ -511,8 +509,13 @@ func envOnlyDoc(entry core.EnvEntry) *core.Document {
 
 func writeSnap(t *testing.T, path string, doc *core.Document) {
 	t.Helper()
-	if e := core.WriteDocument(path, doc); e != nil {
-		t.Fatal(e)
+	// 直接构造 check 夹具，允许同一用例改动基线内容。
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -563,7 +566,7 @@ func decodeEnvelope(t *testing.T, raw string) output.Envelope {
 func decodeCheck(t *testing.T, raw string, ok bool) core.CheckReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if env.OK != ok || env.Command != "check" || env.Version != "0.11.2" || env.Result == nil {
+	if env.OK != ok || env.Command != "check" || env.Version != "0.12.0" || env.Result == nil {
 		t.Fatalf("envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)

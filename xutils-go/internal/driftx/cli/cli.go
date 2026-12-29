@@ -198,6 +198,11 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		}
 		extraVars = names
 	}
+	if e := core.CheckSnapshotDestination(file); e != nil {
+		out.ExitCode = core.ExitCodeFor(e)
+		out.Err = e
+		return out
+	}
 	doc, warns := core.CaptureEx(probe, core.CaptureConfig{
 		EnvStateOnly: opts.EnvStateOnly,
 		Scope:        opts.Scope,

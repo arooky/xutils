@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 定期更新同一路径的环境快照 | [driftx 0.12.0](#driftx) 只新建快照，已有文件和末端链接都不能覆盖。先保存到新路径，成功后再切换基线。 |
 | 反复使用同一个运行目录 | [runx 0.12.0](#runx) 遇到已有记录或未完成标记时拒绝启动。请为每次运行分配新目录。 |
 | 再次转换已备份的文件 | [encx 0.14.0](#encx) 拒绝覆盖旧备份。先把它另存到扫描范围外，再用 `--backup --dry-run` 检查。 |
 | 使用 TCP 监听者的进程号 | [ownx 0.13.0](#ownx) 的 `-q` 去重并略过未确认项。读取 `listeners[].pid` 时先检查 `null`。 |
@@ -284,10 +285,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## driftx
 
-- **[0.11.2](docs/tools/driftx.md#v0112-快照实际写入目录)** 在 Linux 上用含目录链接和 `..` 的路径保存快照时，按真实目录解析末段相对链接，避免替换当前目录的同名文件。
+- **[0.12.0](docs/tools/driftx.md#v0120-保留已有快照与链接)** `snapshot` 遇到已有文件或文件链接时返回 3（`snapshot_conflict`），预演也会检查。实际保存时再次防止覆盖，保留旧文件、链接和链接目标。读取旧快照的方式不变。
 
 <details>
-<summary>driftx 的较早版本（8 条）</summary>
+<summary>driftx 的较早版本（9 条）</summary>
+
+- **[0.11.2](docs/tools/driftx.md#v0112-快照实际写入目录)** 在 Linux 上用含目录链接和 `..` 的路径保存快照时，按真实目录解析末段相对链接，避免替换当前目录的同名文件。
 
 - **[0.11.1](docs/tools/driftx.md#0111-校验显式传入的工具清单路径)** `snapshot` 和 `check` 现在会拒绝显式传入的空 `--tools-file` 路径，返回 3，保留原有快照。只检查默认名单时可省略该选项，实际存在的空文件仍可使用。
 - **0.11.0** `verify` 可核对项目声明的环境要求，区分条件不满足和检查失败。保留变量状态检查，修复超时后的进程清理。

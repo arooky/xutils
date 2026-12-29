@@ -1,5 +1,5 @@
 old = '0.7.0'
-version = "0.11.2"
+version = "0.12.0"
 occurrences = 7
 
 [[edit]]
@@ -7,6 +7,26 @@ at = 110
 remove = 1
 text = '''
             -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx snapshot --help' -and $r.StdOut -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }
+'''
+
+[[edit]]
+at = 153
+text = '''
+        $snapshotHash = (Get-FileHash -LiteralPath $snap -Algorithm SHA256).Hash
+        Invoke-Case @captureCase -Name '预览拒绝已有快照' -Expect 3 `
+            -CliArgs @('--json', 'snapshot', '--dry-run', $snap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -ceq 'snapshot_conflict' -and $null -eq $o.result -and
+                    (Get-FileHash -LiteralPath $snap -Algorithm SHA256).Hash -eq $snapshotHash
+            }
+        Invoke-Case @captureCase -Name '重复保存保留原快照' -Expect 3 `
+            -CliArgs @('snapshot', '--scope', 'path', $snap) `
+            -Validate { param($r)
+                $r.StdErr.Contains('新文件名') -and
+                    (Get-FileHash -LiteralPath $snap -Algorithm SHA256).Hash -eq $snapshotHash
+            }
+
 '''
 
 [[edit]]

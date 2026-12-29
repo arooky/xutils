@@ -17,10 +17,8 @@ func runExample(args ...string) (string, string, int) {
 
 // TestExampleContract 覆盖 --help 示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-
 	t.Run("example1_snapshot_env_json", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		out, errb, exit := runExample("snapshot", "env.json")
 		if exit != core.ExitOK {
 			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
@@ -50,6 +48,7 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example2_diff_before_after", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if _, _, exit := runExample("snapshot", "before.json"); exit != 0 {
 			t.Fatal(exit)
 		}
@@ -78,6 +77,7 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example3_snapshot_scope_path", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		out, errb, exit := runExample("snapshot", "--scope", "path", "env.json")
 		if exit != core.ExitOK {
 			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
@@ -99,6 +99,7 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example4_diff_scope_path", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if _, _, exit := runExample("snapshot", "before.json"); exit != 0 {
 			t.Fatal(exit)
 		}
@@ -112,9 +113,7 @@ func TestExampleContract(t *testing.T) {
 		if len(doc.Env) > 0 {
 			doc.Env[0].Set = !doc.Env[0].Set
 		}
-		if e := core.WriteDocument("after.json", doc); e != nil {
-			t.Fatal(e)
-		}
+		writeSnap(t, "after.json", doc)
 		out, errb, exit := runExample("diff", "--scope", "path", "before.json", "after.json")
 		if exit != core.ExitOK {
 			t.Fatalf("只比较 PATH 应忽略 env 差异：exit=%d out=%q err=%q", exit, out, errb)
@@ -125,6 +124,7 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example5_snapshot_probe_version", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		out, errb, exit := runExample("snapshot", "--scope", "tools", "--probe-version", "env.json")
 		if exit != core.ExitOK {
 			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
@@ -158,12 +158,13 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.11.2" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.12.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
 
 	t.Run("example6_snapshot_tools_file", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if err := os.WriteFile("extra.txt", []byte("# extra\n\ngit\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -193,12 +194,13 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.11.2" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.12.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
 
 	t.Run("example7_check_baseline", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if _, _, exit := runExample("snapshot", "env.json"); exit != 0 {
 			t.Fatal(exit)
 		}
@@ -232,12 +234,13 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "check" || env.Version != "0.11.2" || env.Error != nil {
+		if !env.OK || env.Command != "check" || env.Version != "0.12.0" || env.Error != nil {
 			t.Fatalf("%+v", env)
 		}
 	})
 
 	t.Run("example8_check_scope_path", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if _, _, exit := runExample("snapshot", "--scope", "path", "env.json"); exit != 0 {
 			t.Fatal(exit)
 		}
@@ -251,6 +254,7 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example9_check_tools_probe_and_file", func(t *testing.T) {
+		t.Chdir(t.TempDir())
 		if err := os.WriteFile("extra.txt", []byte("# extra\n\nrustc\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}

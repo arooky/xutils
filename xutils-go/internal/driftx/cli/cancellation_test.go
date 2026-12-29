@@ -56,8 +56,12 @@ func TestDriftxCancellationHelper(t *testing.T) {
 	if e = os.WriteFile(target, old, 0600); e != nil {
 		t.Fatal(e)
 	}
+	output := target
+	if action == "snapshot" {
+		output = filepath.Join(dir, "new.json")
+	}
 	pidfile := filepath.Join(dir, "descendant.pid")
-	cmd := exec.Command(bin, action, "--scope", "tools", "--probe-version", "--json", target)
+	cmd := exec.Command(bin, action, "--scope", "tools", "--probe-version", "--json", output)
 	configureDriftxSignalProcess(cmd)
 	cmd.Env = append(acceptanceEnv(dir), "DRIFTX_PROBE_TREE_PIDFILE="+pidfile, "DRIFTX_PROBE_TREE_MODE="+mode)
 	var stdout, stderr bytes.Buffer
@@ -106,6 +110,11 @@ func TestDriftxCancellationHelper(t *testing.T) {
 	}
 	if stdout.Len() != 0 || !strings.Contains(stderr.String(), "已取消") {
 		t.Fatalf("取消发布了业务输出或缺诊断：%q %q", stdout.String(), stderr.String())
+	}
+	if action == "snapshot" {
+		if _, err := os.Lstat(output); !os.IsNotExist(err) {
+			t.Fatalf("取消后发布快照：%v", err)
+		}
 	}
 	current, e := os.ReadFile(target)
 	if e != nil || !bytes.Equal(current, old) {

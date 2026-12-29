@@ -5,7 +5,6 @@ package core
 import (
 	"errors"
 	"golang.org/x/sys/unix"
-	"io/fs"
 	"os"
 )
 
@@ -16,8 +15,4 @@ func openNonblockingFile(path string, flags int) (*os.File, error) {
 		return nil, errNotRegularFile
 	}
 	return f, err
-}
-
-func createSnapshotFile(name string, mode fs.FileMode, _ bool, _ string) (*os.File, error) {
-	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 }

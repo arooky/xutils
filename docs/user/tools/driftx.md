@@ -4,7 +4,7 @@
 
 ## 记录并比较 PATH
 
-在私有目录中选一个新文件名。已有的 `paths.json` 会被替换，里面可能含有个人目录名。只检查 `path` 时不会启动程序探测版本。
+在私有目录中选一个新文件名。快照可能含有个人目录名。只检查 `path` 时不会启动程序探测版本。
 
 ```sh
 driftx snapshot --scope path paths.json
@@ -18,20 +18,24 @@ driftx check --scope path paths.json
 
 `identical true` 且退出码为 0 表示所选范围一致。有差异时返回 1。比较不会覆盖基线。若 PATH 没变，再用 [whichx](whichx.md) 查看命令实际命中的位置。
 
-- 只想预演采集时可加 `--dry-run`。它不会测试实际写入权限。
-- Linux 按目录链接的真实目标处理后面的 `..`。如果输出文件是链接，写入会替换目标文件并保留链接。链接目标缺失时返回 4。
+**从 0.12.0 起，`snapshot` 只新建文件。** 如果 `paths.json` 已存在，或它是文件链接（包括断链），保存和预览都会返回 3。JSON 中的 `error.code` 为 `snapshot_conflict`。旧文件、链接及链接指向的内容都会保留。
+
+重复采集时换一个名字，例如 `paths-next.json`。旧脚本若一直写同一个文件，请每次指定新路径，确认保存成功后再用新路径执行 `check`。需要和旧快照比较时，使用 `driftx diff --scope path paths.json paths-next.json`。
+
+- 预演可用 `driftx snapshot --dry-run --scope path paths-next.json`。预览会检查同名冲突，不会测试实际写入权限，也不预留文件名。写入时若已有其他程序占用这个名字，仍需改名。
+- 使用自己管理的目录。Linux 按目录链接的实际目标处理后面的 `..`。挂载盘如果不支持禁止覆盖的重命名，程序会尝试用硬链接保存。两种操作都不支持时，请换用本地目录。
 
 要[只比较变量有没有设置](#只记录变量是否设置)，可以避免把值写入快照。没有旧快照，也可以[直接核对项目要求](#不生成快照直接核对项目要求)。
 
 ## 追加检查的工具
 
-先在当前目录准备 UTF-8 文件 `tools.txt`，每行一个程序名，再运行 `driftx snapshot --scope tools --tools-file tools.txt tools.json`。已有的 `tools.json` 会被替换。空文件表示只检查默认名单。
+先在当前目录准备 UTF-8 文件 `tools.txt`，每行一个程序名，再运行 `driftx snapshot --scope tools --tools-file tools.txt tools.json`。请确保 `tools.json` 尚不存在。空文件表示只检查默认名单。
 
 显式传入空路径会返回 3，快照保持不变。请检查脚本中存放清单路径的变量。只需默认名单时可以省略 `--tools-file`。
 
 ## 只记录变量是否设置
 
-在私有空目录中运行以下命令。已有的 `states.json` 会被替换。第一条保存常用变量的状态，第二条对照当前终端。
+在私有空目录中运行以下命令。第一条保存常用变量的状态，第二条对照当前终端。
 
 ```sh
 driftx snapshot --scope env --env-state-only states.json
@@ -52,7 +56,7 @@ driftx diff --scope env --env-state-only before.json after.json
 
 ## 沿用快照里的变量和工具名单
 
-先把要追加的变量名逐行写入 vars.txt，只写名称。以下命令在私有目录执行，第一条会替换同名快照。
+先把要追加的变量名逐行写入 vars.txt，只写名称。以下命令在私有目录执行，请为快照选择尚未使用的文件名。
 
 ```sh
 driftx snapshot --scope env --env-state-only --vars-file vars.txt states.json

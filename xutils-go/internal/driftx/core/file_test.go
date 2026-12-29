@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -167,7 +166,7 @@ func TestReadInvalidUTF8Snapshot(t *testing.T) {
 	}
 }
 
-func TestReadDirectoryAndWritePermission(t *testing.T) {
+func TestReadDirectoryAndRejectReadonlyFile(t *testing.T) {
 	dir := t.TempDir()
 	_, e := ReadDocument(dir)
 	if e == nil || e.Code != CodeNotAFile {
@@ -183,7 +182,7 @@ func TestReadDirectoryAndWritePermission(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(p, 0o644) })
 	e = WriteDocument(p, Capture(testProbe()))
-	if e == nil || e.Code != CodePermissionDenied {
+	if e == nil || e.Code != CodeSnapshotConflict {
 		t.Fatalf("readonly write: %v", e)
 	}
 	got, err := os.ReadFile(p)
@@ -196,100 +195,106 @@ func TestReadDirectoryAndWritePermission(t *testing.T) {
 	assertNoDriftxTemp(t, dir)
 }
 
-func TestSnapshotCancelDuringSyncKeepsTarget(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "snapshot.json")
-	if err := os.WriteFile(target, []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	original := syncSnapshot
-	t.Cleanup(func() { syncSnapshot = original })
-	syncSnapshot = func(f *os.File) error {
-		cancel()
-		return original(f)
-	}
-	if err := writeSnapshotBytesContext(ctx, target, []byte("new")); !errors.Is(err, context.Canceled) {
-		t.Fatalf("期望取消，得到 %v", err)
-	}
-	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
-		t.Fatalf("旧快照被修改：%q %v", got, err)
-	}
-	assertNoDriftxTemp(t, dir)
+func writeSnapshotBytes(path string, data []byte) error {
+	return writeSnapshotBytesContext(context.Background(), path, data)
 }
 
-func TestWriteOverwriteReplacesBytes(t *testing.T) {
+func TestSnapshotCancelOrFailureDuringSync(t *testing.T) {
+	for _, cause := range []error{context.Canceled, errors.New("sync failed")} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			dir := t.TempDir()
+			target := filepath.Join(dir, "snapshot.json")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			original := syncSnapshot
+			t.Cleanup(func() { syncSnapshot = original })
+			syncSnapshot = func(f *os.File) error {
+				if cause == context.Canceled {
+					cancel()
+					return original(f)
+				}
+				return cause
+			}
+			if err := writeSnapshotBytesContext(ctx, target, []byte("new")); !errors.Is(err, cause) {
+				t.Fatalf("期望 %v，得到 %v", cause, err)
+			}
+			if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("意外发布：%v", err)
+			}
+			assertNoDriftxTemp(t, dir)
+		})
+	}
+}
+
+func TestWriteDocumentOnlyCreatesOnce(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "env.json")
-	if err := os.WriteFile(p, []byte("OLD-SNAPSHOT"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if e := WriteDocument(p, Capture(testProbe())); e != nil {
+	doc := Capture(testProbe())
+	if e := WriteDocument(p, doc); e != nil {
 		t.Fatal(e)
 	}
-	raw, err := os.ReadFile(p)
+	before, err := os.ReadFile(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(raw, []byte("OLD-SNAPSHOT")) {
-		t.Fatalf("旧字节仍在：%s", raw)
+	doc.Hostname = "new-host"
+	if e := WriteDocument(p, doc); e == nil || e.Code != CodeSnapshotConflict {
+		t.Fatalf("二次保存 %v", e)
 	}
-	got, e := ReadDocument(p)
-	if e != nil || got.Hostname != "dev-pc" {
-		t.Fatalf("read=%v doc=%+v", e, got)
+	if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, before) {
+		t.Fatalf("已有快照已变：%v", err)
+	}
+	if got, e := ReadDocument(p); e != nil || got.Hostname != "dev-pc" {
+		t.Fatalf("无法读回：%v %+v", e, got)
 	}
 	assertNoDriftxTemp(t, dir)
 }
 
-func TestWriteSyncFailureKeepsOldBytes(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "env.json")
-	old := []byte("KEEP-OLD-BYTES\n")
-	if err := os.WriteFile(p, old, 0o644); err != nil {
-		t.Fatal(err)
+// 用 Sync 边界插入竞争者。只靠预检和可覆盖的 rename 会丢失竞争者的文件。
+func TestSnapshotPublishDoesNotReplaceLateEntry(t *testing.T) {
+	for _, kind := range []string{"file", "link", "broken"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			p := filepath.Join(dir, "baseline.json")
+			target := filepath.Join(dir, "other")
+			if kind == "link" {
+				if err := os.WriteFile(target, []byte("protected"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			late := filepath.Join(dir, "late")
+			if kind != "file" {
+				symlinkOrSkip(t, "other", late)
+			}
+			original := syncSnapshot
+			t.Cleanup(func() { syncSnapshot = original })
+			syncSnapshot = func(f *os.File) error {
+				if err := original(f); err != nil {
+					return err
+				}
+				if kind == "file" {
+					return os.WriteFile(p, []byte("winner"), 0600)
+				}
+				return os.Rename(late, p)
+			}
+			e := WriteDocument(p, Capture(testProbe()))
+			if e == nil || e.Code != CodeSnapshotConflict {
+				t.Fatalf("提交冲突 %v", e)
+			}
+			if kind == "file" {
+				if got, err := os.ReadFile(p); err != nil || string(got) != "winner" {
+					t.Fatalf("竞争者文件已变：%q %v", got, err)
+				}
+			} else {
+				assertSymlink(t, p, "other")
+				got, err := os.ReadFile(target)
+				if kind == "broken" && !errors.Is(err, os.ErrNotExist) || kind == "link" && (err != nil || string(got) != "protected") {
+					t.Fatalf("链接目标已变：%q %v", got, err)
+				}
+			}
+			assertNoDriftxTemp(t, dir)
+		})
 	}
-	orig := syncSnapshot
-	syncSnapshot = func(*os.File) error { return errors.New("sync failed") }
-	t.Cleanup(func() { syncSnapshot = orig })
-
-	e := WriteDocument(p, Capture(testProbe()))
-	if e == nil {
-		t.Fatal("Sync 失败应返回错误")
-	}
-	got, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, old) {
-		t.Fatalf("旧字节被改：%q", got)
-	}
-	assertNoDriftxTemp(t, dir)
-}
-
-func TestWriteReplaceFailureKeepsOldBytes(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "env.json")
-	old := []byte("KEEP-OLD-BYTES\n")
-	if err := os.WriteFile(p, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	orig := replaceSnapshot
-	replaceSnapshot = func(string, string) error { return errors.New("replace failed") }
-	t.Cleanup(func() { replaceSnapshot = orig })
-
-	e := WriteDocument(p, Capture(testProbe()))
-	if e == nil {
-		t.Fatal("替换失败应返回错误")
-	}
-	got, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, old) {
-		t.Fatalf("旧字节被改：%q", got)
-	}
-	assertNoDriftxTemp(t, dir)
 }
 
 func TestWriteReplaceDirectoryKeepsDir(t *testing.T) {
@@ -347,272 +352,37 @@ func assertSymlink(t *testing.T, link, want string) {
 	}
 }
 
-func TestWriteFollowsRelativeFileSymlink(t *testing.T) {
-	root := t.TempDir()
-	linkDir := filepath.Join(root, "links")
-	dataDir := filepath.Join(root, "data")
-	if err := os.Mkdir(linkDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(dataDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dataDir, "snap.json")
-	old := []byte("OLD-SNAPSHOT\n")
-	if err := os.WriteFile(target, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(linkDir, "snap.json")
-	rel := filepath.Join("..", "data", "snap.json")
-	symlinkOrSkip(t, rel, link)
-	if err := writeSnapshotBytes(link, []byte("NEW-SNAPSHOT\n")); err != nil {
-		t.Fatal(err)
-	}
-	assertSymlink(t, link, rel)
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, []byte("NEW-SNAPSHOT\n")) {
-		t.Fatalf("目标未更新：%q", got)
-	}
-	via, err := os.ReadFile(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(via, got) {
-		t.Fatalf("经链接读到 %q", via)
-	}
-	assertNoDriftxTemp(t, linkDir)
-	assertNoDriftxTemp(t, dataDir)
-}
-
-func TestWriteFollowsSameDirRelativeSymlink(t *testing.T) {
+func TestWriteRejectsFinalSymlinks(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "target.json")
-	if err := os.WriteFile(target, []byte("OLD-SNAPSHOT\n"), 0o644); err != nil {
+	links := filepath.Join(dir, "links")
+	if err := os.Mkdir(links, 0700); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "link.json")
-	symlinkOrSkip(t, "target.json", link)
-	if err := writeSnapshotBytes(link, []byte("NEW-SNAPSHOT\n")); err != nil {
+	target := filepath.Join(dir, "old")
+	if err := os.WriteFile(target, []byte("protected"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertSymlink(t, link, "target.json")
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ name, dest string }{
+		{"relative", filepath.Join("..", "old")}, {"absolute", target}, {"chain", "relative"},
+		{"broken", "missing"}, {"loop", "loop"}, {"directory", ".."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := filepath.Join(links, tc.name)
+			symlinkOrSkip(t, tc.dest, p)
+			if e := WriteDocument(p, Capture(testProbe())); e == nil || e.Code != CodeSnapshotConflict {
+				t.Fatalf("链接目标：%v", e)
+			}
+			assertSymlink(t, p, tc.dest)
+			if got, err := os.ReadFile(target); err != nil || string(got) != "protected" {
+				t.Fatalf("已有数据已变：%v", err)
+			}
+			if _, err := os.Lstat(filepath.Join(links, "missing")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("意外创建断链目标")
+			}
+			assertNoDriftxTemp(t, links)
+			assertNoDriftxTemp(t, dir)
+		})
 	}
-	if !bytes.Equal(got, []byte("NEW-SNAPSHOT\n")) {
-		t.Fatalf("目标未更新：%q", got)
-	}
-	assertNoDriftxTemp(t, dir)
-}
-
-func TestWriteFollowsSymlinkChain(t *testing.T) {
-	root := t.TempDir()
-	dataDir := filepath.Join(root, "data")
-	if err := os.Mkdir(dataDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dataDir, "snap.json")
-	if err := os.WriteFile(target, []byte("OLD-SNAPSHOT\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	mid := filepath.Join(root, "mid.json")
-	link := filepath.Join(root, "link.json")
-	midRel := filepath.Join("data", "snap.json")
-	symlinkOrSkip(t, midRel, mid)
-	symlinkOrSkip(t, "mid.json", link)
-	if err := writeSnapshotBytes(link, []byte("NEW-SNAPSHOT\n")); err != nil {
-		t.Fatal(err)
-	}
-	assertSymlink(t, link, "mid.json")
-	assertSymlink(t, mid, midRel)
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, []byte("NEW-SNAPSHOT\n")) {
-		t.Fatalf("链末端未更新：%q", got)
-	}
-	assertNoDriftxTemp(t, root)
-	assertNoDriftxTemp(t, dataDir)
-}
-
-func TestWriteSymlinkDepthBoundary(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "final.json")
-	old := []byte("OLD-SNAPSHOT\n")
-	if err := os.WriteFile(target, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	const extra = 1
-	names := make([]string, maxSnapshotSymlinks+extra)
-	for i := range names {
-		names[i] = filepath.Join(dir, "l"+strconv.Itoa(i))
-	}
-	symlinkOrSkip(t, "final.json", names[len(names)-1])
-	for i := len(names) - 2; i >= 0; i-- {
-		symlinkOrSkip(t, filepath.Base(names[i+1]), names[i])
-	}
-	if err := writeSnapshotBytes(names[1], []byte("NEW-SNAPSHOT\n")); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, []byte("NEW-SNAPSHOT\n")) {
-		t.Fatalf("40 跳链应更新目标：%q", got)
-	}
-	if err := os.WriteFile(target, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeSnapshotBytes(names[0], []byte("TOO-DEEP\n")); err == nil || !strings.Contains(err.Error(), "符号链接层级过多") {
-		t.Fatalf("41 跳应失败：%v", err)
-	}
-	got, err = os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, old) {
-		t.Fatalf("超限后目标被改：%q", got)
-	}
-	assertSymlink(t, names[0], filepath.Base(names[1]))
-	assertNoDriftxTemp(t, dir)
-}
-
-func TestWriteBrokenSymlinkKeepsLink(t *testing.T) {
-	dir := t.TempDir()
-	link := filepath.Join(dir, "link.json")
-	symlinkOrSkip(t, "missing.json", link)
-	e := WriteDocument(link, Capture(testProbe()))
-	if e == nil || e.Code != CodeNotFound {
-		t.Fatalf("%v", e)
-	}
-	assertSymlink(t, link, "missing.json")
-	if _, err := os.Lstat(filepath.Join(dir, "missing.json")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("断链不应创建目标：%v", err)
-	}
-	assertNoDriftxTemp(t, dir)
-}
-
-func TestWriteSymlinkLoopKeepsLinks(t *testing.T) {
-	dir := t.TempDir()
-	a := filepath.Join(dir, "a.json")
-	b := filepath.Join(dir, "b.json")
-	symlinkOrSkip(t, "b.json", a)
-	symlinkOrSkip(t, "a.json", b)
-	e := WriteDocument(a, Capture(testProbe()))
-	if e == nil || e.Code != CodeInvalidPath || !strings.Contains(e.Message, "符号链接环") {
-		t.Fatalf("%v", e)
-	}
-	assertSymlink(t, a, "b.json")
-	assertSymlink(t, b, "a.json")
-	assertNoDriftxTemp(t, dir)
-}
-
-func TestWriteSymlinkToDirectoryRejected(t *testing.T) {
-	root := t.TempDir()
-	sub := filepath.Join(root, "sub")
-	if err := os.Mkdir(sub, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(root, "dirlink")
-	symlinkOrSkip(t, "sub", link)
-	e := WriteDocument(link, Capture(testProbe()))
-	if e == nil || e.Code != CodeNotAFile {
-		t.Fatalf("%v", e)
-	}
-	if err := writeSnapshotBytes(link, []byte("must-not-land")); err == nil {
-		t.Fatal("指向目录的链接应失败")
-	}
-	assertSymlink(t, link, "sub")
-	fi, err := os.Stat(sub)
-	if err != nil || !fi.IsDir() {
-		t.Fatalf("目录应保留：%v", err)
-	}
-	entries, err := os.ReadDir(sub)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("目录应仍为空：%v %v", err, entries)
-	}
-	assertNoDriftxTemp(t, root)
-}
-
-func TestWriteFailureKeepsRelativeLinkAndTarget(t *testing.T) {
-	root := t.TempDir()
-	linkDir := filepath.Join(root, "links")
-	dataDir := filepath.Join(root, "data")
-	if err := os.Mkdir(linkDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(dataDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(dataDir, "snap.json")
-	old := []byte("KEEP-OLD-BYTES\n")
-	if err := os.WriteFile(target, old, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(linkDir, "snap.json")
-	rel := filepath.Join("..", "data", "snap.json")
-	symlinkOrSkip(t, rel, link)
-
-	origReplace := replaceSnapshot
-	replaceSnapshot = func(tmp, dest string) error {
-		df, err := os.Lstat(dest)
-		if err != nil {
-			t.Errorf("替换目标：%v", err)
-		} else if df.Mode()&os.ModeSymlink != 0 {
-			t.Errorf("替换落在链接上：%s", dest)
-		}
-		tf, err := os.Lstat(target)
-		if err != nil {
-			t.Errorf("旧目标：%v", err)
-		} else if df != nil && !os.SameFile(df, tf) {
-			t.Errorf("替换目标 %s 不是旧文件 %s", dest, target)
-		}
-		if filepath.Clean(filepath.Dir(tmp)) != filepath.Clean(filepath.Dir(dest)) {
-			t.Errorf("临时文件目录 %s，目标目录 %s", filepath.Dir(tmp), filepath.Dir(dest))
-		}
-		return errors.New("replace failed")
-	}
-	t.Cleanup(func() { replaceSnapshot = origReplace })
-
-	e := WriteDocument(link, Capture(testProbe()))
-	if e == nil {
-		t.Fatal("替换失败应返回错误")
-	}
-	assertSymlink(t, link, rel)
-	got, err := os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, old) {
-		t.Fatalf("旧目标被改：%q", got)
-	}
-	assertNoDriftxTemp(t, linkDir)
-	assertNoDriftxTemp(t, dataDir)
-
-	replaceSnapshot = origReplace
-	origSync := syncSnapshot
-	syncSnapshot = func(*os.File) error { return errors.New("sync failed") }
-	t.Cleanup(func() { syncSnapshot = origSync })
-	e = WriteDocument(link, Capture(testProbe()))
-	if e == nil {
-		t.Fatal("Sync 失败应返回错误")
-	}
-	assertSymlink(t, link, rel)
-	got, err = os.ReadFile(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, old) {
-		t.Fatalf("Sync 失败后旧目标被改：%q", got)
-	}
-	assertNoDriftxTemp(t, linkDir)
-	assertNoDriftxTemp(t, dataDir)
 }
 
 func symlinkOrSkip(t *testing.T, oldname, newname string) {
@@ -632,64 +402,4 @@ func symlinkCreateDenied(err error) bool {
 	return strings.Contains(msg, "privilege") ||
 		strings.Contains(msg, "operation not permitted") ||
 		strings.Contains(msg, "permission")
-}
-
-// TestWriteDotDotThroughIntermediateSymlink 锁住 s/../t.json：
-// 先展开 s 再处理 ..，新内容在 real/t.json，字面 ./t.json 不得出现。
-// Windows 的 Win32 打开会先按字面消掉链接目标里的 ..，因此 os.ReadFile(link)
-// 在本平台可能找不到文件；读成功时内容必须是新快照。POSIX 的强制断言在 file_unix_test.go。
-func TestWriteDotDotThroughIntermediateSymlink(t *testing.T) {
-	root, link, realTarget, wrong, before := setupDotDotLink(t)
-	newBytes := []byte("NEW-SNAPSHOT\n")
-	if err := writeSnapshotBytes(link, newBytes); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Lstat(wrong); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("错误位置 ./t.json 被创建或覆盖：%v", err)
-	}
-	got, err := os.ReadFile(realTarget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, newBytes) {
-		t.Fatalf("real/t.json = %q", got)
-	}
-	via, err := os.ReadFile(link)
-	if err == nil && !bytes.Equal(via, newBytes) {
-		t.Fatalf("经链接读到 %q，want 新快照", via)
-	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	after, err := os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if after != before {
-		t.Fatalf("链接文本 %q，原来 %q", after, before)
-	}
-	assertNoDriftxTemp(t, root)
-	assertNoDriftxTemp(t, filepath.Join(root, "real"))
-}
-
-func setupDotDotLink(t *testing.T) (root, link, realTarget, wrong, linkText string) {
-	t.Helper()
-	root = t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, "real", "sub"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	realTarget = filepath.Join(root, "real", "t.json")
-	if err := os.WriteFile(realTarget, []byte("OLD-SNAPSHOT\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	wrong = filepath.Join(root, "t.json")
-	symlinkOrSkip(t, "real/sub", filepath.Join(root, "s"))
-	link = filepath.Join(root, "link.json")
-	symlinkOrSkip(t, "s/../t.json", link)
-	var err error
-	linkText, err = os.Readlink(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return root, link, realTarget, wrong, linkText
 }

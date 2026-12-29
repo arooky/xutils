@@ -41,7 +41,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.11.2" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.12.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -94,7 +94,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.11.2" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.12.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -154,9 +154,7 @@ func TestDiffIdenticalAndDiffer(t *testing.T) {
 		t.Fatal(e)
 	}
 	doc.Path = append(doc.Path, `Z:\driftx-only`)
-	if e := core.WriteDocument(b, doc); e != nil {
-		t.Fatal(e)
-	}
+	writeSnap(t, b, doc)
 	out, _, exit = runCLI("--json", "diff", a, b)
 	if exit != core.ExitDiffer {
 		t.Fatalf("有差异应 1：%d %s", exit, out)
@@ -305,9 +303,7 @@ func TestScopeDiffIgnoresUnselected(t *testing.T) {
 		doc.Tools[0].Found = false
 		doc.Tools[0].Path = nil
 	}
-	if e := core.WriteDocument(b, doc); e != nil {
-		t.Fatal(e)
-	}
+	writeSnap(t, b, doc)
 
 	out, errb, exit := runCLI("--json", "diff", "--scope", "path", a, b)
 	if exit != 0 {
@@ -402,42 +398,23 @@ func TestDryRunPreservesExistingBytes(t *testing.T) {
 	if err := os.WriteFile(p, orig, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, errb, exit := runCLI("snapshot", "--dry-run", p)
-	if exit != 0 {
-		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
-	}
-	if !strings.Contains(out, "written  false") {
-		t.Fatalf("人类轨应 written false：%q", out)
-	}
-	got, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, orig) {
-		t.Fatalf("dry-run 覆盖了原字节：%q", got)
-	}
-	out, _, exit = runCLI("--json", "snapshot", "--dry-run", p)
-	if exit != 0 {
-		t.Fatal(exit)
-	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(env.Result)
-	var rep core.SnapshotReport
-	if err := json.Unmarshal(raw, &rep); err != nil {
-		t.Fatal(err)
-	}
-	if rep.Written || !rep.DryRun {
-		t.Fatalf("%+v", rep)
-	}
-	got, err = os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, orig) {
-		t.Fatalf("json dry-run 覆盖了原字节：%q", got)
+	for _, dry := range []bool{false, true} {
+		args := []string{"snapshot", "--probe-version", p}
+		if dry {
+			args = append(args, "--dry-run")
+		}
+		out, errb, exit := runCLIWith(bombProbe(t), args...)
+		if exit != 3 || out != "" || !strings.Contains(errb, p) || !strings.Contains(errb, "新文件名") {
+			t.Fatalf("冲突应给出改名建议：%d %q %q", exit, out, errb)
+		}
+		out, errb, exit = runCLIWith(bombProbe(t), append(args, "--json")...)
+		env := decodeEnvelope(t, out)
+		if exit != 3 || errb != "" || env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeSnapshotConflict {
+			t.Fatalf("冲突报告：%d %q %q", exit, out, errb)
+		}
+		if got, err := os.ReadFile(p); err != nil || !bytes.Equal(got, orig) {
+			t.Fatalf("原件已变：%q %v", got, err)
+		}
 	}
 }
 
@@ -534,7 +511,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.11.2" {
+	if env.Version != "0.12.0" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)

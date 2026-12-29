@@ -79,7 +79,7 @@ func varsAssertUnchanged(t *testing.T, dir, path string, before []byte, names []
 func varsDecodeSnapshot(t *testing.T, raw string) core.SnapshotReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if !env.OK || env.Tool != "driftx" || env.Version != "0.11.2" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
+	if !env.OK || env.Tool != "driftx" || env.Version != "0.12.0" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
 		t.Fatalf("snapshot envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)
@@ -248,26 +248,34 @@ func TestDiffCompletelyIgnoresVarsFile(t *testing.T) {
 	}
 }
 
+func varsPreviewPath(command, base string) string {
+	if command == "snapshot" {
+		return base + ".preview"
+	}
+	return base
+}
+
 func TestNoVarsAndEmptyVarsHaveIdenticalBytesAndOutput(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	dir := t.TempDir()
 	base := filepath.Join(dir, "env.json")
 	vars := filepath.Join(dir, "vars.txt")
+	if _, _, exit := runCLIWith(syntheticProbe(), "snapshot", base); exit != 0 {
+		t.Fatal(exit)
+	}
+	before := mustRead(t, base)
 	for _, raw := range [][]byte{nil, []byte("\uFEFF# comment\r\n\n \t\r")} {
+		withFile := filepath.Join(t.TempDir(), "with-vars.json")
 		varsWriteFixture(t, vars, raw)
-		if _, _, exit := runCLIWith(syntheticProbe(), "snapshot", base); exit != 0 {
+		if _, _, exit := runCLIWith(syntheticProbe(), "snapshot", "--vars-file", vars, withFile); exit != 0 {
 			t.Fatal(exit)
 		}
-		before := mustRead(t, base)
-		if _, _, exit := runCLIWith(syntheticProbe(), "snapshot", "--vars-file", vars, base); exit != 0 {
-			t.Fatal(exit)
-		}
-		if !bytes.Equal(mustRead(t, base), before) {
+		if !bytes.Equal(mustRead(t, withFile), before) {
 			t.Fatal("empty vars changed default disk bytes")
 		}
 		for _, flags := range [][]string{nil, {"--json"}, {"-q"}, {"-v"}, {"-q", "-v"}, {"--json", "-v"}} {
 			for _, command := range []string{"snapshot", "check", "diff"} {
-				args := append(slices.Clone(flags), "--dry-run", command, base)
+				args := append(slices.Clone(flags), "--dry-run", command, varsPreviewPath(command, base))
 				if command == "diff" {
 					args = append(args, base)
 				}
@@ -294,7 +302,7 @@ func TestValidVarsWithoutEnvScopeNeverLookupExtraNames(t *testing.T) {
 	before, names := mustRead(t, base), varsDirectoryNames(t, dir)
 	for _, command := range []string{"snapshot", "check"} {
 		p, calls := varsTrackedProbe()
-		out, _, exit := runCLIWith(p, "--json", "--dry-run", command, "--scope", "path", "--vars-file", vars, base)
+		out, _, exit := runCLIWith(p, "--json", "--dry-run", command, "--scope", "path", "--vars-file", vars, varsPreviewPath(command, base))
 		if exit != 0 || !slices.Equal(calls.lookup, []string{"PATH"}) || len(calls.lookPath) != 0 || calls.version != 0 || calls.now != 1 || calls.hostname != 1 {
 			t.Fatalf("%s exit=%d capture=%+v output=%s", command, exit, calls, out)
 		}
@@ -322,7 +330,7 @@ func TestVarsSnapshotReadonlyTargetPreservesBytesAndCleansTemps(t *testing.T) {
 	names := varsDirectoryNames(t, dir)
 	out, _, exit := runCLIWith(syntheticProbe(), "--json", "snapshot", "--scope", "env", "--vars-file", vars, base)
 	env := decodeEnvelope(t, out)
-	if exit != 5 || env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodePermissionDenied {
+	if exit != 3 || env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeSnapshotConflict {
 		t.Fatalf("readonly target: exit=%d envelope=%+v", exit, env)
 	}
 	varsAssertUnchanged(t, dir, base, before, names)
@@ -406,7 +414,7 @@ func TestVarsFileNamedCommandAndUnknownCommandNeverWrites(t *testing.T) {
 		varsWriteFixture(t, filepath.Join(dir, name), []byte("HOME\n"))
 		for _, command := range []string{"snapshot", "check"} {
 			for _, before := range []bool{false, true} {
-				args := []string{command, "--scope", "env", "--dry-run", base}
+				args := []string{command, "--scope", "env", "--dry-run", varsPreviewPath(command, base)}
 				if before {
 					args = append([]string{"--vars-file", name}, args...)
 				} else {

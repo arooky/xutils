@@ -175,7 +175,10 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 			if !strings.Contains(help, "driftx "+strings.Join(args, " ")) {
 				t.Fatal("帮助示例不匹配")
 			}
-			// 为每个 check 准备匹配采集范围，避免前一示例覆盖文件造成错误前置。
+			// 每条帮助示例都从独立目录开始，同名快照不再可覆盖。
+			h.dir = t.TempDir()
+			h.write("extra.txt", []byte("# 合成工具\ngit\nCustom\nCustom\n"))
+			h.write("vars.txt", []byte("DRIFTX_SYNTH_SET\nDRIFTX_SYNTH_EMPTY\nDRIFTX_SYNTH_UNSET\n"))
 			if args[0] == "check" {
 				snap := append([]string{"snapshot"}, args[1:]...)
 				if args[1] == "--use-snapshot-scope" {
@@ -243,10 +246,10 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 func TestBinaryAcceptanceVarsMatrix(t *testing.T) {
 	h := newAcceptance(t)
 	h.run(0, "snapshot", "--scope", "env", "base.json")
-	for _, ending := range []string{"\n", "\r\n", "\r"} {
+	for i, ending := range []string{"\n", "\r\n", "\r"} {
 		h.write("vars.txt", []byte("\uFEFF# 合成注释"+ending+" "+ending+" HOME "+ending+"DRIFTX_SYNTH_EMPTY"+ending+"DRIFTX_SYNTH_EMPTY"+ending+"home"))
-		h.run(0, "snapshot", "--scope", "env", "--vars-file", "vars.txt", "out.json")
-		doc := h.document("out.json")
+		h.run(0, "snapshot", "--scope", "env", "--vars-file", "vars.txt", fmt.Sprintf("out-%d.json", i))
+		doc := h.document(fmt.Sprintf("out-%d.json", i))
 		if len(doc.Env) != 18 || doc.Env[16].Name != "DRIFTX_SYNTH_EMPTY" || doc.Env[17].Name != "home" {
 			t.Fatal("精确去重/顺序错误")
 		}
@@ -283,7 +286,7 @@ func TestBinaryAcceptanceVarsMatrix(t *testing.T) {
 			if size > 1<<20 {
 				want = 3
 			}
-			h.run(want, "snapshot", "--scope", "env", "--vars-file", "limit.txt", "limit.json")
+			h.run(want, "snapshot", "--scope", "env", "--vars-file", "limit.txt", fmt.Sprintf("limit-%d.json", len(bom)))
 		}
 	}
 	for _, name := range []string{"HOME", "DRIFTX_SYNTH_EMPTY"} {
@@ -293,7 +296,7 @@ func TestBinaryAcceptanceVarsMatrix(t *testing.T) {
 			if n > 4096 {
 				want = 3
 			}
-			h.run(want, "snapshot", "--scope", "env", "--vars-file", "lines.txt", "lines.json")
+			h.run(want, "snapshot", "--scope", "env", "--vars-file", "lines.txt", name+".json")
 		}
 	}
 	for _, path := range []string{"", " ", "-", "missing", h.dir, "invalid.txt"} {
@@ -326,7 +329,10 @@ func TestBinaryAcceptanceSchemaScopeAndDryRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.run(0, "snapshot", "--dry-run", "base.json")
+	h.run(0, "snapshot", "--dry-run", "new.json")
+	for _, flags := range [][]string{nil, {"--dry-run"}} {
+		acceptanceJSON(t, h.run(3, append([]string{"--json", "snapshot", "base.json"}, flags...)...), "snapshot_conflict")
+	}
 	if got, _ := os.ReadFile(filepath.Join(h.dir, "base.json")); !bytes.Equal(got, before) {
 		t.Fatal("dry-run改写文件")
 	}

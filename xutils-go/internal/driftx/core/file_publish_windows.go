@@ -4,9 +4,9 @@ package core
 
 import "golang.org/x/sys/windows"
 
-// replaceSnapshotFile 用 MoveFileExW 在同目录替换目标。
+// publishSnapshot 用 MoveFileExW 发布同目录快照，不设置覆盖标志。
 // 失败时调用方删除临时文件；此处不得删除 dest 再重试。
-func replaceSnapshotFile(tmp, dest string) error {
+func publishSnapshot(tmp, dest string) error {
 	from, err := windows.UTF16PtrFromString(tmp)
 	if err != nil {
 		return err
@@ -15,5 +15,5 @@ func replaceSnapshotFile(tmp, dest string) error {
 	if err != nil {
 		return err
 	}
-	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+	return windows.MoveFileEx(from, to, windows.MOVEFILE_WRITE_THROUGH)
 }

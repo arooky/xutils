@@ -537,10 +537,15 @@ def contract(tool, executable, schemas, cwd):
             (real / "snapshot").symlink_to("state.json")
             (real / "state.json").write_bytes(b"original")
             (cwd / "state.json").write_bytes(b"other")
-            run("snapshot", "--json", "--scope", "path", "jump/../snapshot")
+            for preview in (("--dry-run",), ()):
+                conflict = run("snapshot", "--json", *preview, "--scope", "path", "jump/../snapshot", code=3)
+                check(conflict["error"]["code"] == "snapshot_conflict" and conflict["result"] is None,
+                      "末段链接应报告快照冲突")
             check((cwd / "state.json").read_bytes() == b"other" and (real / "snapshot").is_symlink()
-                  and json.loads((real / "state.json").read_bytes())["schema"] == "driftx.snapshot.v1",
-                  "应保留同名文件和链接，只替换真实目标")
+                  and (real / "state.json").read_bytes() == b"original", "链接和两个同名文件都应保留原状")
+            run("snapshot", "--json", "--scope", "path", "jump/../fresh.json")
+            check(json.loads((real / "fresh.json").read_bytes())["schema"] == "driftx.snapshot.v1"
+                  and not (cwd / "fresh.json").exists(), "新快照应写入实际父目录")
         rules = cwd / "requirements.json"
         requirement = {"schema": "driftx.requirements.v1", "env": [{"name": "XR_SELECTED", "state": "unset"}]}
         # 用当前进程已有的合成变量是否存在确定预期，只观察状态。
@@ -563,6 +568,11 @@ def contract(tool, executable, schemas, cwd):
         (cwd / "vars.txt").write_bytes(b"XR_SELECTED\n")
         run("snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "--json", "states.json")
         baseline = (cwd / "states.json").read_bytes()
+        for preview in (("--dry-run",), ()):
+            conflict = run("snapshot", "--json", *preview, "--scope", "path", "states.json", code=3)
+            check(conflict["error"]["code"] == "snapshot_conflict" and conflict["result"] is None
+                  and (cwd / "states.json").read_bytes() == baseline, "不能替换已有快照")
+            reject({**conflict, "command": "check"})
         for command in ("snapshot", "check"):
             invalid = run(command, "--tools-file=", "--json", "states.json", code=3)
             check(invalid["error"]["code"] == "invalid_path" and invalid["result"] is None, "空工具清单路径")

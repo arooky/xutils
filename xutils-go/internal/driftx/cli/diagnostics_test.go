@@ -189,7 +189,7 @@ func TestNativePathBinaryCompatibility(t *testing.T) {
 	if strings.Contains(old.out, "diagnostics") {
 		t.Fatal(old.out)
 	}
-	plan := h.run(0, "snapshot", "--scope", "path", "--diagnostics", "--json", "--dry-run", "old.json")
+	plan := h.run(0, "snapshot", "--scope", "path", "--diagnostics", "--json", "--dry-run", "planned.json")
 	expectNote(t, readNotes(t, plan.out), "current", "path", "", "legacy_path_loss")
 	fresh := h.run(0, "snapshot", "--scope", "path", "--native-path", "--diagnostics", "--json", "env.json")
 	if !readNotes(t, fresh.out).NativePath {
