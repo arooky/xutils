@@ -1,5 +1,5 @@
 old = '0.7.1'
-version = "0.12.0"
+version = "0.13.0"
 occurrences = 8
 
 [[edit]]
@@ -27,7 +27,8 @@ text = '''
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and $o.result.context.platform_changed -eq $false -and
                     $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2 -and
-                    $null -eq $o.result.stdout.PSObject.Properties['byte_diff']
+                    $null -ne $o.result.stdout.byte_diff -and $null -eq $o.result.stdout.byte_diff.first_changed_offset -and
+                    $null -ne $o.result.stderr.byte_diff -and $null -eq $o.result.stderr.byte_diff.first_changed_offset
             }
 
         $runxDelta = Join-Path $runxRecord 'delta.json'
@@ -60,7 +61,9 @@ text = '''
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 -not $o.ok -and $o.error.code -eq 'different' -and $o.result.argv_changed -and
-                    $o.result.stdout.content_changed -and $o.result.equal -eq $false
+                    $o.result.stdout.content_changed -and $o.result.equal -eq $false -and
+                    $null -ne $o.result.stdout.byte_diff.first_changed_offset -and $null -eq $o.result.context.after_source -and
+                    $null -eq $o.result.context.platform_changed -and $null -eq $o.result.PSObject.Properties['diagnostics']
             }
 
         Invoke-Case -Name 'compare 首差偏移与原始字节一致' -Exe $Runx -Expect 1 `

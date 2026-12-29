@@ -1,8 +1,18 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 版本：v0.12.0 · 技术栈：C#/.NET · 修订：2026-12-29
+> 版本：v0.13.0 · 技术栈：C#/.NET · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.13.0 直接读懂两次运行的差异
+
+`runx compare before after` 只需要两份已有记录。原实现把首差定位绑在 `--byte-diff` 上，还在两侧都没有上下文时省略整项。相同长度的文件即使被判为不同，用户仍需再读一次记录才能定位差异，也无法从报告得知缺少执行位置的证据。
+
+沿用下文 GNU `cmp` 的实测取舍，普通比较默认定位首差，按原始字节从 0 开始计数，方便衔接 `runx output --offset`。两路独立计算。仅 `-q` 的文本仍只给结论，可在两个 v2 摘要不同时省去定位。普通比较在 v2 完整性校验的同一次读取中定位，公共前缀越长，逐块比较的工作越多。旧版 v1 长度不同时也要比较公共部分才能定位。缓冲区不随文件长度增长。比较不访问记录声明的命令或工作目录。
+
+`--byte-diff` 继续接受。比较 JSON 总含两路 `byte_diff` 和 `result.context`。依赖可选字段的脚本应改看偏移与来源的值。两次都没采集时，两个来源和三项变化均为 null。没有主动传入报告时省略 `diagnostics`。命令、参数、路径和双流原文不进入摘要。查询失败也不显示私有目录名。`show`、执行输出与磁盘记录的结构不变。
+
+验收以相同命令生成两份记录，历史退出码由 0 变为 7，等长 stdout 的第一个不同字节偏移为 65537，二进制 stderr 的偏移为 2。默认比较返回 1，未采集的上下文不作归因。仅耗时或上下文采集范围不同返回 0。核对两侧文件内容和修改时间不变、没有再次启动子程序，目录内未显式传入的无效报告不影响判定。
 
 ## v0.12.0 保留已有记录和中断现场
 
@@ -45,7 +55,7 @@ Unix 由系统按原路径顺序打开 `@jump/../args.rsp`。链接目录与 `..
 `runx compare before after --byte-diff` 只读两份已有记录，分别给出 stdout 和 stderr 在完整原始输出中的首差偏移。可与 `--text-diff`、成对的 Whichx 报告和 Driftx 报告合用。不重跑命令、不探测环境、不修改记录，也不展示命令、参数值、正文、字节值或摘要。
 
 - 偏移与 `runx output --offset` 一致，从 0 开始，用 64 位整数累计。逐字节保留 NUL、无效 UTF-8 和换行差异。一边是另一边的严格前缀时取短流长度。相同流显示“内容相同”。静默文本只给总判定，详细文本另给记录版本。
-- `--json` 优先于静默。仅启用 `--byte-diff` 时，`result.stdout` 和 `result.stderr` 各增加 `byte_diff`，例如 `{"before_bytes":3,"after_bytes":3,"content_changed":true,"byte_diff":{"first_changed_offset":2}}`。内容相同则 `first_changed_offset` 为 null。行号仍只分析前 65536 字节，`prefix_equal` 和 `binary` 都可伴随有效偏移。
+- `--json` 优先于静默。自 v0.13.0 起，`result.stdout` 和 `result.stderr` 都包含 `byte_diff`，例如 `{"before_bytes":3,"after_bytes":3,"content_changed":true,"byte_diff":{"first_changed_offset":2}}`。内容相同则 `first_changed_offset` 为 null。行号仍只分析前 65536 字节，`prefix_equal` 和 `binary` 都可伴随有效偏移。
 - 判定和退出码沿用下文比较契约。一致为 0，差异为 1，命令、参数和历史退出状态仍参与判定，耗时不参与。用法错误 2，无效或未完成记录、无效报告 3，缺记录或报告 4，权限不足 5，比较读写失败 10。失败不提供部分偏移。
 - 每侧的比较缓冲至多 65536 字节，文本诊断共用首块。找到首差后停止定位，v2 继续校验至末尾。仅判定差异时，两个不同的摘要经完整核验后即可证明差异。摘要相同仍比较原始字节。保留标记检查、链接拒绝和同句柄读取，空间不随文件长度增长。使用 .NET 内置流和源生成 JSON，无新依赖。
 - 验收覆盖空流、短读、首尾及 65535/65536 边界、超过 32 位的偏移、严格前缀、二进制、换行、双流独立变化、完整性失败、组合诊断、双轨隐私、帮助、补全和两平台实物。
@@ -74,7 +84,7 @@ runx compare before after --which-before left.json --which-after right.json --js
 
 - `--context` 在 `result.context` 增加如 `{"working_directory":"/work","platform":"linux","executable_path":"/usr/bin/dotnet","path_source":"process_image"}`，`--out` 原样写入 v2。`show --json` 回读，执行和查看的人类轨用 `-v` 显示。路径可能敏感。保持 `--env` 单独显式请求且只输出到本次报告，记录不含环境快照、PATH 列表或尾段。
 - `working_directory` 为启动前工作目录，无法取得为 null。`platform` 为 windows、linux、macos 或 other。参考 `System.Diagnostics.Process.MainModule.FileName` 读取已启动子进程的映像路径（`process_image`），可能为脚本解释器、启动器或已切换的映像，无文件身份认证。进程已退出、受限或 `--dry-run` 时仅把 argv[0] 显式给出的路径按启动目录作词法推断（`explicit_path`），不搜索 PATH、不检查文件存在性。无法确认时用 `unavailable` 和 null。采集失败不改变命令退出状态。
-- 比较只要一侧有上下文，增加 `result.context`，如 `{"before_source":"process_image","after_source":null,"working_directory_changed":null,"platform_changed":null,"executable_path_changed":null}`。来源 null 表示该侧未采集。三项变化按原字符串 Ordinal 比较，缺值为 null，路径来源不同时也不判断映像路径变化。人类轨提供同一诊断。比较两轨均不显示路径原值。诊断不计入 `equal` 或退出码。两侧均无上下文时沿用旧输出。
+- 比较结果总是包含 `result.context`，如 `{"before_source":"process_image","after_source":null,"working_directory_changed":null,"platform_changed":null,"executable_path_changed":null}`。来源 null 表示该侧未采集。三项变化按原字符串 Ordinal 比较，缺值为 null，路径来源不同时也不判断映像路径变化。人类轨提供同一诊断。比较两轨均不显示路径原值。诊断不计入 `equal` 或退出码。两侧均无上下文时，五项均为 null。
 - `show`、`output`、`compare` 在输出数据前统一检查 v1/v2。拒绝已知字段的重复定义（包括转义等价键）、非有限或负时长和超时时间、损坏上下文、状态冲突，均为 `invalid_record` / 3，不回显字段值。保留未知耗时 null 和历史舍入为 0 的毫秒数。执行参数的毫秒数达到 4294967295 时已超出定时器上限，启动前返回 3 和 `invalid_duration`。正常退出必须有整数退出码，0 对应 `ok=true` 与 `error=null`，非零对应 `ok=false` 与 `nonzero_exit`。超时与取消互斥，均要求退出码 null、`ok=false` 和对应的 `timeout` 或 `cancelled`，超时还要求 `timeout_ms` 有值。只认执行记录，不承诺能从显示串反推 argv。仍按 v2 整流验证两路 SHA-256，按前后顺序检查目录并固定句柄，比较时按流同步校验，未发布、权限和缺失分类不变。
 - 采用 .NET 10 的源生成 JSON 和系统进程接口，无新增依赖。不重放、补写旧记录或采集进程环境。Windows/Linux x64 回归覆盖历史合法状态、重名和矛盾记录、短进程降级、上下文脱敏、完整捕获校验、帮助和实际示例。完整机器字段见[输出 Schema](../schemas/runx-output.schema.json)。
 
@@ -95,7 +105,7 @@ runx compare before after --which-before left.json --which-after right.json --js
 [机器 Schema](../schemas/runx-output.schema.json) 的 `command=compare` 返回以下 result 字段。
 
 - `equal` 仅在 `command_changed`（命令显示串）、`argv_changed`（按顺序、大小写和 token 边界比较）、退出码、超时或取消状态、任一路内容均无变化时为 true。`before` / `after` 含 `record_version`、`exit_code`、`timed_out`、`cancelled`、`duration_ms`。`duration_delta_ms` 为后减前，未知时为 null。耗时、记录版本、目录和超时设置不影响结论。
-- `stdout` / `stderr` 含 `before_bytes`、`after_bytes`、`content_changed`。按原始字节比较，保留 CRLF、二进制与空流差异。用 `--byte-diff` 增加 `byte_diff.first_changed_offset`（见文首）。仅 `--text-diff` 加入 `text_diff`，每侧至多检查前 65536 字节。严格 UTF-8 且无 NUL 时按 LF 分行，报告首个不同的行号（从 1 开始，含换行差别）。`status` 为 `equal`、`different`、`prefix_equal` 或 `binary`（无效文本），`first_changed_line` 无法确定时为 null，`truncated` 指前缀有截断。窗口末尾不完整的 UTF-8 字符不单独判为二进制。摘要不影响整流比较结论。
+- `stdout` / `stderr` 含 `before_bytes`、`after_bytes`、`content_changed`。按原始字节比较，保留 CRLF、二进制与空流差异。默认提供 `byte_diff.first_changed_offset`（见文首）。仅 `--text-diff` 加入 `text_diff`，每侧至多检查前 65536 字节。严格 UTF-8 且无 NUL 时按 LF 分行，报告首个不同的行号（从 1 开始，含换行差别）。`status` 为 `equal`、`different`、`prefix_equal` 或 `binary`（无效文本），`first_changed_line` 无法确定时为 null，`truncated` 指前缀有截断。窗口末尾不完整的 UTF-8 字符不单独判为二进制。摘要不影响整流比较结论。
 - 一致 0，`ok=true`。差异 1，`ok=false`，`error.code=different`，保留完整比较结果。用法或混执行选项 2，损坏或不完整 3，缺目录或记录 4，权限 5。以上通用码均不能表达非输入、非权限的读写失败，1 已表示有差异，因此比较专用 I/O 错误为 10（`compare_io`）。工具错误 `result=null`，终端写失败不保证完整 envelope。
 
 验收覆盖 v1 兼容、同长度篡改、占用/中断与恢复、启动失败、超限和发布失败、双流文本和二进制、历史失败、耗时波动、双轨防泄露、帮助例、补全和实物 smoke。
@@ -240,6 +250,7 @@ runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
 | v0.7.2（历史版本） | 修复重定向和合流时标准文本写入覆盖 | 保留原有 UTF-8 及断管语义 |
 | v0.7.3 | 按最终 UTF-8 字节判定记录能否发布 | 见 §2.5。超过 1 MiB 返回 3，保留旧记录 |
 | v0.7.5 | 帮助先列日常任务 | 人类轨先给中文纠正建议 |
+| **v0.13.0** | 比较默认给出首差和上下文缺口 | 旧选项保留，脚本按来源和偏移的值判读 |
 | **v0.12.0** | 目录冲突时不启动，已有记录和中断现场保留 | 改为每次使用新目录，见文首 |
 | **v0.11.1** | 严格读取记录元数据，比较时同步核验捕获内容 | 编码损坏返回 3，比较结果字段不变 |
 | **v0.11.0** | 用 `compare --byte-diff` 定位每路输出的首差偏移 | 覆盖完整原始输出，见文首 |
@@ -757,7 +768,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.13.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 

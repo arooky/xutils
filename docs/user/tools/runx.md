@@ -39,21 +39,31 @@ Linux 读取记录时按实际路径进入目录。如果 `step` 是指向 `real
 ```sh
 runx --out run-next -- git --version
 runx compare run-demo run-next
-runx compare run-demo run-next --byte-diff
-runx compare run-demo run-next --text-diff --json
+runx compare run-demo run-next --json
 ```
 
 先看“一致”或“有差异”。命令、参数、退出状态、stdout 或 stderr 的原始内容不同会返回 1。即使字节数相同，也可能有差异。仅耗时变化返回 0。记录里的非零退出、超时或取消作为历史状态比较。比较本身失败会返回 2、3、4、5 或 10。脚本可以读取 `result.equal`，差异时仍有比较结果，工具错误时 `result` 为 null。
 
-要知道从哪个字节开始不同，用 `--byte-diff`。stdout 和 stderr 分开计数，从 0 开始，与 `runx output --offset` 一致。即使是二进制或差异在 65536 字节以后也能定位。两边开头完全一致但一边先结束时，偏移就是短流的字节数。比较不会显示命令、参数值或输出正文。
+从 0.13.0 起，默认就能看到差异位置。假如两次构建输出的字节数一样，仍可能看到下面这样的结果。
 
-要同时看行号和偏移，可以合用两个选项。
-
-```sh
-runx compare run-demo run-next --byte-diff --text-diff --json
+```text
+退出状态  0 → 7
+stdout    65538 → 65538 字节，内容不同，首差字节偏移 65537（从 0 开始）
+stderr    12 → 12 字节，内容不同，首差字节偏移 2（从 0 开始）
+上下文    两次均未采集，无法核对目录、平台和程序路径（不影响结论）
 ```
 
-脚本分别读取 `result.stdout.byte_diff.first_changed_offset` 和 `result.stderr.byte_diff.first_changed_offset`。相同为 null，数字 0 表示第一个字节就不同。没加 `--byte-diff` 时没有 `byte_diff` 字段。`--text-diff` 只在每路前 65536 字节内找首个不同的行，行号从 1 开始。前缀相同或含 NUL、无效 UTF-8 时，仍可用字节偏移定位。
+这表示后一次命令返回 7，两路内容都变了。想看错误输出从哪里开始变化，可以在私有终端用 `runx output run-next --stream stderr --offset 2 --limit 16` 查看一小段。比较本身不显示命令、参数值或输出正文。若一边是另一边的完整前缀，首差偏移就是短流的字节数。
+
+还想看行号时，加上 `--text-diff`。
+
+```sh
+runx compare run-demo run-next --text-diff --json
+```
+
+脚本分别读取 `result.stdout.byte_diff.first_changed_offset` 和 `result.stderr.byte_diff.first_changed_offset`。相同为 null，数字 0 表示第一个字节就不同。旧脚本可继续传 `--byte-diff`。`--text-diff` 只在每路前 65536 字节内找首个不同的行，行号从 1 开始。前缀相同或含 NUL、无效 UTF-8 时，仍可用字节偏移定位。
+
+比较结果总有 `result.context`。看 `before_source` 和 `after_source` 判断两次是否采集过上下文。null 表示当时未采集，不能推出两次运行位置相同。只想知道输出有无变化时，到这里就够了。要解释程序选择变化，再按需加载[已有离线报告](#用离线报告解释差异)。比较不会自动重跑命令或补采环境。
 
 ## 核对命令的运行位置
 
@@ -65,7 +75,7 @@ runx show run-here -v
 runx compare run-demo run-here --json
 ```
 
-`process_image` 表示启动后观察到的进程映像，脚本可能显示解释器。`explicit_path` 仅由命令中写明的路径推断。短进程已退出、访问受限或使用 `--dry-run` 时可能只能推断，无法判断则显示 `unavailable`。未启用时没有 `context` 字段。
+`process_image` 表示启动后观察到的进程映像，脚本可能显示解释器。`explicit_path` 仅由命令中写明的路径推断。短进程已退出、访问受限或使用 `--dry-run` 时可能只能推断，无法判断则显示 `unavailable`。未启用时，执行记录与 `show` 不包含 `context` 字段。
 
 比较只显示变化和路径依据，隐藏具体路径。上例第一份记录未采集上下文，因此变化项为 null。两份都采集时，目录、平台或同一依据的路径可逐项比较。仅上下文变化仍返回 0。时长为负、字段重复或状态冲突的历史记录会报 `invalid_record` 并返回 3。
 

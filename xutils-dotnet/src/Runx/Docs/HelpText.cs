@@ -58,7 +58,7 @@ internal static class HelpText
         已有同名项或 .runx-incomplete 时返回 3，请改用新目录。
         若命令已启动但记录失败，请保留现场、核对执行结果，不要自动重跑。
         新版记录核验两路内容，旧记录仅验长度。
-        compare 比较命令、参数、退出状态和两路输出，忽略耗时波动。
+        compare 比较命令、参数和退出状态，默认定位两路输出的首差字节，忽略耗时波动。
         可给 compare 提供 Driftx 和 Whichx 报告做脱敏诊断，参见 runx compare --help。
         """;
 
@@ -68,9 +68,12 @@ internal static class HelpText
         用法:
           runx compare BEFORE AFTER [选项]
 
+        先看退出状态，再看 stdout 和 stderr。即使长度相同也按内容比较。
+        默认分别给出首差字节偏移，从 0 开始，与 output --offset 一致。
+        一侧是另一侧的完整前缀时取短流长度。相同流的 JSON 偏移为 null。
+
         选项:
-          --byte-diff        定位两路完整输出的首差字节偏移，从 0 开始，与 output --offset 一致
-                             仅长度不同时取短流长度，相同流的 JSON 偏移为 null
+          --byte-diff        兼容旧用法，首差偏移已默认提供
           --text-diff        每路检查前 65536 字节，给出首个差异行号，略过含 NUL 或无效 UTF-8 的前缀
           --drift-report FILE  读取 driftx diff --json 的单份结果，仅显示范围与差异摘要
           --which-before FILE  前次 whichx --json 查找结果，查询名须与前次 argv[0] 相同
@@ -84,7 +87,8 @@ internal static class HelpText
         一致返回 0，差异返回 1。耗时变化仅作参考。v1 仅验长度，v2 校验两路完整内容。
         仅离线读取显式提供的报告，每份最多 1 MiB。报告诊断不影响结论，不显示路径或变量名值。
         查找路径按原文比较，大小写也有区别。拼写不同不能证明是不同文件。
-        有上下文时只报告变化和路径来源，未知不视作相同，上下文不影响结论。
+        未采集的上下文无法事后补齐。未知用 null，不能据此推断目录或程序路径相同。
+        只报告上下文变化和路径来源，上下文不影响结论。
         用法错误 2，记录无效或未发布 3，记录不存在 4，权限不足 5，比较读写失败 10。
         """ + "\n\n" + CompareCommand.Examples;
 

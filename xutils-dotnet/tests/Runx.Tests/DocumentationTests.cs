@@ -73,6 +73,12 @@ public class DocumentationTests
         var result = Run(command, "-h"); Assert.Equal(0, result.Exit);
         Assert.Contains("runx " + command, result.Out); Assert.Contains("示例", result.Out);
         Assert.DoesNotContain("--env", result.Out);
+        if (command == "compare")
+        {
+            Assert.Contains("默认分别给出首差字节偏移", result.Out);
+            Assert.Contains("未采集的上下文", result.Out);
+            Assert.Contains("不重跑", result.Out);
+        }
     }
 
     [Fact]

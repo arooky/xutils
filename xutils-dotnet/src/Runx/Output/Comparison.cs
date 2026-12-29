@@ -26,8 +26,8 @@ internal sealed record StreamDifference(long BeforeBytes, long AfterBytes, bool 
 internal sealed record ContextDifference(string? BeforeSource, string? AfterSource,
     bool? WorkingDirectoryChanged, bool? PlatformChanged, bool? ExecutablePathChanged)
 {
-    internal static ContextDifference? Between(ExecutionDetails? before, ExecutionDetails? after)
-        => before is null && after is null ? null : new(before?.PathSource, after?.PathSource,
+    internal static ContextDifference Between(ExecutionDetails? before, ExecutionDetails? after)
+        => new(before?.PathSource, after?.PathSource,
             Changed(before?.WorkingDirectory, after?.WorkingDirectory),
             Changed(before?.Platform, after?.Platform),
             before?.PathSource == after?.PathSource ? Changed(before?.ExecutablePath, after?.ExecutablePath) : null);
@@ -37,6 +37,8 @@ internal sealed record ContextDifference(string? BeforeSource, string? AfterSour
 
     internal string Describe()
     {
+        if (BeforeSource is null && AfterSource is null)
+            return "上下文    两次均未采集，无法核对目录、平台和程序路径（不影响结论）\n";
         static string Label(bool? changed) => changed switch { true => "不同", false => "相同", _ => "未知" };
         return $"上下文    目录{Label(WorkingDirectoryChanged)}，平台{Label(PlatformChanged)}，路径{Label(ExecutablePathChanged)}"
             + $"（{BeforeSource ?? "未采集"} → {AfterSource ?? "未采集"}，不影响结论）\n";
@@ -46,8 +48,7 @@ internal sealed record ContextDifference(string? BeforeSource, string? AfterSour
 internal sealed record Comparison(bool CommandChanged, bool ArgvChanged, Outcome Before, Outcome After,
     double? DurationDeltaMs, StreamDifference Stdout, StreamDifference Stderr)
 {
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public ContextDifference? Context { get; init; }
+    public required ContextDifference Context { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ComparisonDiagnostics? Diagnostics { get; init; }
@@ -66,7 +67,7 @@ internal sealed record Comparison(bool CommandChanged, bool ArgvChanged, Outcome
         text.Append($"耗时      {Ms(Before.DurationMs)} → {Ms(After.DurationMs)}（差值 {Ms(DurationDeltaMs)}，不影响结论）\n");
         AddStream("stdout", Stdout);
         AddStream("stderr", Stderr);
-        if (Context is not null) text.Append(Context.Describe());
+        text.Append(Context.Describe());
         Diagnostics?.AppendTo(text);
         if (verbose)
             text.Append($"记录格式  v{Before.RecordVersion} → v{After.RecordVersion}（v1 仅核对长度，v2 校验内容）\n");

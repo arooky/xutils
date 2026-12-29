@@ -22,7 +22,7 @@ internal static class CompareCommand
         var before = new Argument<string>("before");
         var after = new Argument<string>("after");
         var text = new Option<bool>("--text-diff") { Description = "显示有限前缀中的首个差异行号" };
-        var bytes = new Option<bool>("--byte-diff") { Description = "定位两路完整输出的首差字节偏移（从 0 开始）" };
+        var bytes = new Option<bool>("--byte-diff") { Description = "兼容旧用法，默认已定位两路输出的首差字节偏移" };
         var drift = new Option<string>("--drift-report") { Description = "Driftx diff JSON 报告" };
         var whichBefore = new Option<string>("--which-before") { Description = "前次 Whichx 查找报告" };
         var whichAfter = new Option<string>("--which-after") { Description = "后次 Whichx 查找报告" };
@@ -42,19 +42,17 @@ internal static class CompareCommand
             Comparison result;
             try
             {
+                // 纯静默只需结论，仍允许用不同摘要快速判异。JSON 优先于静默。
+                bool locate = context.Json || !context.Quiet;
                 result = RunRecordStore.Compare(p.GetRequiredValue(before), p.GetRequiredValue(after),
-                    p.GetValue(text), p.GetValue(bytes), reports);
+                    p.GetValue(text), locate, reports);
             }
             catch (RunxException error)
             {
-                // 诊断模式不向外传递可能含记录路径的消息。
-                if ((reports is not null || p.GetValue(bytes)) && error.Code is "record_not_found" or "permission_denied" or "invalid_record")
-                    return Fail(context.Json, new RunxException(error.Code, error.Code switch
-                    {
-                        "record_not_found" => "找不到执行记录",
-                        "permission_denied" => "无权读取记录或报告",
-                        _ => "执行记录无效或未发布",
-                    }, error.ExitCode));
+                // 默认比较和兼容选项均不回显路径。无效记录仍说明编码、长度或完整性等具体原因。
+                if (error.Code is "record_not_found" or "permission_denied")
+                    return Fail(context.Json, new RunxException(error.Code,
+                        error.Code == "record_not_found" ? "找不到执行记录" : "无权读取记录或报告", error.ExitCode));
                 return Fail(context.Json, error);
             }
             catch (IOException)

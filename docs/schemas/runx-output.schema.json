@@ -381,7 +381,8 @@
       "required": [
         "before_bytes",
         "after_bytes",
-        "content_changed"
+        "content_changed",
+        "byte_diff"
       ],
       "properties": {
         "before_bytes": {
@@ -505,9 +506,6 @@
     },
     "comparison": {
       "type": "object",
-      "if": { "properties": { "stdout": { "required": ["byte_diff"] } } },
-      "then": { "properties": { "stderr": { "required": ["byte_diff"] } } },
-      "else": { "properties": { "stderr": { "not": { "required": ["byte_diff"] } } } },
       "required": [
         "equal",
         "command_changed",
@@ -516,7 +514,8 @@
         "after",
         "duration_delta_ms",
         "stdout",
-        "stderr"
+        "stderr",
+        "context"
       ],
       "properties": {
         "equal": {
@@ -549,6 +548,20 @@
         "diagnostics": { "$ref": "#/$defs/diagnostics" },
         "context": {
           "type": "object",
+          "description": "来源为 null 表示该侧未采集上下文。无法比较的变化为 null，不计入 equal。",
+          "if": {
+            "anyOf": [
+              { "properties": { "before_source": { "type": "null" } } },
+              { "properties": { "after_source": { "type": "null" } } }
+            ]
+          },
+          "then": {
+            "properties": {
+              "working_directory_changed": { "type": "null" },
+              "platform_changed": { "type": "null" },
+              "executable_path_changed": { "type": "null" }
+            }
+          },
           "required": [
             "before_source",
             "after_source",

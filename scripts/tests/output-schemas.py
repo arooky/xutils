@@ -184,7 +184,17 @@ def contract(tool, executable, schemas, cwd):
         context = run("--json", "--context", "--out", "details", "--", *cmd)
         malformed(context, "context", 0)
         same = run("compare", "record", "record", "--json")
-        check(all("byte_diff" not in same["result"][s] for s in ("stdout", "stderr")), "未请求定位")
+        check(all(same["result"][s]["byte_diff"]["first_changed_offset"] is None for s in ("stdout", "stderr")),
+              "默认比较报告两路首差，相同则为 null")
+        check(all(value is None for value in same["result"]["context"].values()), "未采集上下文时变化未知")
+        for container, key in (("stdout", "byte_diff"), ("stderr", "byte_diff"), (None, "context")):
+            broken = deepcopy(same)
+            parent = broken["result"][container] if container else broken["result"]
+            parent.pop(key)
+            reject(broken)
+        unknown = deepcopy(same)
+        unknown["result"]["context"]["platform_changed"] = False
+        reject(unknown)
         offsets = run("compare", "record", "record", "--byte-diff", "--json")
         for stream in ("stdout", "stderr"):
             check(offsets["result"][stream]["byte_diff"]["first_changed_offset"] is None, "相同流偏移")
@@ -213,6 +223,9 @@ def contract(tool, executable, schemas, cwd):
                    "sys.stderr.buffer.write(b'\\x00\\xff'+(b'X' if b else b''))")
         for name in ("first", "second"):
             run("--out", name, "--json", "--", sys.executable, "-I", "-c", program)
+        direct = run("compare", "first", "second", "--json", code=1)
+        check([direct["result"][s]["byte_diff"]["first_changed_offset"] for s in ("stdout", "stderr")] == [65536, 2]
+              and "private-body" not in json.dumps(direct), "仅给两个目录即可定位双流首差，不显示流内容")
         args = ("compare", "first", "second", "--byte-diff", "--text-diff", "--json")
         diff = run(*args, code=1)
         check("private-body" not in json.dumps(diff) and not diff["result"]["argv_changed"], "比较泄露内容或参数不同")
