@@ -14,6 +14,10 @@ public class DailyTaskTests
         Assert.Contains("用法:", r.StdOut);
         Assert.Contains("无需准备文件", r.StdOut);
         Assert.Contains("pathx normalize", string.Join('\n', r.StdOut.Split('\n').Take(15)));
+        string firstScreen = string.Join('\n', r.StdOut.Split('\n').Take(20));
+        Assert.Contains("只整理路径文字", firstScreen);
+        Assert.Contains("same --physical 比较文件身份", firstScreen);
+        Assert.Contains("找到路径实际指向的位置", firstScreen);
         Assert.True(r.StdOut.IndexOf("pathx split", StringComparison.Ordinal) < r.StdOut.IndexOf("全局选项:", StringComparison.Ordinal));
         Assert.DoesNotContain("Usage:", r.StdOut);
         Assert.DoesNotContain("Description:", r.StdOut);
@@ -77,7 +81,16 @@ public class DailyTaskTests
     public void NormalizeBatch_ContinuesAfterInvalidEmptyRecord_AndKeepsUnicode()
     {
         CliResult r = CliRunner.Run("中文/./文件\n\n😀/a/../b\n", "normalize", "-", "--as", "unix");
-        Assert.Equal(3, r.Exit); Assert.Equal("中文/文件\n😀/b\n", r.StdOut); Assert.Contains("path is empty", r.StdErr);
+        Assert.Equal(3, r.Exit); Assert.Equal("中文/文件\n😀/b\n", r.StdOut); Assert.Equal("pathx: 第 2 条记录：路径为空\n", r.StdErr);
+    }
+
+    [Fact]
+    public void NulBatch_CountsRecordsRatherThanLines_AndKeepsSuccessfulJson()
+    {
+        CliResult r = CliRunner.Run("a\nb\0\0c\0\0", "normalize", "-", "--read0", "--json");
+        Assert.Equal(3, r.Exit);
+        Assert.Equal("{\"input\":\"a\\nb\",\"normalized\":\"a\\nb\"}\n{\"input\":\"c\",\"normalized\":\"c\"}\n", r.StdOut);
+        Assert.Equal("pathx: 第 2 条记录：路径为空\npathx: 第 4 条记录：路径为空\n", r.StdErr);
     }
 
     [Fact]

@@ -299,7 +299,7 @@ public class IsUnderCliTests
         CliResult r = Run("/usr/lib\n\n/usr/bin\n", "is-under", "--base", "/usr", "-", "--as", "unix");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("true\ntrue\n", r.StdOut);
-        Assert.Contains(": path is empty", r.StdErr);
+        Assert.Contains("条记录：路径为空", r.StdErr);
     }
 
     /// <summary>--read0 搭配 stdin 批处理</summary>

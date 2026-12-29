@@ -272,7 +272,7 @@ public class DirnameCliTests
         CliResult r = Run("a/b\n\nc/d\n", "dirname", "-");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("a\nc\n", r.StdOut);
-        Assert.Contains(": path is empty", r.StdErr);
+        Assert.Contains("条记录：路径为空", r.StdErr);
     }
 
     /// <summary>--read0 搭配 stdin 批处理</summary>

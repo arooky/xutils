@@ -37,11 +37,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## pathx
 
-- **[0.8.8](docs/tools/pathx.md#v088-说明规范化前的清单检查)** `--read0` 会处理末尾没有 NUL 的非空路径。`-0` 输出会补上 NUL，请在规范化前检查原始清单。
+- **[0.8.9](docs/tools/pathx.md#v089-区分路径写法与文件身份定位错误记录)** 批量错误标明记录号，帮助区分词法整理、实际解析与文件身份。
 
 <details>
-<summary>pathx 的较早版本（5 条）</summary>
+<summary>pathx 的较早版本（6 条）</summary>
 
+- **[0.8.8](docs/tools/pathx.md#v088-说明规范化前的清单检查)** `--read0` 会处理末尾没有 NUL 的非空路径。`-0` 输出会补上 NUL，请在规范化前检查原始清单。
 - **[0.8.7](docs/tools/pathx.md#v087-物理路径的目录边界)** 物理解析遇到 `普通文件/..` 时会报告路径无效。`is_symlink` 反映实际走到的末段。只想整理路径文字时请用 `normalize`。
 - **0.8.6** 重定向输入中夹有非法 UTF-8 时，逐条报错并保留前后的有效结果。`commonpath` 仍整组失败。`normalize --read0 -0 -` 会将名为 `-` 的文件保留为路径，防止下游误读标准输入。
 - **0.8.5** 帮助先演示路径整理和拆分，说明无需真实文件，并用中文标出命令、参数和选项。

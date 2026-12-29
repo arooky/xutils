@@ -39,7 +39,7 @@ public class Read0CliTests
         CliResult r = Run("a\0\0b\0", "normalize", "-", "--read0");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("a\nb\n", r.StdOut);
-        Assert.Contains(": path is empty", r.StdErr);
+        Assert.Contains("条记录：路径为空", r.StdErr);
     }
 
     /// <summary>空记录的唯一例外 quote：空字符串是合法可引用值 → 空引号、退出码 0（§2.6/§2.3）。</summary>

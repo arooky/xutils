@@ -128,6 +128,7 @@ public static class ManPage
         \fBsame\fR \fIa\fR \fIb\fR [\fB\-\-physical\fR] [\fB\-\-ci\fR]
         同一性判断：词法（默认，\fB\-\-ci\fR 强制忽略大小写）或 \fB\-\-physical\fR
         物理身份比较（退出码 0=相同，1=不同；两选项互斥）。
+        硬链接指向同一个文件。内容相同的独立副本具有不同的文件身份。
         .TP
         \fBresolve\fR \fIpath\fR [\fB\-P\fR|\fB\-\-physical\fR] [\fB\-L\fR|\fB\-\-logical\fR]
         物理解析：跟随符号链接与 junction，还原真实大小写并展开 8.3 短名（要求路径存在；
@@ -211,7 +212,8 @@ public static class ManPage
         stdin 批处理时以 NUL 为记录终止符读取（对接 find \-print0；
         仅路径参数为 \- 触发批处理时可用，否则退出码 2）。
         最后一条非空记录缺少 NUL 也会处理。normalize 配合 \-0 会为输出补上 NUL，
-        空记录则报错并继续。先检查生产者退出状态和原始清单，转换后的输出无法证明清单完整。
+        normalize 遇到空记录会报错并继续。先检查生产者退出状态和原始清单，转换后的输出无法证明清单完整。
+        按行或按 NUL 逐条处理时，诊断标明从 1 开始的输入记录号。NUL 记录中的换行不另计。
         .TP
         \fB\-h\fR, \fB\-\-help\fR
         显示帮助（含示例与退出码表）。

@@ -25,7 +25,7 @@ internal static class SameCommand
         {
             Description = "忽略大小写（不与 --physical 同用）",
         };
-        var command = new Command("same", "比较两条路径是否相同");
+        var command = new Command("same", "默认比较写法，same --physical 比较文件身份");
         command.Arguments.Add(aArgument);
         command.Arguments.Add(bArgument);
         command.Options.Add(physicalOption);

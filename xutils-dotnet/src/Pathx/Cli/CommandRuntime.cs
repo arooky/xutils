@@ -75,8 +75,8 @@ internal static class CommandRuntime
 
     /// <summary>
     /// stdin 批处理：逐记录处理（行协议默认 | NUL 协议 --read0，§2.5/§2.6）；
-    /// 错误写 stderr（“记录内容: 消息”前缀）并继续；最终退出码取最大值。
-    /// 空记录与单路径调用同语义：触发 invalid_path（退出码 3），不做静默跳过。
+    /// 错误按输入记录编号写 stderr 并继续，最终退出码取最大值。
+    /// 由各命令决定如何处理空记录，quote 可以引用空字符串。
     /// </summary>
     internal static int RunStdinBatch<T>(RunContext ctx, Func<string, T> compute)
         where T : IHumanOutput
@@ -109,7 +109,10 @@ internal static class CommandRuntime
             }
             catch (PathxException e)
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {record}: {e.Message}");
+                string message = record.Length == 0 && e.Code == "invalid_path"
+                    ? "路径为空"
+                    : e.Message;
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} 第 {index} 条记录：{message}");
                 worst = Math.Max(worst, e.ExitCode);
             }
         }

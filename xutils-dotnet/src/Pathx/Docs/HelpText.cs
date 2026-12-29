@@ -6,6 +6,16 @@ namespace Pathx;
 /// </summary>
 public static class HelpText
 {
+    internal static string TaskGroup(string name) => name switch
+    {
+        "normalize" or "same" or "resolve" => "整理写法、核对文件身份或确认实际位置",
+        "absolute" or "relative" or "isabs" or "is-under" or "commonpath" => "判断和换算路径关系",
+        "split" or "basename" or "dirname" or "change-extension" or "join" => "拆分和拼接文件名",
+        "convert" or "uri" or "quote" => "转换路径和引用格式",
+        "completion" or "man" => "补全和手册",
+        _ => "其他",
+    };
+
     internal static bool OptionApplies(string command, string option)
     {
         if (command is "completion" or "man") return option == "--help";
@@ -140,7 +150,8 @@ public static class HelpText
             "completion" => $"\n\n{CompletionUnsupportedNote}",
             "man" => $"\n\n{ManUnsupportedNote}",
             "normalize" or "absolute" => "\n\n只整理路径写法，不检查是否存在，也不解析符号链接。",
-            "same" => "\n\n默认比较路径写法；--physical 会访问文件系统并比较实际文件身份。",
+            "same" => "\n\n默认比较路径写法。--physical 会访问文件系统并比较实际文件身份。\n硬链接指向同一个文件，内容相同的独立副本仍是两个文件。",
+            "is-under" => "\n\n只判断路径写法，不解析符号链接，不能据此授予访问权限。",
             "commonpath" => "\n\n只按路径写法查找公共目录，不解析符号链接，不能当安全边界。",
             "resolve" => $"\n\n路径必须存在；会访问文件系统并跟随符号链接。\n{AsUnsupportedNote}",
             "change-extension" => "\n\n只改变路径文字，不重命名文件。",

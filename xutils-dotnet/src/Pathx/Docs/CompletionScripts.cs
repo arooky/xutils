@@ -120,12 +120,12 @@ public static class CompletionScripts
         {
             local -a subcmds global_opts opts
             subcmds=(
-                'normalize:整理路径中的 .、.. 和重复分隔符'
+                'normalize:只整理路径文字，无需文件存在'
                 'absolute:把相对路径转为绝对路径'
                 'relative:计算两条路径之间的相对路径'
                 'split:拆出目录、文件名和扩展名'
                 'isabs:判断是否为绝对路径'
-                'same:比较两条路径是否相同'
+                'same:默认比较写法，same --physical 比较文件身份'
                 'resolve:找到路径实际指向的位置'
                 'convert:转换 Windows、Unix 或 WSL 路径'
                 'uri:在路径与 file URI 之间转换'

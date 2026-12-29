@@ -26,8 +26,12 @@ internal sealed class PathxHelpAction(HelpAction inner, RootCommand root) : Sync
             Console.WriteLine("\n用法:\n  pathx <命令> [参数] [选项]\n");
             Console.WriteLine(HelpText.RootExamples);
             Console.WriteLine("\n命令（用 pathx <命令> -h 查看参数）:");
-            foreach (Command sub in root.Subcommands.Where(c => !c.Hidden))
-                Console.WriteLine($"  {sub.Name,-18} {sub.Description}");
+            foreach (var group in root.Subcommands.Where(c => !c.Hidden).GroupBy(c => HelpText.TaskGroup(c.Name)))
+            {
+                Console.WriteLine(group.Key);
+                foreach (Command sub in group)
+                    Console.WriteLine($"  {sub.Name,-18} {sub.Description}");
+            }
             Console.WriteLine("\n全局选项:");
             foreach (Option option in root.Options.Where(o => !o.Hidden))
             {

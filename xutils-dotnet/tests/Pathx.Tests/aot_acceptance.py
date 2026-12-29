@@ -28,7 +28,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('executable')
 parser.add_argument('--fixtures', required=True)
 parser.add_argument('--report', required=True)
-parser.add_argument('--version', default='0.8.8')
+parser.add_argument('--version', default='0.8.9')
 parser.add_argument('--help-review', action='store_true', help='仅帮助/58条帮助例子/完整手册，用于文案返修；默认仍跑完整门禁')
 args = parser.parse_args()
 exe = Path(args.executable).resolve()
@@ -310,6 +310,8 @@ for body, options, output, code in [(b'a/./b\r\nc/../d\n',[],'a/b\nd\n',0),(b'a\
          check=(lambda o,e,output=output,code=code:o==output and bool(e)==(code==3)) if output is not None else lambda o,e:[json.loads(x)['input'] for x in o.splitlines()]==['a','b'] and not e)
 case('非法记录两侧不丢失',['normalize','-','--read0','-0'],3,b'left\0\xff\0./-\0right',
      check=lambda o,e:o=='left\0./-\0right\0' and 'UTF-8' in e and '2' in e)
+case('含换行的首项不影响后续空记录编号',['normalize','-','--read0','-0'],3,b'a\nb\0\0c\0',
+     check=lambda o,e:o=='a\nb\0c\0' and e=='pathx: 第 2 条记录：路径为空\n')
 case('非法行不替换',['normalize','-'],3,b'left\r\n\xc0\xaf\r\nright',
      check=lambda o,e:o=='left\nright\n' and 'UTF-8' in e)
 case('非法编码拒绝聚合',['commonpath','-','--json'],3,b'a/b\n\xff\na/c\n',check=failure('invalid_path'))
@@ -326,7 +328,9 @@ for path,to,expected in [('\\\\server\\share','wsl',3),('\\\\?\\C:\\a','unix',3)
 # 真实物理层，只使用当前私有树。
 for source,logical,output in [('current/..',False,root/'target'),('current/..',True,root),('file-link',False,root/'target'/'file.txt')]:
     case('物理解析-'+source+str(logical),['resolve',source,*(['-L'] if logical else [])],check=human(str(output)))
-for a,b,code in [('file-link','target/file.txt',0),('hard-link','target/file.txt',0),('target','target/sub',1)]:
+shutil.copyfile(root/'target/file.txt',root/'copy.txt')
+case('硬链接名称不同',['same','hard-link','target/file.txt'],1,check=human('different'))
+for a,b,code in [('file-link','target/file.txt',0),('hard-link','target/file.txt',0),('copy.txt','target/file.txt',1),('target','target/sub',1)]:
     case('物理身份-'+a,['same',a,b,'--physical','--json'],code,check=lambda o,e,code=code:result(o)['same'] is (code==0) and result(o)['ignore_case'] is None and not e)
 for path in ['target/file.txt/..', 'target/file.txt/.', 'target/file.txt/', 'file-link/..', 'file-link/']:
     case('非目录组件-'+path,['resolve',path,'--json'],4,check=failure('not_found'))
@@ -350,7 +354,7 @@ else:
     for argv,body,code,check in [(['normalize','العربية😀/a/../测'],b'',0,human('العربية😀/测')),
       (['normalize','-','--json'],'العربية😀/测\n'.encode(),0,lambda o,e:json.loads(o)['input']=='العربية😀/测' and not e),
       (['--bad😀'],b'',2,lambda o,e:not o and '😀' in e),
-      (['normalize','-'],'\n😀\n'.encode(),3,lambda o,e:o=='😀\n' and 'path is empty' in e)]:
+      (['normalize','-'],'\n😀\n'.encode(),3,lambda o,e:o=='😀\n' and '第 1 条记录：路径为空' in e)]:
         case('CP936管道字节（非屏幕验收）-'+repr(argv),argv,code,body,check,cp936=True)
 case('物理NUL记录失败后继续', ['resolve', '-', '--json'], 3,
      body=b'a\0b\ntarget/file.txt\n',

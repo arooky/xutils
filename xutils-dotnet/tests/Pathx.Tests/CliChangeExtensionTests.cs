@@ -143,7 +143,7 @@ public class ChangeExtensionCliTests
         CliResult r = Run("a.tar.gz\n\nb.txt\n", "change-extension", "-", "--to", "md");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("a.tar.md\nb.md\n", r.StdOut);
-        Assert.Contains(": path is empty", r.StdErr);
+        Assert.Contains("条记录：路径为空", r.StdErr);
     }
 
     [Fact]
@@ -181,7 +181,7 @@ public class ChangeExtensionCliTests
         CliResult r = Run("a.txt\0\0b.tar.gz\0", "change-extension", "-", "--read0", "--to", "md");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("a.md\nb.tar.md\n", r.StdOut);
-        Assert.Contains(": path is empty", r.StdErr);
+        Assert.Contains("条记录：路径为空", r.StdErr);
     }
 
     [Fact]

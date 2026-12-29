@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:pathx:output:0.8.8",
-  "title": "pathx 0.8.8 路径运算",
+  "$id": "urn:xutils:pathx:output:0.8.9",
+  "title": "pathx 0.8.9 路径运算",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "pathx"},
-    "version": {"const": "0.8.8"},
+    "version": {"const": "0.8.9"},
     "command": {
       "enum": ["normalize", "absolute", "relative", "split", "isabs", "same", "resolve", "convert", "uri", "quote", "basename", "join", "dirname", "is-under", "commonpath", "change-extension"]
     },
