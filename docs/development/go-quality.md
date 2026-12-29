@@ -51,6 +51,18 @@ go version -m "$taskRoot/bin/govulncheck.exe"
 
 还需要 Python 3.11+、Git、PowerShell 7。官方服务访问属于准备/审计，业务用例仍使用本地夹具，不调用项目云端。固定版本变更须更新策略并复验，不为审计通过设置 `GOSUMDB=off`。
 
+Linux 上若使用解包到私有目录的 Zsh，除了让 `zsh` 在 PATH 中可见，还要让补全测试找到对应的模块和函数。将下方目录换成包含 `usr/bin/zsh`、`usr/lib` 和 `usr/share/zsh/functions` 的解包根目录，在运行门禁的同一 Shell 中设置。使用系统安装的 Zsh 时无需设置这些前缀。
+
+```sh
+zsh_root="$HOME/xutils-deps/zsh"
+export PATH="$zsh_root/usr/bin:$PATH"
+for tool in DNSX DRIFTX LOGX RETRYX SIZEX URLX WAITX; do
+    export "${tool}_ZSH_PREFIX=$zsh_root"
+done
+```
+
+若按 Tab 只插入制表符，可先在 `xutils-go` 下运行 `go test -count=1 -run '^TestCompletionZshConsumer$' -v ./internal/waitx/cli`。检查[补全驱动](../../scripts/tests/waitx-completion.py)设置的 `module_path` 和 `fpath`，仅导出 `MODULE_PATH` 和 `FPATH` 可能仍无法加载模块。
+
 ## 运行与读取结果
 
 先提交修改，工作树必须干净。在 Windows 原生 PowerShell 运行；Linux 在原生环境/WSL 普通用户下用 Linux 路径运行同一脚本：
