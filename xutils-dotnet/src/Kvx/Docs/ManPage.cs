@@ -89,7 +89,7 @@ internal static class ManPage
         只输出结果本身（inspect/diff 仅键；get 仅值）。与 \fB\-v\fR / \fB\-\-reveal\fR 同现时 \fB\-q\fR 优先。
         .TP
         \fB\-v\fR, \fB\-\-verbose\fR
-        inspect/diff 人类轨打印截断或脱敏后的值。仅比较键时不打印值。
+        inspect 显示最后赋值行号和出现次数，普通 diff 显示分类计数。详细模式不打开值显示。
         .TP
         .B \-\-keys\-only
         仅 diff。只比较限定键和出现次数，缺键或次数不等返回 1，忽略值差异。
@@ -100,7 +100,9 @@ internal static class ManPage
         禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）。
         .TP
         .B \-\-reveal
-        人类轨打印完整值（含敏感键）。不影响 \fB\-\-json\fR。completion / man 不注册本选项。
+        inspect 和普通 diff 在文本或 JSON 中显示原值，包括敏感值。
+        默认 JSON 省略 entries[].value 及 different[].left 和 right。get 始终查询指定键的值。
+        来源路径与键名仍然可见。check 和仅比较键时不能使用此选项。
         .TP
         \fB\-\-format\fR \fItoml|auto|yaml\fR
         输入方言。仅允许小写 toml、auto 或 yaml。缺省走 env/INI，不看文件名。toml 与 yaml 不看后缀。

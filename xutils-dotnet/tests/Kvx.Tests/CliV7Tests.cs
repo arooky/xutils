@@ -36,12 +36,12 @@ public class YamlCliTests
     public void Inspect_BothTracksShareTheFlattenedModelAndDuplicateMetadata()
     {
         const string yaml = "top: one\ndb:\n  nested:\n    host: old\n    port: 001\n    host: 本地\n";
-        CliResult json = KvxCli.RunWithStdin(yaml, "--json", "--format", "yaml", "inspect", "-");
+        CliResult json = KvxCli.RunWithStdin(yaml, "--reveal", "--json", "--format", "yaml", "inspect", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         Assert.Equal("", json.StdErr);
         JsonElement env = Envelope(json);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.11.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -117,7 +117,7 @@ public class YamlCliTests
         using var tmp = new FormatAutoCliTests.TempDir();
         string left = tmp.Write("left.yaml", "db: {password: old, only_left: one, host: same}\n");
         string right = tmp.Write("right.yml", "db:\n  host: same\n  password: new\n  only_right: two\n");
-        CliResult json = KvxCli.Run("--json", "--format", "auto", "diff", left, right);
+        CliResult json = KvxCli.Run("--reveal", "--json", "--format", "auto", "diff", left, right);
         Assert.Equal(ExitCodes.ResultNo, json.Exit);
         Assert.Equal("", json.StdErr);
         JsonElement env = Envelope(json), result = env.GetProperty("result");
@@ -135,7 +135,7 @@ public class YamlCliTests
     }
 
     [Fact]
-    public void Projection_DefaultHides_VerboseMasksAndTruncates_RevealAndJsonKeepRaw()
+    public void Projection_OnlyRevealIncludesValues()
     {
         using var tmp = new FormatAutoCliTests.TempDir();
         string left = tmp.Write("left.yaml", $"db:\n  password: {Secret}\n  note: {LongValue}\n");
@@ -146,8 +146,8 @@ public class YamlCliTests
             Assert.DoesNotContain(Secret, plain.StdOut);
             Assert.DoesNotContain(LongValue, plain.StdOut);
             CliResult verbose = KvxCli.Run(["--no-color", "-v", "--format", "yaml", .. tail]);
-            Assert.Contains("********", verbose.StdOut);
-            Assert.Contains("…", verbose.StdOut);
+            Assert.DoesNotContain("********", verbose.StdOut);
+            Assert.DoesNotContain("…", verbose.StdOut);
             Assert.DoesNotContain(Secret, verbose.StdOut);
             Assert.DoesNotContain(LongValue, verbose.StdOut);
             CliResult reveal = KvxCli.Run(["--no-color", "--reveal", "--format", "yaml", .. tail]);
@@ -157,8 +157,8 @@ public class YamlCliTests
             Assert.DoesNotContain(Secret, quiet.StdOut);
             Assert.DoesNotContain(LongValue, quiet.StdOut);
             CliResult json = KvxCli.Run(["--json", "-q", "--format", "yaml", .. tail]);
-            Assert.Contains(Secret, json.StdOut);
-            Assert.Contains(LongValue, json.StdOut);
+            Assert.DoesNotContain(Secret, json.StdOut);
+            Assert.DoesNotContain(LongValue, json.StdOut);
             Assert.DoesNotContain("\u001b", json.StdOut);
         }
         Assert.Equal(Secret + "\n", KvxCli.Run("-q", "--format", "yaml", "get", left, "db.password").StdOut);
@@ -318,7 +318,7 @@ public class YamlProcessTests
         string file = tmp.Write("right.yaml", yaml);
         byte[] bytes = [0xef, 0xbb, 0xbf, .. Encoding.UTF8.GetBytes(yaml)];
         string[] tail = action switch { "get" => ["get", "-", "db.note"], "diff-left" => ["diff", "-", file], "diff-right" => ["diff", file, "-"], _ => ["inspect", "-"] };
-        CliResult r = Run(bytes, tmp.Root, ["--json", "--format", "yaml", .. tail]);
+        CliResult r = Run(bytes, tmp.Root, ["--reveal", "--json", "--format", "yaml", .. tail]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Equal("", r.StdErr);
         JsonElement result = YamlCliTests.Envelope(r).GetProperty("result");

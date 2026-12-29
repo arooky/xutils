@@ -435,8 +435,13 @@ def contract(tool, executable, schemas, cwd):
         inspected = kvx("inspect", target)
         result = inspected["result"]
         check(result["count"] == 2 and result["duplicate_count"] == 1 and result["keys"] == ["PORT", "OTHER"]
-              and result["entries"][0] == dict(key="PORT", section="", value="secret2", line=2, occurrences=2)
-              and result["entries"][1]["value"] == "中文", "重复键取最后一次赋值")
+              and result["entries"][0] == dict(key="PORT", section="", line=2, occurrences=2)
+              and all("value" not in e for e in result["entries"]) and "secret" not in json.dumps(inspected),
+              "检查保留重复次数，隐藏值")
+        revealed = kvx("inspect", "--reveal", target)
+        check([e["value"] for e in revealed["result"]["entries"]] == ["secret2", "中文"], "显式查看最后一次赋值")
+        del revealed["result"]["entries"][0]["value"]
+        reject(revealed)
         without(inspected, "duplicate_count")
         inspected["result"]["entries"][0]["occurrences"] = 0
         reject(inspected)
@@ -455,7 +460,11 @@ def contract(tool, executable, schemas, cwd):
         changed = kvx("diff", "example.env", target, code=1, error="not_identical")
         result = changed["result"]
         check(result["only_left"] == ["NAME"] and result["only_right"] == ["OTHER"]
-              and result["different"] == [dict(key="PORT", left="80", right="secret2")], "普通差异方向与原值")
+              and result["different"] == [dict(key="PORT")] and "secret" not in json.dumps(changed), "默认差异隐藏值")
+        shown = kvx("diff", "--reveal", "example.env", target, code=1, error="not_identical")
+        check(shown["result"]["different"] == [dict(key="PORT", left="80", right="secret2")], "显式差异方向与原值")
+        del shown["result"]["different"][0]["right"]
+        reject(shown)
         reject({**changed, "result": {**result, "only_left": [], "only_right": [], "different": []}})
         result["different"][0]["right_count"] = 2
         reject(changed)

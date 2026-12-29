@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Kvx;
 
@@ -55,16 +56,22 @@ internal sealed record KvDocument(KvAssignment[] Entries)
 /// <summary>一个键的获胜赋值（设计文档 §4.2）。<see cref="Key"/> 为限定名。</summary>
 internal sealed record KvAssignment(string Key, string Section, string Value, int Line, int Occurrences);
 
+/// <summary>只在显式请求时携带值。省略表示未请求，空字符串仍是实际配置值。</summary>
+internal readonly record struct InspectEntry(string Key, string Section,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Value,
+    int Line, int Occurrences);
+
 /// <summary>inspect 结果（人类轨与机器轨同源）。</summary>
 internal sealed record InspectResult(
     string Source,
     int Count,
     int DuplicateCount,
     string[] Keys,
-    KvAssignment[] Entries)
+    InspectEntry[] Entries)
 {
-    internal static InspectResult From(string source, KvDocument doc)
-        => new(source, doc.Count, doc.DuplicateCount, doc.Keys, doc.Entries);
+    internal static InspectResult From(string source, KvDocument doc, bool reveal)
+        => new(source, doc.Count, doc.DuplicateCount, doc.Keys,
+            [.. doc.Entries.Select(e => new InspectEntry(e.Key, e.Section, reveal ? e.Value : null, e.Line, e.Occurrences))]);
 
     internal string ToQuietText()
     {
@@ -83,26 +90,17 @@ internal sealed record InspectResult(
         return sb.ToString();
     }
 
-    internal string ToHumanBlock(bool color, bool verbose, bool reveal)
+    internal string ToHumanBlock(bool color, bool verbose)
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("source", color)} {Source}\n");
         sb.Append($"{Label("count", color)} {Count}\n");
         sb.Append($"{Label("duplicates", color)} {DuplicateCount}\n");
-        foreach (KvAssignment e in Entries)
+        foreach (InspectEntry e in Entries)
         {
-            string? shown = KvRedact.Project(e.Key, e.Value, verbose, reveal);
-            if (shown is null)
-            {
-                sb.Append(e.Key);
-            }
-            else
-            {
-                sb.Append(e.Key);
-                sb.Append("  ");
-                sb.Append(shown);
-            }
-
+            sb.Append(e.Key);
+            if (verbose) sb.Append($"  第 {e.Line} 行，出现 {e.Occurrences} 次");
+            if (e.Value is not null) sb.Append("  ").Append(e.Value);
             sb.Append('\n');
         }
 
@@ -148,7 +146,9 @@ internal sealed record GetResult(string Source, string Key, string Section, bool
 }
 
 /// <summary>diff 中同键不同值的一项。</summary>
-internal sealed record DiffChange(string Key, string Left, string Right);
+internal sealed record DiffChange(string Key,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Left,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Right);
 
 /// <summary>diff 结果（人类轨与机器轨同源）。</summary>
 internal sealed record DiffResult(
@@ -159,7 +159,7 @@ internal sealed record DiffResult(
     string[] OnlyRight,
     DiffChange[] Different)
 {
-    internal static DiffResult Compare(string leftSource, KvDocument left, string rightSource, KvDocument right)
+    internal static DiffResult Compare(string leftSource, KvDocument left, string rightSource, KvDocument right, bool reveal)
     {
         var onlyLeft = new List<string>();
         var onlyRight = new List<string>();
@@ -175,7 +175,7 @@ internal sealed record DiffResult(
             }
             else if (!string.Equals(e.Value, other.Value, StringComparison.Ordinal))
             {
-                different.Add(new DiffChange(e.Key, e.Value, other.Value));
+                different.Add(new DiffChange(e.Key, reveal ? e.Value : null, reveal ? other.Value : null));
             }
         }
 
@@ -229,12 +229,13 @@ internal sealed record DiffResult(
         return sb.ToString();
     }
 
-    internal string ToHumanBlock(bool color, bool verbose, bool reveal)
+    internal string ToHumanBlock(bool color, bool verbose)
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("left", color)} {Left}\n");
         sb.Append($"{Label("right", color)} {Right}\n");
         sb.Append($"{Label("identical", color)} {(Identical ? "true" : "false")}\n");
+        if (verbose) sb.Append($"仅左侧 {OnlyLeft.Length}，仅右侧 {OnlyRight.Length}，值不同 {Different.Length}\n");
         if (Identical)
         {
             return sb.ToString();
@@ -269,14 +270,12 @@ internal sealed record DiffResult(
             {
                 sb.Append("  ");
                 sb.Append(change.Key);
-                string? leftShown = KvRedact.Project(change.Key, change.Left, verbose, reveal);
-                string? rightShown = KvRedact.Project(change.Key, change.Right, verbose, reveal);
-                if (leftShown is not null && rightShown is not null)
+                if (change.Left is not null && change.Right is not null)
                 {
                     sb.Append("  ");
-                    sb.Append(leftShown);
+                    sb.Append(change.Left);
                     sb.Append(" → ");
-                    sb.Append(rightShown);
+                    sb.Append(change.Right);
                 }
 
                 sb.Append('\n');

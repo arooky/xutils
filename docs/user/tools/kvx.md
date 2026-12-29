@@ -12,7 +12,7 @@ value    localhost
 
 同一个键有多次赋值时，`get` 显示最后一次。要确定进程实际继承了什么，再查 [envx](envx.md)。应用加载配置时还可能做变量替换。
 
-如果只想[比较两份配置的键](#对照两份配置只看键和重复次数)，用 `diff --keys-only` 避免暴露原值。部署前可以[按模板检查必需项](#部署前按模板检查)。
+如果只想[比较两份配置的键](#对照两份配置只看键和重复次数)，用 `diff --keys-only` 忽略值的变化。部署前可以[按模板检查必需项](#部署前按模板检查)。
 
 ## 核对文件结构
 
@@ -21,6 +21,10 @@ kvx inspect app.env
 ```
 
 先看键数和键名，再核对拼写和格式。加 `--json` 后，`result.count` 表示不同键的数量，`result.duplicate_count` 表示有重复赋值的键数。
+
+**从 0.12.0 起，检查和普通比较在详细模式、JSON 中也默认隐藏值。** `-v` 在检查时显示最后一次赋值的行号和次数，在普通比较时显示分类计数。键名、来源路径和命令参数仍可能含有私密信息。
+
+只要一个值时用 `kvx get app.env DB_HOST`。原先读取 `entries[].value` 的脚本若需要全部值，请改用 `kvx inspect --reveal --json app.env`。这会把所有配置值写到标准输出，包括密码和令牌。默认省略这些字段，主动取出的空值仍为 `""`。
 
 用 `get --json` 查询时，缺键返回 1，`error.code` 为 `missing_key`，`result.exists` 为 false，`value` 和 `line` 都为 null。文件不存在则返回 4，`error.code` 为 `not_found`，整个 `result` 为 null。
 
@@ -37,7 +41,7 @@ kvx diff --keys-only --json dev.env prod.env
 
 JSON 的 `only_left` 表示右边缺少的键，`only_right` 表示左边缺少的键。`duplicates` 列出重复键及两边出现次数，缺失的一边计为 0。脚本应读取 `result.identical` 判断是否一致。两边同样重复时，`duplicates` 也会有内容。加 `-q` 看精简文本时，行首 `-` 表示右边缺少，`+` 表示左边缺少，`~` 表示两边都有但次数不同。
 
-`--keys-only` 写在 `diff` 后面，允许 `-v`，不能与 `--reveal` 同用。仍会检查整份配置是否合法。键名可见，值不会写入报告或解析错误。普通 `diff --json` 会包含变化的原值，分享前请核对命令。
+`--keys-only` 写在 `diff` 后面，允许 `-v`，不能与 `--reveal` 同用。仍会检查整份配置是否合法。键名可见，值不会写入报告或解析错误。普通 `diff` 会比较值，只有值不同时也返回 1。`diff --json` 中的 `different` 默认只列变化的键。需要其 `left` 和 `right` 原值时明确加 `--reveal`。
 
 ## 部署前按模板检查
 
@@ -54,7 +58,7 @@ kvx check --template required.env sample.env --non-empty --reject-extra --type P
 
 默认支持 env/INI，另可选 --format toml 或 --format yaml。限定名如 database.port。最多一侧可用 - 从标准输入读取。--format auto 要求两个文件均有已知后缀且方言相同，.env.example 请使用默认格式。检查通过返回 0，未通过返回 1，用法错误返回 2，输入无效返回 3，文件缺失返回 4，权限不足返回 5。
 
-check 在详细模式和 JSON 报告中也会隐藏值，键名仍可见。-q 仅输出 valid 或 invalid。[机器输出契约](../../schemas/kvx-output.schema.json) 也涵盖 inspect、get 与 diff，这三个命令的普通 JSON 报告可能含有原始值。
+check 在详细模式和 JSON 报告中也会隐藏值，键名仍可见。-q 仅输出 valid 或 invalid。[机器输出契约](../../schemas/kvx-output.schema.json) 也涵盖 inspect、get 与 diff，其中 get 会直接输出请求的值。
 
 ## 多次检查共用一份规则
 

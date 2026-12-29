@@ -26,7 +26,7 @@ public class DiffStdinProcessTests
         string file = tmp.Write(fileName, stdinIsLeft ? rightText : leftText);
         byte[] stdin = Encoding.UTF8.GetBytes(stdinIsLeft ? leftText : rightText);
 
-        CliResult json = RunPipe(stdin, tmp.Root, SideArgs(stdinIsLeft, file, "--json"));
+        CliResult json = RunPipe(stdin, tmp.Root, SideArgs(stdinIsLeft, file, "--reveal", "--json"));
         Assert.Equal(ExitCodes.ResultNo, json.Exit);
         JsonElement env = Envelope(json.StdOut);
         Assert.False(env.GetProperty("ok").GetBoolean());
@@ -84,7 +84,7 @@ public class DiffStdinProcessTests
         Assert.True(Envelope(identical.StdOut).GetProperty("result").GetProperty("identical").GetBoolean());
 
         string filled = tmp.Write("filled.env", "KEY=value\n");
-        CliResult different = RunPipe(emptyValue, tmp.Root, SideArgs(stdinIsLeft, filled, "--json"));
+        CliResult different = RunPipe(emptyValue, tmp.Root, SideArgs(stdinIsLeft, filled, "--reveal", "--json"));
         Assert.Equal(ExitCodes.ResultNo, different.Exit);
         JsonElement row = Envelope(different.StdOut).GetProperty("result").GetProperty("different")[0];
         Assert.Equal("KEY", row.GetProperty("key").GetString());
@@ -104,7 +104,7 @@ public class DiffStdinProcessTests
         Assert.Equal("-", Envelope(exported.StdOut).GetProperty("result").GetProperty("right").GetString());
 
         string ini = tmp.Write("app.ini", "[database]\nhost=b\n");
-        CliResult sections = RunPipe("[database]\nhost=a\nport=1\n"u8.ToArray(), tmp.Root, "--json", "diff", "-", ini);
+        CliResult sections = RunPipe("[database]\nhost=a\nport=1\n"u8.ToArray(), tmp.Root, "--reveal", "--json", "diff", "-", ini);
         Assert.Equal(ExitCodes.ResultNo, sections.Exit);
         JsonElement sectionResult = Envelope(sections.StdOut).GetProperty("result");
         Assert.Equal("database.port", sectionResult.GetProperty("only_left")[0].GetString());
@@ -123,7 +123,7 @@ public class DiffStdinProcessTests
         CliResult tomlDiff = RunPipe(
             "[database]\nhost = \"localhost\"\n"u8.ToArray(),
             tmp.Root,
-            "--format", "toml", "--json", "diff", "-", toml);
+            "--format", "toml", "--reveal", "--json", "diff", "-", toml);
         Assert.Equal(ExitCodes.ResultNo, tomlDiff.Exit);
         JsonElement tomlChange = Envelope(tomlDiff.StdOut).GetProperty("result").GetProperty("different")[0];
         Assert.Equal("database.host", tomlChange.GetProperty("key").GetString());
@@ -269,8 +269,8 @@ public class DiffStdinProcessTests
         Assert.DoesNotContain("********", quietVerbose.StdOut);
 
         CliResult verbose = RunPipe(stdin, tmp.Root, SideArgs(stdinIsLeft, file, "--no-color", "-v"));
-        Assert.Contains("********", verbose.StdOut);
-        Assert.Contains("abcdefghijklmnopqrstuvwx…", verbose.StdOut);
+        Assert.Contains("值不同 2", verbose.StdOut);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwx…", verbose.StdOut);
         Assert.DoesNotContain(SyntheticSecret, verbose.StdOut);
         Assert.DoesNotContain(OtherSecret, verbose.StdOut);
         Assert.DoesNotContain(LongNote, verbose.StdOut);
@@ -282,9 +282,9 @@ public class DiffStdinProcessTests
 
         CliResult json = RunPipe(stdin, tmp.Root, SideArgs(stdinIsLeft, file, "--json", "-q"));
         string raw = json.StdOut;
-        Assert.Contains(SyntheticSecret, raw);
-        Assert.Contains(OtherSecret, raw);
-        Assert.Contains(LongNote, raw);
+        Assert.DoesNotContain(SyntheticSecret, raw);
+        Assert.DoesNotContain(OtherSecret, raw);
+        Assert.DoesNotContain(LongNote, raw);
         Assert.DoesNotContain("********", raw);
     }
 

@@ -79,8 +79,8 @@ public class FormatAutoCliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.toml", "[database]\nhost = \"localhost\"\nport = 1433\nssl = true\n");
-        CliResult auto = KvxCli.Run("--json", "--format", "auto", "inspect", path);
-        CliResult toml = KvxCli.Run("--json", "--format", "toml", "inspect", path);
+        CliResult auto = KvxCli.Run("--reveal", "--json", "--format", "auto", "inspect", path);
+        CliResult toml = KvxCli.Run("--reveal", "--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, auto.Exit);
         Assert.Equal(toml.StdOut, auto.StdOut);
         JsonElement result = Envelope(auto.StdOut).GetProperty("result");
@@ -380,15 +380,15 @@ public class FormatAutoCliTests
         Assert.Equal("db.password\ndb.host\n", quiet.StdOut);
 
         CliResult verbose = KvxCli.Run("--no-color", "-v", "--format", "auto", "inspect", path);
-        Assert.Contains("********", verbose.StdOut);
-        Assert.Contains("localhost", verbose.StdOut);
+        Assert.Contains("出现 1 次", verbose.StdOut);
+        Assert.DoesNotContain("localhost", verbose.StdOut);
         Assert.DoesNotContain(SyntheticSecret, verbose.StdOut);
 
         CliResult reveal = KvxCli.Run("--no-color", "--reveal", "--format", "auto", "inspect", path);
         Assert.Contains(SyntheticSecret, reveal.StdOut);
 
         CliResult json = KvxCli.Run("--json", "-q", "--format", "auto", "inspect", path);
-        Assert.Contains(SyntheticSecret, json.StdOut);
+        Assert.DoesNotContain(SyntheticSecret, json.StdOut);
         Assert.DoesNotContain("********", json.StdOut);
 
         CliResult getQuiet = KvxCli.Run("-q", "--format", "auto", "get", path, "db.password");

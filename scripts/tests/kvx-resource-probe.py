@@ -115,7 +115,7 @@ try:
             attrs = termios.tcgetattr(slave)
             attrs[3] &= ~termios.ECHO
             termios.tcsetattr(slave, termios.TCSANOW, attrs)
-            c = subprocess.Popen([exe, '--json', 'inspect', '-'], cwd=root, stdin=slave,
+            c = subprocess.Popen([exe, '--json', '--reveal', 'inspect', '-'], cwd=root, stdin=slave,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             try:
                 # 等待进程初始化再交付数据和EOF，禁止依赖启动前输入竞态。
@@ -140,7 +140,7 @@ try:
                 os.close(slave)
         # 装配后真实TTY读取失败须为命令级io_error，区别于下面的装配失败。
         master, slave = pty.openpty()
-        c = subprocess.Popen([exe, '--json', 'inspect', '-'], cwd=root, stdin=slave,
+        c = subprocess.Popen([exe, '--json', '--reveal', 'inspect', '-'], cwd=root, stdin=slave,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             time.sleep(0.2)

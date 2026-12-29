@@ -29,7 +29,7 @@ for command in ['', 'inspect','get','diff','check','completion','man']:
   # 用法中的kvx man与示例相同，重复执行安全。
   text=line.strip().split('#')[0].strip().split('>')[0].split('|')[0].strip();tokens=shlex.split(text)[1:]
   call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens and '--keys-only' not in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
-call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.11.2')
+call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.12.0')
 def key_result(c):
  result=json.loads(c.stdout)
  return not c.stderr and result['ok'] is False and result['error']['code']=='not_identical' and result['result']==dict(keys_only=True,identical=False,only_left=['B'],only_right=[],duplicates=[dict(key='A',left_count=2,right_count=1)])
@@ -70,11 +70,11 @@ call('左错优先',['--json','diff','bad.env','missing.env'],3,error('invalid_l
 call('双stdin',['--json','diff','-','-'],2,error('usage'))
 call('缺键',['--json','get','app.env','NO_SUCH'],1,lambda c:not json.loads(c.stdout)['result']['exists'])
 call('默认秘密隐藏',['inspect','app.env'],0,lambda c:'合成秘密' not in c.stdout.decode())
-call('verbose秘密掩码',['inspect','-v','app.env'],0,lambda c:'合成秘密' not in c.stdout.decode() and '********' in c.stdout.decode())
+call('verbose仅显示元数据',['inspect','-v','app.env'],0,lambda c:'合成秘密' not in c.stdout.decode() and '出现 1 次' in c.stdout.decode() and '中文' not in c.stdout.decode())
 call('显式reveal',['inspect','--reveal','app.env'],0,lambda c:'合成秘密' in c.stdout.decode())
 call('显式get秘密',['get','-q','app.env','PASSWORD'],0,lambda c:c.stdout.decode().strip()=='合成秘密不得默认输出')
 call('YAML错误不泄漏',['--json','inspect','--format','yaml','bad.yaml'],3,lambda c:'合成秘密' not in c.stdout.decode() and json.loads(c.stdout)['error']['code']=='invalid_line')
-call('代理对截断',['inspect','-v','preview.env'],0,lambda c:'\ufffd' not in c.stdout.decode() and '中'*23+'…' in c.stdout.decode())
+call('代理对完整显示',['inspect','--reveal','preview.env'],0,lambda c:'\ufffd' not in c.stdout.decode() and '中'*23+'😀结束' in c.stdout.decode())
 for shell in ['bash','pwsh','zsh']:call('补全-'+shell,['completion',shell],0,lambda c:bool(c.stdout) and not c.stderr)
 call('工件拒JSON',['--json','man'],2)
 # 真实输出断管：失败必须有界，不能以ConsoleStream忽略错误的0通过。

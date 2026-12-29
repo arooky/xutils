@@ -35,7 +35,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(KeyDiffResult))]
 [JsonSerializable(typeof(CheckResult))]
 [JsonSerializable(typeof(RuleFile))]
-[JsonSerializable(typeof(KvAssignment))]
+[JsonSerializable(typeof(InspectEntry))]
 [JsonSerializable(typeof(DiffChange))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class KvxJsonContext : JsonSerializerContext;

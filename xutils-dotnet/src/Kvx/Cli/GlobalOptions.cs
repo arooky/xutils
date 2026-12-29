@@ -30,7 +30,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<bool>("--verbose", "-v")
         {
-            Description = "inspect/diff 可显示脱敏摘要，check 不显示值",
+            Description = "显示行号与次数或差异统计，不开启值显示",
             Recursive = true,
         };
         var noColorOption = new Option<bool>("--no-color")
@@ -40,7 +40,8 @@ internal sealed record GlobalOptions(
         };
         var revealOption = new Option<bool>("--reveal")
         {
-            Description = "显示完整值，包括敏感键；不影响JSON",
+            Description = "inspect/diff 在文本和 JSON 中显示原值，包括敏感值",
+            Arity = ArgumentArity.Zero,
         };
         var formatOption = new Option<string?>("--format")
         {

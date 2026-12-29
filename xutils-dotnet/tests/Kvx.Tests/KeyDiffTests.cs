@@ -21,7 +21,7 @@ public class KeyDiffTests
         Assert.Empty(result.StdErr);
         using var document = JsonDocument.Parse(result.StdOut);
         JsonElement envelope = document.RootElement.Clone();
-        Assert.Equal("0.11.2", envelope.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", envelope.GetProperty("version").GetString());
         Assert.Equal("diff", envelope.GetProperty("command").GetString());
         Assert.Equal(expected == 0, envelope.GetProperty("ok").GetBoolean());
         return envelope;
@@ -47,11 +47,23 @@ public class KeyDiffTests
         Assert.True(result.GetProperty("keys_only").GetBoolean());
         Assert.True(result.GetProperty("identical").GetBoolean());
         Assert.Empty(result.GetProperty("duplicates").EnumerateArray());
-        CliResult legacy = KvxCli.Run("--json", "diff", left, right);
-        Assert.Equal(1, legacy.Exit);
-        Assert.Contains(Marker, legacy.StdOut);
-        Assert.Contains("\"different\"", legacy.StdOut);
-        Assert.DoesNotContain("keys_only", legacy.StdOut);
+        JsonElement ordinary = Body(KvxCli.Run("--json", "diff", left, right), 1).GetProperty("result");
+        Assert.False(ordinary.TryGetProperty("keys_only", out _));
+        JsonElement changes = ordinary.GetProperty("different");
+        Assert.Equal(2, changes.GetArrayLength());
+        Assert.All(changes.EnumerateArray(), item =>
+        {
+            Assert.False(item.TryGetProperty("left", out _));
+            Assert.False(item.TryGetProperty("right", out _));
+        });
+        CliResult revealed = KvxCli.Run("--json", "diff", "--reveal", left, right);
+        Assert.Equal(1, revealed.Exit);
+        Assert.Empty(revealed.StdErr);
+        using var document = JsonDocument.Parse(revealed.StdOut);
+        var first = document.RootElement.GetProperty("result").GetProperty("different")[0];
+        Assert.Equal("PORT", first.GetProperty("key").GetString());
+        Assert.Equal(Marker + "-1", first.GetProperty("left").GetString());
+        Assert.Equal(Marker + "-3", first.GetProperty("right").GetString());
     }
 
     [Fact]

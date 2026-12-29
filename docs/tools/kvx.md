@@ -1,8 +1,16 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 版本：v0.11.2 · 技术栈：C#/.NET · 修订：2026-12-23
+> 版本：v0.12.0 · 技术栈：C#/.NET · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.12.0 显式查看配置值
+
+`kvx inspect app.env` 和 `kvx diff a.env b.env` 默认只给出结构或差异。详细模式和 JSON 均不自动打开值显示。旧版直接序列化解析结果，详细文本还按键名猜测是否敏感，可能泄露未匹配的值。现在从解析结果构造 `InspectEntry` 和 `DiffChange` 时就决定是否携带值。JSON 中未请求的属性整列省略，显式要求时空值仍为 `""`。
+
+同机对照 Git 2.56.0.windows.3。给 `example.ini` 写入 `[app]` 和 `host=sample` 两行。`git config --file example.ini --list` 显示 `app.host=sample`，加 `--name-only` 后只显示 `app.host`，`--get app.host` 只取该值。kvx 常用于排查和分享配置差异，因此默认省略值，并保留具名 `get` 和显式 `--reveal`。路径、参数和键名可能含敏感信息，报告不能视作完全匿名。
+
+验收时仅修改 TOKEN 值，普通 diff 返回 1，`--keys-only` 返回 0，默认双流都不得出现值。`--reveal` 不能与 `--keys-only` 或 check 混用，冲突返回 2。解析错误仍返回 3，不回显配置行。
 
 ## v0.11.2 响应文件路径与展开限制
 
@@ -58,7 +66,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 
 ## v0.9 仅比较键
 
-`kvx diff --keys-only dev.env prod.env` 用于对照两份配置是否缺键或存在重复次数差异。沿用现有 `diff` 的左右方向和 `inspect` 的限定名、首次出现顺序及 `occurrences` 计数。默认 `diff` 继续比较后写覆盖的值，原 JSON 仍可包含完整原值，分享前注意区分。
+`kvx diff --keys-only dev.env prod.env` 用于对照两份配置是否缺键或存在重复次数差异。沿用现有 `diff` 的左右方向和 `inspect` 的限定名、首次出现顺序及 `occurrences` 计数。默认 `diff` 继续比较后写覆盖的值，输出原值需另加 `--reveal`。
 
 - `--keys-only` 是 diff 专属无参开关，写在子命令之后。与 `--reveal` 同用在读取前返回 2 和 `usage`。人类轨和机器轨均不比较、不输出配置值、摘要或哈希。`-v` 不展示值。程序仍读取、解码和校验整份输入，沿用 env/INI、TOML、有限 YAML、auto 与单侧 stdin 的解析规则、大小写敏感的限定键及左侧错误优先级。
 - 同名键即使一侧为空值，另一侧为非空值，只要出现次数相同就视为一致。左、右任一侧缺键，或两边同键次数不等，均返回 1、`not_identical` 和完整的键比较结果。键集合及次数一致时返回 0，包括两侧同样重复的情形，常规报告仍列出重复。判断只描述键结构，不能证明配置值相同。
@@ -83,7 +91,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 - 按实际读取句柄确认普通文件，Unix非阻塞防止FIFO切换阻塞；普通文件链接、共享读锁及原路径/权限分类保留。diff仍严格左侧读取/解码/解析后才读右侧。
 - 显式区分Main用户argv与根标识，使用官方分词及公开Token身份校验，非法布尔附加值不能成为文件名；物理`--`后参数逐字使用。响应文件保留BOM、逐行注释/引号、相对进程cwd的嵌套规则；循环有界拒绝、非普通响应文件不阻塞。
 - 根及所有子帮助突出任务与可运行示例；完整字段/退出表/方言限制见手册。静态补全实际消费bash/pwsh/zsh，不读取配置内容或执行候选，不写profile。
-- 默认inspect/diff不输出值，verbose敏感值掩码，get/reveal/JSON显式取值语义保持。24个UTF16代码单元截断预算保持，但不能切断代理对产生坏Unicode；错误不得泄漏配置原文或第三方异常。
+- inspect 和 diff 包括详细输出都默认省略配置值。显式 get 或 `--reveal` 可读取完整值，保留 Unicode 代理对。错误不得泄漏配置原文或第三方异常。
 - 必需验收为Windows/Linux完整.NET Release、本机AOT、指定产物严格smoke、全部帮助示例/两任务及恢复、真实终端与CONIN长短EOF/CtrlC、严格输入/双断管、文件原子切换、三shell/man、YAML原资源边界和合成秘密负例。历史证据与新SHA分别记录；macOS/ARM及非BMP屏幕字形不作本轮通过声明。
 
 ## v0.7 已批准契约（优先于下文历史分期限制）
@@ -97,7 +105,7 @@ kvx check --template <template> <file> [--non-empty] [--reject-extra] [--type <k
 - 标量重复限定名保留首次顺序、最后值、最后键行号、全部 occurrences。重复映射键（包括空映射）与标量/映射形状冲突拒绝，不合并。限制映射深度 64（根为 1）及最多 100000 次叶子赋值（重复也占预算）；100000 个唯一叶子亦允许，超界退出 3。
 - 拒绝序列、复杂键、anchor/alias、merge key `<<`（包括引用形式）、所有显式类型 tag（包括标准 tag、自定义 tag 和裸 `!`）、多文档。语法/结构/资源错误沿用 `invalid_line` / 3，诊断只给一基行号和固定原因，不回显第三方异常消息、键名、配置值或原文。整份校验成功后才输出结果，不部分输出。
 - get 接受完整限定键，YAML `--section` 为一个或多个合法键段组成的点分父路径；旧 env/INI/TOML 验证规则不改。diff 最多一侧 `-`、左右同方言、严格左侧先读取解码解析，不预读右侧。
-- 继续用 KvDocument/KvAssignment/InspectResult/GetResult/DiffResult；JSON 原值、人类默认无值/verbose 脱敏、reveal 和 get 显式取值语义不改，不新增 schema 字段或退出码。
+- YAML 与其他方言共用相同的检查、取值、差异和输出模型。
 - 更新本工具设计、help 示例、静态 completion/man、版本、README kvx 行及 smoke kvx 段；不改全局规范、NuGet 源、共享构建配置、CI、其他工具、用户环境。
 - 验收：纯解析与 inspect/get/diff 人类/JSON 命令级、真实 stdin、结构拒绝、资源边界、顺序/重复/行号、null/空串、Unicode/CRLF/BOM/非法 UTF-8、section、脱敏、旧方言和静态工件回归；所有新增 help 示例对应外部进程测试。Windows/普通用户 Linux 全量 Release tests、各平台实际 Native AOT 并实跑 YAML inspect/get/diff，FIFO/socket/权限及链接目标打开前拒绝，零 IL2xxx/IL3xxx；smoke 辅助，不替代断言。macOS 未运行单列。必需门禁不齐不集成。
 
@@ -195,7 +203,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一结果模型 |
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
-| `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
+| `-v, --verbose` | inspect 文本追加行号和次数，普通 diff 文本追加分类计数 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.11.1` |
 
@@ -205,7 +213,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
 | Flag | 说明 |
 |------|------|
-| `--reveal` | 人类轨打印完整值（含敏感键）；默认 false。不成对 `--no-reveal`。不影响 `--json`（普通机器轨可含原值），与 `diff --keys-only` 互斥 |
+| `--reveal` | inspect 和普通 diff 的文本、JSON 同时允许完整值，与 `diff --keys-only` 互斥 |
 | `--keys-only` | 仅 diff，按键和出现次数比较，详见文首 v0.9 契约 |
 | `--section <name>` | **仅 get**：节名，与 `<key>` 组成限定名 `section.key`。不成对 `--no-section`。inspect / diff 不提供。env/INI、`--format toml`、`--format yaml` 与 `--format auto` 均可用；YAML 为点分父路径；auto 时按推断出的真实方言校验节名 |
 | `--format toml\|auto\|yaml` | 输入方言。仅允许 `toml`、`auto` 与 `yaml`（ordinal 小写；`TOML` / `Auto` / `YAML` / `detect` 等 → **2**）。缺省（不加本 flag）走 v0.2 env/INI，不看文件名。`toml` 无视后缀。`auto` 只按文件名后缀白名单推断（§2.4.2）。未知取值 / 缺值 → 退出码 **2**。不成对 `--no-format` |
@@ -255,8 +263,8 @@ database.port
 
 - `duplicates`：被赋值超过一次的**限定名**的个数（后写覆盖仍算成功）
 - `-q`：每行一个限定名，无摘要头
-- `-v`：在键右侧打印值的人类轨投影（截断 / 脱敏，见 §2.5）
-- `--reveal`：人类轨打印完整值（`-q` 仍只列键）
+- `-v` 追加最后一次赋值行号与出现次数。
+- `--reveal` 在文本和 JSON 中提供完整值，精简文本仍只列键。
 
 env/INI 与 TOML 空文件或仅注释/空行：`count 0`，退出码 **0**。YAML 根必须映射；空流与省略根无效，`{}` 则为零叶子。
 
@@ -365,7 +373,7 @@ different:
 相同则 `identical  true`，无 only/different 段。
 
 - `-q`：相同时 stdout 为空；不同时每行 `-<key>`（仅左）、`+<key>`（仅右）、`~<key>`（值不同）；`<key>` 为限定名
-- `-v` / `--reveal`：在 different 段键右侧投影左右值（脱敏规则同 inspect）；only 段仍只列键
+- `-v` 追加仅左、仅右、值不同的数量。`--reveal` 在 `different` 段显示左右值，仅出现在单侧的条目仍只列键。
 
 ### 2.3 stdin 批处理
 
@@ -457,20 +465,14 @@ database:
 
 投影依次为 `root`、`database.connection.host`、`database.connection.enabled`、`database.connection.empty`；值为字符串 `01`、`localhost`、`TRUE`、空串，父路径分别为空、`database.connection`。`get --section database.connection app.yaml host` 与完整限定名取值同源。quoted key 解码后仍验证键段；所有显式 tag（包括裸 `!`）拒绝。根映射深度为 1；重复赋值也计入 100000 的叶子事件预算。
 
-### 2.5 敏感值（人类轨默认）
+### 2.5 配置值的可见范围
 
-常规结果模型中的 `value` 在 **`--json` 中输出原文**。`diff --keys-only` 另用 `KeyDiffResult`，人类轨和机器轨均从该无值模型输出。
-
-**限定名**（OrdinalIgnoreCase）含下列子串之一视为敏感：`password`、`secret`、`token`、`apikey`、`api_key`、`private`、`credential`、`passwd`、`auth`。
-
-| 场景 | 人类轨值 |
-|------|----------|
-| inspect 默认 / `-q` | 不打印值 |
-| inspect `-v` | 非敏感：超过 24 个字符则取前 24 个字符加 `…`；敏感：固定 `********`（不泄漏长度） |
-| `--reveal` | 完整值（含敏感键）；`-q` 仍优先、不打印值 |
-| get | 打印所请求键的完整值（调用方显式取出） |
-| diff 默认 / `-q` | 不打印值 |
-| diff `-v` / `--reveal` | 同 inspect 的投影规则，用于 `different` 段 |
+| 请求 | 文本与 JSON 的值 |
+| --- | --- |
+| inspect、普通 diff，包括 `-v` | 省略配置值。键名、来源路径、是否有差异仍可见 |
+| inspect、普通 diff 加 `--reveal` | 检查项含最后一次赋值，差异项含左右两值。精简文本仍只列键 |
+| get | 命中即返回指定值，空字符串仍保留 |
+| check、diff --keys-only | 不保留配置值，拒绝 `--reveal` |
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -616,9 +618,9 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
     "duplicate_count": 1,
     "keys": ["DB_HOST", "RETRY", "PASSWORD"],
     "entries": [
-      {"key": "DB_HOST", "section": "", "value": "localhost", "line": 2, "occurrences": 1},
-      {"key": "RETRY", "section": "", "value": "2", "line": 5, "occurrences": 2},
-      {"key": "PASSWORD", "section": "", "value": "s3cret", "line": 6, "occurrences": 1}
+      {"key": "DB_HOST", "section": "", "line": 2, "occurrences": 1},
+      {"key": "RETRY", "section": "", "line": 5, "occurrences": 2},
+      {"key": "PASSWORD", "section": "", "line": 6, "occurrences": 1}
     ]
   },
   "error": null
@@ -639,8 +641,8 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
     "duplicate_count": 0,
     "keys": ["database.host", "database.port"],
     "entries": [
-      {"key": "database.host", "section": "database", "value": "localhost", "line": 2, "occurrences": 1},
-      {"key": "database.port", "section": "database", "value": "1433", "line": 3, "occurrences": 1}
+      {"key": "database.host", "section": "database", "line": 2, "occurrences": 1},
+      {"key": "database.port", "section": "database", "line": 3, "occurrences": 1}
     ]
   },
   "error": null
@@ -685,7 +687,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
     "only_left": ["DEBUG"],
     "only_right": ["TLS_CERT_PATH"],
     "different": [
-      {"key": "DB_HOST", "left": "localhost", "right": "db.prod.example"}
+      {"key": "DB_HOST"}
     ]
   },
   "error": {
@@ -703,13 +705,13 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 | 子命令 | result 字段 |
 |--------|-------------|
-| inspect | `source`；`count`；`duplicate_count`；`keys`（限定名，首次出现序）；`entries[]`：`key`（限定名）、`section`（无节时 `""`）、`value`（原文 / TOML 标量规范化字符串）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
+| inspect | `source`；`count`；`duplicate_count`；`keys`（限定名，首次出现序）；`entries[]`：`key`（限定名）、`section`（无节时 `""`）、`value`（仅 `--reveal`，解析后的文本）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
 | get | `source`；`key`（查找用的限定名）；`section`（命中条目的节，未命中且未给 `--section` 时为 `""`；给了 `--section` 则为该节名）；`exists`；`value`（不存在时 `null`）；`line`（不存在时 `null`） |
 | check | valid、missing、duplicates、empty、extra、type_mismatches，详见文首 |
-| diff（默认） | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`（限定名）、`left`、`right`（两侧原文） |
+| diff（默认） | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`（限定名）、`left`、`right`（两侧的值仅 `--reveal` 时提供） |
 | diff --keys-only | `keys_only`（恒为 true）、`identical`、`only_left`、`only_right`、`duplicates[]`（`key`、`left_count`、`right_count`），不含值或路径 |
 
-人类轨与 `--json` 轨共用上述结果类型（conventions §3.1）。默认比较的敏感值掩码只发生在人类轨投影。`--format` 不进入 result（它是输入方言，不是输出字段）；`--format auto` 推断出的方言同样不进入 result，`source` / `left` / `right` 仍原样回显参数。
+人类轨与 `--json` 轨共用上述结果类型（conventions §3.1）。默认报告没有原值字段，显式要求时才在报告模型中保留这些值。`--format` 不进入 result（它是输入方言，不是输出字段）；`--format auto` 推断出的方言同样不进入 result，`source` / `left` / `right` 仍原样回显参数。
 
 ### 4.3 错误码（error.code）
 
@@ -791,7 +793,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 项目位置：`xutils-dotnet/src/Kvx/` + `xutils-dotnet/tests/Kvx.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/`（Inspect/Get/Diff/Completion/Man）+ `Core/` + `Output/` + `Docs/`（HelpText、CompletionScripts、ManPage）；目录不映射命名空间
 - completion / man 的模板是编译期常量；行尾在取出时归一为 LF。守护测试遍历 `BuildRootCommand()` 的真实命令树
-- `KvParser.Parse`、`TomlParser.Parse`、`YamlParser.Parse`、`InputFormat.Resolve` 与 `KvRedact` 为纯函数，零 I/O；`File.ReadAllBytes` / stdin 在 `CommandRuntime`
+- `KvParser.Parse`、`TomlParser.Parse`、`YamlParser.Parse`、`InputFormat.Resolve` 与输出模型的构造 为纯函数，零 I/O；`File.ReadAllBytes` / stdin 在 `CommandRuntime`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.6），对临时 `app.env` / `app.ini` / `app.toml` 发起 I/O
 - 必测跨平台用例：CRLF 文件；UTF-8 中文值；Windows 路径 `/` 与 `\`；重复键后写覆盖；敏感键人类轨不默认打印全文；get 缺键=1；diff 差异=1
 - 必测节：合法 `[section]`；跨节同名本地键是两条；`--section` 与 `section.key` 同源；无节文件 JSON `section` 为空串且键名不变；非法节头仍 `invalid_line`

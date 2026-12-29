@@ -45,10 +45,11 @@ public sealed class CliV8Tests
     }
 
     [Fact]
-    public void TruncateDoesNotSplitSurrogatePair()
+    public void OnlyRevealShowsCompleteUnicode()
     {
         string value = new string('中', 23) + "😀结束";
-        Assert.Equal(new string('中', 23) + "…", KvRedact.Project("NAME", value, true, false));
-        Assert.Equal(value, KvRedact.Project("NAME", value, true, true));
+        var doc = new KvDocument([new KvAssignment("NAME", "", value, 1, 1)]);
+        Assert.DoesNotContain("中", InspectResult.From("-", doc, false).ToHumanBlock(false, true));
+        Assert.Contains(value, InspectResult.From("-", doc, true).ToHumanBlock(false, true));
     }
 }

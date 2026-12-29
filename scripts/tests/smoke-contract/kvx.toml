@@ -1,5 +1,5 @@
 old = '0.8.0'
-version = "0.11.2"
+version = "0.12.0"
 occurrences = 5
 
 [[edit]]
@@ -72,4 +72,20 @@ text = '''
             $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage' -and
                 $r.StdOut -notmatch 'localhost|prod-secret|db[.]prod'
         }
+'''
+
+[[edit]]
+at = 170
+remove = 2
+text = '''
+        Invoke-Case -Name 'YAML JSON 默认不显示值' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--json', '-v', 'inspect', '--format', 'yaml', $yamlFile) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.result.count -eq 2 -and $r.StdOut -notmatch 'synthetic-yaml-secret|localhost|"value"' -and
+                    $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name 'YAML JSON 显式显示原值' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--json', '--reveal', 'inspect', '--format', 'yaml', $yamlFile) `
 '''

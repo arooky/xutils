@@ -33,7 +33,7 @@ internal static partial class CommandRuntime
             string file = RequirePath(parseResult, fileArgument);
             KvDialect dialect = InputFormat.Resolve(parseResult.GetValue(globals.Format), file);
             KvDocument doc = Load(file, dialect);
-            var result = InspectResult.From(file, doc);
+            var result = InspectResult.From(file, doc, ctx.Reveal);
             WriteInspect(ctx, result);
             return ExitCodes.Ok;
         }
@@ -148,7 +148,7 @@ internal static partial class CommandRuntime
                 return keys.Identical ? ExitCodes.Ok : ExitCodes.ResultNo;
             }
 
-            DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
+            DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc, ctx.Reveal);
             KvxException? error = result.Identical ? null : KvxException.NotIdentical();
             WriteDiff(ctx, result, error);
             return result.Identical ? ExitCodes.Ok : ExitCodes.ResultNo;
@@ -309,7 +309,7 @@ internal static partial class CommandRuntime
 
         Console.Write(ctx.Quiet
             ? result.ToQuietText()
-            : result.ToHumanBlock(ctx.Color, verbose: ctx.Verbose, reveal: ctx.Reveal));
+            : result.ToHumanBlock(ctx.Color, ctx.Verbose));
     }
 
     private static void WriteGet(RunContext ctx, GetResult result, KvxException? error)
@@ -333,7 +333,7 @@ internal static partial class CommandRuntime
 
         Console.Write(ctx.Quiet
             ? result.ToQuietText()
-            : result.ToHumanBlock(ctx.Color, verbose: ctx.Verbose, reveal: ctx.Reveal));
+            : result.ToHumanBlock(ctx.Color, ctx.Verbose));
     }
 
     internal static int Fail(RunContext ctx, string command, KvxException e)

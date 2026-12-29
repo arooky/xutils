@@ -134,7 +134,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.11.2\n", r.StdOut);
+        Assert.Equal("kvx 0.12.0\n", r.StdOut);
     }
 
     [Theory]
@@ -297,15 +297,15 @@ public class CliTests
     }
 
     [Fact]
-    public void InspectJson_HasFullValuesAndEnvelope()
+    public void InspectRevealJson_HasFullValuesAndEnvelope()
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", AppEnv);
-        CliResult r = Run("--json", "inspect", path);
+        CliResult r = Run("--reveal", "--json", "inspect", path);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.11.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -320,14 +320,14 @@ public class CliTests
     }
 
     [Fact]
-    public void InspectVerbose_MasksPassword_DoesNotPrintFullSecret()
+    public void InspectVerbose_ShowsMetadataWithoutValues()
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", AppEnv);
         CliResult r = Run("--no-color", "-v", "inspect", path);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("localhost", r.StdOut);
-        Assert.Contains("********", r.StdOut);
+        Assert.DoesNotContain("localhost", r.StdOut);
+        Assert.Contains("出现 2 次", r.StdOut);
         Assert.DoesNotContain("s3cret", r.StdOut);
     }
 
@@ -728,7 +728,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.11.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -816,10 +816,10 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.toml", AppToml);
-        CliResult json = Run("--json", "--format", "toml", "inspect", path);
+        CliResult json = Run("--reveal", "--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.11.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.12.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
@@ -866,7 +866,7 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.toml", "! note\nA:1\nB=\"hi\\n\"\n");
-        CliResult json = Run("--json", "inspect", path);
+        CliResult json = Run("--reveal", "--json", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
         Assert.Equal("1", FindEntry(result, "A").GetProperty("value").GetString());
@@ -884,7 +884,7 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", "nums = [1, 2]\n");
-        CliResult env = Run("--json", "inspect", path);
+        CliResult env = Run("--reveal", "--json", "inspect", path);
         Assert.Equal(ExitCodes.Ok, env.Exit);
         Assert.Equal("[1, 2]", FindEntry(Envelope(env.StdOut).GetProperty("result"), "nums").GetProperty("value").GetString());
 
@@ -934,7 +934,7 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", "Host=1\nhost=2\nHost=3\n");
-        CliResult inspect = Run("--json", "inspect", path);
+        CliResult inspect = Run("--reveal", "--json", "inspect", path);
         Assert.Equal(ExitCodes.Ok, inspect.Exit);
         JsonElement result = Envelope(inspect.StdOut).GetProperty("result");
         Assert.Equal("Host", result.GetProperty("keys")[0].GetString());
@@ -1087,8 +1087,8 @@ public class CliTests
         Assert.DoesNotContain("→", plain.StdOut);
 
         CliResult verbose = Run("--no-color", "-v", "diff", left, right);
-        Assert.Contains("********", verbose.StdOut);
-        Assert.Contains("abcdefghijklmnopqrstuvwx…", verbose.StdOut);
+        Assert.Contains("值不同 2", verbose.StdOut);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwx…", verbose.StdOut);
         Assert.DoesNotContain("super-secret-value", verbose.StdOut);
         Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz0123", verbose.StdOut);
         Assert.Contains("ONLY_LEFT", verbose.StdOut);
@@ -1099,7 +1099,7 @@ public class CliTests
         Assert.Contains("other-secret-value", reveal.StdOut);
         Assert.Contains("abcdefghijklmnopqrstuvwxyz0123", reveal.StdOut);
 
-        CliResult json = Run("--json", "diff", left, right);
+        CliResult json = Run("--reveal", "--json", "diff", left, right);
         JsonElement different = Envelope(json.StdOut).GetProperty("result").GetProperty("different");
         Assert.Equal("super-secret-value", different[0].GetProperty("left").GetString());
         Assert.Equal("other-secret-value", different[0].GetProperty("right").GetString());
@@ -1122,14 +1122,19 @@ public class CliTests
     }
 
     [Fact]
-    public void InspectVerbose_TruncatesLongValue()
+    public void InspectVerbose_HidesLongValueUntilRevealed()
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", "NAME=abcdefghijklmnopqrstuvwxyz0123\n");
         CliResult r = Run("--no-color", "-v", "inspect", path);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("abcdefghijklmnopqrstuvwx…", r.StdOut);
-        Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz0123", r.StdOut);
+        Assert.Contains("NAME", r.StdOut);
+        Assert.DoesNotContain("abcdef", r.StdOut);
+        Assert.DoesNotContain("abcdef", r.StdErr);
+        CliResult revealed = Run("--no-color", "-v", "inspect", "--reveal", path);
+        Assert.Equal(ExitCodes.Ok, revealed.Exit);
+        Assert.Contains("abcdefghijklmnopqrstuvwxyz0123", revealed.StdOut);
+        Assert.DoesNotContain("abcdef", revealed.StdErr);
     }
 
     [Fact]
@@ -1252,7 +1257,7 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.env", "A=1\nB=你好\n", crlf: true, bom: true);
-        CliResult r = Run("--json", "inspect", path);
+        CliResult r = Run("--reveal", "--json", "inspect", path);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Equal("你好", FindEntry(Envelope(r.StdOut).GetProperty("result"), "B").GetProperty("value").GetString());
     }
@@ -1262,7 +1267,7 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string left = tmp.Write("left.ini", "[b]\nx=1\n[a]\nx=1\n[b]\nx=9\n");
-        CliResult inspect = Run("--json", "inspect", left);
+        CliResult inspect = Run("--reveal", "--json", "inspect", left);
         JsonElement keys = Envelope(inspect.StdOut).GetProperty("result").GetProperty("keys");
         Assert.Equal("b.x", keys[0].GetString());
         Assert.Equal("a.x", keys[1].GetString());

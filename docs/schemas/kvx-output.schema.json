@@ -132,8 +132,12 @@
         "count": { "$ref": "#/$defs/count" }, "duplicate_count": { "$ref": "#/$defs/count" },
         "entries": {
           "type": "array",
+          "anyOf": [
+            { "items": { "not": { "required": ["value"] } } },
+            { "items": { "required": ["value"] } }
+          ],
           "items": {
-            "type": "object", "required": ["key", "section", "value", "line", "occurrences"],
+            "type": "object", "required": ["key", "section", "line", "occurrences"],
             "additionalProperties": false,
             "properties": {
               "key": { "$ref": "#/$defs/key" }, "section": { "type": "string" }, "value": { "type": "string" },
@@ -175,8 +179,12 @@
             "left": { "type": "string" }, "right": { "type": "string" },
             "different": {
               "type": "array",
+              "anyOf": [
+                { "items": { "not": { "anyOf": [{ "required": ["left"] }, { "required": ["right"] }] } } },
+                { "items": { "required": ["left", "right"] } }
+              ],
               "items": {
-                "type": "object", "required": ["key", "left", "right"],
+                "type": "object", "required": ["key"],
                 "additionalProperties": false,
                 "properties": { "key": { "$ref": "#/$defs/key" }, "left": { "type": "string" }, "right": { "type": "string" } }
               }
