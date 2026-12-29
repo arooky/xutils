@@ -210,6 +210,8 @@ public static class ManPage
         .B \-\-read0
         stdin 批处理时以 NUL 为记录终止符读取（对接 find \-print0；
         仅路径参数为 \- 触发批处理时可用，否则退出码 2）。
+        最后一条非空记录缺少 NUL 也会处理。normalize 配合 \-0 会为输出补上 NUL，
+        空记录则报错并继续。先检查生产者退出状态和原始清单，转换后的输出无法证明清单完整。
         .TP
         \fB\-h\fR, \fB\-\-help\fR
         显示帮助（含示例与退出码表）。

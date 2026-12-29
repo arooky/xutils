@@ -20,7 +20,7 @@ public class CliTests
     {
         CliResult r = Run(null, flag);
         Assert.Equal(0, r.Exit);
-        Assert.Equal("pathx 0.8.7\n", r.StdOut);
+        Assert.Equal("pathx 0.8.8\n", r.StdOut);
     }
 
     // ---- root --help 示例即契约（2 条；示例 1 由 NormalizeExample1_FoldsDots 覆盖） ----
@@ -32,7 +32,7 @@ public class CliTests
         CliResult r = Run(null, "split", @"D:\Project\src\main.cpp", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"split","ok":true,"result":{"input":"D:\\Project\\src\\main.cpp","kind":"windows","root":"D:\\","dir":"D:\\Project\\src","components":["Project","src","main.cpp"],"file_name":"main.cpp","stem":"main","extension":"cpp","extensions":["cpp"]},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"split","ok":true,"result":{"input":"D:\\Project\\src\\main.cpp","kind":"windows","root":"D:\\","dir":"D:\\Project\\src","components":["Project","src","main.cpp"],"file_name":"main.cpp","stem":"main","extension":"cpp","extensions":["cpp"]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -97,7 +97,7 @@ public class CliTests
         CliResult r = Run(null, "normalize", "./src/../src/main.cpp", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"normalize","ok":true,"result":{"input":"./src/../src/main.cpp","normalized":"src/main.cpp"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"normalize","ok":true,"result":{"input":"./src/../src/main.cpp","normalized":"src/main.cpp"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -118,7 +118,7 @@ public class CliTests
         CliResult r = Run(null, "normalize", "C:\\项目/./子 目录\\..\\文件.txt", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"normalize","ok":true,"result":{"input":"C:\\项目/./子 目录\\..\\文件.txt","normalized":"C:\\项目\\文件.txt"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"normalize","ok":true,"result":{"input":"C:\\项目/./子 目录\\..\\文件.txt","normalized":"C:\\项目\\文件.txt"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -167,7 +167,7 @@ public class CliTests
         CliResult r = Run(null, "absolute", "src", "--base", @"D:\Project", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"absolute","ok":true,"result":{"input":"src","base":"D:\\Project","absolute":"D:\\Project\\src"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"absolute","ok":true,"result":{"input":"src","base":"D:\\Project","absolute":"D:\\Project\\src"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -206,7 +206,7 @@ public class CliTests
         CliResult r = Run(null, "relative", @"C:\a", @"D:\b", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"relative","ok":false,"result":null,"error":{"code":"no_relative_path","message":"no relative path exists between roots 'C:\\' and 'D:\\'"}}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"relative","ok":false,"result":null,"error":{"code":"no_relative_path","message":"no relative path exists between roots 'C:\\' and 'D:\\'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -216,7 +216,7 @@ public class CliTests
         CliResult r = Run(null, "relative", @"D:\Project\src", @"D:\Project\tests", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"relative","ok":true,"result":{"from":"D:\\Project\\src","to":"D:\\Project\\tests","relative":"..\\tests"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"relative","ok":true,"result":{"from":"D:\\Project\\src","to":"D:\\Project\\tests","relative":"..\\tests"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -248,7 +248,7 @@ public class CliTests
         CliResult r = Run(null, "split", "archive.tar.gz", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"split","ok":true,"result":{"input":"archive.tar.gz","kind":"relative","root":null,"dir":null,"components":["archive.tar.gz"],"file_name":"archive.tar.gz","stem":"archive.tar","extension":"gz","extensions":["tar","gz"]},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"split","ok":true,"result":{"input":"archive.tar.gz","kind":"relative","root":null,"dir":null,"components":["archive.tar.gz"],"file_name":"archive.tar.gz","stem":"archive.tar","extension":"gz","extensions":["tar","gz"]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -306,7 +306,7 @@ public class CliTests
         CliResult r = Run(null, "split", @"\\?\UNC\server\share\file.txt", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"split","ok":true,"result":{"input":"\\\\?\\UNC\\server\\share\\file.txt","kind":"unc","root":"\\\\?\\UNC\\server\\share","dir":"\\\\?\\UNC\\server\\share","components":["file.txt"],"file_name":"file.txt","stem":"file","extension":"txt","extensions":["txt"]},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"split","ok":true,"result":{"input":"\\\\?\\UNC\\server\\share\\file.txt","kind":"unc","root":"\\\\?\\UNC\\server\\share","dir":"\\\\?\\UNC\\server\\share","components":["file.txt"],"file_name":"file.txt","stem":"file","extension":"txt","extensions":["txt"]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -357,7 +357,7 @@ public class CliTests
         CliResult r = Run(null, "normalize", "", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.7","command":"normalize","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
+            """{"tool":"pathx","version":"0.8.8","command":"normalize","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
             r.StdOut);
     }
 
@@ -463,6 +463,17 @@ public class CliTests
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
+
+    [Fact]
+    public void NormalizeHelp_ExplainsWhyOutputCannotValidateOriginalTerminator()
+    {
+        CliResult help = Run(null, "normalize", "--help");
+        Assert.Equal(0, help.Exit);
+        Assert.Contains("末项缺 NUL 仍接受", help.StdOut);
+        CliResult result = Run("a.csv", "normalize", "--read0", "-0", "-");
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("a.csv\0", result.StdOut);
+    }
 
     [Theory]
     [InlineData(new[] { "--help" }, "pathx normalize \"./src/../src/main.cpp\"")]

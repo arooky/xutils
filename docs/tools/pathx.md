@@ -1,6 +1,10 @@
 # pathx — 路径解释与转换工具
 
-> 版本：v0.8.7 · 技术栈：C#/.NET · 修订于 2026-12-22
+> 版本：v0.8.8 · 技术栈：C#/.NET · 修订于 2026-12-29
+
+## v0.8.8 说明规范化前的清单检查
+
+`pathx normalize --read0 -0 -` 沿用逐条处理规则。零字节成功且无输出。空记录报错并跳过，仍输出其余合法记录。最后一条非空路径即使没有 NUL 也会处理，与行协议允许末行没有 LF 一致。`-0` 会在每条输出末尾写 NUL。此时再交给严格读取器，已经无法发现原始清单末项曾被截断。不得以规范化结果作为原始格式校验。上游成功和字节完整性应在转换前分别检查，见[六种消费方式](../development/path-pipes.md)。
 
 ## v0.8.7 物理路径的目录边界
 
@@ -1183,7 +1187,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1196,7 +1200,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.7",
+  "version": "0.8.8",
   "command": "relative",
   "ok": false,
   "result": null,

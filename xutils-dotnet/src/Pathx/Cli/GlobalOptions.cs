@@ -56,7 +56,7 @@ internal sealed record GlobalOptions(
         var read0Option = new Option<bool>("--read0")
         {
             // 仅长名：低频脚本向 flag，不占用短字母空间；与输出侧 -0 构成对称命名对（§2.6）
-            Description = "读取 NUL 分隔的输入路径（路径参数为 - 时），重定向输入须为 UTF-8",
+            Description = "路径参数为 - 时读取 UTF-8 清单。末项缺 NUL 仍接受，请先检查原始清单",
             Recursive = true,
         };
 
