@@ -921,6 +921,45 @@ def contract(tool, executable, schemas, cwd):
             hits = run("--json", "--longer-than", "1", "data")
             check(hits["result"]["hits"] == [{"path": "data", "line": 1, "length": 2}], "按码点记录命中")
         if tool == "encx":
+            check(row["result"]["files"][0]["encoding_basis"] == "utf8", "多字节 UTF-8 校验依据")
+            plain = b"id,name\n1,Alice\n"
+            exported = b"\xef\xbb\xbf" + plain.replace(b"\n", b"\r\n")
+            (cwd / "a.csv").write_bytes(plain)
+            (cwd / "b.csv").write_bytes(exported)
+            (cwd / "empty.csv").write_bytes(b"")
+            read = run("--json", "a.csv", "b.csv", "empty.csv")
+            files = read["result"]["files"]
+            check([(f["encoding_basis"], f["bom"], f["newline"]) for f in files] ==
+                  [("ascii", None, "lf"), ("bom", "efbbbf", "crlf"), ("empty", None, "none")],
+                  "CSV 的 BOM、换行和判定依据必须分开")
+            for bad in (None, "certain"):
+                broken = deepcopy(read)
+                broken["result"]["files"][0]["encoding_basis"] = bad
+                reject(broken)
+            files[0].pop("encoding_basis")
+            reject(read)
+            missing = run("--json", "missing.csv", code=4)
+            check(missing["result"]["files"][0]["encoding_basis"] is None, "读取失败无判定依据")
+            # 分两步处理新副本。每次预览都须保留原文、修改时间与文件清单。
+            current = exported
+            for action, filename, options, expected in [
+                ("newline", "lines.csv", ("--to", "lf"), b"\xef\xbb\xbf" + plain),
+                ("convert", "clean.csv", ("--from", "utf-8-bom", "--to", "utf-8"), plain),
+            ]:
+                copy = cwd / filename
+                copy.write_bytes(current)
+                args = (action, "--json", filename, *options, "--backup")
+                before = {p.name: p.stat().st_mtime_ns for p in cwd.iterdir()}
+                plan = run(*args, "--dry-run")
+                check(plan["result"]["dry_run"] and plan["result"]["files"][0]["changed"]
+                      and copy.read_bytes() == current and before == {p.name: p.stat().st_mtime_ns for p in cwd.iterdir()},
+                      "预览不应写入任何文件")
+                run(*args)
+                check(copy.read_bytes() == expected and (cwd / (filename + ".bak")).read_bytes() == current,
+                      "改写结果与原始备份应逐字节匹配")
+                current = copy.read_bytes()
+            check((cwd / "a.csv").read_bytes() == plain and (cwd / "b.csv").read_bytes() == exported,
+                  "原始 CSV 必须保持不变")
             run("find", "--json", "--not", "utf-8", "data")
             run("convert", "--json", "--from", "utf-8", "--to", "utf-8-bom", "--dry-run", "data")
             run("newline", "--json", "--to", "crlf", "--dry-run", "data")

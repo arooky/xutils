@@ -34,6 +34,11 @@ encx \- 文本编码与换行检查/转换
 .br
 .B encx man
 .SH DESCRIPTION
+直接传入路径可只读检查。分别核对 BOM、Newline 和 Basis。
+JSON 的 encoding_basis 说明判定依据。仅含 ASCII 字节时兼容 UTF-8，来源编码仍不确定。
+空文件按 UTF-8 处理。文件头有 BOM 不保证正文有效。
+改写前用 \-\-backup \-\-dry\-run 预览。换行和编码分步改写时请使用不同副本，避免旧备份冲突。
+.PP
 .B \-\-files0\-from
 读取 UTF-8 路径清单，参数为普通文件或表示标准输入的 \-。
 每项须非空并以 NUL 终止。保留空白、顺序和重复项，清单中的 \- 按文件名处理。

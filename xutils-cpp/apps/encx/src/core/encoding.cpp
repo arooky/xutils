@@ -438,15 +438,22 @@ bool is_text_encoding(Encoding enc) {
            enc == Encoding::Gbk || enc == Encoding::Gb18030;
 }
 
-bool is_valid_utf8(std::span<const std::byte> bytes) {
+static bool validate_utf8(std::span<const std::byte> bytes, bool& ascii_only) {
+    ascii_only = true;
     std::size_t i = 0;
     char32_t cp = 0;
     while (i < bytes.size()) {
         if (!utf8_next(bytes, i, cp)) {
             return false;
         }
+        if (cp > 0x7f) ascii_only = false;
     }
     return true;
+}
+
+bool is_valid_utf8(std::span<const std::byte> bytes) {
+    bool ascii_only;
+    return validate_utf8(bytes, ascii_only);
 }
 
 bool is_valid_gbk_bytes(std::span<const std::byte> bytes) {
@@ -741,6 +748,7 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
 DetectResult detect(std::span<const std::byte> bytes) {
     DetectResult d;
     if (bytes.empty()) {
+        d.basis = EncodingBasis::Empty;
         d.encoding = Encoding::Utf8;
         d.newline = Newline::None;
         d.valid_utf8 = true;
@@ -750,6 +758,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
 
     if (starts_with(bytes, {0xef, 0xbb, 0xbf})) {
         d.encoding = Encoding::Utf8Bom;
+        d.basis = EncodingBasis::Bom;
         d.bom_hex = "efbbbf";
         const auto payload = bytes.subspan(3);
         d.valid_utf8 = is_valid_utf8(payload);
@@ -761,6 +770,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
     }
     if (starts_with(bytes, {0xff, 0xfe})) {
         d.encoding = Encoding::Utf16Le;
+        d.basis = EncodingBasis::Bom;
         d.bom_hex = "fffe";
         auto decoded = decode_to_utf8(bytes, Encoding::Utf16Le);
         if (decoded.ok) {
@@ -770,6 +780,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
     }
     if (starts_with(bytes, {0xfe, 0xff})) {
         d.encoding = Encoding::Utf16Be;
+        d.basis = EncodingBasis::Bom;
         d.bom_hex = "feff";
         auto decoded = decode_to_utf8(bytes, Encoding::Utf16Be);
         if (decoded.ok) {
@@ -781,6 +792,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
     const Encoding u16 = guess_utf16_no_bom(bytes);
     if (u16 == Encoding::Utf16Le || u16 == Encoding::Utf16Be) {
         d.encoding = u16;
+        d.basis = EncodingBasis::Heuristic;
         auto decoded = decode_to_utf8(bytes, u16);
         if (decoded.ok) {
             d.newline = detect_newline(decoded.utf8);
@@ -790,13 +802,16 @@ DetectResult detect(std::span<const std::byte> bytes) {
 
     if (contains_nul(bytes)) {
         d.encoding = Encoding::Binary;
+        d.basis = EncodingBasis::Binary;
         d.binary = true;
         d.newline = Newline::None;
         return d;
     }
 
-    if (is_valid_utf8(bytes)) {
+    bool ascii_only;
+    if (validate_utf8(bytes, ascii_only)) {
         d.encoding = Encoding::Utf8;
+        d.basis = ascii_only ? EncodingBasis::Ascii : EncodingBasis::Utf8;
         d.valid_utf8 = true;
         std::string_view sv(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         d.newline = detect_newline(sv);
@@ -805,6 +820,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
 
     if (is_valid_gbk_bytes(bytes)) {
         d.encoding = Encoding::Gbk;
+        d.basis = EncodingBasis::Heuristic;
         auto decoded = decode_to_utf8(bytes, Encoding::Gbk);
         if (decoded.ok) {
             d.newline = detect_newline(decoded.utf8);
@@ -814,6 +830,7 @@ DetectResult detect(std::span<const std::byte> bytes) {
 
     if (is_valid_gb18030_bytes(bytes)) {
         d.encoding = Encoding::Gb18030;
+        d.basis = EncodingBasis::Heuristic;
         auto decoded = decode_to_utf8(bytes, Encoding::Gb18030);
         if (decoded.ok) {
             d.newline = detect_newline(decoded.utf8);

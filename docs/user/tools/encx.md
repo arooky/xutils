@@ -15,7 +15,38 @@ encx --expect-encoding utf-8 notes.txt
 | `BOM` | `-` | 文件开头没有字节顺序标记 |
 | `Newline` | `LF` | 使用单个换行符。Windows 编辑器也可能保存为 `CRLF` |
 
-第二条将编码与预期比较，适合在提交文件前检查。纯 ASCII 或很短的样本可能符合多种编码，转码前还要核实来源。
+第二条将编码与预期比较，适合在提交文件前检查。另看 `Basis` 判断依据。纯 ASCII 文件与 UTF-8 兼容，无法确定最初使用了哪种编码。遇到推断结果，转码前先核实来源。
+
+## 两份 CSV 看起来相同，如何安全地统一格式
+
+假设两份文件都显示 `id,name` 和 `1,Alice` 两行，每行都有结束符。先做只读检查。
+
+```sh
+encx a.csv b.csv
+encx --json a.csv b.csv
+```
+
+| 文件 | 编码依据 `encoding_basis` | BOM | 换行 | 可以得出的结论 |
+| --- | --- | --- | --- | --- |
+| `a.csv` | `ascii` | 无 | LF | 字节兼容 UTF-8 |
+| `b.csv` | `bom` | `EF BB BF` | CRLF | 有 UTF-8 标记，换行也不同 |
+
+若要把第二份改成无 BOM 的 UTF-8 和 LF，先把 `b.csv` 复制为新的 `lines.csv`。下面每组第一条都只预览，确认计划后再运行第二条。
+
+```sh
+encx newline lines.csv --to lf --backup --dry-run
+encx newline lines.csv --to lf --backup
+```
+
+现在 `lines.csv` 仍有 UTF-8 BOM，`lines.csv.bak` 保留原始字节。把改完换行的 `lines.csv` 再复制为新的 `clean.csv`，让两步各自保留备份。
+
+```sh
+encx convert clean.csv --from utf-8-bom --to utf-8 --backup --dry-run
+encx convert clean.csv --from utf-8-bom --to utf-8 --backup
+encx --expect-encoding utf-8 --expect-newline lf clean.csv
+```
+
+最后一条返回 0 表示格式符合预期。它不检查表格内容是否相同。换行转换也会改动引号内的换行，遇到多行字段请先确认下游要求。若预览发现旧 `.bak`，换一个未用过的副本名再预览。
 
 ## 从 NUL 清单批量检查
 

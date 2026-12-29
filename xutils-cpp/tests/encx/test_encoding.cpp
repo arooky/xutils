@@ -10,6 +10,7 @@ using encx::core::detect;
 using encx::core::encode_from_utf8;
 using encx::core::decode_to_utf8;
 using encx::core::Encoding;
+using encx::core::EncodingBasis;
 using encx::core::Newline;
 using encx::core::parse_convert_encoding;
 using encx::core::parse_encoding;
@@ -29,10 +30,22 @@ std::vector<std::byte> bytes_of(std::string_view s) {
 
 TEST_CASE("空缓冲为 utf-8 / none / valid_utf8") {
     const auto d = detect({});
+    CHECK(d.basis == EncodingBasis::Empty);
     CHECK(d.encoding == Encoding::Utf8);
     CHECK(d.newline == Newline::None);
     CHECK(d.valid_utf8);
     CHECK_FALSE(d.binary);
+}
+
+TEST_CASE("判定依据区分只含 ASCII、多字节 UTF-8、文件头标记与编码推断") {
+    CHECK(detect(bytes_of("id,name\n1,Alice\n")).basis == EncodingBasis::Ascii);
+    CHECK(detect(bytes_of("id,姓名\n")).basis == EncodingBasis::Utf8);
+    const auto invalid = detect(bytes_of("\xef\xbb\xbf\xff"));
+    CHECK(invalid.basis == EncodingBasis::Bom);
+    CHECK_FALSE(invalid.valid_utf8);
+    CHECK(detect(bytes_of("\xc4\xe3\xba\xc3")).basis == EncodingBasis::Heuristic);
+    CHECK(detect(bytes_of(std::string_view("A\0B", 3))).basis == EncodingBasis::Binary);
+    CHECK(detect(bytes_of("\xff")).basis == EncodingBasis::Unknown);
 }
 
 TEST_CASE("UTF-8 BOM") {

@@ -17,7 +17,7 @@
 
 | 想做什么 | 从这里开始 | 你会看到什么 |
 | --- | --- | --- |
-| [两份文件看起来一样，摘要却不同](tools/encx.md) | `encx notes.txt` | 编码、字节顺序标记和换行形式 |
+| [两份文件看起来一样，摘要却不同](tools/encx.md) | `encx a.csv b.csv` | 分别核对编码依据、BOM 和换行，在新副本上预览改写 |
 | [查第一处改动](tools/diffline.md) | `diffline before.txt after.txt` | 新增、删除、修改的连续差异块数，以及首处差异在左侧的行号 |
 | [查行数和最长行](tools/linex.md) | `linex notes.txt` | 总行数、空行数和最大行长 |
 | [从日志中找失败请求](tools/logx.md) | `logx --contains refused app.log` | 可持续跟踪。算[各服务的 503 占比](tools/logx.md#各服务有多少请求返回-503)时，先移除只保留失败请求的筛选 |

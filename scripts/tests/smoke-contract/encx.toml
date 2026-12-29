@@ -1,5 +1,5 @@
 old = '0.12.0'
-version = "0.14.0"
+version = "0.15.0"
 occurrences = 3
 
 [[edit]]
@@ -14,7 +14,7 @@ text = '''
             -Validate {
                 param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $encxMain
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $encxMain -and $o.result.files[0].encoding_basis -ceq 'ascii'
             }
         [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($encxMain))
         Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Encx -Expect 3 `

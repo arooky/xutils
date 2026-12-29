@@ -12,7 +12,8 @@ inline constexpr std::string_view kHelpDescription = R"(检查文本编码和换
 
 只读清单：--files0-from 文件或 -，每个 UTF-8 路径以 NUL 结束，不能混用位置路径。
 单项不含 NUL 最多 96 KiB，整单含 NUL 最多 16 MiB、100000 项。超限返回 3，请按完整记录拆批。
-短文本可能兼容多种编码。检查结果与预期不符时退出 1。
+分别看 BOM、Newline 和 Basis。仅含 ASCII 字节只说明兼容 UTF-8，不能确定来源编码。
+检查结果与预期不符时退出 1。疑似换行差异可先用 newline --help 查看预览方法。
 convert 和 newline 默认会改写文件，请先用 --dry-run 预览。)";
 
 inline constexpr std::string_view kExampleCompletionBash = "encx completion bash";
@@ -29,6 +30,8 @@ inline std::string_view help_examples(std::string_view command) {
 
 paths.bin 是以 NUL 分隔并终止的 UTF-8 路径清单。文件和目录只读检查；目录默认递归，单独 - 从标准输入读取。
 --expect-encoding / --expect-newline 不符合预期时退出 1。
+Basis 说明编码判定依据（JSON 为 encoding_basis）。纯 ASCII 和空文件仍按 UTF-8 比较。
+BOM 标记不能保证正文有效。换行格式独立判断，转码前请核对来源。
 常用输出选项：--json 输出 JSON；-q 仅结果；-v 显示详细诊断。
 )";
     if (command == "find") return R"(
@@ -60,6 +63,7 @@ CP932 与 Shift_JIS、Windows-1252 与 ISO-8859-1 分别处理，不能混用。
   encx newline README.txt --to lf --backup
 
 默认就地改写；--dry-run 只预览，--backup 改写前保存原字节到 .bak。
+自动识别为 UTF-8 with BOM 时，换行改写保留 BOM。若还要转码，请另用新副本，保留第一步备份。
 --backup 不覆盖旧备份。预检发现已有 .bak 或批内路径冲突，整批不写入，预览也返回 3。
 先把旧备份移到输入目录外。执行中出现同名备份时保留该原件，已完成项不回滚。
 保持原编码，目标换行可选 lf、crlf 或 cr。单独 - 作为标准输入输出过滤器。

@@ -1,12 +1,29 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.14.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.14.0 · 日期：2026-12-29
+> 状态：v0.15.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.15.0 · 日期：2026-12-29
 
 > 清单入口见 v0.13.0 节，输入上限见 v0.13.2 节，默认入口及帮助沿用下方日常用法；旧版本段落保留演进记录，不代表本版已经验收通过。
 
 ## 现行契约
 
 直接给文件名只检查编码和换行。筛选文件用 `find`。改写前先查[编码名](#22-编码名)，再对 `convert` 或 `newline` 使用 `--dry-run` 预览。实际改写针对文件路径，单独的 `-` 采用[标准输入过滤](#27-stdin)。
+
+### v0.15.0 分开报告编码依据和换行
+
+用 `encx a.csv b.csv` 排查外观相同的文件。以 .NET 的 `UTF8Encoding(false, true)`、`Encoding.ASCII` 和 `Encoding.Latin1` 解码同一份仅含英文和 LF 的 CSV 时，三种解释都能得到相同文本。因而沿用编码名来选择转换和比较预期，同时将判定依据单列为 `Basis`。仅含 ASCII 字节与空文件继续匹配 `--expect-encoding utf-8`，不能据此还原来源编码。
+
+`inspect` 和 `find` 的 JSON 都返回 `encoding_basis`。读取成功后按检测分支赋值，即使预期不匹配仍保留依据。UTF-8 校验同时区分纯 ASCII 和多字节字符，不增加文件读取。未能读取时为 null。
+
+| 依据 | 可以判断的范围 |
+| --- | --- |
+| `empty` | 输入为空，编码沿用兼容默认值 |
+| `bom` | 找到 UTF-8 或 UTF-16 标记，载荷可能损坏 |
+| `ascii` | 非空、未标记，进入 UTF-8 分支且所有字符均在 ASCII 范围 |
+| `utf8` | 无标记，至少有一个多字节字符，整段通过 UTF-8 校验 |
+| `heuristic` | 由字节分布或结构推断无标记 UTF-16、GBK 或 GB18030 |
+| `binary` / `unknown` | 未识别为支持的文本，前者命中二进制规则 |
+
+换行类型单独判断。识别为带 BOM 的 UTF-8 时，自动 `newline` 处理保留该标记。实际转换仍需解码成功。不会解析 CSV 引号或推断列类型，带引号字段内的换行也会被改写。只读报告与改写计划保持分离，`-q` 列数不变。
 
 ### v0.14.0 保护已有备份
 
@@ -105,7 +122,7 @@ JSON 的 `command` 记录实际操作（`inspect` / `find` / `convert` / `newlin
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.14.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.15.0` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`，已存在则预检拒绝）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -531,7 +548,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -550,6 +567,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 | `path` | string | 否 | 用户路径或 `目录参数/相对路径`（`/` 分隔相对段）；stdin 为 `-` |
 | `ok` | bool | 否 | |
 | `encoding` | string | 是 | canonical；binary/unknown 为 `null` |
+| `encoding_basis` | string | 是 | 判定依据，读取失败为 null，取值见 v0.15.0 |
 | `newline` | string | 否 | `lf`/`crlf`/`cr`/`mixed`/`none` |
 | `bom` | string | 是 | 小写 hex 无空格，无 BOM 为 `null` |
 | `binary` | bool | 否 | |
@@ -754,7 +772,7 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.14.0`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
+- `-V/--version` 输出 `encx 0.15.0`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

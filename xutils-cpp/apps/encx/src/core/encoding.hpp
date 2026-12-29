@@ -50,8 +50,12 @@ const char* linked_iconv_backend();
 
 bool is_text_encoding(Encoding enc);
 
+// 判定依据仅描述实际观察，不承诺能唯一还原创建文件时使用的编码。
+enum class EncodingBasis { Empty, Bom, Ascii, Utf8, Heuristic, Binary, Unknown };
+
 struct DetectResult {
     Encoding encoding = Encoding::Unknown;
+    EncodingBasis basis = EncodingBasis::Unknown;
     Newline newline = Newline::None;
     std::string bom_hex;  // 小写无空格；空表示无 BOM
     bool valid_utf8 = false;

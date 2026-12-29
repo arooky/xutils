@@ -26,7 +26,7 @@ def run(args, expected=0):
 
 try:
     version = run(['--version']).stdout.decode().strip()
-    assert version == 'encx 0.14.0'
+    assert version == 'encx 0.15.0'
     assert b'encx' in run(['--help']).stdout
     assert version.encode() in run(['man']).stdout
     with tempfile.TemporaryDirectory(prefix='encx-f01-') as t:
@@ -36,7 +36,7 @@ try:
         target.write_bytes(b'a\nb\n')
         side.write_bytes(b'UNRELATED-SIDECAR')
         response = json.loads(run(['newline', target, '--to', 'crlf', '--json']).stdout)
-        assert response['version'] == '0.14.0' and response['ok']
+        assert response['version'] == '0.15.0' and response['ok']
         assert target.read_bytes() == b'a\r\nb\r\n'
         assert side.read_bytes() == b'UNRELATED-SIDECAR', 'F01 仍破坏旁侧文件'
         protected = root/'protected'

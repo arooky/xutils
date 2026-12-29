@@ -20,6 +20,7 @@ struct FileReport {
     std::string path;
     bool ok = true;
     std::optional<std::string> encoding;
+    std::optional<core::EncodingBasis> encoding_basis;
     std::string newline = "none";
     std::optional<std::string> bom;
     bool binary = false;

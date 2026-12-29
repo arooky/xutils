@@ -95,6 +95,7 @@ output::FileReport inspect_bytes(std::string path, const std::vector<std::byte>&
     const auto d = core::detect(bytes);
     f.binary = d.binary;
     f.valid_utf8 = d.valid_utf8;
+    f.encoding_basis = d.basis;
     f.newline = core::newline_name(d.newline);
     if (!d.bom_hex.empty()) {
         f.bom = d.bom_hex;

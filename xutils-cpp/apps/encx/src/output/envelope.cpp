@@ -21,6 +21,25 @@
 namespace encx::output {
 namespace {
 
+struct BasisText {
+    const char* name;
+    const char* description;
+};
+
+BasisText describe_basis(core::EncodingBasis basis) {
+    using enum core::EncodingBasis;
+    switch (basis) {
+        case Empty: return {"empty", "空文件，无法推断来源编码"};
+        case Bom: return {"bom", "文件头含 BOM，不保证正文有效"};
+        case Ascii: return {"ascii", "仅含 ASCII 字节，兼容 UTF-8，无法确定来源编码"};
+        case Utf8: return {"utf8", "包含多字节字符，通过 UTF-8 校验"};
+        case Heuristic: return {"heuristic", "按字节分布或结构推断，转码前请核对来源"};
+        case Binary: return {"binary", "含 NUL，未识别为文本"};
+        case Unknown: break;
+    }
+    return {"unknown", "未识别出支持的编码"};
+}
+
 nlohmann::json error_json(const ErrorInfo& e) {
     return nlohmann::json{{"code", e.code}, {"message", e.message}};
 }
@@ -81,6 +100,8 @@ nlohmann::json inspect_file_json(const FileReport& f) {
     j["bom"] = opt_str(f.bom);
     j["binary"] = f.binary;
     j["valid_utf8"] = f.valid_utf8;
+    j["encoding_basis"] = f.encoding_basis ? nlohmann::json(describe_basis(*f.encoding_basis).name)
+                                            : nlohmann::json(nullptr);
     j["size"] = opt_u64(f.size);
     j["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
     if (f.report_controls) {
@@ -166,6 +187,7 @@ void write_human_inspect(std::ostream& out, const FileReport& f, bool color) {
     } else {
         kv(out, "Encoding", enc);
     }
+    if (f.encoding_basis) kv(out, "Basis", describe_basis(*f.encoding_basis).description);
     std::string nl = f.newline;
     if (nl == "lf") {
         nl = "LF";
