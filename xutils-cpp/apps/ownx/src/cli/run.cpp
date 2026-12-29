@@ -129,7 +129,7 @@ static int run_impl(int argc, char** argv) {
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
     app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion, "显示版本");
-    app.add_flag("--explain", opts.explain, "在诊断中说明依据、已确认 PID、未归属条数和局限");
+    app.add_flag("--explain", opts.explain, "说明依据和局限，TCP 端口按地址列出 PID 和未归属条数");
     app.add_flag("--diagnostics", opts.diagnostics, "说明已见、可见范围内未见或无法确认的原因");
     app.add_option("--completion", "独立生成静态补全脚本（bash、zsh、pwsh）");
     app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");

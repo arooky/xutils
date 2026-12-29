@@ -342,7 +342,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     if ((opts.diagnostics || opts.explain) && report.exit_code != core::kExitUsage) {
         diagnostic = describe(report);
         if (opts.explain) {
-            const bool usable = !error || no_match(error->code) || report.unattributed_records > 0;
+            const bool usable = !error || no_match(error->code) || report.unattributed_records > 0 ||
+                                (report.kind == QueryKind::Port && report.gap == core::Gap::Owner &&
+                                 !report.listeners.empty());
             evidence = explain_query(report, diagnostic->reason, usable);
         }
         if (diagnostic->limited && error && no_match(error->code)) {
@@ -368,6 +370,14 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
                     item["matches"] = evidence->counts->matches;
                     item["confirmed_pids"] = evidence->counts->confirmed_pids;
                     item["unresolved"] = evidence->counts->unresolved;
+                    if (report.kind == QueryKind::Port) {
+                        auto& bindings = item["bindings"] = nlohmann::json::array();
+                        for (const auto& [key, owners] : evidence->counts->bindings) {
+                            bindings.push_back({{"family", key.first}, {"address", key.second},
+                                                {"port", report.port}, {"confirmed_pids", owners.confirmed_pids},
+                                                {"unresolved", owners.unresolved}});
+                        }
+                    }
                 }
             }
         }
@@ -391,6 +401,18 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
                 err << "，未归属 " << counts.unresolved << " 条。";
             }
             err << evidence->basis.limitation << '\n';
+            if (evidence->counts) {
+                for (const auto& [key, owners] : evidence->counts->bindings) {
+                    const auto& [family, address] = key;
+                    err << "ownx: TCP ";
+                    if (family == "ipv6") err << '[' << address << ']';
+                    else err << address;
+                    err << ':' << report.port << "  已确认 PID";
+                    if (owners.confirmed_pids.empty()) err << " 无";
+                    for (const auto pid : owners.confirmed_pids) err << ' ' << pid;
+                    err << "，未归属 " << owners.unresolved << " 条\n";
+                }
+            }
         }
         if (d.limited && error && no_match(error->code)) return;
     }
@@ -401,7 +423,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         return;
     }
 
-    if (report.visibility_limited && !opts.quiet && !opts.diagnostics) {
+    if (report.visibility_limited && !opts.quiet && !diagnostic) {
         err << "ownx: 部分进程读取受限，仅列出已确认的持有者\n";
     }
     if (report.kind != QueryKind::Maps && !opts.quiet && opts.verbose > 1) {

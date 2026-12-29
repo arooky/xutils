@@ -28,7 +28,7 @@
 
 | 手上的线索 | 从这里开始 | 下一步 |
 | --- | --- | --- |
-| [端口被占用](tools/ownx.md) | `ownx 8080` | 查询 TCP 监听者。`-q` 只列已确认的 PID，并去重 |
+| [端口被占用](tools/ownx.md) | `ownx --explain port 8080` | 按监听地址核对已确认的 PID 和无法归属的记录。`-q` 只列已确认的 PID，并去重 |
 | [已知进程名](tools/pidofx.md) | `pidofx --paths python` | 核对 PID 和路径。只知道启动参数时加 `--command-line` |
 | [已知进程号](tools/proctree.md) | `proctree --pid 1234 --ancestors` | 沿父进程查启动来源。把 1234 换成实际 PID |
 | [服务是否能连通](tools/portcheck.md) | `portcheck 127.0.0.1:8080` | 查看连接结果和耗时。超时或 UDP 无应答不能证明端口已关闭 |

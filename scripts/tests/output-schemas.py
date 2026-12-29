@@ -690,6 +690,14 @@ def contract(tool, executable, schemas, cwd):
             reject(plain)
             evidence = run("--json", "--explain", "port", port)
             check(os.getpid() in evidence["diagnostics"]["evidence"]["confirmed_pids"], "归属证据")
+            bindings = evidence["diagnostics"]["evidence"]["bindings"]
+            check(any(b["address"] == "127.0.0.1" and b["family"] == "ipv4" and b["port"] == int(port)
+                      and os.getpid() in b["confirmed_pids"] and b["unresolved"] == 0 for b in bindings),
+                  "回环监听地址必须能对应到实际持有者")
+            for key, value in (("confirmed_pids", [0]), ("port", 0), ("unresolved", -1)):
+                broken = deepcopy(evidence)
+                broken["diagnostics"]["evidence"]["bindings"][0][key] = value
+                reject(broken)
             row = run("--json", "--diagnostics", "port", port)
             check(row["diagnostics"]["observation"] == "observed"
                   and any(x["pid"] == os.getpid() for x in row["result"]["listeners"]), "仅观察本机临时监听")

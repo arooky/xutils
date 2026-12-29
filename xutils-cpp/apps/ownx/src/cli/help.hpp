@@ -8,7 +8,7 @@ inline constexpr std::string_view kHelpDescription = R"(查出本机哪个进程
 示例（假设服务监听 8080，请换成要查的端口）
   ownx 8080
   ownx --json 8080
-默认显示 PID 和进程名。未见监听返回 1，监听不保证连通。权限不足可能只看到部分持有者。
+默认显示 PID 和进程名。-v 看地址，--explain 按地址核对持有者和限制。未见监听返回 1，监听不保证连通。
 TCP 查询的 -q 只列已确认的 PID，每个一次。无法归属的行显示“未确认”，JSON 中 pid 为 null。)";
 
 inline constexpr std::string_view kHelpFooter = R"(ownx <port> 等同于 ownx port <port>，只查 TCP LISTEN。详情见 ownx <子命令> --help。
@@ -39,6 +39,8 @@ inline constexpr std::string_view kPortHelp = R"(
 只查 TCP LISTEN，不含已建立连接；同一端口同时查询 IPv4/IPv6。
 ownx port <port> 是 ownx <port> 的别名，JSON command 仍为 ownx。
 默认逐条显示 PID 和进程名，-v 附绑定地址。-q 按首次出现顺序列出已确认的 PID，每个一次。
+--explain 在标准错误按地址列出已确认的 PID 和未归属记录数。JSON 见 diagnostics.evidence.bindings。
+监听记录不能证明独占或本次绑定失败的原因。请核对报错中的地址、地址族和端口。
 部分监听无法归属时显示“未确认”，JSON 中 pid 为 null。全部无法归属返回 5，未见监听返回 1。
 示例（先按根帮助在 PowerShell 中启动 $listener，查询后 Stop）：
   ownx $listener.LocalEndpoint.Port
@@ -57,7 +59,9 @@ inline constexpr std::string_view kUdpHelp = R"(
 )";
 
 inline constexpr std::string_view kFileHelp = R"(
-file <path> 找谁占用此路径；files <pid> 列进程打开的文件和目录。
+file <path> 查关联进程，files <pid> 查打开的文件和目录，maps <pid> 查文件映射。
+--explain 说明依据。Windows 只列 Restart Manager 可见的关联进程。
+打开或映射不等于持锁。改写或删除失败时，请核对原操作的系统错误。
 默认 pid<TAB>name；-q 只印 PID。路径不存在返回 4，未发现持有者返回 1（no_holder）。
 Linux 只检查可见的文件描述符。读取受限时仍列出已确认的持有者，
 JSON 附加 visibility="limited"。未发现持有者不能排除其他占用。

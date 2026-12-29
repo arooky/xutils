@@ -2,8 +2,10 @@
 
 #include "model.hpp"
 
+#include <map>
 #include <set>
 #include <string_view>
+#include <utility>
 
 namespace ownx::output {
 
@@ -21,17 +23,17 @@ inline Basis attribution_basis(QueryKind kind, bool windows) {
         case QueryKind::Socket:
             if (windows) {
                 return {"ip_helper", "按 Windows 本机端点表中的 PID 关联进程",
-                        "可见端点不能证明网络连通或端口独占"};
+                        "端点记录不能证明网络连通、端口独占或本次绑定失败的原因"};
             }
             return {"proc_net_fd", "将端点表中的套接字 inode 与可见进程的文件描述符匹配",
-                    "受网络命名空间和可见描述符限制，不能证明连通或独占"};
+                    "受网络命名空间和可见描述符限制，不能证明连通、独占或本次绑定失败的原因"};
         case QueryKind::File:
             if (windows) {
                 return {"restart_manager", "按 Restart Manager 列出的关联进程判断",
-                        "接口覆盖有限，不能确认排他锁或删除是否会失败"};
+                        "关联进程不一定持锁，不能断定改写或删除失败的原因。请核对原操作的系统错误"};
             }
             return {"proc_fd", "按设备号和 inode 匹配可见进程的文件描述符",
-                    "打开文件不能证明存在排他锁，单独的映射可能不可见"};
+                    "只剩映射时可能查不到。打开不等于持锁，不能断定改写或删除失败的原因。请核对原操作的系统错误"};
         case QueryKind::Dll:
             return {windows ? "process_modules" : "proc_exe_maps",
                     windows ? "按进程模块列表中的文件名匹配" : "按进程映像或文件映射的文件名匹配",
@@ -39,10 +41,10 @@ inline Basis attribution_basis(QueryKind kind, bool windows) {
         case QueryKind::Files:
             return {windows ? "disk_handles" : "proc_fd",
                     windows ? "按目标进程磁盘句柄的最终路径列出文件和目录" : "按目标进程文件描述符的绝对路径列出文件和目录",
-                    "不含套接字或管道，关闭句柄后仍可能存在文件映射"};
+                    "打开不等于持锁。关闭句柄后仍可能有文件映射，可用 maps 核对"};
         case QueryKind::Maps:
             return {windows ? "virtual_query" : "proc_maps", "按目标进程的文件映射区域逐段计数",
-                    "虚拟地址范围不能说明常驻内存量，也不能证明文件句柄仍打开"};
+                    "虚拟地址范围不能说明常驻内存量，也不能证明仍有打开的句柄或文件锁"};
         case QueryKind::Service:
             return {windows ? "scm" : "systemd", windows ? "依据 Windows 服务控制管理器报告的进程号" : "依据 systemd 报告的 MainPID",
                     "仅查询服务主进程，不能据此列出全部子进程或确认独占"};
@@ -50,11 +52,17 @@ inline Basis attribution_basis(QueryKind kind, bool windows) {
     return {nullptr, "", "查询类型未知"};
 }
 
-// 按已有结果行计数，保留共享端点的多个持有者，同一 PID 按数值去重。
+struct BindingOwners {
+    std::set<std::uint32_t> confirmed_pids;
+    std::size_t unresolved = 0;
+};
+
+// 一次端口查询只有一个端口号。按地址族、地址分组，不对系统给出的地址做二次解析。
 struct EvidenceCounts {
     std::size_t matches = 0;
     std::set<std::uint32_t> confirmed_pids;
     std::size_t unresolved = 0;
+    std::map<std::pair<std::string, std::string>, BindingOwners> bindings;
 };
 
 inline EvidenceCounts count_evidence(const QueryResult& r) {
@@ -68,7 +76,14 @@ inline EvidenceCounts count_evidence(const QueryResult& r) {
         }
     };
     switch (r.kind) {
-        case QueryKind::Port: holders(r.listeners); break;
+        case QueryKind::Port:
+            holders(r.listeners);
+            for (const auto& row : r.listeners) {
+                auto& binding = counts.bindings[{row.family, row.address}];
+                if (row.pid == 0) ++binding.unresolved;
+                else binding.confirmed_pids.insert(row.pid);
+            }
+            break;
         case QueryKind::Udp: holders(r.udp_holders); break;
         case QueryKind::File:
         case QueryKind::Dll: holders(r.holders); break;

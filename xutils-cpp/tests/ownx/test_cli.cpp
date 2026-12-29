@@ -715,10 +715,18 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
     CHECK(proof["confirmed_pids"] == nlohmann::json::array({current_pid()}));
     CHECK(proof["unresolved"] == 0);
     CHECK(proof["source"] == (body["result"]["platform"] == "windows" ? "ip_helper" : "proc_net_fd"));
+    const auto& bindings = proof.at("bindings");
+    REQUIRE(bindings.size() == 1);
+    CHECK(bindings[0].at("family") == "ipv4");
+    CHECK(bindings[0].at("address") == "127.0.0.1");
+    CHECK(bindings[0].at("port") == listener.port);
+    CHECK(bindings[0].at("confirmed_pids") == nlohmann::json::array({current_pid()}));
+    CHECK(bindings[0].at("unresolved") == 0);
     enhanced["diagnostics"].erase("evidence");
     CHECK(enhanced == body);
     REQUIRE(detailed.exit_code == 0);
     CHECK(detailed.out == plain.out);
+    CHECK(detailed.err.find("TCP 127.0.0.1:" + port + "  已确认 PID " + std::to_string(current_pid())) != std::string::npos);
     CHECK(detailed.err.find(proof.at("explanation").get<std::string>()) != std::string::npos);
     CHECK(detailed.err.find(proof.at("limitation").get<std::string>()) != std::string::npos);
     CHECK(silent.exit_code == 0);
@@ -747,6 +755,7 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
     CHECK(none.at("matches") == 0);
     CHECK(none.at("confirmed_pids") == nlohmann::json::array());
     CHECK(none.at("unresolved") == 0);
+    CHECK(none.at("bindings") == nlohmann::json::array());
     const auto invalid = run_ownx({"--json", "--diagnostics", "0"});
     REQUIRE(invalid.exit_code == 3);
     body = nlohmann::json::parse(invalid.out);
@@ -760,6 +769,7 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
         CHECK(unknown.at(key).is_null());
     }
     CHECK(unknown.at("explanation").get<std::string>().find("输入无效") != std::string::npos);
+    CHECK_FALSE(unknown.contains("bindings"));
 }
 
 TEST_CASE("可见性诊断按观测证据解释权限、超时和未归属记录") {
@@ -815,6 +825,7 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     QueryResult r;
     r.platform = "linux";
     r.gap = ownx::core::Gap::Owner;
+    r.port = 18765;
     r.listeners = {{7, "甲", "::", "ipv6"}, {7, "甲", "0.0.0.0", "ipv4"},
                    {3, "乙", "::", "ipv6"}, {0, "", "::1", "ipv6"}};
     r.listener_count = 4;
@@ -849,11 +860,25 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     CHECK(proof.at("unresolved") == 1);
     const auto pids = nlohmann::json::array({3, 7});
     CHECK(proof.at("confirmed_pids") == pids);
+    const auto& endpoints = proof.at("bindings");
+    REQUIRE(endpoints.size() == 3);
+    CHECK(endpoints[0].at("address") == "0.0.0.0");
+    CHECK(endpoints[0].at("confirmed_pids") == nlohmann::json::array({7}));
+    CHECK(endpoints[1].at("address") == "::");
+    CHECK(endpoints[1].at("confirmed_pids") == pids);
+    CHECK(endpoints[2].at("address") == "::1");
+    CHECK(endpoints[2].at("confirmed_pids") == nlohmann::json::array());
+    CHECK(endpoints[2].at("unresolved") == 1);
+    std::ostringstream addresses, notes;
+    RenderOptions explain;
+    explain.explain = true;
+    write_query(addresses, notes, r, explain);
+    CHECK(notes.str().find("TCP [::]:18765  已确认 PID 3 7，未归属 0 条") != std::string::npos);
+    CHECK(notes.str().find("TCP [::1]:18765  已确认 PID 无，未归属 1 条") != std::string::npos);
     CHECK(partial["diagnostics"]["observation"] == "observed");
     CHECK(partial["diagnostics"]["limited"] == true);
-    r.listeners.clear();
-    r.listener_count = 0;
-    r.unattributed_records = 2;
+    r.listeners = {{0, "", "::", "ipv6"}, {0, "", "::1", "ipv6"}};
+    r.listener_count = 2;
     r.exit_code = 5;
     r.error = ErrorInfo{"permission_denied", "无法解析监听该端口的进程"};
     CHECK(text(true).first.empty());
@@ -864,6 +889,64 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     CHECK(unknown["diagnostics"]["evidence"]["matches"] == 2);
     CHECK(unknown["diagnostics"]["evidence"]["unresolved"] == 2);
     CHECK(unknown["diagnostics"]["evidence"]["confirmed_pids"] == nlohmann::json::array());
+    REQUIRE(unknown["diagnostics"]["evidence"]["bindings"].size() == 2);
+    CHECK(unknown["diagnostics"]["evidence"]["bindings"][0]["unresolved"] == 1);
+    CHECK(unknown["diagnostics"]["evidence"]["bindings"][1]["address"] == "::1");
+    r.listeners.clear();
+    r.listener_count = 0;
+    r.gap = ownx::core::Gap::Permission;
+    const auto unreadable = render().at("diagnostics").at("evidence");
+    CHECK_FALSE(unreadable.contains("bindings"));
+    CHECK(unreadable.at("matches").is_null());
+}
+
+TEST_CASE("文件打开、映射和持锁的依据不同，受限的系统查询不能排除占用") {
+    using namespace ownx::output;
+    QueryResult r;
+    r.kind = QueryKind::File;
+    r.command = "file";
+    r.path = "shared.csv";
+    r.holders = {{12, "甲"}, {23, "乙"}};
+    r.holder_count = 2;
+    RenderOptions options;
+    options.json = options.explain = true;
+    auto render = [&]() {
+        std::ostringstream out, err;
+        write_query(out, err, r, options);
+        CHECK(err.str().empty());
+        return nlohmann::json::parse(out.str());
+    };
+    for (const auto* platform : {"windows", "linux"}) {
+        r.platform = platform;
+        r.gap = ownx::core::Gap::Permission;
+        const auto limited = render();
+        CHECK(limited.at("diagnostics").at("observation") == "observed");
+        CHECK(limited.at("diagnostics").at("limited") == true);
+        const auto& proof = limited.at("diagnostics").at("evidence");
+        CHECK(proof.at("source") == (r.platform == "linux" ? "proc_fd" : "restart_manager"));
+        CHECK(proof.at("confirmed_pids") == nlohmann::json::array({12, 23}));
+        CHECK(proof.at("limitation").get<std::string>().find("持锁") != std::string::npos);
+        CHECK(proof.at("limitation").get<std::string>().find("系统错误") != std::string::npos);
+    }
+    r.visibility_limited = true;
+    std::ostringstream out, err;
+    RenderOptions human;
+    human.explain = true;
+    write_query(out, err, r, human);
+    CHECK(err.str().find("读取权限不足") != std::string::npos);
+    CHECK(err.str().find("仅列出已确认的持有者") == std::string::npos);
+    r.holders.clear();
+    r.holder_count = 0;
+    r.exit_code = 1;
+    r.error = ErrorInfo{"no_holder", "未见"};
+    const auto missing = render();
+    CHECK(missing.at("diagnostics").at("observation") == "unknown");
+    CHECK(missing.at("diagnostics").at("evidence").at("matches") == 0);
+    r.exit_code = 5;
+    r.error = ErrorInfo{"permission_denied", "无权读取"};
+    const auto denied = render();
+    CHECK(denied.at("diagnostics").at("observation") == "unknown");
+    CHECK(denied.at("diagnostics").at("evidence").at("matches").is_null());
 }
 
 TEST_CASE("TCP 的静默去重不改变 UDP 按地址逐条输出") {
@@ -906,6 +989,7 @@ TEST_CASE("解释资源依据沿用各类记录的统计口径") {
         CHECK(proof.at("confirmed_pids") == nlohmann::json::array({45}));
         CHECK(proof.at("unresolved") == 0);
         CHECK(proof.at("source").is_string());
+        CHECK_FALSE(proof.contains("bindings"));
         CHECK_FALSE(proof.at("limitation").get<std::string>().empty());
     }
 }
@@ -944,6 +1028,8 @@ TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令
         // 根的临时监听设置不再复制到每个子命令。
         CHECK(child.out.find("$listener =") == std::string::npos);
     }
+    CHECK(run_ownx({"port", "--help"}).out.find("diagnostics.evidence.bindings") != std::string::npos);
+    CHECK(run_ownx({"file", "--help"}).out.find("打开或映射不等于持锁") != std::string::npos);
     const auto files = run_ownx({"files", "--help"});
     CHECK(files.out.find("files <pid>") != std::string::npos);
     CHECK(files.out.find("file <path>") != std::string::npos);
@@ -979,7 +1065,7 @@ TEST_CASE("示例 1：ownx 1") {
     const auto r = run_ownx({"1"});
     if (r.exit_code == 1) {
         CHECK(strip_cr(r.out).empty());
-        CHECK(strip_cr(r.err).find("没有进程监听 TCP 端口 1") != std::string::npos);
+        CHECK(strip_cr(r.err).find("可见范围内未见 TCP 端口 1 的监听记录") != std::string::npos);
     } else {
         CHECK(r.exit_code == 0);
         CHECK_FALSE(strip_cr(r.out).empty());
@@ -1742,7 +1828,7 @@ TEST_CASE("示例 3：ownx port 1") {
     const auto r = run_ownx({"port", "1"});
     if (r.exit_code == 1) {
         CHECK(strip_cr(r.out).empty());
-        CHECK(strip_cr(r.err).find("没有进程监听 TCP 端口 1") != std::string::npos);
+        CHECK(strip_cr(r.err).find("可见范围内未见 TCP 端口 1 的监听记录") != std::string::npos);
     } else {
         CHECK(r.exit_code == 0);
         CHECK_FALSE(strip_cr(r.out).empty());
@@ -1919,6 +2005,7 @@ TEST_CASE("临时文件无人占用退出 1 no_holder") {
     }
 #else
     CHECK_FALSE(j.contains("visibility"));
+    CHECK(j["error"]["message"].get<std::string>().find("Restart Manager 未列出关联进程") != std::string::npos);
 #endif
 }
 

@@ -352,11 +352,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## ownx
 
-- **[0.13.0](docs/tools/ownx.md#v0130-tcp-监听记录与已确认进程号)** 查询 TCP 监听者时，`-q` 按首次出现的顺序列出已确认的进程号，每个只列一次。普通表与 JSON 保留各条监听记录，未知归属分别显示“未确认”和 `null`。
+- **[0.14.0](docs/tools/ownx.md#v0140-按监听地址核对持有者)** `--explain` 按 TCP 监听地址列出已确认的 PID 与未归属数量。查看文件时说明系统接口的覆盖范围，帮助区分打开、映射和锁定。
 
 <details>
-<summary>ownx 的较早版本（7 条）</summary>
+<summary>ownx 的较早版本（8 条）</summary>
 
+- **[0.13.0](docs/tools/ownx.md#v0130-tcp-监听记录与已确认进程号)** 查询 TCP 监听者时，`-q` 按首次出现的顺序列出已确认的进程号，每个只列一次。普通表与 JSON 保留各条监听记录，未知归属分别显示“未确认”和 `null`。
 - **[0.12.2](docs/tools/ownx.md#v0122-linux-进程名与文本列)** Linux 下进程名末尾原有的回车或换行会在端口查询的 JSON 中完整保留。文本表使用转义形式，脚本需要原名时请读取 `name`。
 
 - **[0.12.1](docs/tools/ownx.md#v0121-linux-端口查询按需查找持有者)** Linux 查询 TCP 或 UDP 端口时，没有匹配项就跳过进程文件描述符扫描。共享同一套接字的多个进程仍会分别列出。

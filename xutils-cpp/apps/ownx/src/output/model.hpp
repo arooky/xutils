@@ -43,7 +43,7 @@ struct QueryResult {
     std::optional<ErrorInfo> error;
     int exit_code = 0;
     core::Gap gap = core::Gap::None;
-    // 全部持有者未知时，旧错误结果必须为空。只保留清空前的记录数。
+    // 非 TCP 查询全部持有者未知时仅保留记录数；TCP 保留原行供归属解释。
     std::size_t unattributed_records = 0;
 };
 

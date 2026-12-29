@@ -42,7 +42,7 @@ output::QueryResult exec_port(const GlobalOptions& opts) {
     if (report.listeners.empty()) {
         report.exit_code = core::kExitNo;
         report.error = output::ErrorInfo{"no_listener",
-                                         "没有进程监听 TCP 端口 " + std::to_string(parsed.port)};
+                                         "可见范围内未见 TCP 端口 " + std::to_string(parsed.port) + " 的监听记录"};
         return report;
     }
 
@@ -57,9 +57,7 @@ output::QueryResult exec_port(const GlobalOptions& opts) {
     if (!any_pid) {
         report.exit_code = core::kExitPermission;
         report.error = output::ErrorInfo{"permission_denied", "无法解析监听该端口的进程"};
-        report.unattributed_records = report.listeners.size();
-        report.listeners.clear();
-        report.listener_count = 0;
+        // 结果区沿用 null；解释模式仍能按实际监听地址说明未归属记录。
         return report;
     }
 
@@ -93,7 +91,8 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
     report.holder_count = static_cast<int>(report.holders.size());
     if (report.holders.empty()) {
         report.exit_code = core::kExitNo;
-        std::string message = report.platform == "linux" ? "可见范围内未发现持有者" : "没有进程占用该文件";
+        std::string message = report.platform == "linux" ? "可见范围内未发现持有者" :
+                              "Restart Manager 未列出关联进程，不能排除其他占用";
         if (report.visibility_limited) message += "，部分进程读取受限，无法排除其他占用";
         report.error = output::ErrorInfo{"no_holder", message};
         return report;
