@@ -142,6 +142,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     flags.list_macho_load_commands = opts.load_commands;
     flags.list_macho_links = opts.macho_links;
     flags.list_pe_links = opts.pe_links;
+    flags.preview = opts.preview;
     flags.hex_bytes = opts.hex_bytes;
 
     const auto& paths = opts.files0_from ? listed : arguments;

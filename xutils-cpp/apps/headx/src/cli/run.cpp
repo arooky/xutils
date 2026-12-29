@@ -68,7 +68,7 @@ bool is_quiet_verbose_color(const std::string& arg) {
 }
 
 bool is_data_flag(const std::string& arg) {
-    return arg == "--json" || arg == "--entries" || arg == "--diagnose" ||
+    return arg == "--json" || arg == "--preview" || arg == "--entries" || arg == "--diagnose" ||
            arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
            arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--pe-links" ||
            arg == "--files0-from" || arg.starts_with("--files0-from=") || arg == "--hex";
@@ -239,6 +239,7 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出文件类型");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "显示详细诊断，可叠加 -vv");
+    app.add_flag("--preview", opts.preview, "显示开头至多 8 字节和文本首行预览，可能含敏感内容");
     app.add_flag("--entries", opts.entries, "列出 ZIP 内的文件名，不解压");
     app.add_flag("--diagnose", opts.diagnose, "配合 --entries 说明 ZIP 目录是否列全和受限原因");
     app.add_flag("--chunks", opts.chunks, "列出 PNG 头部之后的数据块类型和长度");

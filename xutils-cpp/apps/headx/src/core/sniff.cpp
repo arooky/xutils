@@ -644,7 +644,7 @@ std::optional<std::uint64_t> resolve_stream_size(std::istream& in, std::optional
 }  // namespace
 
 output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned char> prefix,
-                                std::optional<std::uint64_t> total_size, std::optional<std::string> modified) {
+                                std::optional<std::uint64_t> total_size, std::optional<std::string> modified, bool preview) {
     output::FileReport r;
     r.path = std::string(path);
     r.ok = true;
@@ -652,11 +652,10 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
     r.size = total_size;
     r.modified = std::move(modified);
     r.bytes_read = prefix.size();
-    r.magic = to_hex(prefix, 8);
+    if (preview) r.magic = to_hex(prefix, 8);
 
     if (prefix.empty() && (!total_size || *total_size == 0)) {
         r.kind = "empty";
-        r.magic = "";
         return r;
     }
 
@@ -795,7 +794,7 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
     if (prefix.size() >= 2 && prefix[0] == 0xff && prefix[1] == 0xfe) {
         output::TextDetail t;
         t.encoding = "utf-16le";
-        t.preview = utf16_preview(prefix, true);
+        if (preview) t.preview = utf16_preview(prefix, true);
         r.kind = "text";
         r.text = std::move(t);
         return r;
@@ -803,7 +802,7 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
     if (prefix.size() >= 2 && prefix[0] == 0xfe && prefix[1] == 0xff) {
         output::TextDetail t;
         t.encoding = "utf-16be";
-        t.preview = utf16_preview(prefix, false);
+        if (preview) t.preview = utf16_preview(prefix, false);
         r.kind = "text";
         r.text = std::move(t);
         return r;
@@ -813,7 +812,7 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
         output::TextDetail t;
         const bool bom = prefix.size() >= 3 && prefix[0] == 0xef && prefix[1] == 0xbb && prefix[2] == 0xbf;
         t.encoding = bom ? "utf-8-bom" : "utf-8";
-        t.preview = utf8_preview(prefix);
+        if (preview) t.preview = utf8_preview(prefix);
         r.kind = "text";
         r.text = std::move(t);
         return r;
@@ -1039,7 +1038,7 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
 output::FileReport inspect_stream(std::istream& in, std::string_view path, std::optional<std::uint64_t> file_size,
                                   std::optional<std::string> modified, bool can_seek, InspectFlags flags) {
     if (file_size && *file_size == 0) {
-        auto report = sniff_prefix(path, {}, file_size, std::move(modified));
+        auto report = sniff_prefix(path, {}, file_size, std::move(modified), flags.preview);
         attach_hex_prefix(report, {}, flags);
         return report;
     }
@@ -1054,7 +1053,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
     if (buf.empty()) {
         // 保留调用方给出的大小。stdin 的 file_size 是 nullopt，不能改成 0；
         // 已知大小为 0 的普通文件已在上方返回。
-        auto report = sniff_prefix(path, {}, file_size, std::move(modified));
+        auto report = sniff_prefix(path, {}, file_size, std::move(modified), flags.preview);
         attach_hex_prefix(report, {}, flags);
         return report;
     }
@@ -1087,7 +1086,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
                         compact[0x3e] = 0;
                         compact[0x3f] = 0;
                         std::memcpy(compact.data() + 0x40, hdr, got);
-                        auto report = sniff_prefix(path, compact, file_size, modified);
+                        auto report = sniff_prefix(path, compact, file_size, modified, flags.preview);
                         if (report.kind && *report.kind == "pe") {
                             report.bytes_read = static_cast<std::uint64_t>(buf.size()) + static_cast<std::uint64_t>(got);
                             attach_optional_lists(report, in, compact, file_size, can_seek, flags);
@@ -1102,7 +1101,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
         }
     }
 
-    auto report = sniff_prefix(path, buf, file_size, std::move(modified));
+    auto report = sniff_prefix(path, buf, file_size, std::move(modified), flags.preview);
     attach_optional_lists(report, in, buf, file_size, can_seek, flags);
     attach_pe_links(report, in, buf, file_size, can_seek, flags.list_pe_links);
     attach_hex_prefix(report, buf, flags);

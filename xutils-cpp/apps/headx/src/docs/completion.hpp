@@ -10,7 +10,7 @@ _headx_complete() {
     local cur
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    local flags="--json -q --quiet -v --verbose --no-color --entries --diagnose --chunks --pe --sections --custom-names --load-commands --macho-links --pe-links --files0-from --hex -h --help -V --version"
+    local flags="--json -q --quiet -v --verbose --no-color --preview --entries --diagnose --chunks --pe --sections --custom-names --load-commands --macho-links --pe-links --files0-from --hex -h --help -V --version"
     local i word cmd="" ended=0 value_pending=0 data=0 shell_seen=0
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
@@ -27,7 +27,7 @@ _headx_complete() {
             --files0-from) value_pending=2; data=1 ;;
             --hex) value_pending=1; data=1 ;;
             --hex=*|--files0-from=*) data=1 ;;
-            --json|--entries|--diagnose|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
+            --json|--preview|--entries|--diagnose|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
             -*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
         esac
@@ -108,6 +108,7 @@ _headx() {
         '(-q --quiet)'{-q,--quiet}'[只输出文件类型]'
         '(-v --verbose)'{-v,--verbose}'[详细模式]'
         '--no-color[禁用颜色]'
+        '--preview[显示开头字节和文本首行]'
         '--entries[列出 ZIP 内的文件名]'
         '--diagnose[配合 --entries 查看 ZIP 目录状态]'
         '--chunks[列出 PNG 数据块]'
@@ -135,7 +136,7 @@ _headx() {
             --files0-from) value_pending=2; data=1 ;;
             --hex) value_pending=1; data=1 ;;
             --hex=*|--files0-from=*) data=1 ;;
-            --json|--entries|--diagnose|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
+            --json|--preview|--entries|--diagnose|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
             -*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
         esac
@@ -172,7 +173,7 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $flags = @(
         '--json','-q','--quiet','-v','--verbose','--no-color',
-        '--entries','--diagnose','--chunks','--pe','--sections','--custom-names',
+        '--preview','--entries','--diagnose','--chunks','--pe','--sections','--custom-names',
         '--load-commands','--macho-links','--pe-links','--files0-from','--hex','-h','--help','-V','--version'
     )
     # 排除当前词及光标之后的参数，避免在行中补全时误读后续路径。
@@ -194,7 +195,7 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
         if ($t -eq '--files0-from') { $listPending = $true; $data = $true; continue }
         if ($t.StartsWith('--files0-from=')) { $data = $true; continue }
         if ($t -eq '--hex') { $valuePending = $true; $data = $true; continue }
-        if ($t.StartsWith('--hex=') -or $t -in @('--json','--entries','--diagnose','--chunks','--pe','--sections','--custom-names','--load-commands','--macho-links','--pe-links')) {
+        if ($t.StartsWith('--hex=') -or $t -in @('--json','--preview','--entries','--diagnose','--chunks','--pe','--sections','--custom-names','--load-commands','--macho-links','--pe-links')) {
             $data = $true; continue
         }
         if ($t -like '-*') { continue }

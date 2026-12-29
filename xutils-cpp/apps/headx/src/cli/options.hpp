@@ -11,6 +11,7 @@ struct GlobalOptions {
     bool json = false;
     bool quiet = false;
     bool no_color = false;
+    bool preview = false;
     bool entries = false;
     bool diagnose = false;
     bool chunks = false;

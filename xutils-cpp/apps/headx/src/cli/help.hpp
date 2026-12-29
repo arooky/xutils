@@ -9,7 +9,8 @@ inline constexpr std::string_view kHelpDescription = R"(根据文件头识别类
   headx --entries --diagnose demo.zip
   headx --json demo.zip
 
-Kind 是识别出的类型。列出条目不代表压缩包完整。)";
+Kind 是识别出的类型。列出条目不代表压缩包完整。
+默认隐藏原文和开头字节。--preview 会显示至多 8 字节和文本首行，可能包含敏感内容。)";
 inline constexpr std::string_view kExampleText = "headx demo.zip";
 inline constexpr std::string_view kExampleJson = "headx --json demo.zip";
 inline constexpr std::string_view kExampleEntries = "headx --entries demo.zip";

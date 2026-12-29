@@ -819,6 +819,14 @@ def contract(tool, executable, schemas, cwd):
         row = run("--json", "data")
         malformed(row, "files", -1)
         if tool == "headx":
+            hidden = row["result"]["files"][0]
+            check(hidden["magic"] is None and hidden["text"]["preview"] is None, "默认隐藏开头字节和首行")
+            preview = run("--preview", "--json", "data")
+            visible = preview["result"]["files"][0]
+            check(visible["text"]["preview"] == "中文" and visible["magic"] == "中文\n".encode().hex(),
+                  "明示预览可读回")
+            visible["magic"] = "00" * 9
+            reject(preview)
             # 保留本地文件头，只改中央目录或末尾的磁盘编号。
             with zipfile.ZipFile(cwd / "one.zip", "w") as archive:
                 archive.writestr("item", b"x")

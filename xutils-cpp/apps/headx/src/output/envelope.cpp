@@ -293,7 +293,7 @@ nlohmann::json file_json(const FileReport& f) {
         j["json"] = nullptr;
     }
     if (f.text) {
-        j["text"] = {{"encoding", f.text->encoding}, {"preview", f.text->preview}};
+        j["text"] = {{"encoding", f.text->encoding}, {"preview", opt_str(f.text->preview)}};
     } else {
         j["text"] = nullptr;
     }
@@ -395,7 +395,7 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         kv(out, "Size", "-");
     }
     kv(out, "Modified", f.modified ? *f.modified : "-");
-    kv(out, "Magic", f.magic ? magic_spaced(*f.magic) : "-");
+    if (f.magic) kv(out, "Magic", magic_spaced(*f.magic));
     if (f.pe) {
         kv(out, "Machine", f.pe->machine);
         kv(out, "Format", f.pe->pe_format);
@@ -554,7 +554,7 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
     }
     if (f.text) {
         kv(out, "Encoding", f.text->encoding);
-        kv(out, "Preview", f.text->preview);
+        if (f.text->preview) kv(out, "Preview", escape_wasm_name(*f.text->preview));
     }
     if (f.hex) {
         out << "Hex:\n";

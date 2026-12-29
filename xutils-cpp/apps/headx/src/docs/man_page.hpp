@@ -82,6 +82,9 @@ JSON 见 zip.diagnostic.status、reason 和仅在达到上限时出现的 limit�
 stdin 只用已有 64 KiB 前缀；文件仅有界 seek 必要字段，跨度不计入 bytes_read。不传时不加 delay_imports / exports 键。
 人类轨输出 Delay imports 与 Exports 两段，quiet 仍只有 kind。
 .TP
+\fB\-\-preview\fR
+显示文件头至多 8 字节和文本首行预览。默认不展示这些内容，详细模式也不展示。
+.TP
 \fB\-\-hex\fR \fIN\fR
 预览已读原始前缀。N 为 1–4096 的十进制整数。
 .TP

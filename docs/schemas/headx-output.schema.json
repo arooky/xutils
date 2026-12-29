@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:headx:output:0.16.1",
-  "title": "headx 0.16.1 文件头与格式识别",
+  "$id": "urn:xutils:headx:output:0.17.0",
+  "title": "headx 0.17.0 文件头与格式识别",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "headx"},
-    "version": {"const": "0.16.1"},
+    "version": {"const": "0.17.0"},
     "command": {"enum": ["headx"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -113,10 +113,10 @@
         "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]},
         "kind": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "bytes_read": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
-        "magic": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "magic": {"description": "默认 null，--preview 成功时为至多 8 字节的小写十六进制。", "anyOf": [{"type": "string", "pattern": "^(?:[a-f0-9]{2}){0,8}$"}, {"type": "null"}]},
         "modified": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "text": {
-          "anyOf": [{"type": "object", "required": ["encoding", "preview"], "properties": {"encoding": {"type": "string"}, "preview": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}, {"type": "null"}]
+          "anyOf": [{"type": "object", "required": ["encoding", "preview"], "properties": {"encoding": {"type": "string"}, "preview": {"description": "默认 null，--preview 时为首行片段。", "type": ["string", "null"]}}}, {"type": "null"}]
         },
         "bmp": {"anyOf": [{"type": "object"}, {"type": "null"}]},
         "elf": {"anyOf": [{"type": "object"}, {"type": "null"}]},

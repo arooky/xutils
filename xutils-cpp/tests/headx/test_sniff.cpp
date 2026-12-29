@@ -35,7 +35,7 @@ FileReport sniff(const std::vector<unsigned char>& b) {
 TEST_CASE("空缓冲 → empty") {
     const auto r = sniff({});
     CHECK(r.kind == "empty");
-    CHECK(r.magic == "");
+    CHECK_FALSE(r.magic);
     REQUIRE(r.size);
     CHECK(*r.size == 0);
 }
@@ -43,7 +43,7 @@ TEST_CASE("空缓冲 → empty") {
 TEST_CASE("空缓冲且大小未知仍是 empty，size 保持空") {
     const auto unknown = sniff_prefix("-", {}, std::nullopt, std::nullopt);
     CHECK(unknown.kind == "empty");
-    CHECK(unknown.magic == "");
+    CHECK_FALSE(unknown.magic);
     CHECK_FALSE(unknown.size);
     CHECK_FALSE(unknown.modified);
     REQUIRE(unknown.bytes_read);
@@ -186,13 +186,14 @@ TEST_CASE("UTF-8 文本") {
     CHECK(r.kind == "text");
     REQUIRE(r.text);
     CHECK(r.text->encoding == "utf-8");
-    CHECK(r.text->preview.find("int main") != std::string::npos);
+    CHECK_FALSE(r.text->preview);
+    CHECK_FALSE(r.magic);
 }
 
 TEST_CASE("含 NUL 的随机二进制 → unknown") {
     const auto r = sniff(bytes({0x00, 0x01, 0x02, 0xff, 0x00, 0x10, 0x20, 0x30}));
     CHECK(r.kind == "unknown");
-    CHECK(r.magic == "000102ff00102030");
+    CHECK_FALSE(r.magic);
 }
 
 TEST_CASE("JPEG SOF 宽高") {

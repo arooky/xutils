@@ -1,8 +1,14 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.16.1 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.16.1 · 日期：2026-12-23
+> 状态：v0.17.0 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.17.0 · 日期：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.17.0 默认隐藏原文和文件头字节
+
+类似 `file --mime-type`，识别类型不必同时打印输入内容。旧版识别时总是构造文件头十六进制串和首行，文本与 JSON 的默认报告均可能披露密钥。现在识别过程照常读取前缀，只有指定 `--preview` 才构造这两个值。默认 `magic` 和文本 `text.preview` 为 `null`，普通输出省略相应行，详细模式不扩大可见范围。
+
+`--preview` 同时显示文件头至多 8 字节和文本首行片段。文本输出对首行加引号并转义控制字符，JSON 保留解码值。只用 `--hex N` 时严格遵守 N 的上限，不附加首行或额外字节。路径、结构信息及主动列出的名称仍可能敏感。用合成标记核对标准输入、文件、详细模式、双流和 JSON，预览不增加额外读取。
 
 ## 现行契约
 
@@ -164,7 +170,8 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `--macho-links` | 对判定为 `macho` 的文件，列出 thin 动态链接元数据（§2.19）；fat 输出空数组。非 macho 忽略。可单独使用 |
 | `--pe-links` | 对判定为 `pe` 的文件，列出 delay-load DLL 与导出摘要和名称（§2.20）。非 pe 忽略。可单用或与 `--pe` 同用 |
 | `--hex N` | 预览偏移 0 起、已经读入的原始前缀，N 为十进制整数 1–4096（§2.18）。缺值、重复、非法或越界在 I/O 前退出码 **2**。不改变 `bytes_read` |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.16.1` |
+| `--preview` | 同时显示开头至多 8 字节和文本首行片段。仅需指定字节数时单独用 `--hex N` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.17.0` |
 | `completion bash\|zsh\|pwsh` | 向 stdout 输出静态补全脚本。恰好一个 shell 名。不接受 `--json` 与数据选项 |
 | `man` | 向 stdout 输出 roff 手册页。不接受额外参数、`--json` 与数据选项 |
 
@@ -203,8 +210,8 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | 12 | `zip` | `PK\x03\x04` / `PK\x05\x06` / `PK\x07\x08` | `local`（是否为本地文件头 `PK\x03\x04`）。`--entries` 另见 §2.7 |
 | 13 | `pdf` | 以 `%PDF-` 开头 | `pdf_version`（`%PDF-` 后至空白或 8 字符） |
 | 14 | `json` | 可选 UTF-8 BOM + 空白后首字节为 `{` 或 `[` | `top_level`（`object` / `array`）。**不**做完整 JSON 解析或合法性校验 |
-| 15 | `text` | UTF-8/UTF-16 BOM，或无 NUL 且可视为 UTF-8 文本（允许 `\t` `\n` `\r`） | `encoding`（`utf-8` / `utf-8-bom` / `utf-16le` / `utf-16be`）· `preview`（首行截断至 80 字符） |
-| 16 | `unknown` | 其余 | 仅 `magic`（前至多 8 字节） |
+| 15 | `text` | UTF-8/UTF-16 BOM，或无 NUL 且可视为 UTF-8 文本（允许 `\t` `\n` `\r`） | `encoding`（`utf-8` / `utf-8-bom` / `utf-16le` / `utf-16be`）· `preview`（默认 null，使用 `--preview` 时截取首行至多 80 字符） |
+| 16 | `unknown` | 其余 | 显式预览时可查前 8 字节 |
 
 Mach-O 魔数写死文件内前 4 字节（含字节序变体）：
 
@@ -229,7 +236,7 @@ BMP：前两字节必须为 `BM`，offset 14 的 DIB header size 按 LE u32 读�
 
 TIFF：只看前四字节。`49 49 2a 00` / `4d 4d 00 2a` 为 classic TIFF；`49 49 2b 00` / `4d 4d 00 2b` 为 BigTIFF。其它 `II` / `MM` 前缀不命中。字段规则见 §2.14。
 
-`magic` 一律为前缀前至多 8 字节的小写 hex。人类轨带空格（`4d 5a`），JSON 不带空格（`4d5a`）。空文件 `magic` 为空字符串。
+指定 `--preview` 时，`magic` 为前缀前至多 8 字节的小写 hex。人类轨带空格（`4d 5a`），JSON 不带空格（`4d5a`）。空文件 `magic` 为空字符串。
 
 `MZ` 但无法读到合法 `PE\0\0`：不报 `pe`，继续后续规则（通常 `unknown`）。对此类路径传 `--pe` → 退出码 **3**。
 
@@ -242,9 +249,7 @@ Path:       samples/fixtures/tree/docs/README.md
 Kind:       text
 Size:       123 B
 Modified:   2026-09-16T00:00:00Z
-Magic:      23 20
 Encoding:   utf-8
-Preview:    # title
 ```
 
 规则：
@@ -254,18 +259,18 @@ Preview:    # title
 - `-q`：只打印 `kind`，一行一个，无键名。
 - `-v`：stderr 追加 `bytes_read=<n> path=<path>`；`-vv` 再追加 `kind=<kind>`。
 - 失败条目：不写 stdout 键值块（`-q` 也不打 kind）；错误写 stderr。JSON 轨仍在 `files[]` 保留该条目。
-- zip 默认（无 `--entries`）：在 Magic 之后打印 `Local:      true|false`。
+- zip 默认（无 `--entries`）：在基本信息之后打印 `Local:      true|false`。
 - zip 且 `--entries`：再打印 `Entries:    <n>`，随后每个中央目录文件名独占一行、前缀两个空格（空归档则只有计数行）。指定 `--diagnose` 时，计数前另有一行 `ZIP` 说明本次目录观察的状态和依据。
 - png 且 `--chunks`：在宽高行之后打印 `Chunks:     <n>`，随后每个 chunk 独占一行、前缀两个空格，格式 `TYPE length`（IHDR-only 则只有计数行 `Chunks:     0`）。
 - pe 且 `--pe`：在 Machine/Format/Subsystem 之后打印 `Sections:   <n>`，随后每节独占一行、前缀两个空格，格式 `name virtual_size raw_size`；再打印 `Imports:    <n>`，随后每个 DLL 名独占一行、前缀两个空格（无节/无导入则只有对应计数行）。
-- macho thin：在 Magic 之后打印 `Bits`（`32` / `64`）、`Endian`（`le` / `be`）、`Cpu`、`Filetype`（头不足则省略 Cpu/Filetype）。
-- macho fat：在 Magic 之后打印 `Fat:        true`、`Endian`、`Arches:     <n>`（即 `nfat_arch`）。
+- macho thin：在基本信息之后打印 `Bits`（`32` / `64`）、`Endian`（`le` / `be`）、`Cpu`、`Filetype`（头不足则省略 Cpu/Filetype）。
+- macho fat：在基本信息之后打印 `Fat:        true`、`Endian`、`Arches:     <n>`（即 `nfat_arch`）。
 - macho 且 `--load-commands`：在上述行之后打印 `Load cmds:  <n>`，随后每项独占一行、前缀两个空格，格式 `cmd offset size`（十进制；fat 与空数组只有计数行 `Load cmds:  0`）。
 - macho 且 `--macho-links`：再打印 `Links:      <n>`。每项一行、前缀两个空格：`kind cmd offset size name timestamp current compatibility`。`name` 成功时为双引号转义字符串，失败为无引号 `null`。`timestamp` 为十进制原值或 `null`。两个版本在人类轨格式化为 `X.Y.Z`（`X = value >> 16`，`Y = (value >> 8) & 0xff`，`Z = value & 0xff`），JSON 仍是原始 uint32。rpath 这三个字段为 `null`。fat 与空数组只有 `Links:      0`。
-- wasm：在 Magic 之后打印 `Version:    <n>`（即 `wasm.version`）。`--sections` 时再打印 `Sections:   <n>`，随后每项独占一行、前缀两个空格，格式 `id offset size`（十进制；空数组只有计数行）。`--custom-names` 时，仅自定义节在该行末尾追加名称：成功为双引号转义字符串，失败为无引号的 `null`；非自定义节不加第四字段。转义规则见 §2.17。
-- webp：能读出宽高时在 Magic 之后打印 `Width` / `Height`（对齐 jpeg）；读不出则省略这两行，Kind 仍为 `webp`。
-- bmp：字段非 null 时在 Magic 之后依次打印 `Width` / `Height` / `Bits/pixel`。
-- tiff：在 Magic 之后打印 `Byte order: little|big` 与 `BigTIFF:   true|false`。
+- wasm：在基本信息之后打印 `Version:    <n>`（即 `wasm.version`）。`--sections` 时再打印 `Sections:   <n>`，随后每项独占一行、前缀两个空格，格式 `id offset size`（十进制；空数组只有计数行）。`--custom-names` 时，仅自定义节在该行末尾追加名称：成功为双引号转义字符串，失败为无引号的 `null`；非自定义节不加第四字段。转义规则见 §2.17。
+- webp：能读出宽高时在基本信息之后打印 `Width` / `Height`（对齐 jpeg）；读不出则省略这两行，Kind 仍为 `webp`。
+- bmp：字段非 null 时在基本信息之后依次打印 `Width` / `Height` / `Bits/pixel`。
+- tiff：在基本信息之后打印 `Byte order: little|big` 与 `BigTIFF:   true|false`。
 - `--hex`：在上述字段之后打印 `Hex:`。随后每行两个空格加至多 16 字节的小写连续 hex（无空格、无偏移、无 ASCII 栏）。末行可以短于 16 字节。已读前缀为空时只有 `Hex:`。`-q` 不打印该段。同时给出 `--json` 时只输出 JSON，不另写人类轨。
 
 ### 2.5 stdin
@@ -297,7 +302,7 @@ Preview:    # title
 
 ```bash
 headx samples/fixtures/tree/docs/README.md
-# → stdout: Kind: text（及 Path/Size/Modified/Magic/Encoding/Preview）
+# → stdout: Kind: text（及 Path/Size/Modified/Encoding）
 # → 退出码 0
 ```
 
@@ -779,7 +784,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "command": "headx",
   "ok": true,
   "result": {
@@ -790,7 +795,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
         "kind": "text",
         "size": 25,
         "modified": "2026-09-16T00:00:00Z",
-        "magic": "696e7420",
+        "magic": null,
         "bytes_read": 25,
         "error": null,
         "pe": null,
@@ -806,7 +811,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
         "zip": null,
         "pdf": null,
         "json": null,
-        "text": { "encoding": "utf-8", "preview": "int main() { return 0; }" }
+        "text": { "encoding": "utf-8", "preview": null }
       }
     ]
   },
@@ -965,7 +970,7 @@ kind=tiff 时，`tiff` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.16.1",
+  "version": "0.17.0",
   "command": "headx",
   "ok": false,
   "result": {
@@ -1015,7 +1020,7 @@ kind=tiff 时，`tiff` 为：
 | `kind` | string | 失败时 null | §2.3 的 kind 名 |
 | `size` | int64 | stdin / 失败时 null | 逻辑字节数。空 stdin 同样为 null，不因已读 0 字节写成 0。普通空文件为 0 |
 | `modified` | string | stdin / 失败时 null | UTC ISO-8601 |
-| `magic` | string | 失败时 null | 小写 hex，无空格 |
+| `magic` | string 或 null | 未指定 `--preview` 或失败时 null | 小写 hex，无空格 |
 | `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探（及 `--entries` / `--chunks` / `--pe` / `--sections` / `--custom-names` / `--load-commands` / `--macho-links` / `--pe-links` 额外读取）的字节。`--sections` 与 `--load-commands` 跳过的 payload 不计入；`--custom-names` 与 `--macho-links` 实际读到的名称字节计入。seek 跨度不计入。`--hex` 不改变该计数 |
 | `hex` | string | 省略 | 仅 `--hex` 且该条目成功时出现。小写连续 hex；空前缀为 `""`。未开启或失败时省略该键，不写 `null`。见 §2.18 |
 | `error` | object | 成功时 null | `{code,message}` |
@@ -1047,7 +1052,7 @@ kind=tiff 时，`tiff` 为：
 
 **`json`**：`top_level`（`object` / `array`）。
 
-**`text`**：`encoding`、`preview`。
+**`text`** 包含 `encoding` 和 `preview`。默认 `preview` 为 null，只有 `--preview` 才返回首行片段。
 
 序列化：非 ASCII 路径原样 UTF-8，不 `\uXXXX` 转义。人类轨与 JSON 轨共用同一 C++ 结构体。
 

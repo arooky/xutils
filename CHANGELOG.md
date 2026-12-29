@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 读取文件头或文本首行 | [headx 0.17.0](#headx) 默认将 `magic`、`text.preview` 置为 `null`。按需使用 `--preview` 或 `--hex N`。 |
 | 用 JSON 读取完整进程树和 DOT | [proctree 0.8.0](#proctree) 默认精简。用 `--show` 选择字段，或用 `--json --full` 读取完整视图。 |
 | 读取配置检查和比较结果中的值 | [kvx 0.12.0](#kvx) 默认省略值。请按需用 `get`，或显式传入 `--reveal`。 |
 | 定期更新同一路径的环境快照 | [driftx 0.12.0](#driftx) 只新建快照，已有文件和末端链接都不能覆盖。先保存到新路径，成功后再切换基线。 |
@@ -122,11 +123,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## headx
 
-- **[0.16.1](docs/tools/headx.md#v0161-路径清单的读取上限)** `--files0-from` 分块读取文件名。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。清单过大时请沿 NUL 分隔符拆批，保留每条路径的结束符。
+- **[0.17.0](docs/tools/headx.md#v0170-默认隐藏原文和文件头字节)** 保留格式和判断依据，默认不展示文件头字节与首行。显式 `--preview` 查看预览，`--hex N` 只展示请求的字节范围。
 
 <details>
-<summary>headx 的较早版本（5 条）</summary>
+<summary>headx 的较早版本（6 条）</summary>
 
+- **[0.16.1](docs/tools/headx.md#v0161-路径清单的读取上限)** `--files0-from` 分块读取文件名。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。清单过大时请沿 NUL 分隔符拆批，保留每条路径的结束符。
 - **[0.16.0](docs/tools/headx.md#v0160-zip-中央目录诊断)** 使用 `--entries --diagnose` 区分空 ZIP、可读目录、结构异常、输入不足、暂不支持的结构与读取受限。默认识别方式不变。
 - **0.15.0** 新增 `--files0-from`，从 NUL 分隔的路径清单批量识别文件头。空清单不会触发默认扫描。
 - **0.14.4** 帮助用一个 ZIP 文件分别演示格式和条目查询。识别出文件头无法证明内容完整。

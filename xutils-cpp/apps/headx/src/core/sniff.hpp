@@ -27,12 +27,13 @@ struct InspectFlags {
     bool list_pe_links = false;
     // 1–4096；未设置表示不预览原始前缀。不触发额外读取。
     std::optional<std::uint32_t> hex_bytes;
+    bool preview = false;
 };
 
 // 仅依据已读前缀判定（PE 若 e_lfanew 超出缓冲则不会报 pe）。
 output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned char> prefix,
                                 std::optional<std::uint64_t> total_size,
-                                std::optional<std::string> modified);
+                                std::optional<std::string> modified, bool preview = false);
 
 // 从已打开的二进制流识别。file_size 为磁盘大小；stdin 传 nullopt。
 output::FileReport inspect_stream(std::istream& in, std::string_view path,

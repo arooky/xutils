@@ -145,7 +145,7 @@ struct JsonDetail {
 
 struct TextDetail {
     std::string encoding;
-    std::string preview;
+    std::optional<std::string> preview;
 };
 
 struct FileReport {

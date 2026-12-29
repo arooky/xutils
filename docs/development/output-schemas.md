@@ -29,7 +29,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Gitrecent](../schemas/gitrecent-output.schema.json) | 提交与文件汇总 | 路径列表为纯文本或NUL时不套用JSON信封 |
 | [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按字面路径查询历史。区间按行号对齐，区分仅一侧、两侧都有和均缺失 |
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
-| [Headx](../schemas/headx-output.schema.json) | 文件头 | 按文件记录结果和失败，空清单不退回默认输入。ZIP 可选诊断核对目录状态、原因和读取上限 |
+| [Headx](../schemas/headx-output.schema.json) | 文件头 | 默认 `magic` 和 `text.preview` 为 null。`--preview` 和 `--hex N` 分别控制预览与指定字节数。ZIP 可选诊断核对目录状态、原因和读取上限 |
 | [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
 | [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
