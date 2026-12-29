@@ -5,8 +5,8 @@
 | 想做什么 | 从这里开始 | 你会看到什么 |
 | --- | --- | --- |
 | [找到刚才保存的文件](tools/recentx.md) | `recentx --type file --top 5 .` | 最近修改的五个文件，时间在前，路径在后 |
-| [找到占空间最大的文件](tools/sizex.md) | `sizex --top-files 3 .` | 目录总量和最大的三个文件。看实际分配空间可加 `--allocated` |
-| [列出空文件](tools/emptyx.md) | `emptyx --kind file .` | 零字节文件。找空目录时把 `file` 换成 `dir` |
+| [找到最大的文件](tools/sizex.md) | `sizex --top-files 3 .` | 默认按逻辑长度排名。按磁盘分配空间排名时加 `--allocated --top-by allocated` |
+| [列出空文件](tools/emptyx.md) | `emptyx --kind file .` | 默认显示类型和路径。只列路径加 `-q`，用 NUL 分隔加 `-0` |
 | [判断是否需要重新生成产物](tools/newerx.md) | `newerx input.txt output.txt` | 输入文件更新时返回 0。只比较时间 |
 | [等待下一次保存](tools/watchfile.md) | `watchfile . --once --timeout 8s` | 第一批变化。可在另一个终端修改文件 |
 | [整理包含 `..` 的路径](tools/pathx.md) | `pathx normalize draft/../report.csv` | 处理后的路径字符串。要确认文件实际指向哪里，用 `resolve` |
@@ -18,7 +18,7 @@
 | 想做什么 | 从这里开始 | 你会看到什么 |
 | --- | --- | --- |
 | [两份文件看起来一样，摘要却不同](tools/encx.md) | `encx notes.txt` | 编码、字节顺序标记和换行形式 |
-| [查第一处改动](tools/diffline.md) | `diffline before.txt after.txt` | 变化行数和首处差异 |
+| [查第一处改动](tools/diffline.md) | `diffline before.txt after.txt` | 新增、删除、修改的连续差异块数，以及首处差异在左侧的行号 |
 | [查行数和最长行](tools/linex.md) | `linex notes.txt` | 总行数、空行数和最大行长 |
 | [从日志中找失败请求](tools/logx.md) | `logx --contains refused app.log` | 匹配的日志。还可按服务统计或持续跟踪 |
 | [检查 JSON 配置里的字段](tools/jsoncheck.md) | `jsoncheck --get /name config.json` | 指定位置的 JSON 值。校验整份文件可省略 `--get /name` |

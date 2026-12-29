@@ -1,6 +1,6 @@
 # 用 diffline 定位两份文本的首处差异
 
-在 `before.txt` 里分两行写入 `alpha` 和 `beta`。复制为 `after.txt`，只将第二行改成 `gamma`。
+准备两份文本，每个字母独占一行。`before.txt` 依次写入 A、B、C、D，`after.txt` 依次写入 A、X、Y、Z、D。
 
 ```console
 $ diffline before.txt after.txt
@@ -13,7 +13,9 @@ changed    1
 first      2
 ```
 
-`changed` 表示修改了一行，`first` 指向第 2 行。要看每块差异的起始行，加 `-v`。
+`added`、`deleted`、`changed` 分别统计新增、删除和修改的连续差异块。这里把 B、C 两行换成了 X、Y、Z 三行，整段只算一次修改，所以 `changed` 是 1。`first` 表示首处差异在左侧从第 2 行开始。
+
+加 `-v` 查看每块的左右起始行。加 `--json` 后，第一块的 `left_count` 是 2，`right_count` 是 3。
 
 ## 脚本如何区分差异和读取失败
 
