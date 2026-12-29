@@ -71,7 +71,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.7.6","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.7","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -84,6 +84,27 @@ public class CliV2Tests
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal("", r.StdOut);
         Assert.Contains("env snapshot file not found", r.StdErr);
+    }
+
+    [Theory]
+    [InlineData("path")]
+    [InlineData("PATH")]
+    public void DirectoryArray_ExplainsRequiredStringWithoutEchoingTheArray(string key)
+    {
+        using var temp = new TempPath();
+        string file = Snapshot(temp, "{\"" + key + "\":[\"private-directory\"]}");
+        var human = Run(null, null, TestPathExt, "path", "--env", file);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Empty(human.StdOut);
+        Assert.Contains("PATH 原始字符串", human.StdErr);
+        Assert.DoesNotContain("private-directory", human.StdErr);
+        var machine = Run(null, null, TestPathExt, "resolve", "tool", "--env", file, "--json");
+        Assert.Equal(ExitCodes.InvalidInput, machine.Exit);
+        Assert.Contains("invalid_env_file", machine.StdOut);
+        Assert.DoesNotContain("private-directory", machine.StdOut);
+        Assert.DoesNotContain("private-directory", machine.StdErr);
+        using var doc = System.Text.Json.JsonDocument.Parse(machine.StdOut);
+        Assert.Contains("目录数组", doc.RootElement.GetProperty("error").GetProperty("message").GetString());
     }
 
     [Fact]
@@ -119,7 +140,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "path", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.7.6","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.7","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -274,7 +295,7 @@ public class CliV2Tests
         CliResult r = Run("alfa\nbravo\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.7.6","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.7","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -336,7 +357,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--trace");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.7.6","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.7","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -416,7 +437,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--probe-version");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.7.6","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.7","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
             r.StdOut);
     }
 

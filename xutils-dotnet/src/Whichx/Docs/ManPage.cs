@@ -108,7 +108,8 @@ public static class ManPage
         .SS resolve 专属选项
         .TP
         \fB\-\-env\fR \fIfile\fR
-        从 JSON 快照文件读取 path / pathext 替代当前环境（只读，普通文件含 BOM 最多 8 MiB）。
+        从 JSON 快照读取 path 原始字符串和可选 pathext 字符串（只读，普通文件含 BOM 最多 8 MiB）。
+        driftx 的 path 是目录数组，不能直接用于本选项。应在原环境单独保存 PATH 原文。
         无 BOM 按 UTF-8；带 BOM 的 UTF-8、UTF-16（含 Windows PowerShell 重定向）与 UTF-32 仍可读。
         畸形或截断字节拒绝（退出码 3），不替换为 U+FFFD。
         .TP

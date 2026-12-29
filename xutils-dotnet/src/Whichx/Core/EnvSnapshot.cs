@@ -162,6 +162,12 @@ internal static partial class EnvSnapshot
         {
             dto = JsonSerializer.Deserialize(text, EnvSnapshotJsonContext.Default.EnvSnapshotDto);
         }
+        catch (JsonException error) when (string.Equals(error.Path, "$.path", StringComparison.OrdinalIgnoreCase))
+        {
+            // 不回显输入正文，也不拼接目录数组。原始分隔符、空项等信息可能已经丢失。
+            throw WhichxException.InvalidEnvFile(
+                "无法读取 --env 的 path。请提供 PATH 原始字符串，不能直接使用 driftx 快照的目录数组。");
+        }
         catch (JsonException)
         {
             throw WhichxException.InvalidEnvFile($"env snapshot file is not valid JSON: '{file}'");

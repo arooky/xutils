@@ -113,6 +113,20 @@ class Delivery(unittest.TestCase):
                     target = target / "README.md"
                 self.assertIn(unquote(url.fragment), d.heading_ids(target.read_text("utf-8")), (page, link))
 
+    def test_whichx_manual_keeps_private_paths_out_of_examples(self):
+        manual = Path("docs/user/tools/whichx.md")
+        page = (d.ROOT / manual).read_bytes()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d, "ROOT", Path(tmp)):
+            path = d.ROOT / manual
+            d.save(path, page)
+            d.check_public_sources()
+            # 行内 JSON 示例也不能豁免盘符、共享目录和个人路径。
+            for raw in ('C:/bin;D:/tools', r'\\\\server\\share', '/usr/bin:/home/demo/bin'):
+                with self.subTest(raw=raw):
+                    path.write_text('示例 `{"path":"' + raw + '"}`', encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "私有路径"):
+                        d.check_public_sources()
+
     def test_home_only_checks_links_that_are_present(self):
         self.check_local_links(d.ROOT, "README.md")
         with tempfile.TemporaryDirectory() as tmp:

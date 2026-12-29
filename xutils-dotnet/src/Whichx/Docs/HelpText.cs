@@ -46,7 +46,8 @@ public static class HelpText
           --json          输出 JSON；多名称或 stdin 时每条一行
           --why           解释 PATH 首选与遮蔽原因
           --trace         查看转发线索，不执行候选
-          --env <file>    在指定环境快照中查询（普通文件，含 BOM 最多 8 MiB）
+          --env <file>    JSON 中 path 必须是 PATH 原始字符串，不能使用 driftx 目录数组
+                          普通文件，含 BOM 最多 8 MiB。可另给 pathext 字符串
           -0, --zero      输出路径以 NUL 结尾
           --read0         与 - 配合，按 NUL 读取 stdin 名称
           -q, --quiet     只给路径，抑制说明

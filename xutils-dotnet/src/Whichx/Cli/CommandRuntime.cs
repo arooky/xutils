@@ -40,7 +40,7 @@ internal static class CommandRuntime
     /// <summary>--env 选项（resolve 与 path 均接受，设计文档 §2.3）：每子命令各建一个实例。</summary>
     internal static Option<string> BuildEnvOption() => new("--env")
     {
-        Description = "从 JSON 快照文件读取 path / pathext 替代当前环境（只读，普通文件含 BOM 最多 8 MiB）",
+        Description = "从 JSON 读取 path 原始字符串和可选 pathext，不支持目录数组（只读，普通文件含 BOM 最多 8 MiB）",
         HelpName = "file",
     };
 

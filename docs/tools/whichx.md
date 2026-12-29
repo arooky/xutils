@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.6 解释升级后的命令选择 · 技术栈：C#/.NET · 版本目标：0.7.6 · 修订：2026-12-29
+> 状态：v0.7.7 区分搜索路径和环境快照 · 技术栈：C#/.NET · 版本目标：0.7.7 · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 支持查找追踪、指定环境和只读文件版本探测。
@@ -10,6 +10,12 @@
 查一个名称用 `whichx git`，解释选择顺序用 `whichx resolve --why git`，排查搜索目录用 `whichx path`。从[命令面](#2-命令面)按任务查找选项，批量名称按[标准输入规则](#24-stdin-批处理v01-起支持)处理。
 
 未命中和目录诊断发现问题均可返回 1，见[退出码表](#3-退出码表)。候选资格依[当前平台规则](#5-平台与编码规则)判定。§2.0 和 §10 追溯引入版本及交付记录。
+
+## v0.7.7 区分搜索路径和环境快照
+
+`whichx --env lookup.json git` 以调用端约定解释 PATH 字符串。对照 .NET `Environment.GetEnvironmentVariable("PATH")` 的原始字符串和 `driftx snapshot --scope path` 的目录数组，后者只服务于目录比较，不能还原所有原始分隔细节。保留原始字符串契约，不把数组自动拼接或当作当前环境。
+
+源生成的 JSON 反序列化在 `path` 处失败时给出所需类型，大小写变体一致处理。保留 `invalid_env_file` 和退出码 3，不回显目录内容。相对目录和文件可用性仍依赖查询时的环境。需要历史选中结果时，运行前另存 `whichx --json` 报告。
 
 ## v0.7.6 解释升级后的命令选择
 
@@ -602,7 +608,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -622,7 +628,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -637,7 +643,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.6",
+  "version": "0.7.7",
   "command": "resolve",
   "ok": false,
   "result": null,

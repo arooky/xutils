@@ -37,6 +37,10 @@ type -a -p -- git
 
 使用 `--env` 读取旧快照时，相对目录仍从本次运行的工作目录开始查找。结果还取决于当前机器上的文件和权限。Windows 的变量占位符也取自当前环境。
 
+运行 `whichx --env lookup.json git` 前，把 PATH 原始字符串写入 JSON 对象的 `path` 字段。例如 Linux 用 `{"path":"/opt/bin:/usr/bin"}`，Windows 可用两个相对目录 `{"path":"bin;tools","pathext":".EXE;.CMD"}`。后者会先查当前工作目录下的 `bin`，再查 `tools`。`pathext` 可省略。请替换为实际环境的原文，妥善保存个人路径。
+
+`driftx snapshot` 里的 `path` 是目录数组，直接传给 `--env` 会返回 3。要追溯过去的选择，请在当时保存 `whichx --json -a git` 的结果，再按 [runx 的离线对照](runx.md#用离线报告解释差异) 区分路径顺序、查找结果和实际运行。
+
 ## 使用提示
 
 `--env` 可读取普通文件或指向它的符号链接。快照连同 BOM 最多 8 MiB。超限时退出 3，JSON 中的错误码是 `invalid_env_file`。可只导出 `path` 和可选的 `pathext` 再试。

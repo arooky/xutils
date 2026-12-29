@@ -175,7 +175,7 @@ public class EnvSnapshotFileTypeTests
             using JsonDocument document = JsonDocument.Parse(result.StdOut);
             JsonElement root = document.RootElement;
             Assert.Equal("whichx", root.GetProperty("tool").GetString());
-            Assert.Equal("0.7.6", root.GetProperty("version").GetString());
+            Assert.Equal("0.7.7", root.GetProperty("version").GetString());
             Assert.Equal(command, root.GetProperty("command").GetString());
             Assert.False(root.GetProperty("ok").GetBoolean());
             Assert.Equal("env_file_not_found", root.GetProperty("error").GetProperty("code").GetString());
