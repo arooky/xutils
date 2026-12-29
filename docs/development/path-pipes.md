@@ -15,14 +15,23 @@ recentx --zero src | sizex --read0 --json -
 
 ## 字节和错误边界
 
-每条路径使用 UTF-8，末尾一个 NUL。生产者与消费者之间不要拆行、修剪空白、剥离 BOM 或重新解释选项。文件名可能含空格、中文，Linux 上还可能含回车、换行和反斜杠。
+六种读取方式都能处理 UTF-8 路径，每条末尾一个 NUL。生产者与消费者之间不要拆行、修剪空白、剥离 BOM 或重新解释选项。文件名可能含空格、中文，Linux 上还可能含回车、换行和反斜杠。Linux 文件名若含非法 UTF-8 字节，上游仍可能原样写出，不要用替换字符生成另一个文件名。
 
-| 消费者 | 参数 | 零字节 | 连续 NUL | 末项缺 NUL |
-| --- | --- | --- | --- | --- |
-| Linex、Encx、Headx | `--files0-from -` | 成功，零文件 | 3，invalid_path | 3，invalid_path |
-| Sizex | `--read0 --json -` | 成功，零项 | 3，invalid_input | 按最后一项处理 |
+先区分三种输入。零字节流表示没有记录，单个 `\0` 表示一条空记录，`one\0\0last\0` 则在两条路径之间夹了一条空记录。下表的数字是退出码。假定所有非空项都能正常处理。
 
-严格格式错误时整批 `result=null`。内容合法、目标缺失时按各工具原有约定报告。读取器处理顺序、去重和部分失败策略彼此独立。Encx 清单入口限默认检查、`inspect` 和 `find`，不开放 `convert` 或 `newline`。旧管道里的 Hashx 对零字节清单按无输入拒绝，Pathx 可跳过失败项并继续输出。不能靠末端成功判定整条管道成功。
+| 读取命令 | 零字节流 | 空项（单个或连续 NUL） | 末项非空但缺 NUL |
+| --- | --- | --- | --- |
+| `pathx normalize --read0 -0 -` | 0，无输出 | 3，跳过空项，仍输出其余路径 | 0，输出时补上 NUL |
+| `sizex --read0 --json -` | 0，零项 | 3，`invalid_input` | 0，按最后一项处理 |
+| `hashx hash --files0-from - --json` | 3，`invalid_input` | 3，`invalid_input` | 3，`invalid_input` |
+| `linex --files0-from - --json` | 0，零文件 | 3，`invalid_path` | 3，`invalid_path` |
+| `encx --files0-from - --json` | 0，零文件 | 3，`invalid_path` | 3，`invalid_path` |
+| `headx --files0-from - --json` | 0，零文件 | 3，`invalid_path` | 3，`invalid_path` |
+
+表中 JSON 命令遇到这些格式错误时整批 `result=null`。内容合法、目标缺失时按各工具原有约定报告。读取器处理顺序、去重和部分失败策略彼此独立。Encx 清单入口限默认检查、`inspect` 和 `find`，不开放 `convert` 或 `newline`。
+
+- `recentx -0 .` 或 `emptyx --kind file -0 .` 扫描成功且无命中时输出零字节。需要生成摘要时，先确认上游成功，业务允许无命中才跳过 Hashx。零字节文件本身可以正常计算摘要。
+- **在规范化之前检查原始清单。** 假设 `one.bak\0` 截断为 `one`，目录中恰好也有 `one`。Sizex 会统计另一个文件。Hashx 直接读会拒绝，但 Pathx 用 `-0` 输出 `one\0` 后，Hashx 已无法发现截断。Pathx 也会对空项报错后继续输出，必须检查它的退出码。
 
 Bash 直接用管道，运行后立刻用 `status=("${PIPESTATUS[@]}")` 保存各段退出码。需要整条管道失败时可启用 `set -o pipefail`。命令替换不能用来保存 NUL 清单。
 
@@ -31,6 +40,8 @@ PowerShell 7.4+ 支持将**原生程序的 stdout 直接送给另一个原生程
 ## 先检查上游再使用结果
 
 直连仅用于只读查看。上游可能已经写出若干完整记录，随后才返回失败。即使严格检查每条记录，也无法由末尾 NUL 发现这类失败。PowerShell 原生管道末尾的 `$LASTEXITCODE` 只代表末端命令。要阻止失败清单被使用，可先在私有目录保存字节，确认上游成功再启动消费者。
+
+例如扫描目录时仅能读取一部分文件，Recentx 或 Emptyx 可能返回 1。此时 Pathx 和 Hashx 对收到的有效路径都能返回 0，生成的摘要只覆盖部分文件。以下示例在上游成功后才把原始清单交给严格读取器。
 
 ```bash
 (
@@ -56,6 +67,18 @@ try {
 }
 ```
 
+若要用 Sizex 统计且要求完整记录，可以像下面这样在 Python 中先检查原始字节。这个例子把清单读入内存，适合规模较小的清单。零字节输入会得到零项结果。
+
+```python
+import subprocess
+
+raw = subprocess.run(["recentx", "--zero", "src"], stdout=subprocess.PIPE, check=True).stdout
+if raw and (not raw.endswith(b"\0") or raw.startswith(b"\0") or b"\0\0" in raw):
+    raise SystemExit("路径清单有空项或缺少末尾 NUL")
+raw.decode("utf-8")  # 检查编码，仍把原始字节交给下游
+subprocess.run(["sizex", "--read0", "--json", "-"], input=raw, check=True)
+```
+
 ## 本地回归
 
 ```sh
@@ -64,4 +87,6 @@ python -B scripts/tests/path-pipes.py --bin ./bin
 
 提供九款可信的本机程序及其运行依赖，即 Gitrecent、Recentx、Emptyx、Pathx、Hashx、Sizex、Linex、Encx 和 Headx。需要 Git、Bash 和 PowerShell 7.4+。Windows 默认按 Git 安装位置寻找 Git Bash。可用 `--bash`、`--pwsh` 指定程序绝对路径。
 
-脚本保留原有内核管道逐段检查，在隔离的临时 Git 仓库加入真实 Bash 和 PowerShell 管道。每种 shell 都检查两种生产者、字面路径、空流、截断、空项与四个下游的 24 种组合。Bash 检查各段退出码。PowerShell 单独检查相同生产者的状态和原始输出，再核对直连的末端状态与内容。两者还测试错误参数和主动输出有效前缀后退出 23 的生产者，确认先暂存再检查的流程不会在失败时运行下游。结束时核对工作树内业务文件的名称与内容。测试不访问远端，不修改持久的 Git 配置。
+脚本将零字节、单个 NUL、两条路径间的空项、截断、合法特殊文件名分别直送六种读取器，检查退出码、错误和实际输出。内核管道逐段检查生产者、规范化和摘要结果。非 root 的 Linux 测试还用不可读子目录制造真实的部分扫描失败。
+
+在隔离的临时 Git 仓库中，Bash 和 PowerShell 各检查两种真实生产者、字面路径、空流、截断、空项、部分输出后失败与四个下游的 28 种组合。Bash 检查各段退出码。PowerShell 单独检查相同生产者的状态和原始输出，再核对直连的末端状态与内容。两者还测试错误参数和输出有效前缀后退出 23 的生产者，确认先暂存再检查的流程不会在失败时运行下游。结束时核对工作树内业务文件的名称与内容。测试不访问远端，不修改持久的 Git 配置。

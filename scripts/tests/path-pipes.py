@@ -164,6 +164,38 @@ class PathPipes(unittest.TestCase):
                 data = self.pipeline([tool, "-0", "不存在"], ["sizex", "--read0", "--json", "-"], (4, 0))
                 self.assertEqual(json.loads(data)["result"]["paths"], [])
 
+    def test_path_record_boundaries(self):
+        # 同一批原始字节分别直送六端。截断后的前缀恰好是另一份真实文件的名字。
+        special = "中文 空格" if os.name == "nt" else "中文\n空格"
+        for name in ("one", "one.bak", "last", special):
+            (self.cwd / name).write_text(name, encoding="utf-8")
+        readers = [self.normalize(), self.size_files, self.hash_files]
+        readers.extend([name, "--files0-from", "-", "--json"] for name in ("linex", "encx", "headx"))
+        for reader in readers:
+            tool = reader[0]
+            for case, raw in (("empty", b""), ("blank", b"\0"), ("middle", b"one\0\0last\0"),
+                              ("cut", b"one"), ("valid", special.encode() + b"\0")):
+                with self.subTest(tool=tool, case=case):
+                    reject = (case in ("blank", "middle")
+                              or (case == "empty" and tool == "hashx")
+                              or (case == "cut" and tool not in ("pathx", "sizex")))
+                    data, errors = self.chain([reader], (3 if reject else 0,), payload=raw)
+                    if tool == "pathx":
+                        self.assertEqual(bool(errors[0]), reject)
+                        expected = {"blank": b"", "middle": b"one\0last\0", "cut": b"one\0"}
+                        self.assertEqual(data, expected.get(case, raw))
+                        continue
+                    doc = json.loads(data)
+                    self.assertEqual(doc["ok"], not reject)
+                    if reject:
+                        self.assertIsNone(doc["result"])
+                        code = "invalid_input" if tool in ("sizex", "hashx") else "invalid_path"
+                        self.assertEqual(doc["error"]["code"], code)
+                        continue
+                    field = {"sizex": "paths", "linex": "items"}.get(tool, "files")
+                    paths = [item["path"] for item in doc["result"][field]]
+                    self.assertEqual(paths, {"empty": [], "cut": ["one"], "valid": [special]}[case])
+
     def test_three_stage_paths_and_literal_dash(self):
         files = self.entries()
         # 让两个生产者都包含所有路径，另设一个非空文件核对筛选。
@@ -212,16 +244,17 @@ class PathPipes(unittest.TestCase):
         for suffix in (b"", b"\0"):
             with self.subTest(terminated=bool(suffix)):
                 payload = valid + suffix
-                data, _ = self.chain([self.normalize()], (0,), payload=payload)
-                self.assertEqual(data, valid + b"\0")
-                hashed, _ = self.chain([self.normalize(), self.hash_files], (0, 0), payload=payload)
-                self.check_hashes(hashed, expected)
                 direct, _ = self.chain([self.hash_files], (0 if suffix else 3,), payload=payload)
                 if suffix:
                     self.check_hashes(direct, expected)
+                    hashed, _ = self.chain([self.normalize(), self.hash_files], (0, 0), payload=payload)
+                    self.check_hashes(hashed, expected)
                 else:
                     self.assertEqual(json.loads(direct)["error"]["code"], "invalid_input")
                     self.assertIsNone(json.loads(direct)["result"])
+                # 反例：原始清单的末尾 NUL 丢失后，规范化的输出与完好清单完全相同。
+                data, _ = self.chain([self.normalize()], (0,), payload=payload)
+                self.assertEqual(data, valid + b"\0")
         for marker in (b"\xff\xfe", b"\xfe\xff", b"\xff\xfe\0\0", b"\0\0\xfe\xff"):
             with self.subTest(marker=marker):
                 raw = marker + b"\0" + valid + b"\0"
@@ -424,7 +457,7 @@ class PathPipes(unittest.TestCase):
                               f"if (( upstream == 0 )); then {consumer} > ../unexpected; fi",
                               f"(( upstream == {code} )) || exit 52"])
 
-        inputs = [("net", net), ("recent", recent)] + [
+        inputs = [("net", net), ("recent", recent), ("partial", producer+" ../literal 23")] + [
             (label, f"{producer} ../{label} 0") for label in ("literal", "empty", "cut", "blank")]
         checks = []
         for tool in consumers:
@@ -437,8 +470,9 @@ class PathPipes(unittest.TestCase):
                 if pwsh:
                     lines.append(f"if ($LASTEXITCODE -ne {code}) {{ throw '{out} 退出码异常' }}")
                 else:
+                    upstream = 23 if label == "partial" else 0
                     lines.extend(['status=("${PIPESTATUS[@]}")',
-                                  f'[[ "${{status[*]}}" == "0 {code}" ]] || {{ echo "{out}: ${{status[*]}}" >&2; exit 53; }}'])
+                                  f'[[ "${{status[*]}}" == "{upstream} {code}" ]] || {{ echo "{out}: ${{status[*]}}" >&2; exit 53; }}'])
                 checks.append((label, tool, code, parent / out))
 
         script = parent / ("test.ps1" if pwsh else "test.bash")
@@ -462,7 +496,7 @@ class PathPipes(unittest.TestCase):
         self.assertEqual((parent / "usage.bin").read_bytes(), b"")
         git_files = {"./-" if p == "-" else p: b for p, b in files.items()}
         recent_files = {str(Path(p)): b for p, b in files.items() if p.startswith("src/")}
-        expected = dict(net=git_files, recent=recent_files, literal=literal, empty={}, cut=literal)
+        expected = dict(net=git_files, recent=recent_files, literal=literal, empty={}, cut=literal, partial=literal)
         for name in ("net", "recent"):
             self.assertCountEqual((parent / (name+".bin")).read_bytes().split(b"\0"),
                                   [p.encode() for p in expected[name]]+[b""])
