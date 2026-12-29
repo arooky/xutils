@@ -61,7 +61,7 @@ func TestIntervalOnDisk(t *testing.T) {
 	}
 	help, _, _ := runCLI("--help")
 	t.Chdir(root)
-	for _, example := range []string{"--since 2026-12-01 --until 2026-12-12 .", "--since 09:00 --until 12:00 --type file ."} {
+	for _, example := range []string{"--since 2026-12-01 --until 2026-12-12 .", "--since 09:00 --until 12:00 ."} {
 		if _, _, code := runCLI(strings.Fields(example)...); code != 0 || !strings.Contains(help, "recentx "+example) {
 			t.Fatal(example, code)
 		}

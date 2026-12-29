@@ -125,7 +125,7 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, scan func(co
 	if opts.HasTop {
 		rawTop, parseErr := strconv.ParseInt(string(opts.Top), 0, strconv.IntSize)
 		if parseErr != nil {
-			return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidTop, Message: "--top 须为 1–10000 之间的整数"}, core.ExitInvalidInput)
+			return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidTop, Message: "--top 须为 1–10000 之间的整数。十进制不要补零，例如用 8 代替 08"}, core.ExitInvalidInput)
 		}
 		n := int(rawTop)
 		if terr := core.ParseTop(n); terr != nil {
@@ -222,19 +222,19 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "输出 JSON 报告")
 	fs.BoolVarP(&opts.Zero, "zero", "0", false, "仅输出完整路径，每条以 NUL 结尾；可配合 -q，不能与 --json 或分组同用")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringVar(&opts.Since, "since", "", "含起点（本地日期、今天的时分或时分秒、带时区的 RFC3339）")
 	fs.StringVar(&opts.Until, "until", "", "日期含全天，时刻不含终点；与 --within 取交集")
-	fs.StringVar(&opts.Kind, "type", "file", "仅扫描普通文件（file）")
+	fs.StringVar(&opts.Kind, "type", "file", "只支持 file，默认可省略")
 	fs.StringVar(&opts.Within, "within", "", "只保留 now 与选用时间戳之差不超过此时长的文件（整数+s/m/h/d）")
-	fs.Var(&opts.Top, "top", "排序后最多保留 N 条（1–10000）")
+	fs.Var(&opts.Top, "top", "排序后最多保留 N 条（1–10000），省略时列出全部")
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
-	fs.BoolVar(&opts.Group, "group", false, "按父目录聚合已选出的文件")
+	fs.BoolVar(&opts.Group, "group", false, "兼容写法，等同于 --group-by directory")
 	fs.StringVar(&opts.GroupBy, "group-by", "", "分组键：directory 或 extension（指定后启用分组）")
 	fs.StringVar(&opts.Time, "time", core.TimeMtime, "选用时间戳：mtime（缺省）/ atime / ctime")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")

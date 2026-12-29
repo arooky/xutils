@@ -2,58 +2,39 @@ package cli
 
 // 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.5、§3）。
 
-const helpHeader = `recentx — 按所选时间戳列出目录树里最近变化的文件
+const helpHeader = `recentx — 在目录及其子目录中查找最近修改的文件
 
 示例：查看当前目录及子目录中最近修改的 5 个文件
   recentx --top 5 .
-  按修改时间从新到旧显示时间和路径。只读扫描普通文件，不跟随链接。
-  需要查访问时间或 inode 变更时间或创建时间时，用 --time 选择。
+  默认只看普通文件，不跟随链接。修改时间相同则按路径字节排序。
+  时间列以 Z 结尾，表示 UTC。输入日期或时分时按本地时间解释。
+  数量建议写 10 或 8。前导零表示八进制，010 为 8，08 无效。
 
 用法：
   recentx [选项] [路径]
 
 `
 
-const helpExamples = `示例：
-  # 以下示例请将 samples/fixtures/tree 换成自己的目录。先按修改时间列出最近的文件
-  recentx samples/fixtures/tree
-  #   每行 mtime<TAB>path，新→旧                                        退出码 0
+const helpExamples = `示例：在练习目录运行
+  recentx .
+  recentx --json --top 3 .
+  recentx --zero --top 3 .
+  前两条分别输出全部命中和最多三个文件的 JSON 报告。
+  第三条只输出路径，每项以 NUL 结尾，单独的 - 写成 ./-。
 
-  # JSON 机器轨，最多 3 条
-  recentx --json --top 3 samples/fixtures/tree
-  #   {"tool":"recentx","version":"0.7.2","command":"recentx","ok":true,...}
+限制深度、排除 build 目录或按访问时间排序
+  recentx --max-depth 1 .
+  recentx --exclude build .
+  recentx --time atime .
 
-  # 只下到相对根深度 1
-  recentx --max-depth 1 samples/fixtures/tree
-  #   仅深度 ≤ 1 的普通文件                                              退出码 0
+按父目录或扩展名分组
+  recentx --group-by directory .
+  recentx --group-by extension .
 
-  # 排除名为 build 的目录及其内容
-  recentx --exclude build samples/fixtures/tree
-  #   输出不含 build 子树                                                退出码 0
-
-  # 按父目录聚合
-  recentx --group samples/fixtures/tree
-  #   每个目录一块（目录路径一行，其下 mtime<TAB>基名）                    退出码 0
-
-  # 按 atime 排序
-  recentx --time atime samples/fixtures/tree
-  #   每行 atime<TAB>path，新→旧                                          退出码 0
-
-  # 按扩展名聚合（app.tar.gz 归入 .gz，组内是完整路径）
-  recentx --group-by extension samples/fixtures/tree
-  #   标题为 .cpp / .hpp / .md / .gz 等                                   退出码 0
-
-  # 显式按父目录聚合（人类轨与单独 --group 相同）
-  recentx --group-by directory samples/fixtures/tree
-  #   每个目录一块（目录路径一行，其下 mtime<TAB>基名）                    退出码 0
-
-  # 为脚本输出最多三个完整路径，每项以 NUL 结尾，单独的 - 写成 ./-
-  recentx --zero --top 3 samples/fixtures/tree
-
-  # 查询 12 月 1 日到 12 日，含结束日期全天
+按本地日期查询，含结束日全天。只写时分则查今天，不含终点。
   recentx --since 2026-12-01 --until 2026-12-12 .
-  # 今天本地 09:00 起，到 12:00 之前
-  recentx --since 09:00 --until 12:00 --type file .
+  recentx --since 09:00 --until 12:00 .
+  跨时区查询时请写带偏移的 RFC3339 时间。
 
 退出码：
   0 扫描成功（含 0 条命中）

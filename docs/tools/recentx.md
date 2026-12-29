@@ -1,6 +1,12 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.7.2 分批扫描目录 · 技术栈：Go · 版本目标：0.7.2
+> 状态：v0.7.3 最近文件与数量写法 · 技术栈：Go · 版本目标：0.7.3
+
+## v0.7.3 最近文件与数量写法
+
+用 `recentx --top 5 .` 直接查当前目录树，省去只有 `file` 一个值的类型选项。与 `ls -t` 一样按修改时间倒序，递归扫描后对整个结果集排名，不按目录分别截取。时间相同按路径字节升序。输出使用 UTC，日期和今天的时刻按本地解释。跨时区用带偏移的 RFC3339。
+
+保留 `--type file` 与 `--group`，分组示例优先展示 `--group-by` 的两种取值。`--top` 继续用 `strconv.ParseInt` 的基数 0 规则，前导零按八进制解析。静默改成十进制会改变旧脚本选取的文件。以逆序创建的 12 个同刻文件验证 `010` 与 `8` 选出相同八项，`10` 与 `0xA` 选出十项，`08` 报 `invalid_top` 并提示改写。省略上限时全部返回。
 
 ## v0.7.2 分批扫描目录
 
@@ -122,7 +128,7 @@ v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、�
 | `-q, --quiet` | 只输出结果本身。未分组时每行一个完整路径。目录分组时每块仍含目录行，其下每行一个基名。扩展名分组时每块仍含组标题，其下每行一个完整路径。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出扫描摘要（访问文件数、命中数、跳过的链接）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.7.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.7.3`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -290,12 +296,12 @@ v0.4 **不做** stdin / `-`。从 stdin 读路径列表见 §6。
 
 ### 2.5 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-以下示例真实可运行。夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、输出结构与退出码——夹具文件的精确时间戳随生成时刻而变，测试断言排序方向、字段形状、深度/排除范围、分组块结构、`--time` 字段选择与退出码，不锁死绝对时间戳。
+从 `recentx --top 5 .` 开始。以下示例在含有多层子目录和文件的练习目录执行，不依赖仓库夹具。测试自建目录，另保留旧选项的等价性检查。
 
-示例 1 — 列出夹具树中按 mtime 最近的文件：
+示例 1 — 列出当前目录树中按 mtime 最近的文件：
 
 ```bash
-recentx samples/fixtures/tree
+recentx .
 # → stdout: 每行 mtime<TAB>path，新→旧
 # → 退出码: 0
 ```
@@ -303,7 +309,7 @@ recentx samples/fixtures/tree
 示例 2 — JSON 机器轨，最多 3 条：
 
 ```bash
-recentx --json --top 3 samples/fixtures/tree
+recentx --json --top 3 .
 # → stdout: 单个 JSON envelope，ok=true，result.files 长度 ≤ 3，group=false，groups=null，time_field=mtime
 # → 退出码: 0
 ```
@@ -311,7 +317,7 @@ recentx --json --top 3 samples/fixtures/tree
 示例 3 — 只下到相对根深度 1（根下直接文件为 0，`src/main.cpp` 为 1）：
 
 ```bash
-recentx --max-depth 1 samples/fixtures/tree
+recentx --max-depth 1 .
 # → stdout: 仅深度 ≤ 1 的普通文件（含 src/main.cpp、docs/README.md、build/release-notes.md）
 # → 退出码: 0
 ```
@@ -319,15 +325,15 @@ recentx --max-depth 1 samples/fixtures/tree
 示例 4 — 排除名为 `build` 的目录及其内容：
 
 ```bash
-recentx --exclude build samples/fixtures/tree
+recentx --exclude build .
 # → stdout: 不含 build 子树中的路径
 # → 退出码: 0
 ```
 
-示例 5 — 按父目录聚合：
+兼容例 5（保留测试）— 按父目录聚合：
 
 ```bash
-recentx --group samples/fixtures/tree
+recentx --group .
 # → stdout: 每个目录一块（目录路径一行，其下 mtime<TAB>基名）；至少含 src 与 docs 两块
 # → 退出码: 0
 ```
@@ -335,7 +341,7 @@ recentx --group samples/fixtures/tree
 示例 6 — 按 atime 排序：
 
 ```bash
-recentx --time atime samples/fixtures/tree
+recentx --time atime .
 # → stdout: 每行 atime<TAB>path，新→旧
 # → 退出码: 0
 ```
@@ -343,7 +349,7 @@ recentx --time atime samples/fixtures/tree
 示例 7 — 按扩展名聚合（`app.tar.gz` 归入 `.gz`，组内是完整路径）：
 
 ```bash
-recentx --group-by extension samples/fixtures/tree
+recentx --group-by extension .
 # → stdout: 标题为 .cpp / .hpp / .md / .gz 等；文件行是 mtime<TAB>完整路径
 # → 退出码: 0
 ```
@@ -351,7 +357,7 @@ recentx --group-by extension samples/fixtures/tree
 示例 8 — 显式按父目录聚合（人类轨与单独 `--group` 相同）：
 
 ```bash
-recentx --group-by directory samples/fixtures/tree
+recentx --group-by directory .
 # → stdout: 每个目录一块（目录路径一行，其下 mtime<TAB>基名）
 # → 退出码: 0
 ```
@@ -359,7 +365,7 @@ recentx --group-by directory samples/fixtures/tree
 示例 9 — 输出最多三个最近文件的 NUL 路径清单：
 
 ```bash
-recentx --zero --top 3 samples/fixtures/tree
+recentx --zero --top 3 .
 # 每条完整路径后紧跟一个 NUL，退出码 0
 ```
 
@@ -398,7 +404,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -430,7 +436,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -522,7 +528,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -638,8 +644,8 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/recentx     ./cmd/recen
 | `win-x64` | `recentx.exe` |
 | `linux-x64` | `recentx` |
 
-- 版本目标 `0.7.2`，保留既有版本。
-- `-V/--version` 输出 `recentx 0.7.2`。
+- 版本目标 `0.7.3`，保留既有版本。
+- `-V/--version` 输出 `recentx 0.7.3`。
 - 项目位置：`xutils-go/cmd/recentx/` + `xutils-go/internal/recentx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

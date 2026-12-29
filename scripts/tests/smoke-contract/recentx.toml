@@ -1,12 +1,12 @@
 old = '0.5.2'
-version = "0.7.2"
+version = "0.7.3"
 occurrences = 2
 
 [[edit]]
 at = 16
 remove = 1
 text = '''
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree') }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut.Contains('UTC') -and $r.StdOut.Contains('recentx --top 5 .') -and $r.StdOut.Contains('recentx .') -and $r.StdOut.Contains('recentx --json --top 3 .') -and $r.StdOut.Contains('recentx --max-depth 1 .') -and $r.StdOut.Contains('recentx --exclude build .') -and $r.StdOut.Contains('recentx --time atime .') -and $r.StdOut.Contains('recentx --group-by extension .') -and $r.StdOut.Contains('recentx --group-by directory .') -and $r.StdOut.Contains('recentx --zero --top 3 .') }
 '''
 
 [[edit]]

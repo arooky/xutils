@@ -44,11 +44,10 @@ func TestOptimizedProduct(t *testing.T) {
 	t.Logf("产物=%s SHA256=%x 平台=%s/%s", binary, before, runtime.GOOS, runtime.GOARCH)
 	assertOrdinaryUser(t)
 	cwd := t.TempDir()
-	tree := filepath.Join(cwd, "samples", "fixtures", "tree")
 	now := time.Now().UTC().Truncate(time.Second)
 	rels := []string{"src/main.cpp", "docs/README.md", "src/util.hpp", "build/release-notes.md", "build/Debug/obj/x64/artifacts/app.tar.gz", "src/parser/parser.cpp", "src/parser/lexer/token.cpp"}
 	for i, rel := range rels {
-		productFile(t, filepath.Join(tree, filepath.FromSlash(rel)), now.Add(-time.Duration(i+1)*4*time.Second), now.Add(-time.Duration(i+1)*8*time.Second))
+		productFile(t, filepath.Join(cwd, filepath.FromSlash(rel)), now.Add(-time.Duration(i+1)*4*time.Second), now.Add(-time.Duration(i+1)*8*time.Second))
 	}
 	// 样例始终在独立cwd中使用帮助内的原样相对路径。
 	run := func(t *testing.T, code int, env []string, args ...string) (string, string) {
@@ -100,10 +99,10 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatal(out, errb)
 		}
 		help, _ := run(t, 0, nil, "--help")
-		if strings.Count(help, "  recentx ") != 13 ||
-			!strings.Contains(help, "\n  recentx --since 2026-12-01 --until 2026-12-12 .\n") ||
-			!strings.Contains(help, "\n  recentx --since 09:00 --until 12:00 --type file .\n") || !strings.Contains(help, "\n  recentx --zero --top 3 samples/fixtures/tree\n") || !strings.Contains(help, "\n  recentx --top 5 .\n") {
-			t.Fatal("用法及十二条帮助示例不符")
+		for _, args := range []string{"--since 2026-12-01 --until 2026-12-12 .", "--since 09:00 --until 12:00 .", "--zero --top 3 .", "--top 5 ."} {
+			if !strings.Contains(help, "\n  recentx "+args+"\n") {
+				t.Fatalf("帮助缺少示例 recentx %s", args)
+			}
 		}
 	})
 	t.Run("当前目录首例", func(t *testing.T) {
@@ -113,7 +112,11 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatalf("最近五个文件的顺序不符：%q %q", out, errb)
 		}
 	})
-	examples := [][]string{{"samples/fixtures/tree"}, {"--json", "--top", "3", "samples/fixtures/tree"}, {"--max-depth", "1", "samples/fixtures/tree"}, {"--exclude", "build", "samples/fixtures/tree"}, {"--group", "samples/fixtures/tree"}, {"--time", "atime", "samples/fixtures/tree"}, {"--group-by", "extension", "samples/fixtures/tree"}, {"--group-by", "directory", "samples/fixtures/tree"}, {"--zero", "--top", "3", "samples/fixtures/tree"}}
+	examples := [][]string{
+		{"."}, {"--json", "--top", "3", "."}, {"--max-depth", "1", "."}, {"--exclude", "build", "."},
+		{"--group", "."}, {"--time", "atime", "."}, {"--group-by", "extension", "."},
+		{"--group-by", "directory", "."}, {"--zero", "--top", "3", "."},
+	}
 	for i, args := range examples {
 		t.Run(fmt.Sprintf("帮助例%d", i+1), func(t *testing.T) {
 			out, errb := run(t, 0, nil, args...)
@@ -137,7 +140,7 @@ func TestOptimizedProduct(t *testing.T) {
 			case 8:
 				want := ""
 				for _, rel := range rels[:3] {
-					want += filepath.Join("samples/fixtures/tree", rel) + "\x00"
+					want += filepath.FromSlash(rel) + "\x00"
 				}
 				if out != want {
 					t.Fatalf("NUL 清单 %q，期望 %q", out, want)

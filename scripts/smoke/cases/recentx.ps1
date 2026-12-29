@@ -8,12 +8,12 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.7.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.7.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree') }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut.Contains('UTC') -and $r.StdOut.Contains('recentx --top 5 .') -and $r.StdOut.Contains('recentx .') -and $r.StdOut.Contains('recentx --json --top 3 .') -and $r.StdOut.Contains('recentx --max-depth 1 .') -and $r.StdOut.Contains('recentx --exclude build .') -and $r.StdOut.Contains('recentx --time atime .') -and $r.StdOut.Contains('recentx --group-by extension .') -and $r.StdOut.Contains('recentx --group-by directory .') -and $r.StdOut.Contains('recentx --zero --top 3 .') }
 
     Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
         -CliArgs @($Tree) `
@@ -26,7 +26,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.7.2' -and $null -eq $o.error -and
+                $o.version -eq '0.7.3' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -eq 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
