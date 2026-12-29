@@ -23,6 +23,7 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
+	terminal       bool
 	Input          core.Input
 	Fields         []string
 	Stats          bool
@@ -51,7 +52,15 @@ type Options struct {
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
 func StderrIsTTY() bool {
-	fi, err := os.Stderr.Stat()
+	return isTerminal(os.Stderr)
+}
+
+func isTerminal(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	fi, err := f.Stat()
 	if err != nil {
 		return false
 	}
@@ -81,12 +90,14 @@ func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY
 
 // RunWith 注入跟随时钟与停止条件（测试 -f 禁止挂死）。
 func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time, ctl core.FollowCtl) (exitCode int) {
+	stdoutIsTTY := isTerminal(stdout)
 	tracked := &resultOutput{ResultWriter: &cliio.ResultWriter{Writer: stdout}}
 	diagnostics := &cliio.ResultWriter{Writer: stderr}
-	stdout, stderr = tracked, diagnostics
+	stdout, stderr = tracked, diagnosticOutput{diagnostics, stderrIsTTY}
 	defer tracked.finish(stderr, diagnostics, &exitCode)
 
 	opts, rest, code, handled := parse(args, stdout, stderr)
+	opts.terminal = stdoutIsTTY
 	if handled {
 		return code
 	}
@@ -174,7 +185,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 				if outputErr != nil {
 					return
 				}
-				_, err := fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
+				_, err := fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet, opts.terminal))
 				failed(err)
 			}
 		}
@@ -195,10 +206,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 	}
 
 	if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
-		output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+		output.WriteProgress(stderr, diagnosticText(stderr, output.FormatSummary(outcome.Report)), output.KindInfo, color)
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
-		fmt.Fprintln(stderr, output.FormatFilter(outcome.Report))
+		fmt.Fprintln(stderr, diagnosticText(stderr, output.FormatFilter(outcome.Report)))
 	}
 
 	if opts.Follow {
@@ -212,7 +223,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 	store := core.NewEventStore(len(files) > 1)
 	defer func() {
 		if err := store.Close(); err != nil {
-			fmt.Fprintf(stderr, "logx: 临时文件清理失败：%v\n", err)
+			fmt.Fprintf(stderr, "logx: 临时文件清理失败：%s\n", diagnosticText(stderr, err.Error()))
 			code = core.ExitIOError
 		}
 	}()
@@ -240,10 +251,10 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		return emitFatal(stdout, stderr, opts, err, core.ExitFor(err))
 	}
 	if !opts.JSON && !opts.Quiet && opts.Verbose >= 1 {
-		output.WriteProgress(stderr, output.FormatSummary(out.Report), output.KindInfo, color)
+		output.WriteProgress(stderr, diagnosticText(stderr, output.FormatSummary(out.Report)), output.KindInfo, color)
 	}
 	if !opts.JSON && !opts.Quiet && opts.Verbose >= 2 {
-		fmt.Fprintln(stderr, output.FormatFilter(out.Report))
+		fmt.Fprintln(stderr, diagnosticText(stderr, output.FormatFilter(out.Report)))
 	}
 	var err error
 	if opts.Stats && !opts.JSON {
@@ -254,7 +265,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		multi := len(paths) > 1 || store.MultiplePaths()
 		count, first := 0, ""
 		err = store.Replay(func(ev core.Event) error {
-			line := output.FormatEvent(ev, multi, opts.Quiet)
+			line := output.FormatEvent(ev, multi, opts.Quiet, opts.terminal)
 			count++
 			if count == 1 {
 				first = line
@@ -276,7 +287,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		if w, ok := stdout.(*resultOutput); ok && w.Err() != nil {
 			reportOutputError(stdout, stderr, w.Err())
 		} else {
-			fmt.Fprintf(stderr, "logx: 输出或临时结果读取失败：%v\n", err)
+			fmt.Fprintf(stderr, "logx: 输出或临时结果读取失败：%s\n", diagnosticText(stderr, err.Error()))
 		}
 		return core.ExitIOError
 	}
@@ -329,7 +340,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := err.Error()
-		fmt.Fprintf(stderr, "logx: %s\n", cliio.FlagError(err))
+		fmt.Fprintf(stderr, "logx: %s\n", diagnosticText(stderr, cliio.FlagError(err)))
 		fmt.Fprintf(stderr, "运行 'logx --help' 查看用法。\n")
 		if wantJSON {
 			_ = writeEnvelope(stdout, opts, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
@@ -444,7 +455,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 	if e == nil {
 		e = &core.Error{Code: core.CodeUsageError, Message: "未知错误"}
 	}
-	fmt.Fprintf(stderr, "logx: 错误：%s\n", e.Message)
+	fmt.Fprintf(stderr, "logx: 错误：%s\n", diagnosticText(stderr, e.Message))
 	if opts.JSON {
 		if werr := writeEnvelope(stdout, opts, nil, false, e); werr != nil {
 			reportOutputError(stdout, stderr, werr)
@@ -469,7 +480,7 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
-		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" || (opts.Input.Format == "jsonl" && len(outcome.Report.Events) > 0) {
+		if s := output.FormatResult(outcome.Report, opts.Quiet, opts.terminal); s != "" || (opts.Input.Format == "jsonl" && len(outcome.Report.Events) > 0) {
 			fmt.Fprintln(stdout, s)
 		}
 	}

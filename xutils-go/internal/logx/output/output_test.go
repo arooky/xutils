@@ -7,6 +7,25 @@ import (
 	"github.com/xutils/xutils-go/internal/logx/core"
 )
 
+func TestTerminalOnlyEscapesInputFields(t *testing.T) {
+	msg := "中文\x1b[31m\r\t\u009b\u202e"
+	ev := core.Event{Path: "a\tb\nc", Message: msg, Role: core.RoleMatch}
+	want := "中文\\x1b[31m\\r\\t\\u009b\\u202e"
+	if got := FormatEvent(ev, true, true, true); got != want {
+		t.Fatalf("终端精简消息 %q", got)
+	}
+	if got := FormatEvent(ev, true, false, true); got != "a\\tb\\nc\t"+core.RoleMatch+"\t-\t-\t"+want {
+		t.Fatalf("终端字段与分列 %q", got)
+	}
+	if got := FormatEvent(ev, false, true, false); got != msg {
+		t.Fatalf("重定向改动了消息 %q", got)
+	}
+	ev.Structured = true
+	if got := FormatEvent(ev, false, true, true); got != want {
+		t.Fatalf("JSONL 消息重复转义 %q", got)
+	}
+}
+
 func TestFormatResultTimelineAndQuiet(t *testing.T) {
 	ts := "2026-07-27T17:10:00+08:00"
 	rep := &core.LogReport{
@@ -15,14 +34,14 @@ func TestFormatResultTimelineAndQuiet(t *testing.T) {
 			{Timestamp: nil, Level: core.LevelUnknown, Message: "plain"},
 		},
 	}
-	s := FormatResult(rep, false)
+	s := FormatResult(rep, false, false)
 	if !strings.Contains(s, ts+"\tinfo\tstarted") {
 		t.Fatalf("%q", s)
 	}
 	if !strings.Contains(s, "-\t-\tplain") {
 		t.Fatalf("未知时间/级别应为 -：%q", s)
 	}
-	q := FormatResult(rep, true)
+	q := FormatResult(rep, true, false)
 	if q != "started\nplain" {
 		t.Fatalf("quiet=%q", q)
 	}
@@ -34,7 +53,7 @@ func TestFormatResultTimelineAndQuiet(t *testing.T) {
 			{Path: "b.log", Timestamp: nil, Level: core.LevelUnknown, Message: "plain"},
 		},
 	}
-	m := FormatResult(multi, false)
+	m := FormatResult(multi, false, false)
 	if !strings.Contains(m, "a.log\t"+ts+"\tinfo\tstarted") {
 		t.Fatalf("多文件人类轨应带 path：%q", m)
 	}
@@ -46,7 +65,7 @@ func TestFormatResultTimelineAndQuiet(t *testing.T) {
 			{Path: "logs/b.log", Timestamp: nil, Level: core.LevelUnknown, Message: "plain"},
 		},
 	}
-	d := FormatResult(fromDir, false)
+	d := FormatResult(fromDir, false, false)
 	if !strings.Contains(d, "logs/a.log\t") {
 		t.Fatalf("单目录展开多文件应带 path：%q", d)
 	}
@@ -97,18 +116,18 @@ func TestFormatSummaryAndFilter(t *testing.T) {
 func TestFormatEventContextRoleColumn(t *testing.T) {
 	ts := "2026-07-27T17:10:00+08:00"
 	ev := core.Event{Path: "a.log", Timestamp: &ts, Level: core.LevelError, Message: "hit", Role: core.RoleMatch}
-	if got := FormatEvent(ev, false, false); got != core.RoleMatch+"\t"+ts+"\terror\thit" {
+	if got := FormatEvent(ev, false, false, false); got != core.RoleMatch+"\t"+ts+"\terror\thit" {
 		t.Fatalf("单文件角色列：%q", got)
 	}
-	if got := FormatEvent(ev, true, false); got != "a.log\t"+core.RoleMatch+"\t"+ts+"\terror\thit" {
+	if got := FormatEvent(ev, true, false, false); got != "a.log\t"+core.RoleMatch+"\t"+ts+"\terror\thit" {
 		t.Fatalf("多文件角色列：%q", got)
 	}
-	if got := FormatEvent(ev, true, true); got != "hit" {
+	if got := FormatEvent(ev, true, true, false); got != "hit" {
 		t.Fatalf("quiet 仍只输出 message：%q", got)
 	}
 	plain := ev
 	plain.Role = ""
-	if got := FormatEvent(plain, false, false); got != ts+"\terror\thit" {
+	if got := FormatEvent(plain, false, false, false); got != ts+"\terror\thit" {
 		t.Fatalf("未启用上下文时不得多一列：%q", got)
 	}
 }

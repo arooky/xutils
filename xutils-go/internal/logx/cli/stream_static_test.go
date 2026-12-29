@@ -23,7 +23,7 @@ func TestStaticStreamHumanEmptyMessageMatchesExistingRenderer(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := RunAt(args, &stdout, &stderr, strings.NewReader(body), false, time.Time{})
 			report := core.Scan([]string{"-"}, strings.NewReader(body), core.Filter{}).Report
-			want := output.FormatResult(report, quiet)
+			want := output.FormatResult(report, quiet, false)
 			if want != "" {
 				want += "\n"
 			}

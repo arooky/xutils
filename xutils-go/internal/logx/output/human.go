@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
 )
@@ -47,14 +48,29 @@ func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
 	fmt.Fprintln(w, Colorize(line, kind, color))
 }
 
+// TerminalText 仅在字段中出现不可打印字符时转义，保留普通路径和中文。
+// 以字段为单位处理，避免把程序分隔列的制表符和换行一起转义。
+func TerminalText(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !strconv.IsPrint(r) || r == utf8.RuneError }) == -1 {
+		return s
+	}
+	quoted := strconv.Quote(s)
+	return quoted[1 : len(quoted)-1]
+}
+
 // FormatEvent 单条人类轨事件（-f 流式追加与 FormatResult 同源）。
 // 启用上下文时 role 列插在时间戳之前；-q 仍只输出 message。未写 role 时布局不变。
-func FormatEvent(ev core.Event, multiPath, quiet bool) string {
+func FormatEvent(ev core.Event, multiPath, quiet, terminal bool) string {
 	if ev.Structured {
 		quoted := strconv.Quote(ev.Message)
 		ev.Message = quoted[1 : len(quoted)-1]
 		quoted = strconv.Quote(ev.Path)
 		ev.Path = quoted[1 : len(quoted)-1]
+	} else if terminal {
+		ev.Message = TerminalText(ev.Message)
+		if multiPath {
+			ev.Path = TerminalText(ev.Path)
+		}
 	}
 	if quiet {
 		return ev.Message
@@ -76,6 +92,10 @@ func FormatEvent(ev core.Event, multiPath, quiet bool) string {
 	if level == "" || level == core.LevelUnknown {
 		level = "-"
 	}
+	if terminal {
+		ts = TerminalText(ts)
+		level = TerminalText(level)
+	}
 	b.WriteString(ts)
 	b.WriteByte('\t')
 	b.WriteString(level)
@@ -85,7 +105,7 @@ func FormatEvent(ev core.Event, multiPath, quiet bool) string {
 }
 
 // FormatResult 人类轨时间线（stdout，同源 LogReport）。
-func FormatResult(report *core.LogReport, quiet bool) string {
+func FormatResult(report *core.LogReport, quiet, terminal bool) string {
 	if report == nil {
 		return ""
 	}
@@ -95,7 +115,7 @@ func FormatResult(report *core.LogReport, quiet bool) string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		b.WriteString(FormatEvent(ev, multi, quiet))
+		b.WriteString(FormatEvent(ev, multi, quiet, terminal))
 	}
 	return b.String()
 }

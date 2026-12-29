@@ -244,6 +244,9 @@ def contract(tool, executable, schemas, cwd):
         reject({**fail, "error": None})
         run("--json", "--", str(cwd / "absent-bin"), code=4)
     elif tool == "logx":
+        control = "中文\x1b[31m\t正文"
+        original = run("--json", "-", text=control + "\n")
+        check(original["result"]["events"][0]["message"] == control, "JSON 中保留原始消息")
         data = '{"level":"ERROR","msg":"bad","service":"api"}\n{"msg":"ok"}\n'
         common = ("--json", "--input-format", "jsonl")
         run(*common, "--field", "service=api", "-", text=data)

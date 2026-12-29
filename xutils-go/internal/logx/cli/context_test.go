@@ -72,7 +72,7 @@ func TestContextArgvOrderExplicitZeroAndTracks(t *testing.T) {
 		t.Fatalf("缺省 JSON 不得出现上下文字段：%s", defRaw)
 	}
 	def := decodeEnvelope(t, defRaw)
-	if def.Version != "0.17.0" || def.Result.Matched != len(def.Result.Events) || def.Result.Matched != 3 {
+	if def.Version != "0.18.0" || def.Result.Matched != len(def.Result.Events) || def.Result.Matched != 3 {
 		t.Fatalf("缺省集合：%+v", def.Result)
 	}
 	humanDef, _, exit := runCLI(p)
@@ -253,7 +253,7 @@ func TestContextDoesNotCrossFilesAndFollowWithoutContextUnchanged(t *testing.T) 
 	if strings.Contains(stream, `"role"`) || strings.Contains(stream, "before_context") || strings.Contains(stream, "after_context") {
 		t.Fatalf("follow JSONL 不得出现上下文字段：%s", stream)
 	}
-	if !strings.Contains(stream, `"version":"0.17.0"`) || !strings.Contains(stream, `"message":"started"`) {
+	if !strings.Contains(stream, `"version":"0.18.0"`) || !strings.Contains(stream, `"message":"started"`) {
 		t.Fatalf("follow JSONL：%s", stream)
 	}
 }
