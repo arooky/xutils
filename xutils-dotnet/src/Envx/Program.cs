@@ -53,9 +53,10 @@ public static class Program
         {
             if (token == "--") break;
             if (token.StartsWith("--check=", StringComparison.Ordinal) || token.StartsWith("--check:", StringComparison.Ordinal)
+                || token.StartsWith("--reveal=", StringComparison.Ordinal) || token.StartsWith("--reveal:", StringComparison.Ordinal)
                 || token.StartsWith("--non-empty=", StringComparison.Ordinal) || token.StartsWith("--non-empty:", StringComparison.Ordinal))
             {
-                Console.Error.WriteLine("envx: --check 和 --non-empty 不接受附带值。请在选项之后用空格分隔变量名。");
+                Console.Error.WriteLine("envx: --check、--non-empty 和 --reveal 不接受附带值。");
                 return ExitCodes.Usage;
             }
         }

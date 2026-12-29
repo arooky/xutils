@@ -508,7 +508,14 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "envx":
         (cwd / "test.env").write_bytes(b"A=secret\nB=\n")
         args = ("--json", "--file", "test.env")
-        run(*args)
+        names = run(*args)
+        rows = names["result"]["variables"]
+        check(len(rows) == 2 and all("value" not in r for r in rows) and "secret" not in json.dumps(names),
+              "枚举默认不显示原值")
+        rows[0]["value"] = "secret"
+        reject(names)
+        shown = run(*args, "--reveal")
+        check([r["value"] for r in shown["result"]["variables"]] == ["secret", ""], "显式枚举显示变量值")
         run(*args, "A")
         checked = run(*args, "--check", "--non-empty", "A", "B", "C", code=1)
         items = checked["result"]["checks"]

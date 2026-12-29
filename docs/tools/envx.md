@@ -1,15 +1,25 @@
 # envx — 环境变量只读查询
 
-> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-23。
+> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-29。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 既有范围：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。已发布的v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
 
 ## 现行契约
 
-名字来自文件或管道时用[名称清单](#v080-从名称清单检查进程环境)。直接传入名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询和无名列举会输出值。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
+名字来自文件或管道时用[名称清单](#v080-从名称清单检查进程环境)。直接传入名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询会输出值，省略名称时只列出变量名。需要全部值时须[显式请求](#v090-显式列出全部变量值)。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
 
 检查未全部通过时仍报告全部状态，见[退出码表](#3-退出码表)与[机器结果](#4-json-输出)。§2.0 及文末各版记录用于核对旧调用与兼容修复。
+
+## v0.9.0 显式列出全部变量值
+
+省略名称时，`envx`、`envx --target process`、Windows 的 `user` 和 `machine` 目标、`envx --file .env` 与 `envx --file -` 默认只列名称。有人会把列表贴到工单里，任何名字下都可能保存凭据。此前环境块和配置文件均把原值放入 `EnvListReport`，文本只在 `-q` 下省略值，JSON 总是写出。现在构造报告时便省去未请求的原值。名称、来源和文件路径仍可能包含私人信息。
+
+- 文本按名称 Ordinal 排序。`-v` 不显示值。JSON 的 `result.variables` 各项只有 `name`，省略 `value`。配置仍需完整解析和校验。
+- 迁移需要全量值的旧脚本时，请在受控环境下给列出命令加 `--reveal`。文本恢复 `NAME=value`，JSON 各项增加字符串 `value`，空值保留为空字符串。文本 `-q` 始终只列名称。JSON 不受 `-q` 影响。
+- `--reveal` 不带参数，仅用于列表。与位置名、`--check`、`--names-from`、`--split`、`--man` 或 `--completion` 混用时返回 2，在读取输入前拒绝。单名查询和拆分仍会显示对应内容。检查仍只给状态，空格算非空，缺失、空值与非空各自独立。
+
+同类工具取舍（规范 §10.1，2026-12-29）。Windows 上的 PowerShell 7.7.0 隔离进程设置 `XU_EXAMPLE=sample` 后，`Get-ChildItem Env:XU_EXAMPLE -Name` 得到 `XU_EXAMPLE`，`(Get-Item Env:XU_EXAMPLE).Value` 得到 `sample`。采用分开列名与取值的做法。保留 `printenv` 风格的全量文本输出供显式请求，避免默认把值写入终端或日志。验收同时检查无名列表不含合成原值、显式导出保留空值与空格、单名查询可读、检查结果不变，以及冲突用法不读取标准输入。
 
 ## v0.8.0 从名称清单检查进程环境
 
@@ -40,7 +50,7 @@
 
 ## 1. 一句话定位
 
-检查多个变量是否存在或非空、查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境。省略名称且未开启检查时会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
+检查多个变量是否存在或非空、查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境。省略名称且未开启检查时默认只列名称，显示全部值需加 `--reveal`。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
 
 本文面向维护者，记录命令契约和验收要求。日常使用见 `envx -h`，完整参考见 `envx --man`。
 
@@ -57,7 +67,7 @@
 
 | | envx | whichx | kvx |
 |--|------|--------|-----|
-| 动作 | 查一个变量是否存在及其值；无参数时列出全部 | 解析命令会执行哪个文件 | inspect / get / 只读 diff 配置文件 |
+| 动作 | 查一个变量是否存在及其值；无参数时只列名称 | 解析命令会执行哪个文件 | inspect / get / 只读 diff 配置文件 |
 | 数据源 | 进程 / User / Machine 环境块，或 `--file` 的 KEY=VALUE 文本 | PATH 上的可执行文件 | `.env` / INI / TOML 子集 |
 | PATH | `--split` 时按分隔符拆开并标 missing/duplicate | `path` 子命令专做 PATH 健康检查 | 不做 |
 | 退出码 | 存在=0，不存在=1；列出完成=0；文件不存在=4 | `resolve` 未命中=1；`path` 发现缺失/重复=1 | get 缺键=1；diff 有差异=1 |
@@ -69,10 +79,10 @@
 
 | 工具 | 核心能力 | envx 采纳 | envx 不采纳 |
 |------|----------|-----------|-------------|
-| POSIX `printenv` 无参数 | 列出全部 `NAME=value` | 无位置参数列出；人类轨 `NAME=value` | 环境块原始顺序（本版按名字 Ordinal 排序） |
+| POSIX `printenv` 无参数 | 列出全部 `NAME=value` | 无位置参数列名称，显式 `--reveal` 时输出 `NAME=value` | 环境块原始顺序（本版按名字 Ordinal 排序） |
 | POSIX `printenv NAME` | 打印值；未设置非零 | 存在才给出值 | — |
 | POSIX `test -n "${NAME+x}"` | 区分未设置与空值 | 空值仍算存在（退出码 0） | shell 表达式 |
-| Windows `set NAME` | 列出前缀匹配 | 精确一名；无参数列出全部 | 前缀匹配、赋值 |
+| Windows `set NAME` | 列出前缀匹配 | 精确一名，无参数列出名称 | 前缀匹配、赋值 |
 | Windows `setx` | 写入 User/Machine | 只读对应目标 | 任何写入 |
 | dotenv / `.env` | `KEY=value`、`#` 注释、`export` 前缀、加载进环境 | 单行 `KEY=VALUE`、整行 `#` 注释、空行跳过 | **`export` 前缀（非法行退出 3）**、插值、多行值、引号展开、加载进进程环境、递归 include |
 
@@ -82,6 +92,7 @@
 
 ```
 envx [options] [name]
+envx [options] --reveal
 envx [options] --check [--non-empty] name [name ...]
 envx [options] --check [--non-empty] --names-from <path|->
 ```
@@ -91,7 +102,7 @@ envx [options] --check [--non-empty] --names-from <path|->
 | 位置参数 | 约束 |
 |----------|------|
 | `[name]` | 普通查询可选一个。检查时使用位置名称或名称清单，二者互斥 |
-| 省略 | 普通查询列出指定目标全部变量。检查时未提供 `--names-from` 则返回 2 |
+| 省略 | 普通查询默认列出指定目标的全部变量名。检查时未提供 `--names-from` 则返回 2 |
 | 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 / 不列出 |
 | 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
 
@@ -112,6 +123,7 @@ envx [options] --check [--non-empty] --names-from <path|->
 | v0.5.1（已发布） | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
 | **v0.6.0（已发布）** | 真实Windows终端Unicode输入输出、任务帮助、`--completion`及`--man`；修复`--`后的减号名称查询 | 严格UTF8重定向、既有JSON字段及业务0/1保留；详细范围见文末 |
 | v0.8.0 | `--check --names-from` | 读取清单并汇总各项状态 |
+| v0.9.0 | `--reveal` | 只在显式请求时列出所有值 |
 | v0.7.0 | `--check`、`--non-empty` | 多变量状态检查，见文首 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
@@ -133,7 +145,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 |------|------|
 | `--json` | 机器轨输出（见 §4）。查单名与人类轨来自同一 `EnvReport`；列出与人类轨来自同一 `EnvListReport` |
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
+| `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不增加摘要行或值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.7.0` |
 
@@ -146,6 +158,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
 | `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
 | `--names-from <path>` | 与 `--check` 一起逐行检查进程环境，`-` 读标准输入。文件、编码和大小限制见[名称清单](#v080-从名称清单检查进程环境) |
+| `--reveal` | 仅列出时，显式请求全部原值。文本 `-q` 只列名称，JSON 保留显式请求的值 |
 | `--check` | 逐项检查一个或多个名字，保留顺序和重复项，不返回变量值 |
 | `--non-empty` | 与 `--check` 同用，要求每项的值均非空。两开关均不接受附带值 |
 | `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。参数精确为 `-` 时改为读原始 stdin 至 EOF。缺省不加 |
@@ -252,9 +265,9 @@ envx --file .env
 规则：
 
 - 数据源是环境块或文件 I/O，不是纯函数；进程目标测试须 `SetEnvironmentVariable` 实写再读。测试禁止写 User/Machine。`--file` 测试须实建临时文件
-- 人类轨（默认）每行 `NAME=value`；值为空时仍输出 `NAME=`；值原样写出（含嵌入换行，与 printenv 相同，不转义）
+- 默认文本每行 `NAME`。显式 `--reveal` 后每行 `NAME=value`，值为空时输出 `NAME=`。值原样写出，包含嵌入换行。
 - 列出人类轨不着色（信息不依赖颜色）
-- `-q` 每行只印 `NAME`
+- `-q` 每行只印 `NAME`，包括与 `--reveal` 同用时
 - `-v` 不额外打摘要行；`-q` 与 `-v` 同现时 `-q` 优先
 - `--json` 使用列出专用 result（`listed=true` + `variables` + `target` + `file`），不把字段并进单名 `EnvReport`，以免破坏 v0.1 字段形状
 - `--split` 无名称 → 退出码 **2**（`error.code="usage"`）
@@ -369,7 +382,7 @@ duplicates  1
 
 ```bash
 envx
-# → stdout: 每行 NAME=value（Ordinal 排序）；含 PATH=...
+# → stdout: 每行 NAME（Ordinal 排序），含 PATH
 # → 退出码: 0
 ```
 
@@ -393,7 +406,7 @@ envx --target process PATH
 
 ```bash
 envx --file .env
-# → stdout: 每行 NAME=value（该文件解析结果，Ordinal 排序）
+# → stdout: 每行 NAME（该文件解析结果，Ordinal 排序）
 # → 退出码: 0
 ```
 
@@ -410,7 +423,7 @@ envx --file .env FOO
 ```bash
 envx --file -
 # 标准输入是整份 KEY=VALUE 文本（可为空）
-# → stdout: 每行 NAME=value（解析结果，Ordinal 排序）
+# → stdout: 每行 NAME（解析结果，Ordinal 排序）
 # → 退出码: 0
 ```
 
@@ -439,7 +452,7 @@ envx --file - FOO
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | 全部检查通过；变量已设置（值可为空）；无参数时列出完成 |
 | 1 | 一般性失败 / 结果为否 | 检查未全部通过（`check_failed`，保留全部状态）；变量未设置（`not_set`，result 仍在）；`--file -` 或 `--names-from -` 读取 stdin 失败（`io_error`，result 为 null） |
-| 2 | 用法错误 | `--names-from` 缺路径或与其他来源混用、未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
+| 2 | 用法错误 | `--reveal` 用于列表以外的操作、`--names-from` 缺路径或与其他来源混用、未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
 | 3 | 输入无效 | 空或超限清单、空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
 | 4 | 资源不存在 | `--file` 或 `--names-from` 指定的文件不存在（含目录及其他非普通文件） |
 | 5 | 权限不足 | `--file` 或 `--names-from` 无权读取，或普通文件已存在但读取失败。拆分条目无权限仍按 missing。stdin 读失败走退出码 1 的 `io_error` |
@@ -457,7 +470,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -482,7 +495,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -507,7 +520,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "command": "envx",
   "ok": false,
   "result": {
@@ -535,7 +548,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -564,7 +577,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.7.0",
+  "version": "0.9.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -573,8 +586,8 @@ envx --file - FOO
     "file": null,
     "count": 2,
     "variables": [
-      {"name": "FOO", "value": "bar"},
-      {"name": "PATH", "value": "C:\\Windows"}
+      {"name": "FOO"},
+      {"name": "PATH"}
     ]
   },
   "error": null
@@ -615,7 +628,7 @@ envx --file - FOO
 | `count` | 否 | 变量个数 |
 | `variables` | 否 | 数组；空环境块 / 空文件为 `[]` |
 | `variables[].name` | 否 | 该目标中的变量名 |
-| `variables[].value` | 否 | 原始值；已设置可为空字符串 |
+| `variables[].value` | 仅显式 `--reveal` 时存在 | 原始字符串，空值保留为 `""`。默认省略此字段 |
 
 人类轨与 `--json` 轨共用 `EnvListReport`。AOT 下 lookup 走 `EnvelopeDto`+`EnvResultDto`；list 走 `ListEnvelopeDto`+`EnvListResultDto`（源生成，不反射）。
 
@@ -719,7 +732,7 @@ v0.5.1 按 `char.IsWhiteSpace` 判断行首空白，覆盖 U+2003、U+00A0、垂
 
 ## v0.6.0 定稿：任务帮助、终端与脚本接入
 
-两项日常任务：一、限定查询一个进程变量，区分已设置（包括空字符串）0和未设置1，或明确无名称时列出目标全部变量值；二、从一份KEY=VALUE文件或--file -读取表并查询/列出/拆分PATH类变量，显示missing/duplicate。保持单一目标/单名称、文件键大小写Ordinal、重复键后写覆盖及既有JSON字段/错误码；不写环境，不注入，不合并多个文件。命令参数多输入仍按既有配置整表多记录处理；额外位置名拒绝2并指向正确用法，不改成另一种未定义协议。
+两项日常任务：一、限定查询一个进程变量，区分已设置（包括空字符串）0和未设置1，或无名称时列出目标全部变量名，显式 `--reveal` 才列出原值；二、从一份KEY=VALUE文件或--file -读取表并查询/列出/拆分PATH类变量，显示missing/duplicate。保持单一目标/单名称、文件键大小写Ordinal、重复键后写覆盖及既有JSON字段/错误码；不写环境，不注入，不合并多个文件。命令参数多输入仍按既有配置整表多记录处理；额外位置名拒绝2并指向正确用法，不改成另一种未定义协议。
 
 ### 标准流与输入安全
 

@@ -1,5 +1,5 @@
 old = '0.6.0'
-version = "0.8.0"
+version = "0.9.0"
 occurrences = 2
 
 [[edit]]
@@ -14,6 +14,35 @@ at = 34
 remove = 1
 text = '''
     if ((Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull, '.dll'))) -and $env:DOTNET_ROOT) {
+'''
+
+[[edit]]
+at = 118
+text = '''
+        $expected = "ENVX_SMOKE_PRESENT`nPATH`n"
+        if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT`n" + $expected }
+        $r.StdOut -eq $expected -and !$r.StdErr
+    }
+
+    Invoke-EnvxIsolated -Name '列出 JSON 不含值' -Exe $Envx -Expect 0 -CliArgs @('--json', '-v') -Validate {
+        param($r)
+        $items = ($r.StdOut | ConvertFrom-Json).result.variables
+        $items.name -contains 'ENVX_SMOKE_PRESENT' -and ($r.StdOut + $r.StdErr) -notmatch '"value"|synthetic-present'
+    }
+
+    Invoke-EnvxIsolated -Name '显式列出全部值' -Exe $Envx -Expect 0 -CliArgs @('--reveal') -Validate {
+        param($r)
+'''
+
+[[edit]]
+at = 163
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match '(?m)^FOO$' -and $r.StdOut -notmatch '=' }
+
+    Invoke-Case -Name '--file .env 显式列出全部值' -Exe $Envx -Expect 0 `
+        -CliArgs @('--file', $envxDotenv, '--reveal') `
+        -Validate { param($r) $r.StdOut -match '(?m)^FOO=bar' }
 '''
 
 [[edit]]

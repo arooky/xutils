@@ -37,6 +37,9 @@ internal static partial class CommandRuntime
             if (nonEmpty && !check)
                 throw EnvxException.Usage("--non-empty 需要与 --check 同用");
             bool fromList = parseResult.GetResult(globals.NamesFrom) is { Implicit: false };
+            bool reveal = parseResult.GetValue(globals.Reveal);
+            if (reveal && (check || fromList || ctx.Split || names.Length != 0))
+                throw EnvxException.Usage("--reveal 仅用于列出全部变量，不能与名称、--check、--names-from 或 --split 同用");
             if (fromList)
             {
                 if (!check || names.Length != 0 || ctx.TargetSpecified || ctx.FilePath is not null ||
@@ -128,8 +131,8 @@ internal static partial class CommandRuntime
             if (name is null)
             {
                 EnvListReport listed = fileMap is null
-                    ? ReadAll(bclTarget, targetToken)
-                    : ListFile(fileMap, filePath!);
+                    ? ReadAll(bclTarget, targetToken, reveal)
+                    : ListFile(fileMap, filePath!, reveal);
                 WriteList(ctx, listed);
                 return ExitCodes.Ok;
             }
@@ -295,7 +298,7 @@ internal static partial class CommandRuntime
     }
 
     /// <summary>枚举指定目标环境块全部变量，按名字 Ordinal 排序。环境块是 I/O。</summary>
-    private static EnvListReport ReadAll(EnvironmentVariableTarget target, string token)
+    private static EnvListReport ReadAll(EnvironmentVariableTarget target, string token, bool reveal)
     {
         System.Collections.IDictionary vars;
         try
@@ -311,8 +314,7 @@ internal static partial class CommandRuntime
         foreach (System.Collections.DictionaryEntry entry in vars)
         {
             string key = (string)entry.Key!;
-            string value = entry.Value as string ?? "";
-            list.Add(new EnvVariable(key, value));
+            list.Add(new EnvVariable(key, reveal ? entry.Value as string ?? "" : null));
         }
 
         list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -420,12 +422,12 @@ internal static partial class CommandRuntime
     }
 
     /// <summary>把文件解析表编成列出报告，按名字 Ordinal 排序。</summary>
-    private static EnvListReport ListFile(Dictionary<string, string> map, string path)
+    private static EnvListReport ListFile(Dictionary<string, string> map, string path, bool reveal)
     {
         var list = new List<EnvVariable>(map.Count);
         foreach (KeyValuePair<string, string> pair in map)
         {
-            list.Add(new EnvVariable(pair.Key, pair.Value));
+            list.Add(new EnvVariable(pair.Key, reveal ? pair.Value : null));
         }
 
         list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
@@ -490,7 +492,7 @@ internal static partial class CommandRuntime
             return;
         }
 
-        Console.Write(ctx.Quiet ? report.ToQuietText() : report.ToHumanText());
+        Console.Write(report.ToHumanText(ctx.Quiet));
     }
 
     private static int Fail(RunContext ctx, EnvxException e)

@@ -13,6 +13,7 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Split,
+    Option<bool> Reveal,
     Option<bool> Check,
     Option<bool> NonEmpty,
     Option<string> Target,
@@ -34,7 +35,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "显示来源与长度",
+            Description = "单名查询显示来源与长度，列出时不增加变量值",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -47,6 +48,11 @@ internal sealed record GlobalOptions(
         var splitOption = new Option<bool>("--split")
         {
             Description = "拆分 PATH 类变量并标注缺失和重复目录",
+        };
+        var revealOption = new Option<bool>("--reveal")
+        {
+            Description = "仅列出时显示全部变量值，包括敏感值。JSON 同样生效",
+            Arity = ArgumentArity.Zero,
         };
         var checkOption = new Option<bool>("--check")
         {
@@ -92,12 +98,13 @@ internal sealed record GlobalOptions(
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(splitOption);
+        root.Options.Add(revealOption);
         root.Options.Add(checkOption);
         root.Options.Add(nonEmptyOption);
         root.Options.Add(targetOption);
         root.Options.Add(fileOption);
         root.Options.Add(namesFromOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, checkOption, nonEmptyOption, targetOption, fileOption, namesFromOption, completionOption, manOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, revealOption, checkOption, nonEmptyOption, targetOption, fileOption, namesFromOption, completionOption, manOption);
     }
 }

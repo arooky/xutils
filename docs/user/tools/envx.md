@@ -10,6 +10,17 @@ envx --check PATH
 
 如果想知道运行 `git` 时会找到哪个程序，直接用 [whichx](whichx.md)。
 
+## 列出名称，需要时再看值
+
+```sh
+envx
+envx --file .env --json
+```
+
+第一条逐行列出当前进程的变量名。第二条只看当前目录的 `.env`，可先写入 `FOO=demo` 和 `EMPTY=` 两行。JSON 的 `result.variables` 每项只有 `name`。从 `--file -` 读配置或用 `--target` 选环境也一样。`-v` 不会让列表显示值。
+
+只需要某个值时，用 `envx --file .env FOO`。从旧版本迁移时，如果脚本确实要读取全部值，在受控环境中改用 `envx --file .env --reveal` 或 `envx --file .env --json --reveal`。前者输出 `EMPTY=` 和 `FOO=demo`，后者每项增加 `value`，其中 `EMPTY` 的值是空字符串。请勿将全量输出贴到工单里。
+
 ## 检查一组变量，不显示原值
 
 ```sh
@@ -46,4 +57,4 @@ envx --split PATH
 
 ## 使用提示
 
-无参数的 `envx -q` 只列变量名。加上变量名后，`envx -q PATH` 会直接打印值。`--json` 也会包含原值，不能靠 `-q` 隐去。分享日志前请核对实际使用的命令。
+`--reveal` 只用于列表，不能同时传入名称、检查或拆分选项。列出时，`-q` 让文本始终只显示名称，JSON 仍按 `--reveal` 决定是否包含值。查单名时，`envx -q PATH` 会直接打印值。分享日志前还要核对名称和文件路径。

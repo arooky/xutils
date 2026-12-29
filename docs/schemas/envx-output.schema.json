@@ -400,12 +400,14 @@
             },
             "variables": {
               "type": "array",
+              "anyOf": [
+                { "items": { "not": { "required": ["value"] } } },
+                { "items": { "required": ["value"] } }
+              ],
               "items": {
                 "type": "object",
-                "required": [
-                  "name",
-                  "value"
-                ],
+                "additionalProperties": false,
+                "required": ["name"],
                 "properties": {
                   "name": {
                     "type": "string"

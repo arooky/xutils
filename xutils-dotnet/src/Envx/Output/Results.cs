@@ -115,7 +115,9 @@ internal sealed record EnvReport(
 }
 
 /// <summary>列出模式下的单个变量（设计文档 §4.3）。</summary>
-internal sealed record EnvVariable(string Name, string Value);
+internal sealed record EnvVariable(string Name,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? Value);
 
 /// <summary>
 /// 无参数列出的报告（设计文档 §4.3）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -124,28 +126,14 @@ internal sealed record EnvListReport(string Target, string? File, IReadOnlyList<
 {
     internal int Count => Variables.Count;
 
-    /// <summary>默认人类轨：每行 NAME=value，不着色。</summary>
-    internal string ToHumanText()
+    /// <summary>默认只列名称。显式请求原值时空字符串仍输出等号，精简文本始终省略值。</summary>
+    internal string ToHumanText(bool quiet)
     {
         var sb = new StringBuilder();
         foreach (EnvVariable variable in Variables)
         {
             sb.Append(variable.Name);
-            sb.Append('=');
-            sb.Append(variable.Value);
-            sb.Append('\n');
-        }
-
-        return sb.ToString();
-    }
-
-    /// <summary>-q 人类轨：每行只印 NAME。</summary>
-    internal string ToQuietText()
-    {
-        var sb = new StringBuilder();
-        foreach (EnvVariable variable in Variables)
-        {
-            sb.Append(variable.Name);
+            if (!quiet && variable.Value is not null) sb.Append('=').Append(variable.Value);
             sb.Append('\n');
         }
 

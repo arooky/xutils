@@ -22,7 +22,7 @@ internal static class ManPage
         .br
         .B envx \-\-man
         .SH DESCRIPTION
-        指定名称时查询一个变量。省略名称且未开启检查时列出目标的全部变量值。
+        指定名称时查询一个变量。省略名称且未开启检查时只列名称，JSON 同样隐藏值。
         .br
         只读查询，不设置环境变量，也不把配置注入进程环境。
         .TP
@@ -35,6 +35,11 @@ internal static class ManPage
         .TP
         .B \-\-target process|user|machine
         默认process；与 \-\-file 互斥。系统不支持的目标会明确拒绝。
+        .TP
+        .B \-\-reveal
+        仅列出时使用。文本输出 NAME=value，JSON 在每项中加入 value，可能含敏感值。
+        .br
+        不能与变量名、检查或拆分同时使用。精简文本仍只列名称。
         .TP
         .B \-\-check
         按顺序检查一个或多个名称是否存在，保留重复项。不能和 \-\-split 同用。
@@ -81,7 +86,7 @@ internal static class ManPage
         .br
         有未通过项时返回 check_failed 和全部检查结果。
         .br
-        整表结果包含target、file及variables；每项包含name和value。
+        整表结果包含target、file及variables。每项含name，仅显式请求原值时另含value。
         .TP
         .B \-\-no\-color
         不使用颜色；也支持NO_COLOR，重定向时自动不使用颜色。

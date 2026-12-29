@@ -39,7 +39,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "查询变量、从配置文本取值或检查 PATH。不加 --check 且省略名称会列出全部变量值。")
+            "查询变量、从配置文本取值或检查 PATH。省略名称时默认只列名称，取单个值请指定名称。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

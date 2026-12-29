@@ -33,6 +33,7 @@ public partial class CliTests
     [InlineData("--man", "--file", "-")]
     [InlineData("--man", "--target", "process")]
     [InlineData("--man", "--json")]
+    [InlineData("--man", "--reveal")]
     [InlineData("--completion", "pwsh", "--split")]
     [InlineData("--man", "--man")]
     [InlineData("--man=false")]

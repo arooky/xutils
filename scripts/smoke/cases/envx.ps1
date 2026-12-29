@@ -111,9 +111,22 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.8.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.9.0' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
+        param($r)
+        $expected = "ENVX_SMOKE_PRESENT`nPATH`n"
+        if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT`n" + $expected }
+        $r.StdOut -eq $expected -and !$r.StdErr
+    }
+
+    Invoke-EnvxIsolated -Name '列出 JSON 不含值' -Exe $Envx -Expect 0 -CliArgs @('--json', '-v') -Validate {
+        param($r)
+        $items = ($r.StdOut | ConvertFrom-Json).result.variables
+        $items.name -contains 'ENVX_SMOKE_PRESENT' -and ($r.StdOut + $r.StdErr) -notmatch '"value"|synthetic-present'
+    }
+
+    Invoke-EnvxIsolated -Name '显式列出全部值' -Exe $Envx -Expect 0 -CliArgs @('--reveal') -Validate {
         param($r)
         $expected = "ENVX_SMOKE_PRESENT=synthetic-present`nPATH=$($r.StubPath)`n"
         if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT=$($r.RuntimeRoot)`n" + $expected }
@@ -130,7 +143,7 @@ if ($needEnvx) {
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.8.0' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.9.0' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and
@@ -160,6 +173,10 @@ if ($needEnvx) {
     $envxDotenv = Join-Path $EnvxDir '.env'
     Invoke-Case -Name '--file .env 列出' -Exe $Envx -Expect 0 `
         -CliArgs @('--file', $envxDotenv) `
+        -Validate { param($r) $r.StdOut -match '(?m)^FOO$' -and $r.StdOut -notmatch '=' }
+
+    Invoke-Case -Name '--file .env 显式列出全部值' -Exe $Envx -Expect 0 `
+        -CliArgs @('--file', $envxDotenv, '--reveal') `
         -Validate { param($r) $r.StdOut -match '(?m)^FOO=bar' }
 
     Invoke-Case -Name '--file .env FOO 存在' -Exe $Envx -Expect 0 `

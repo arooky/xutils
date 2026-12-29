@@ -39,16 +39,13 @@ internal sealed record EnvelopeDto(
     EnvResultDto? Result,
     ErrorDto? Error);
 
-/// <summary>列出模式下的单条变量（设计文档 §4.3）。</summary>
-internal sealed record EnvVariableDto(string Name, string Value);
-
 /// <summary>列出模式 result（设计文档 §4.3）；与查单名 DTO 分离以保持 v0.1 字段形状。</summary>
 internal sealed record EnvListResultDto(
     bool Listed,
     string Target,
     string? File,
     int Count,
-    EnvVariableDto[] Variables);
+    IReadOnlyList<EnvVariable> Variables);
 
 /// <summary>
 /// 列出模式 JSON envelope。result 形状与 <see cref="EnvelopeDto"/> 不同，故单独类型供源生成。
@@ -74,7 +71,7 @@ internal sealed record CheckEnvelopeDto(
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(EnvResultDto))]
 [JsonSerializable(typeof(EnvEntryDto))]
-[JsonSerializable(typeof(EnvVariableDto))]
+[JsonSerializable(typeof(EnvVariable))]
 [JsonSerializable(typeof(EnvListResultDto))]
 [JsonSerializable(typeof(ListEnvelopeDto))]
 [JsonSerializable(typeof(ErrorDto))]
@@ -132,9 +129,7 @@ internal static class JsonOut
     /// <summary>列出完成：ok=true，result 为 listed 形状。</summary>
     internal static string ListEnvelope(EnvListReport result)
     {
-        EnvVariableDto[] variables =
-            [.. result.Variables.Select(v => new EnvVariableDto(v.Name, v.Value))];
-        var dto = new EnvListResultDto(Listed: true, result.Target, result.File, result.Count, variables);
+        var dto = new EnvListResultDto(Listed: true, result.Target, result.File, result.Count, result.Variables);
         return SerializeList(new ListEnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, dto, Error: null));
     }
 
