@@ -25,7 +25,7 @@ driftx check --scope path paths.json
 - 预演可用 `driftx snapshot --dry-run --scope path paths-next.json`。预览会检查同名冲突，不会测试实际写入权限，也不预留文件名。写入时若已有其他程序占用这个名字，仍需改名。
 - 使用自己管理的目录。Linux 按目录链接的实际目标处理后面的 `..`。挂载盘如果不支持禁止覆盖的重命名，程序会尝试用硬链接保存。两种操作都不支持时，请换用本地目录。
 
-要[只比较变量有没有设置](#只记录变量是否设置)，可以避免把值写入快照。没有旧快照，也可以[直接核对项目要求](#不生成快照直接核对项目要求)。
+[只比较变量有没有设置](#只记录变量是否设置)时无需保存原值。没有旧快照，也可以[直接核对项目要求](#不生成快照直接核对项目要求)。
 
 ## 追加检查的工具
 
@@ -35,10 +35,10 @@ driftx check --scope path paths.json
 
 ## 只记录变量是否设置
 
-在私有空目录中运行以下命令。第一条保存常用变量的状态，第二条对照当前终端。
+**从 0.13.0 起，采集环境变量时默认只保存状态。** 在私有空目录中运行以下命令。第一条保存常用变量的状态，第二条对照当前终端。
 
 ```sh
-driftx snapshot --scope env --env-state-only states.json
+driftx snapshot --scope env states.json
 driftx check --scope env states.json
 ```
 
@@ -53,6 +53,17 @@ driftx diff --scope env --env-state-only before.json after.json
 退出 0 只表示选中记录的状态和系统、架构一致。变量未记录与查询后未设置有区别，名单不同会返回 1。JSON 中 `env_comparison` 为 `state_only`，`scope_gaps` 标记缺少采集记录的类别。读取状态快照需要 0.9.0 或更新版本。
 
 **可见范围**依然包含主机名和采集时间。若省略 `--scope env`，还会记录 PATH 和工具位置。显式开启版本探测时，工具可能读取环境并在版本首行输出敏感内容。请按需缩小采集范围。
+
+## 确实需要检查变量值变化时
+
+只有需要区分两个非空值时才保存原值。在可信的私有目录使用新文件名。
+
+```sh
+driftx snapshot --scope env --env-values private.json
+driftx check --scope env private.json
+```
+
+`--env-values` 只用于 `snapshot`，不能与 `--env-state-only` 同用。它会保存默认名单和追加名单中变量的原值，预览和 JSON 也可能显示这些值。请勿上传文件或把结果写入公共日志。已有 v1 原值基线仍能检出非空值变化，比较时的 JSON 和详细输出可能包含原值。状态快照没有原值，不能事后恢复。
 
 ## 沿用快照里的变量和工具名单
 

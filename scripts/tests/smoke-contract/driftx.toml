@@ -1,5 +1,5 @@
 old = '0.7.0'
-version = "0.12.0"
+version = "0.13.0"
 occurrences = 7
 
 [[edit]]
@@ -7,6 +7,13 @@ at = 110
 remove = 1
 text = '''
             -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx snapshot --help' -and $r.StdOut -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }
+'''
+
+[[edit]]
+at = 138
+remove = 1
+text = '''
+            -CliArgs @('--json', 'snapshot', '--env-values', $snap) `
 '''
 
 [[edit]]
@@ -30,6 +37,27 @@ text = '''
 '''
 
 [[edit]]
+at = 154
+remove = 1
+text = '''
+            -CliArgs @('snapshot', '--env-values', $left)
+'''
+
+[[edit]]
+at = 156
+remove = 1
+text = '''
+            -CliArgs @('snapshot', '--env-values', $right)
+'''
+
+[[edit]]
+at = 222
+remove = 1
+text = '''
+            -CliArgs @('--json', 'snapshot', '--env-values', '--scope', 'env', '--vars-file', $varsFile, $varsSnap) `
+'''
+
+[[edit]]
 at = 237
 text = '''
         $requirements = Join-Path $driftxTmp 'requirements.json'
@@ -50,7 +78,7 @@ text = '''
             }
         $stateSnap = Join-Path $driftxTmp 'states.json'
         Invoke-Case @captureCase -Name '状态快照只保留合成变量名称和三态' -Expect 0 `
-            -CliArgs @('snapshot', '--scope', 'env', '--env-state-only', '--vars-file', $varsFile, '--json', $stateSnap) `
+            -CliArgs @('snapshot', '--scope', 'env', '--vars-file', $varsFile, '--json', $stateSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $raw = [IO.File]::ReadAllText($stateSnap)

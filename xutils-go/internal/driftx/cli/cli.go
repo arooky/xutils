@@ -25,6 +25,7 @@ type Options struct {
 	UseSnapshotScope bool
 	NativePath       bool
 	EnvStateOnly     bool
+	EnvValues        bool
 	Diagnostics      *core.Diagnostics
 	JSON             bool
 	Quiet            bool
@@ -204,7 +205,8 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		return out
 	}
 	doc, warns := core.CaptureEx(probe, core.CaptureConfig{
-		EnvStateOnly: opts.EnvStateOnly,
+		// 只改变新快照。check 和 diff 仍由已有基线决定比较语义。
+		EnvStateOnly: opts.Scope.Env && !opts.EnvValues,
 		Scope:        opts.Scope,
 		ProbeVersion: opts.ProbeVersion,
 		ExtraTools:   extra,
@@ -400,6 +402,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	diagnostics := fs.Bool("diagnostics", false, "说明未采集、未知与失败原因，JSON 增加 diagnostics")
 	fs.BoolVar(&opts.UseSnapshotScope, "use-snapshot-scope", false, "check 复用 v2 采集范围和名单，不执行版本探测")
 	fs.BoolVar(&opts.EnvStateOnly, "env-state-only", false, "环境变量只记录或比较未设置、空、非空三种状态（范围须包含 env）")
+	fs.BoolVar(&opts.EnvValues, "env-values", false, "仅 snapshot，显式采集环境变量原值（范围须包含 env）")
 	fs.BoolVar(&opts.NativePath, "native-path", false, "按系统规则拆分 PATH 并保留有效空白，比较时请使用相同模式")
 	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "查询已找到工具的版本（每项最多1秒）")
 	fs.StringVar(&opts.ToolsFile, "tools-file", "", "追加工具名清单（UTF-8，每行一个）")
@@ -475,6 +478,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 		e := &core.Error{Code: core.CodeUsageError, Message: "--use-snapshot-scope 仅适用于 check"}
 		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
 	}
+	if fs.Changed("env-values") && (cmd != "snapshot" || !opts.Scope.Env || fs.Changed("env-state-only")) {
+		e := &core.Error{Code: core.CodeUsageError, Message: "--env-values 仅适用于包含 env 的 snapshot，不能与 --env-state-only 同用"}
+		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
+	}
 	if opts.UseSnapshotScope && (fs.Changed("scope") || opts.ToolsFileSet || opts.VarsFileSet ||
 		fs.Changed("native-path") || fs.Changed("probe-version") || fs.Changed("env-state-only") && !opts.EnvStateOnly) {
 		e := &core.Error{Code: core.CodeUsageError, Message: "复用快照范围时不能另选范围、清单、PATH 模式、变量原值或版本探测"}
@@ -537,6 +544,9 @@ func printHelp(w io.Writer, fs *pflag.FlagSet, command string) {
 			return
 		}
 		if command != "" && command != "check" && f.Name == "use-snapshot-scope" {
+			return
+		}
+		if command != "" && command != "snapshot" && f.Name == "env-values" {
 			return
 		}
 		if command == "check" && f.Name == "dry-run" {

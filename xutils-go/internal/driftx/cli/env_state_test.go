@@ -70,8 +70,8 @@ func TestEnvStateCompare(t *testing.T) {
 	}
 	for _, name := range []string{"old", "new", "private"} {
 		args := []string{"snapshot", "--scope", "env", "--vars-file", "vars", name}
-		if name == "private" {
-			args = append(args, "--env-state-only")
+		if name != "private" {
+			args = append(args, "--env-values")
 		}
 		if out, stderr, code := runCLIWith(varsValueProbe(name != "old"), args...); code != 0 {
 			t.Fatal(code, stderr, out)
@@ -151,7 +151,7 @@ func TestEnvStateScopeAndSelection(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"snapshot", "--scope", "env", "--env-state-only", "private"},
-		{"snapshot", "--scope", "env", "--vars-file", "vars", "legacy"},
+		{"snapshot", "--env-values", "--scope", "env", "--vars-file", "vars", "legacy"},
 		{"snapshot", "--env-state-only", "all"},
 	} {
 		out, stderr, code := runCLIWith(p, args...)

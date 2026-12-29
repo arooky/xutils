@@ -41,7 +41,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.12.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.13.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -94,7 +94,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.12.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.13.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -102,7 +102,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Written || !rep.DryRun || rep.Snapshot == nil || rep.Snapshot.Schema != core.SnapshotSchema {
+	if rep.Written || !rep.DryRun || rep.Snapshot == nil || rep.Snapshot.Schema != core.StateSchema {
 		t.Fatalf("%+v", rep)
 	}
 	if len(rep.Snapshot.Tools) != len(core.ToolCatalog) {
@@ -279,7 +279,7 @@ func TestScopeSnapshotPathOnly(t *testing.T) {
 	if len(rep.Scope) != 2 || rep.Scope[0] != "path" || rep.Scope[1] != "env" {
 		t.Fatalf("规范序 scope=%v", rep.Scope)
 	}
-	if len(rep.Snapshot.Tools) != 0 || len(rep.Snapshot.Env) != len(core.EnvCatalog) {
+	if len(rep.Snapshot.Tools) != 0 || len(rep.Snapshot.Env) != 0 || len(rep.Snapshot.EnvStates) != len(core.EnvCatalog) {
 		t.Fatalf("path+env tools=%d env=%d", len(rep.Snapshot.Tools), len(rep.Snapshot.Env))
 	}
 }
@@ -298,7 +298,7 @@ func TestScopeDiffIgnoresUnselected(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	doc.Env = append(doc.Env, core.EnvEntry{Name: "JAVA_HOME", Set: true, Value: strCLI("changed-by-test")})
+	doc.EnvStates = append(doc.EnvStates, core.EnvState{Name: "SYNTH_NEW_KEY", State: "nonempty"})
 	if len(doc.Tools) > 0 {
 		doc.Tools[0].Found = false
 		doc.Tools[0].Path = nil
@@ -511,7 +511,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.12.0" {
+	if env.Version != "0.13.0" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)

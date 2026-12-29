@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 依赖快照发现非空变量的值变化 | [driftx 0.13.0](#driftx) 默认只比较变量状态。确需原值比较时，在保存新基线时加 `--env-values`。 |
 | 从分解报告读取原始 URL | [urlx 0.12.0](#urlx) 遮蔽非空密码，不能从报告还原完整凭据。精简 URL 和显式转换仍可能包含密码。 |
 | 读取文件头或文本首行 | [headx 0.17.0](#headx) 默认将 `magic`、`text.preview` 置为 `null`。按需使用 `--preview` 或 `--hex N`。 |
 | 用 JSON 读取完整进程树和 DOT | [proctree 0.8.0](#proctree) 默认精简。用 `--show` 选择字段，或用 `--json --full` 读取完整视图。 |
@@ -292,11 +293,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## driftx
 
-- **[0.12.0](docs/tools/driftx.md#v0120-保留已有快照与链接)** `snapshot` 遇到已有文件或文件链接时返回 3（`snapshot_conflict`），预演也会检查。实际保存时再次防止覆盖，保留旧文件、链接和链接目标。读取旧快照的方式不变。
+- **[0.13.0](docs/tools/driftx.md#v0130-默认保存变量状态)** 含环境变量的新快照默认仅记录缺失、空或非空。旧原值快照仍能发现值变化。显式 `--env-values` 才采集原值。
 
 <details>
-<summary>driftx 的较早版本（9 条）</summary>
+<summary>driftx 的较早版本（10 条）</summary>
 
+- **[0.12.0](docs/tools/driftx.md#v0120-保留已有快照与链接)** `snapshot` 遇到已有文件或文件链接时返回 3（`snapshot_conflict`），预演也会检查。实际保存时再次防止覆盖，保留旧文件、链接和链接目标。读取旧快照的方式不变。
 - **[0.11.2](docs/tools/driftx.md#v0112-快照实际写入目录)** 在 Linux 上用含目录链接和 `..` 的路径保存快照时，按真实目录解析末段相对链接，避免替换当前目录的同名文件。
 
 - **[0.11.1](docs/tools/driftx.md#0111-校验显式传入的工具清单路径)** `snapshot` 和 `check` 现在会拒绝显式传入的空 `--tools-file` 路径，返回 3，保留原有快照。只检查默认名单时可省略该选项，实际存在的空文件仍可使用。

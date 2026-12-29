@@ -36,7 +36,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatal(err)
 		}
-		if doc.Schema != core.SnapshotSchema {
+		if doc.Schema != core.StateSchema {
 			t.Fatalf("schema=%s", doc.Schema)
 		}
 		if doc.Hostname != "driftx-fixture" || doc.OS != "linux" {
@@ -110,9 +110,7 @@ func TestExampleContract(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		if len(doc.Env) > 0 {
-			doc.Env[0].Set = !doc.Env[0].Set
-		}
+		doc.EnvStates = append(doc.EnvStates, core.EnvState{Name: "SYNTH_NEW_KEY", State: "empty"})
 		writeSnap(t, "after.json", doc)
 		out, errb, exit := runExample("diff", "--scope", "path", "before.json", "after.json")
 		if exit != core.ExitOK {
@@ -158,7 +156,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.12.0" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.13.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -194,7 +192,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.12.0" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.13.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -234,7 +232,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "check" || env.Version != "0.12.0" || env.Error != nil {
+		if !env.OK || env.Command != "check" || env.Version != "0.13.0" || env.Error != nil {
 			t.Fatalf("%+v", env)
 		}
 	})

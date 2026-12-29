@@ -578,8 +578,19 @@ def contract(tool, executable, schemas, cwd):
         rules.write_bytes(b'{"schema":"driftx.requirements.v1","env":null}')
         run("verify", "--json", rules.name, code=3)
         (cwd / "vars.txt").write_bytes(b"XR_SELECTED\n")
-        run("snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "--json", "states.json")
+        env = {"XR_SELECTED": "D04ValueA"}
+        if os.name == "nt":
+            env["SystemRoot"] = os.environ["SystemRoot"]
+        snap = ("snapshot", "--scope", "env", "--vars-file", "vars.txt", "--json")
+        default = run(*snap, "states.json")
         baseline = (cwd / "states.json").read_bytes()
+        check(json.loads(baseline)["schema"] == "driftx.snapshot.v2"
+              and b"D04ValueA" not in baseline and "D04ValueA" not in json.dumps(default), "默认仅记录环境变量状态")
+        explicit = run(*snap, "--env-values", "values.json")
+        check("D04ValueA" in json.dumps(explicit) and b"D04ValueA" in (cwd / "values.json").read_bytes(),
+              "原值采集必须明确请求")
+        env["XR_SELECTED"] = "D04ValueB"
+        run("check", "--scope", "env", "--vars-file", "vars.txt", "--json", "values.json", code=1)
         for preview in (("--dry-run",), ()):
             conflict = run("snapshot", "--json", *preview, "--scope", "path", "states.json", code=3)
             check(conflict["error"]["code"] == "snapshot_conflict" and conflict["result"] is None

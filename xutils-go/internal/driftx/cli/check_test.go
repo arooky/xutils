@@ -17,7 +17,7 @@ func TestCheckIdenticalAndQuiet(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "env.json")
 	p := syntheticProbe()
-	if _, _, exit := runCLIWith(p, "snapshot", base); exit != 0 {
+	if _, _, exit := runCLIWith(p, "snapshot", "--env-values", base); exit != 0 {
 		t.Fatal(exit)
 	}
 	before := mustRead(t, base)
@@ -69,7 +69,7 @@ func TestCheckDifferKeepsResult(t *testing.T) {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "env.json")
 	p := syntheticProbe()
-	if _, _, exit := runCLIWith(p, "snapshot", base); exit != 0 {
+	if _, _, exit := runCLIWith(p, "snapshot", "--env-values", base); exit != 0 {
 		t.Fatal(exit)
 	}
 	before := mustRead(t, base)
@@ -117,7 +117,7 @@ func TestCheckScopeAndNoInference(t *testing.T) {
 	dir := t.TempDir()
 	full := filepath.Join(dir, "full.json")
 	p := syntheticProbe()
-	if _, _, exit := runCLIWith(p, "snapshot", full); exit != 0 {
+	if _, _, exit := runCLIWith(p, "snapshot", "--env-values", full); exit != 0 {
 		t.Fatal(exit)
 	}
 	doc, e := core.ReadDocument(full)
@@ -566,7 +566,7 @@ func decodeEnvelope(t *testing.T, raw string) output.Envelope {
 func decodeCheck(t *testing.T, raw string, ok bool) core.CheckReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if env.OK != ok || env.Command != "check" || env.Version != "0.12.0" || env.Result == nil {
+	if env.OK != ok || env.Command != "check" || env.Version != "0.13.0" || env.Result == nil {
 		t.Fatalf("envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)

@@ -27,8 +27,9 @@ PATH 条目检查 present 或 absent。规则文件为 UTF-8 JSON，最多 1 MiB
 默认采集 PATH、常用工具位置和选定环境变量。只保存到新文件。
 已有文件或链接时，预览与写入都返回 3，请换用新文件名。
 --dry-run 预览时不写入，也不预留文件名。--probe-version 才执行工具版本查询，每工具最多1秒。
-快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
---env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
+默认只记录变量状态，两个非空值之间的变化不会报告。--env-state-only 仍可用。
+只有 --env-values 才采集变量原值，快照、预览和 JSON 都可能含有秘密。
+主机名、所选 PATH 与工具信息仍可见。只采集必要变量并妥善保存。
 文件不存在时检查父目录；权限不足时选择可写位置。清单为UTF-8，每行一个名称。
 
 `, `示例：
@@ -101,8 +102,9 @@ JSON和详细输出可能包含变量原值，请妥善处理。
   driftx verify [选项] <requirements.json>  只读核对项目环境要求
 
 默认采集 PATH、常用工具位置和选定环境变量；--scope 可缩小范围。
-快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
---env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
+使用原值快照时，JSON 和详细输出可能包含变量原值，请妥善保存。
+snapshot 默认只记录变量状态，--env-values 才采集变量原值。
+旧快照比较时可用 --env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
 用 driftx snapshot --help、driftx diff --help、driftx check --help 或 driftx verify --help 查看任务选项。
 
 `, `示例：保存默认范围（请另选私有空目录，保留上面的快照）

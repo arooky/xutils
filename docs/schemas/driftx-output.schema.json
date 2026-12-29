@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:driftx:output:0.12",
+  "$id": "urn:xutils:driftx:output:0.13",
   "title": "Driftx 单份机器报告",
-  "description": "快照输出、差异、检查报告或项目要求验证。磁盘快照使用 document 定义。成员重名必须在绑定字段前按原始 JSON 令牌另行检查。",
+  "description": "快照输出、差异、检查报告或项目要求验证。含 env 的新快照默认采用 v2 状态格式。显式 --env-values 或未选择 env 时仍为 v1。磁盘快照使用 document 定义。成员重名必须在绑定字段前按原始 JSON 令牌另行检查。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {

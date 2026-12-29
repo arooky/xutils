@@ -17,7 +17,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Whichx](../schemas/whichx-output.schema.json) | 查命令或列路径 | 首选文件应为首个候选，路径编号从 1 开始 |
 | [Envx](../schemas/envx-output.schema.json) | 单查、列出、拆分、检查 | 检查只返回名称、状态与通过标志，名称清单另附计数汇总。检查不返回变量值 |
 | [Kvx](../schemas/kvx-output.schema.json) | 查看、查询、比较、模板检查 | `inspect` 和普通 `diff` 默认省略值。`--reveal` 显示全部条目的值，`get` 直接返回指定值。模板检查未通过时仍返回问题清单 |
-| [Driftx](../schemas/driftx-output.schema.json) | 快照、比较和核对的命令输出 | 只有 `snapshot` 可报告 `snapshot_conflict`，此时 `result` 为 null。状态比较隐藏原值。磁盘快照另有格式 |
+| [Driftx](../schemas/driftx-output.schema.json) | 快照、比较和核对的命令输出 | 包含环境变量的快照默认只保存状态，`--env-values` 显式采集原值。仅 `snapshot` 可报告 `snapshot_conflict`，此时 `result` 为 null。磁盘快照另有格式 |
 | [Recentx](../schemas/recentx-output.schema.json) | 一次扫描 | 分组计数与总数一致。时间上界不含终点 |
 | [Emptyx](../schemas/emptyx-output.schema.json) | 一次扫描 | 文件和目录分别计数 |
 | [Sizex](../schemas/sizex-output.schema.json) | 大小统计 | 路径字节数非负，损坏清单须拒绝 |

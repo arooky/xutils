@@ -79,7 +79,7 @@ func varsAssertUnchanged(t *testing.T, dir, path string, before []byte, names []
 func varsDecodeSnapshot(t *testing.T, raw string) core.SnapshotReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if !env.OK || env.Tool != "driftx" || env.Version != "0.12.0" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
+	if !env.OK || env.Tool != "driftx" || env.Version != "0.13.0" || env.Command != "snapshot" || env.Result == nil || env.Error != nil {
 		t.Fatalf("snapshot envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)
@@ -356,7 +356,7 @@ func TestVarsSnapshotJSONFrozenOrderAndNullEmptyUnicode(t *testing.T) {
 			return v, ok
 		}
 	}
-	out, errb, exit := runCLIWith(p, "--json", "snapshot", "--scope", "env", "--vars-file", vars, filepath.Join(dir, "env.json"))
+	out, errb, exit := runCLIWith(p, "--json", "snapshot", "--env-values", "--scope", "env", "--vars-file", vars, filepath.Join(dir, "env.json"))
 	if exit != 0 || errb != "" {
 		t.Fatalf("exit=%d stdout=%q stderr=%q", exit, out, errb)
 	}

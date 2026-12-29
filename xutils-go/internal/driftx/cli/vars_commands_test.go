@@ -71,7 +71,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 		path    string
 		current bool
 	}{{left, false}, {right, true}} {
-		out, errb, exit := runCLIWith(varsValueProbe(fixture.current), "snapshot", "--scope", "env", "--vars-file", vars, fixture.path)
+		out, errb, exit := runCLIWith(varsValueProbe(fixture.current), "snapshot", "--env-values", "--scope", "env", "--vars-file", vars, fixture.path)
 		if exit != 0 {
 			t.Fatalf("fixture snapshot exit=%d stdout=%q stderr=%q", exit, out, errb)
 		}
@@ -100,7 +100,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				wantExit := 1
 				switch command {
 				case "snapshot":
-					args = append(args, "--dry-run", preview)
+					args = append(args, "--env-values", "--dry-run", preview)
 					wantExit = 0
 				case "diff":
 					args = append(args, left, right)
@@ -113,7 +113,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				}
 				if mode.json {
 					env := decodeEnvelope(t, out)
-					if env.Command != command || env.Version != "0.12.0" || env.OK != (wantExit == 0) || env.Result == nil {
+					if env.Command != command || env.Version != "0.13.0" || env.OK != (wantExit == 0) || env.Result == nil {
 						t.Fatalf("envelope=%+v", env)
 					}
 					if wantExit == 1 && (env.Error == nil || env.Error.Code != core.CodeNotIdentical) {
@@ -203,7 +203,7 @@ func TestCheckVarsCaptureOnceAndNeverInfersBaselineNames(t *testing.T) {
 		}
 		return lookup(name)
 	}
-	if out, errb, exit := runCLIWith(p, "snapshot", "--scope", "env", "--vars-file", vars, base); exit != 0 {
+	if out, errb, exit := runCLIWith(p, "snapshot", "--env-values", "--scope", "env", "--vars-file", vars, base); exit != 0 {
 		t.Fatalf("fixture exit=%d stdout=%q stderr=%q", exit, out, errb)
 	}
 	doc, e := core.ReadDocument(base)
@@ -296,7 +296,7 @@ func TestVarsHelpExamples10And11Contract(t *testing.T) {
 			t.Fatalf("example10 human exit=%d stdout=%q stderr=%q", exit, out, errb)
 		}
 		doc, e := core.ReadDocument("env.json")
-		if e != nil || len(doc.Env) != 17 || doc.Env[16].Name != "Custom" || doc.Env[16].Value == nil || *doc.Env[16].Value != "synthetic-example-value" || len(doc.Path) != 0 || len(doc.Tools) != 0 {
+		if e != nil || len(doc.Env) != 0 || len(doc.EnvStates) != 17 || doc.EnvStates[16].Name != "Custom" || doc.EnvStates[16].State != "nonempty" || len(doc.Path) != 0 || len(doc.Tools) != 0 {
 			t.Fatalf("example10 document=%+v error=%v", doc, e)
 		}
 		args[len(args)-1] = "second.json"
@@ -316,7 +316,7 @@ func TestVarsHelpExamples10And11Contract(t *testing.T) {
 		before, names := mustRead(t, base), varsDirectoryNames(t, dir)
 		args := []string{"check", "--scope", "env", "--vars-file", "vars.txt", "env.json"}
 		out, errb, exit := runCLIWith(p, args...)
-		if exit != 0 || errb != "" || out != "baseline   env.json\ncurrent    current\nidentical  true\n" {
+		if exit != 0 || errb != "" || out != "baseline   env.json\ncurrent    current\nenv        仅比较状态，未比较原值\nidentical  true\n" {
 			t.Fatalf("example11 human exit=%d stdout=%q stderr=%q", exit, out, errb)
 		}
 		out, _, exit = runCLIWith(p, append([]string{"--json"}, args...)...)

@@ -199,7 +199,7 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 			h.run(0, args...)
 		})
 	}
-	h.run(0, "snapshot", "--scope", "env", "--vars-file", "vars.txt", "env.json")
+	h.run(0, "snapshot", "--env-values", "--scope", "env", "--vars-file", "vars.txt", "env.json")
 	doc := h.document("env.json")
 	if doc.Schema != core.SnapshotSchema || len(doc.Env) != 19 {
 		t.Fatalf("快照=%+v", doc)
@@ -248,7 +248,7 @@ func TestBinaryAcceptanceVarsMatrix(t *testing.T) {
 	h.run(0, "snapshot", "--scope", "env", "base.json")
 	for i, ending := range []string{"\n", "\r\n", "\r"} {
 		h.write("vars.txt", []byte("\uFEFF# 合成注释"+ending+" "+ending+" HOME "+ending+"DRIFTX_SYNTH_EMPTY"+ending+"DRIFTX_SYNTH_EMPTY"+ending+"home"))
-		h.run(0, "snapshot", "--scope", "env", "--vars-file", "vars.txt", fmt.Sprintf("out-%d.json", i))
+		h.run(0, "snapshot", "--env-values", "--scope", "env", "--vars-file", "vars.txt", fmt.Sprintf("out-%d.json", i))
 		doc := h.document(fmt.Sprintf("out-%d.json", i))
 		if len(doc.Env) != 18 || doc.Env[16].Name != "DRIFTX_SYNTH_EMPTY" || doc.Env[17].Name != "home" {
 			t.Fatal("精确去重/顺序错误")
