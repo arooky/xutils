@@ -36,7 +36,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "逐文件列出统计明细",
+            Description = "列出逐文件明细，在摘要中定位最长行",
             Recursive = true,
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
@@ -77,7 +77,7 @@ internal sealed record GlobalOptions(
         var longerThanOption = new Option<int?>("--longer-than")
         {
             HelpName = "N",
-            Description = "列出长度大于N的行；按Unicode标量计",
+            Description = "列出超过 N 个 Unicode 标量的路径、行号和行长",
             Arity = ArgumentArity.ExactlyOne,
             DefaultValueFactory = _ => null,
         };

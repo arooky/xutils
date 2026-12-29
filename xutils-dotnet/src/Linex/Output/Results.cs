@@ -15,7 +15,8 @@ internal sealed record FileStat(
     [property: JsonIgnore] int Bucket81To120 = 0,
     [property: JsonIgnore] int Bucket121Plus = 0,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    TextMetrics? Metrics = null);
+    TextMetrics? Metrics = null,
+    [property: JsonIgnore] int? LongestLine = null);
 
 /// <summary>
 /// 固定四桶行长分布（设计文档 §2.2 / §4.2）。键名即桶界。
@@ -54,7 +55,8 @@ internal sealed record LineReport(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     HistogramCounts? Histogram = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    TextMetrics? Metrics = null)
+    TextMetrics? Metrics = null,
+    LongLineHit? LongestAt = null)
 {
     internal bool Ok => Errors.Count == 0;
 
@@ -108,6 +110,11 @@ internal sealed record LineReport(
         if (LongestPath is not null)
         {
             sb.Append($"{Label("longest_in", color)} {LongestPath}\n");
+        }
+        if (verbose)
+        {
+            string position = LongestAt is { } hit ? $"{hit.Path}:{hit.Line}" : "无行";
+            sb.Append($"{Label("longest_at", color)} {position}\n");
         }
 
         if (Metrics is TextMetrics metrics)

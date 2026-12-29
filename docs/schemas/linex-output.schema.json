@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:linex:output:0.7.2",
-  "title": "linex 0.7.2 逐文件行统计",
+  "$id": "urn:xutils:linex:output:0.8.0",
+  "title": "linex 0.8.0 逐文件行统计",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "linex"},
-    "version": {"const": "0.7.2"},
+    "version": {"const": "0.8.0"},
     "command": {"enum": ["linex"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -36,7 +36,10 @@
     },
     "result": {
       "type": "object",
-      "required": ["files", "lines", "empty", "nonempty", "longest", "longest_path", "items", "errors"],
+      "required": ["files", "lines", "empty", "nonempty", "longest", "longest_path", "longest_at", "items", "errors"],
+      "if": {"properties": {"lines": {"const": 0}}},
+      "then": {"properties": {"longest_at": {"type": "null"}}},
+      "else": {"properties": {"longest_at": {"type": "object"}}},
       "properties": {
         "files": {"type": "integer", "minimum": 0},
         "lines": {"type": "integer", "minimum": 0},
@@ -44,6 +47,16 @@
         "nonempty": {"type": "integer", "minimum": 0},
         "longest": {"type": "integer", "minimum": 0},
         "longest_path": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "longest_at": {
+          "description": "最长行的首个实际位置和 Unicode 标量数，零行时为 null。",
+          "type": ["object", "null"],
+          "required": ["path", "line", "length"],
+          "properties": {
+            "path": {"type": "string", "minLength": 1},
+            "line": {"type": "integer", "minimum": 1},
+            "length": {"type": "integer", "minimum": 0}
+          }
+        },
         "items": {
           "type": "array",
           "items": {

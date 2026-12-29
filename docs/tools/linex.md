@@ -1,6 +1,6 @@
 # linex — 文本行统计器
 
-> 版本：v0.7.2 · 技术栈：C#/.NET · 修订：2026-12-23
+> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -10,6 +10,14 @@
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 </details>
+
+## v0.8.0 定位最长行与超长行
+
+查出超长行时，`--longer-than` 按路径和行号列出所有严格超出阈值的行。只要一个位置时，`-v` 的摘要追加 `longest_at 路径:行号`。没有任何行时显示 `longest_at 无行`。默认摘要和 `-q` 不变，依赖详细文本路径的调用者可改读 JSON 的 `longest_at`。
+
+同机对照 [GNU wc 的最长显示行](https://github.com/coreutils/coreutils/blob/master/src/wc.c)，`wc -L` 以终端列宽衡量，字符宽度受区域设置影响。Linex 以 Unicode 标量计数，组合重音单独计一，非 BMP 表情计一。换行符不计入行长。无命中返回 0，负阈值或无效 UTF-8 返回 3。
+
+计数器每次结行时记下第一行或严格更长的行。统计和量度共用同一遍读取，定位本身不保留正文。汇总按显示路径 Ordinal 顺序跳过零行文件，再从并列最长的文件中选首个，因此同一文件内取最小行号。全为空文件时没有实际位置。旧 `longest_path` 仍可指向排序靠前的空文件，不能据此推断存在第一行。
 
 ## v0.7.2 批量目录扫描
 
@@ -100,7 +108,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.7.2`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.8.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -368,14 +376,14 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.7.2`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；含最长行位置）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -385,6 +393,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
     "nonempty": 34,
     "longest": 87,
     "longest_path": "src/foo.cs",
+    "longest_at": {"path": "src/foo.cs", "line": 1, "length": 87},
     "items": [
       {
         "path": "src/foo.cs",
@@ -405,7 +414,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -415,6 +424,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
     "nonempty": 1,
     "longest": 24,
     "longest_path": "samples/fixtures/tree/src/main.cpp",
+    "longest_at": {"path": "samples/fixtures/tree/src/main.cpp", "line": 1, "length": 24},
     "items": [
       {
         "path": "samples/fixtures/tree/src/main.cpp",
@@ -445,7 +455,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -455,6 +465,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
     "nonempty": 1,
     "longest": 24,
     "longest_path": "samples/fixtures/tree/src/main.cpp",
+    "longest_at": {"path": "samples/fixtures/tree/src/main.cpp", "line": 1, "length": 24},
     "items": [
       {
         "path": "samples/fixtures/tree/src/main.cpp",
@@ -483,7 +494,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -493,6 +504,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
     "nonempty": 1,
     "longest": 24,
     "longest_path": "samples/fixtures/tree/src/main.cpp",
+    "longest_at": {"path": "samples/fixtures/tree/src/main.cpp", "line": 1, "length": 24},
     "items": [
       {
         "path": "samples/fixtures/tree/src/main.cpp",
@@ -525,7 +537,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "linex",
   "ok": false,
   "result": {
@@ -535,6 +547,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
     "nonempty": 9,
     "longest": 40,
     "longest_path": "a.txt",
+    "longest_at": {"path": "a.txt", "line": 1, "length": 40},
     "items": [
       {
         "path": "a.txt",
@@ -571,6 +584,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | `nonempty` | 否 | 非空行。汇总按 64 位整数表示，JSON 仍为 number |
 | `longest` | 否 | 全局最长行 rune 数（32 位整数）；无文件时为 0 |
 | `longest_path` | 无文件时 `null` | 拥有最长行的路径 |
+| `longest_at` | 零行时 `null` | 首个实际最长行的位置 `{path, line, length}`，行号从 1 起，长度按 Unicode 标量计 |
 | `items` | 否（可空数组） | 每个计入文件一份 `FileStat` |
 | `errors` | 否（可空数组） | 跳过项；无跳过时为 `[]` |
 | `longer_than` | 仅 `--longer-than` 时出现 | 阈值 N |
@@ -639,7 +653,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.2`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 

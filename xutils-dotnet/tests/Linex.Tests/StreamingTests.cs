@@ -21,7 +21,7 @@ public sealed class StreamingTests
         byte[] raw = Encoding.UTF8.GetBytes("\uFEFF🙂\t中\r\n \r\uFEFFz\n\n尾");
         using var input = new Fragmented(raw, fragment);
         var count = CommandRuntime.CountStream(input, "-", false, null, null, true)!.Value;
-        Assert.Equal(new LineStats(5, 2, 3, 3, 5), count.Stats);
+        Assert.Equal(new LineStats(5, 2, 3, 3, 5, LongestLine: 1), count.Stats);
         Assert.Equal(new TextMetrics(raw.Length, 12, 4), count.Metrics);
     }
 
@@ -86,7 +86,7 @@ public sealed class StreamingTests
         var count = CommandRuntime.CountStream(input, "-", false, null, null, true)!.Value;
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(allocated < 1024 * 1024, $"统计 16 MiB 单行分配了 {allocated} 字节");
-        Assert.Equal(new LineStats(1, 0, 1, bytes, Bucket121Plus: 1), count.Stats);
+        Assert.Equal(new LineStats(1, 0, 1, bytes, Bucket121Plus: 1, LongestLine: 1), count.Stats);
         Assert.Equal(new TextMetrics(bytes, bytes, 1), count.Metrics);
     }
 }

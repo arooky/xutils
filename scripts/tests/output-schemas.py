@@ -920,6 +920,14 @@ def contract(tool, executable, schemas, cwd):
             check(hist["result"]["histogram"]["0-40"] == 1, "短行统计")
             hits = run("--json", "--longer-than", "1", "data")
             check(hits["result"]["hits"] == [{"path": "data", "line": 1, "length": 2}], "按码点记录命中")
+            check(hits["result"]["longest_at"] == hits["result"]["hits"][0], "最长行与超长行命中位置一致")
+            check(stats["longest_at"] == {"path": "-", "line": 1, "length": 65532}, "跨块最长行位置")
+            hits["result"]["longest_at"]["line"] = 0
+            reject(hits)
+            blank = run("--json", "-", text="")
+            check(blank["result"]["longest_at"] is None, "空文本没有最长行位置")
+            blank["result"]["longest_at"] = {"path": "-", "line": 1, "length": 0}
+            reject(blank)
         if tool == "encx":
             check(row["result"]["files"][0]["encoding_basis"] == "utf8", "多字节 UTF-8 校验依据")
             plain = b"id,name\n1,Alice\n"

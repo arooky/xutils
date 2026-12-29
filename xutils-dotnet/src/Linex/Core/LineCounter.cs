@@ -12,7 +12,8 @@ internal readonly record struct LineStats(
     int Bucket0To40 = 0,
     int Bucket41To80 = 0,
     int Bucket81To120 = 0,
-    int Bucket121Plus = 0);
+    int Bucket121Plus = 0,
+    int? LongestLine = null);
 
 /// <summary>量度只在显式要求时计算。</summary>
 internal readonly record struct Utf8Count(LineStats Stats, TextMetrics? Metrics);
@@ -21,6 +22,7 @@ internal readonly record struct Utf8Count(LineStats Stats, TextMetrics? Metrics)
 internal ref struct LineCounter(string source, int? longerThan, bool textMetrics)
 {
     private int lines, empty, longest, length;
+    private int? longestLine;
     private int b040, b4180, b81120, b121;
     private long bytes, scalars, words;
     private bool hasText, inWord, afterCr, invalid;
@@ -80,7 +82,12 @@ internal ref struct LineCounter(string source, int? longerThan, bool textMetrics
         if (lines == int.MaxValue) throw LinexException.CountOverflow();
         lines++;
         if (!hasText) empty++;
-        longest = Math.Max(longest, length);
+        // 第一行即使长度为零也有位置。相同长度保留较早的行。
+        if (longestLine is null || length > longest)
+        {
+            longest = length;
+            longestLine = lines;
+        }
         if (length <= 40) b040++;
         else if (length <= 80) b4180++;
         else if (length <= 120) b81120++;
@@ -98,7 +105,7 @@ internal ref struct LineCounter(string source, int? longerThan, bool textMetrics
         if (invalid || remaining != 0) throw LinexException.InvalidEncoding(source);
         if (length != 0) EndLine();
         if (pendingHits is not null) hits?.AddRange(pendingHits);
-        var stats = new LineStats(lines, empty, lines - empty, longest, b040, b4180, b81120, b121);
+        var stats = new LineStats(lines, empty, lines - empty, longest, b040, b4180, b81120, b121, longestLine);
         return new Utf8Count(stats, textMetrics ? new TextMetrics(bytes, scalars, words) : null);
     }
 

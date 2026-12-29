@@ -21,7 +21,7 @@ def run(name,args,expected=0,check=lambda v,e:True,data=None,cwd=root,channels='
  except (ValueError,KeyError,TypeError,UnicodeError) as error:row['failure']=repr(error)
  save();return r
 
-def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.7.2' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
+def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.8.0' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
 for name,text in [('linex','首文件\n\n标识最长\n'),('linex.exe','另一文件\n第二行\n')]:
  (root/name).write_text(text,encoding='utf-8')
 run('首linex路径混合stdin',['linex','-','--json'],data=b'stdin\nsecond\n',check=stat(2,5))
@@ -51,6 +51,10 @@ run('路径清单管道',['--files0-from','-','--json'],data=b'a.txt\0b.txt\0',c
 run('清单截断',['--files0-from','-','--json'],3,data=b'a.txt',check=lambda v,e:v['error']['code']=='invalid_path')
 run('清单坏编码',['--files0-from','-','--json'],3,data=b'\xff\0',check=lambda v,e:v['error']['code']=='invalid_encoding')
 run('根例1文件统计',['notes.txt'],check=lambda v,e:'lines      3' in v and 'longest    81' in v)
+run('根例定位最长行',['-v','notes.txt'],check=lambda v,e:'longest_at notes.txt:1' in v)
+run('混合标量与未换行末行',['--json','--longer-than','3','-'],data='A中😀\r\n中😀e\u0301'.encode(),
+    check=lambda v,e:v['result']['longest_at']==dict(path='-',line=2,length=4) and v['result']['hits']==[v['result']['longest_at']])
+run('零行无位置',['--json','-'],data=b'',check=lambda v,e:v['result']['longest_at'] is None)
 run('根例2多文件JSON',['--json','a.txt','b.txt'],check=stat(2,3,3))
 run('根例3目录扩展名',['--extensions','cs,md','src/'],check=lambda v,e:'files      2' in v and 'lines      2' in v)
 run('根例4超长行',['--longer-than','80','notes.txt'],check=lambda v,e:v.replace('\r\n','\n')=='notes.txt:1 81\n')

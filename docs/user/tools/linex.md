@@ -1,6 +1,28 @@
 # 用 linex 统计文本行数和最长行
 
-将下面两行保存到 `notes.txt`，不要额外添加空行。
+## 找出哪一行太长
+
+把下面两行保存为 UTF-8 文件 `notes.txt`。最后一行的 `e` 和组合重音 U+0301 分别占一个 Unicode 标量。保留这两个字符，不要合并成 `é`。
+
+```text
+A中😀
+中😀é
+```
+
+```console
+$ linex --longer-than 3 notes.txt
+notes.txt:2 4
+```
+
+第二行长 4，第一行刚好长 3，不会命中。行号从 1 开始。中文和这个表情各计一，末尾没有换行也算一行。查超过 120 个标量的行，改用 `linex --longer-than 120 notes.txt`。没有命中时不输出内容，退出码为 0。
+
+只想找最长的一行，用 `linex -v notes.txt`，摘要显示 `longest_at notes.txt:2`。多个文件并列时，按明细顺序取第一个包含该长度的文件，再取其中最早的一行。空文件显示“无行”，只有一个换行符的文件有一行，长度为零。
+
+脚本用 `linex --json notes.txt` 读取 `result.longest_at` 中的 `path`、`line` 和 `length`。没有行时该值为 `null`。摘要的 `longest_in` 和 JSON 的 `longest_path` 在长度为零时仍取排序首项，可能是空文件。定位实际存在的行请看 `longest_at`。
+
+## 统计总行数
+
+另取一个练习目录，将下面两行保存到 `notes.txt`，不要额外添加空行。
 
 ```text
 cat
@@ -55,7 +77,7 @@ linex --histogram notes.txt
 
 ## 使用提示
 
-省略路径时会统计当前目录。只想查看一份文件时，直接传入它的路径。
+省略路径时会递归统计当前目录。只查看一份文件时直接传入路径。读取管道文本时显式写 `-`，例如 `linex --longer-than 120 -`。
 
 普通文件或通过管道送入的文本会分块统计。使用 `--longer-than` 时，命中的行号和长度仍需保存到输出。
 

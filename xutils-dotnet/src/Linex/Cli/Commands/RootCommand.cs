@@ -17,9 +17,12 @@ internal static class RootCommand
         示例:
           将 notes.txt 换成自己的 UTF-8 文本文件，其他文件和目录同理。
           linex notes.txt
+          linex --longer-than 80 notes.txt
+          linex -v notes.txt
+          超过 80 个 Unicode 标量才列出路径、行号和长度。-v 定位第一条最长行。
+          末行没有换行也计入。不传路径会递归当前目录，管道文本请写 -。
           linex --json a.txt b.txt
           linex --extensions cs,md src/
-          linex --longer-than 80 notes.txt
           linex --histogram notes.txt
           通过管道提供文本，统计 UTF-8 字节、Unicode 标量和按空白划分的词数。
           linex --text-metrics -

@@ -61,7 +61,11 @@ internal static class ManPage
         统计时只输出结果本身。对工件命令无效果，不改变其字节。
         .TP
         \fB\-v\fR, \fB\-\-verbose\fR
-        统计时在摘要前列出每个文件。对工件命令无效果，不改变其字节。
+        在汇总前列出每个文件。摘要的 longest_at 给出最长行的路径和行号。
+        并列时按显示路径顺序取首个有该行的文件，再取最小行号。
+        空文件没有行号，单个换行符构成长度为零的第一行。末行没有换行也计入。
+        JSON 报告的 longest_at 含 path、line 和 length，无行时为 null。
+        对工件命令无效果，不改变其字节。
         .TP
         .B \-\-no\-color
         禁用颜色（同时尊重 NO_COLOR 与非 TTY）。对工件字节无影响。

@@ -426,7 +426,7 @@ internal static partial class CommandRuntime
         return new FileStat(
             path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
             stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus,
-            counted.Metrics);
+            counted.Metrics, stats.LongestLine);
     }
 
     /// <summary>启动时的标准输入。测试在 <see cref="Console.SetIn"/> 之前触发捕获，以便和注入的 reader 区分。</summary>
@@ -485,6 +485,7 @@ internal static partial class CommandRuntime
         int longest = 0;
         long b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
         string? longestPath = null;
+        FileStat? located = null;
         foreach (FileStat item in items)
         {
             lines += item.Lines;
@@ -499,6 +500,11 @@ internal static partial class CommandRuntime
                 longest = item.Longest;
                 longestPath = item.Path;
             }
+            // 旧 longest_path 在长度为零时仍选排序首项。定位实际行则要跳过零行文件。
+            if (item.LongestLine is not null && (located is null || item.Longest > located.Longest))
+            {
+                located = item;
+            }
         }
 
         HistogramCounts? hist = histogram
@@ -506,9 +512,12 @@ internal static partial class CommandRuntime
             : null;
         TextMetrics? metrics = textMetrics ? SumMetrics(items) : null;
 
+        LongLineHit? longestAt = located is { LongestLine: int line }
+            ? new LongLineHit(located.Path, line, located.Longest)
+            : null;
         return new LineReport(
             files, lines, empty, nonempty, longest, longestPath,
-            items, errors, longerThan, hits, hist, metrics);
+            items, errors, longerThan, hits, hist, metrics, longestAt);
     }
 
     /// <summary>

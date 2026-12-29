@@ -30,7 +30,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按字面路径查询历史。区间按行号对齐，区分仅一侧、两侧都有和均缺失 |
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
 | [Headx](../schemas/headx-output.schema.json) | 文件头 | 默认 `magic` 和 `text.preview` 为 null。`--preview` 和 `--hex N` 分别控制预览与指定字节数。ZIP 可选诊断核对目录状态、原因和读取上限 |
-| [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
+| [Linex](../schemas/linex-output.schema.json) | 行统计 | `longest_at` 包含路径、从 1 开始的行号和 Unicode 标量数。无行时为 `null`。清单格式错误要整体拒绝 |
 | [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 先确认比较完成，再读 `newer`。较旧与相等均可返回 1，缺失和无权读取分别返回 4 和 5 |
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | `result.status` 说明本次结果，`reachable` 仅在 TCP 连通或 UDP 收到应答时为真。坏行在探测前整体拒绝 |

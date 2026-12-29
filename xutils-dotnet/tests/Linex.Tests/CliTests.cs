@@ -180,11 +180,12 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.7.2\n", r.StdOut);
+        Assert.Equal("linex 0.8.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("linex notes.txt")]
+    [InlineData("linex -v notes.txt")]
     [InlineData("linex --json a.txt b.txt")]
     [InlineData("linex --extensions cs,md src/")]
     [InlineData("linex --longer-than 80 notes.txt")]
@@ -205,6 +206,8 @@ public partial class CliTests
         string[] firstLines = result.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
         Assert.Contains("示例:", firstLines);
         Assert.Contains("linex notes.txt", firstLines);
+        Assert.Contains("linex --longer-than 80 notes.txt", firstLines);
+        Assert.Contains("linex -v notes.txt", firstLines);
         Assert.Contains("互斥",result.StdOut);Assert.Contains("查看版本",result.StdOut);
         Assert.DoesNotContain("envelope",result.StdOut);Assert.DoesNotContain("退出码:",result.StdOut);
         Assert.Contains(".SH EXIT STATUS",Run("--man").StdOut);
@@ -239,7 +242,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -463,7 +466,7 @@ public partial class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.7.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -518,6 +521,41 @@ public partial class CliTests
         CliResult r = Run("--longer-than");
         Assert.Equal(ExitCodes.Usage, r.Exit);
         Assert.Contains("linex:", r.StdErr);
+    }
+
+    [Fact]
+    public void LongestAt_OrdersTiesByPathThenLine_AndCountsScalars()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("b.txt", "1234\n");
+        tmp.Write("a.txt", "A中😀\n中😀e\u0301\nabcd");
+        var hits = RunInCwd(tmp.Root, "--longer-than", "3", "b.txt", "a.txt");
+        Assert.Equal("a.txt:2 4\na.txt:3 4\nb.txt:1 4\n", hits.StdOut);
+        Assert.Empty(RunInCwd(tmp.Root, "--longer-than", "4", "a.txt").StdOut);
+        var verbose = RunInCwd(tmp.Root, "-v", "b.txt", "a.txt");
+        Assert.Contains("longest_at a.txt:2\n", verbose.StdOut);
+        var json = RunInCwd(tmp.Root, "--json", "b.txt", "a.txt");
+        var location = Envelope(json.StdOut).GetProperty("result").GetProperty("longest_at");
+        Assert.Equal("a.txt", location.GetProperty("path").GetString());
+        Assert.Equal(2, location.GetProperty("line").GetInt32());
+        Assert.Equal(4, location.GetProperty("length").GetInt32());
+    }
+
+    [Fact]
+    public void LongestAt_SkipsFilesWithNoLines_EvenForLengthZero()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("a.txt", "");
+        tmp.Write("b.txt", "\n\n");
+        var empty = RunInCwd(tmp.Root, "--json", "a.txt");
+        Assert.Equal(JsonValueKind.Null, Envelope(empty.StdOut).GetProperty("result").GetProperty("longest_at").ValueKind);
+        Assert.Contains("longest_at 无行\n", RunInCwd(tmp.Root, "-v", "a.txt").StdOut);
+        var result = Envelope(RunInCwd(tmp.Root, "--json", "a.txt", "b.txt").StdOut).GetProperty("result");
+        Assert.Equal("a.txt", result.GetProperty("longest_path").GetString());
+        var location = result.GetProperty("longest_at");
+        Assert.Equal("b.txt", location.GetProperty("path").GetString());
+        Assert.Equal(1, location.GetProperty("line").GetInt32());
+        Assert.Equal(0, location.GetProperty("length").GetInt32());
     }
 
     [Fact]
@@ -593,7 +631,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.7.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");

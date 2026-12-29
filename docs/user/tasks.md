@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | [两份文件看起来一样，摘要却不同](tools/encx.md) | `encx a.csv b.csv` | 分别核对编码依据、BOM 和换行，在新副本上预览改写 |
 | [查第一处改动](tools/diffline.md) | `diffline before.txt after.txt` | 新增、删除、修改的连续差异块数，以及首处差异在左侧的行号 |
-| [查行数和最长行](tools/linex.md) | `linex notes.txt` | 总行数、空行数和最大行长 |
+| [找出超长行](tools/linex.md) | `linex --longer-than 120 notes.txt` | 列出严格超过 120 个 Unicode 标量的路径、行号和长度。用 `linex -v notes.txt` 查最长行的位置 |
 | [从日志中找失败请求](tools/logx.md) | `logx --contains refused app.log` | 可持续跟踪。算[各服务的 503 占比](tools/logx.md#各服务有多少请求返回-503)时，先移除只保留失败请求的筛选 |
 | [检查 JSON 配置里的字段](tools/jsoncheck.md) | `jsoncheck --get /name config.json` | 指定位置的 JSON 值。校验整份文件可省略 `--get /name` |
 | [检查配置文件中有哪些键](tools/kvx.md) | `kvx inspect app.env` | 键名、数量和重复项。部署前可按模板检查 |

@@ -112,11 +112,11 @@ public partial class CliTests
 
         CliResult version = Run("man", "-V");
         Assert.Equal(ExitCodes.Ok, version.Exit);
-        Assert.Equal("linex 0.7.2\n", version.StdOut);
+        Assert.Equal("linex 0.8.0\n", version.StdOut);
 
         CliResult rootVersion = Run("--version", "completion", "bash");
         Assert.Equal(ExitCodes.Ok, rootVersion.Exit);
-        Assert.Equal("linex 0.7.2\n", rootVersion.StdOut);
+        Assert.Equal("linex 0.8.0\n", rootVersion.StdOut);
     }
 
     [Fact]
