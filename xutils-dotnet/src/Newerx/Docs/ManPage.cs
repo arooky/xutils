@@ -2,7 +2,7 @@ namespace Newerx;
 internal static class ManPage
 {
  internal const string Text=$"""
-.TH NEWERX 1 "2026-11-24" "newerx {JsonOut.ToolVersion}" "用户手册"
+.TH NEWERX 1 "2026-12-29" "newerx {JsonOut.ToolVersion}" "用户手册"
 .mso zh.tmac
 .SH 名称
 newerx \- 比较两个路径谁更新
@@ -16,11 +16,15 @@ newerx \- 比较两个路径谁更新
 .br
 不读内容或标准输入。
 .br
-第一路径严格更新返回0；
+第一项更新且时间差超过容差时返回 0。
 .br
-否则返回1，
+第二项更新、相等或处于容差内时返回 1。
 .br
-结果区分first、second、equal。
+只有这两种退出码表示比较完成，结果区分 first、second、equal。
+.br
+路径缺失返回 4，无权读取返回 5。检查失败时不要跳过构建或盲目执行。
+.br
+首次构建由调用方先确认输入存在、产物路径正确且尚未生成。
 .br
 单独减号是普通路径；
 .br

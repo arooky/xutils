@@ -176,7 +176,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.5.4\n", r.StdOut);
+        Assert.Equal("newerx 0.5.5\n", r.StdOut);
     }
 
     [Theory]
@@ -203,8 +203,11 @@ public partial class CliTests
     {
         CliResult r=Run("-h");
         Assert.Equal(0,r.Exit);
-        Assert.Contains("严格更新返回0",r.StdOut);
-        Assert.Contains("返回1",r.StdOut);
+        Assert.Contains("0  第一项比第二项新",r.StdOut);
+        Assert.Contains("1  第二项更新、时间相等或差值在容差内（含边界）",r.StdOut);
+        Assert.Contains("路径缺失返回 4，无权读取返回 5",r.StdOut);
+        Assert.Contains("首次构建",r.StdOut);
+        Assert.DoesNotContain("否则返回 1",r.StdOut);
         Assert.DoesNotContain("退出码:",r.StdOut);
         Assert.DoesNotContain("envelope",r.StdOut);
         Assert.Contains("权限",Run("--man").StdOut);
@@ -235,7 +238,7 @@ public partial class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.4", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.5", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -530,7 +533,7 @@ public partial class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.5.4", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.5", env.GetProperty("version").GetString());
     }
 
     [Fact]

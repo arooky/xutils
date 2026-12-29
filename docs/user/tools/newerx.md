@@ -11,8 +11,51 @@ newerx input.txt output.txt
 | `newer first` | 0 | 输入更新时间更晚，可以触发构建 |
 | `newer second` | 1 | 产物更新时间更晚 |
 | 两边时间相同或相差在容差内 | 1 | 没有证据表明输入更新 |
+| 路径缺失，包括首次构建时产物尚未生成 | 4 | 先确认输入存在、输出位置正确，再决定是否首次构建 |
+| 无权读取元数据或枚举递归目录 | 5 | 检查访问权限，不能据此跳过构建 |
 
 交换两条路径再运行 `newerx --json output.txt input.txt`，可以观察第二个文件更新时的结果。若两个文件系统的时间精度不同，可加 `--tolerance 1s`，将相差不超过一秒的时间视为相同。
+
+例如输入恰好晚一秒，`--tolerance 1s` 返回 1。JSON 的 `result.newer` 和 `error.code` 都是 `equal`。若路径缺失，`result` 则为 `null`，错误码为 `not_found`。两种情况下 `ok` 都是 `false`，只看这个字段无法决定是否重建。
+
+## 在构建脚本里处理退出码
+
+下面只打印决定，不运行构建。只有退出码 1 表示比较完成且输入没有更新。其他非零值均应停止，保留工具给出的诊断和退出码。
+
+在 Bash 中用括号将 `exit` 限制在本次判断内。
+
+```bash
+(
+  if newerx -q input.txt output.txt; then
+    echo "触发构建"
+  else
+    code=$?
+    if [ "$code" -eq 1 ]; then
+      echo "无需重建"
+    else
+      echo "检查失败，退出码 $code" >&2
+      exit "$code"
+    fi
+  fi
+)
+```
+
+在 PowerShell 7 中将下面内容另存为新脚本再运行。脚本自行处理原生命令的退出码，找不到程序时直接停止。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+newerx -q input.txt output.txt
+$code = $LASTEXITCODE
+switch ($code) {
+    0 { '触发构建' }
+    1 { '无需重建' }
+    default {
+        [Console]::Error.WriteLine("检查失败，退出码 $code")
+        exit $code
+    }
+}
+```
 
 ## 找出目录树中最新的路径
 

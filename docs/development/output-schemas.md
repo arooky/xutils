@@ -31,7 +31,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认 v1，v2 保留空目录。核对文件大小、计数和严格扫描失败。离线改名候选不代表确定的移动 |
 | [Headx](../schemas/headx-output.schema.json) | 文件头 | 默认 `magic` 和 `text.preview` 为 null。`--preview` 和 `--hex N` 分别控制预览与指定字节数。ZIP 可选诊断核对目录状态、原因和读取上限 |
 | [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
-| [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
+| [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 先确认比较完成，再读 `newer`。较旧与相等均可返回 1，缺失和无权读取分别返回 4 和 5 |
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
 | [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | `result.status` 说明本次结果，`reachable` 仅在 TCP 连通或 UDP 收到应答时为真。坏行在探测前整体拒绝 |
 | [Proctree](../schemas/proctree-output.schema.json) | 默认精简进程树与显式完整视图 | `--full` 返回旧版完整字段。`target_truncated` 表示祖先视图中的目标超出深度。诊断区分未请求、不可读、空值与正常值 |

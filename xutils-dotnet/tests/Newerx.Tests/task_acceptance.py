@@ -21,7 +21,12 @@ run('任务1源比产物新',[first,second],0,lambda o,e:'first' in o and first 
 run('任务1第二更新',[second,first],1,lambda o,e:'second' in o and not e)
 run('安静输出',[first,second,'-q'],0,lambda o,e:o.replace('\r\n','\n')=='first\n' and not e)
 run('详细输出',['-v',first,second],0,lambda o,e:'first_ticks' in o and not e)
-run('容差内',['--json','--tolerance','30s',first,second],1,lambda o,e:json.loads(o)['result']['newer']=='equal' and not e)
+def equal_comparison(out,err):
+ report=json.loads(out)
+ return not err and report['ok'] is False and report['result']['newer']=='equal' and report['error']['code']=='equal'
+run('两项时间相同',['--json','wat','right.txt'],1,equal_comparison)
+run('容差内',['--json','--tolerance','31s',first,second],1,equal_comparison)
+run('恰在容差边界',['--json','--tolerance','30s',first,second],1,equal_comparison)
 run('容差外',['--json','--tolerance','29s',first,second],0,lambda o,e:json.loads(o)['result']['newer']=='first' and not e)
 run('负容差',['--json','--tolerance','-1s',first,second],3,lambda o,e:json.loads(o)['error']['code']=='invalid_duration' and not e)
 run('负附加容差',['--json','--tolerance=-1s',first,second],3,lambda o,e:json.loads(o)['error']['code']=='invalid_duration')
@@ -32,6 +37,7 @@ run('任务2默认仅根',['--json','left','right'],1,lambda o,e:json.loads(o)['
 run('任务2递归后代',['--json','--recursive','left','right'],0,lambda o,e:json.loads(o)['result']['newer']=='first' and json.loads(o)['result']['first_evidence_path']==str(root/'left/sub/fresh'))
 run('递归文件不允许',['--json','--recursive',first,second],3,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='invalid_path')
 run('缺失错误无赢家',['--json',first,'不存在中文'],4,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='not_found')
+run('输入缺失也不触发构建',['--json','不存在中文',second],4,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='not_found')
 run('空路径',['--json','',second],3,lambda o,e:json.loads(o)['error']['code']=='invalid_path')
 for args in [[],[first],[first,second,first],['--completion'],['--man','--json'],['--completion','bash',first,second]]:run('用法拒绝-'+repr(args),args,2)
 for option in ['--json=wat','--verbose=wat','-qwat','-vwat','-vq=wat','-vv=wat']:run('不泄漏位置-'+option,[option,'right.txt'],2,lambda o,e:'first_mtime' not in o)
@@ -63,6 +69,7 @@ run('帮助文件JSON示例',['--json','source.txt','build.txt'],0,lambda o,e:js
 run('帮助目录示例',['src','build'],1,lambda o,e:'equal' in o and not e)
 run('手册JSON示例',['--json','src','build'],1)
 run('帮助语言',['-h'],0,lambda o,e:'比较两个路径' in o and '查看版本' in o and 'envelope' not in o and '退出码:' not in o and not e)
+run('帮助明确检查失败',['--help'],0,lambda o,e:all(t in o for t in ('检查失败','首次构建','路径缺失返回 4','无权读取返回 5','含边界')) and not e)
 # stdout管道和二进制重定向文件逐字比较，路径含非BMP，不能用屏幕API替代。
 r=run('中文非BMP精确管道',[first,second],0,lambda o,e:first in o and second in o and not e)
 with (root/'结果.bin').open('wb') as out,(root/'诊断.bin').open('wb') as err:child=subprocess.run([str(exe),first,second],stdout=out,stderr=err,cwd=root,env=env,timeout=8)

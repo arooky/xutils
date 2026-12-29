@@ -14,7 +14,7 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：newerx [options] &lt;first&gt; &lt;second&gt;）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          用自己的源文件和构建结果替换下列文件。第一个更新时返回 0，否则返回 1。
+          源文件在前，构建产物在后。只有成功比较后才能判断是否需要重建。
           newerx source.txt build.txt
           newerx --json source.txt build.txt
           newerx --tolerance 1s source.txt build.txt
@@ -53,7 +53,7 @@ internal static class RootCommand
 
         var toleranceOption = new Option<string?>("--tolerance")
         {
-            Description = "把指定时间差以内视为相同，如 500ms、1s、1m30s",
+            Description = "时间差小于或等于指定时长视为相同，如 500ms、1s、1m30s",
             HelpName = "duration",
         };
         var recursiveOption = new Option<bool>("--recursive")

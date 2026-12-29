@@ -7,7 +7,7 @@
 | [找到刚才保存的文件](tools/recentx.md) | `recentx --top 5 .` | 最近修改的五个文件。时间列用 UTC，输入日期或时分按本地时间解释 |
 | [找到最大的文件](tools/sizex.md) | `sizex --top-files 3 .` | 默认按逻辑长度排名。按磁盘分配空间排名时加 `--allocated --top-by allocated` |
 | [列出空文件](tools/emptyx.md) | `emptyx --kind file .` | 默认显示类型和路径。只列路径加 `-q`，用 NUL 分隔加 `-0` |
-| [判断是否需要重新生成产物](tools/newerx.md) | `newerx input.txt output.txt` | 输入文件更新时返回 0。只比较时间 |
+| [判断是否需要重新生成产物](tools/newerx.md) | `newerx input.txt output.txt` | 只比时间。输入严格更新返回 0，未更新返回 1。缺失返回 4，无权读取返回 5，先查失败原因 |
 | [等待下一次保存](tools/watchfile.md) | `watchfile . --once --timeout 8s` | 观察第一批变化。收到溢出警告时应重新核对目录 |
 | [整理包含 `..` 的路径](tools/pathx.md) | `pathx normalize draft/../report.csv` | 只整理字符串。查实际位置用 `resolve`，判断是否为同一文件对象用 `same --physical` |
 | [核对下载文件](tools/hashx.md) | `hashx verify --root . SHA256SUMS` | 使用可信清单，逐项核对。比较两份本地文件用 `hashx compare before.txt copy.txt` |
