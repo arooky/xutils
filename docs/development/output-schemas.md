@@ -6,6 +6,8 @@
 python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 ```
 
+若在读取实物输出前就报 `rpds.rpds` 导入失败，先用执行校验的同一个解释器运行 `python -B -c "import sys, rpds.rpds; print(sys.executable, rpds.rpds.__file__)"`。检查私有依赖目录中的扩展是否匹配解释器版本与架构。例如 Windows x64 的 `rpds.cp315-win_amd64.pyd` 需要对应的 CPython 3.15。切换解释器时也要检查 `PYTHONPATH`，避免继续加载另一版本的依赖。
+
 | 生产者 | 读取方式 | 判断要点 |
 |---|---|---|
 | [Runx](../schemas/runx-output.schema.json) | 执行、show、output、compare 各一个对象 | 预演没有执行时间和退出码。运行失败时可能仍有完整结果。环境和尾段在未请求时省略。磁盘记录另受记录格式约束。工作目录等上下文须显式请求 |
