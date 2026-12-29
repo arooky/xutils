@@ -15,6 +15,8 @@ internal static class ManPage
         .br
         .B gitrecent \-\-man
         .SH DESCRIPTION
+        \-h 给出常用示例和暂存内容风险，\-\-help 列出完整选项和退出码。
+        .br
         只读查询一个Git工作树；省略repo时使用当前目录。也接受工作树子目录。
         .br
         单独一个位置参数是repo；当前仓库按文件筛选须写gitrecent \-\- README.md。
@@ -87,6 +89,7 @@ internal static class ManPage
         .BI \-\-staged\-content " 路径"
         将索引中一个普通文件的原始字节写到管道或文件，不转码，不加换行。直接输出到终端退出2。
         路径相对仓库根，区分大小写，通配符按字面处理。与选项同名时写成 \-\-staged\-content=文件名。
+        只有退出 0 时才可将零字节视为空文件。添加意向返回 4，无法确认索引记录格式返回 1。
         仅能配合 \-\-repo 目录、\-\-no\-color 使用。
         .br
         首次提交前也可用，无需工作树文件。空文件成功，路径缺失、只有添加意向或本地对象不存在返回4。

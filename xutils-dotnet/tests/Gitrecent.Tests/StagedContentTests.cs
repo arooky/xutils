@@ -85,7 +85,13 @@ public class StagedProtocolTests
         string id = new('a', 64);
         string record = $"100755 {id} 0\t名字\t\n\0  ctime: 0:0\n  mtime: 0:0\n  dev: 0\tino: 0\n  uid: 0\tgid: 0\n  size: 0\tflags: 40004000\n";
         Assert.Equal(id, StagedEntry.ObjectId(record, "名字\t\n"));
+        var intent = record.Replace("40004000", "20004000");
+        Assert.Equal(4, Assert.Throws<GitrecentException>(() => StagedEntry.ObjectId(intent, "名字\t\n")).ExitCode);
+        Assert.Empty(StagedEntry.Blob(System.Text.Encoding.ASCII.GetBytes($"{id} blob 0\n\n"), id).ToArray());
         foreach (string malformed in new[] { record + record, record[..^1], record.Replace("flags:", "unknown:"),
+            record.Replace("size: 0", "size: 0\tunknown: 0"), record.Replace("size: 0", "size: 4294967296"),
+            record.Replace("ctime: 0:0", "ctime: missing"), record.Replace("ino:", "id:"),
+            record.Replace("gid: 0", "gid: 0\0"), record.Replace("40004000", "0\0"),
             record.Replace(id, "HEAD"), record.Replace("40004000", "invalid"), record.Replace("0\t名字", "4\t名字") })
             Assert.Equal(1, Assert.Throws<GitrecentException>(() => StagedEntry.ObjectId(malformed, "名字\t\n")).ExitCode);
         foreach (string bad in new[] { $"{id} blob 1\n", $"{id} blob 3\nabc", $"{id} blob 1\nab\n", $"other blob 0\n\n" })

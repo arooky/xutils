@@ -46,6 +46,12 @@ public static class Program
 
     internal static int Run(string[] args)
     {
+        // 只识别根级简写，保留 -- 后的文件名和响应文件原有解析规则。
+        if (args is ["-h"] or ["-h", "--no-color"] or ["--no-color", "-h"])
+        {
+            Console.WriteLine(HelpText.Short);
+            return ExitCodes.Ok;
+        }
         int separator = Array.IndexOf(args, "--");
         string[] cliArgs = separator >= 0 ? args[..separator] : args;
         string[] dashPaths = separator >= 0 ? args[(separator + 1)..] : [];

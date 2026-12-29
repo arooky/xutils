@@ -1,8 +1,14 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.12.1 · 技术栈：C#/.NET · 修订：2026-12-27。
+> 版本：v0.13.0 · 技术栈：C#/.NET · 修订：2026-12-29。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.13.0 短帮助和暂存内容边界
+
+本机 ripgrep 15.2.0 的 `-h` 和 `--help` 分别输出 135 行和 1,621 行。沿用短版和完整参考的分工。为了能在一屏内看完，根命令 `-h` 只保留用途、两条可运行命令、路径和内容的区别、风险与深入入口。单独附带 `--no-color` 时顺序不限。其他组合走原有解析，`--` 后的 `-h` 仍是路径。`--help` 保留所有选项与示例，和 `--man` 共用退出码表。把文件名误写成仓库目录时，诊断给出 `--` 筛选示例。`--repo` 明确要求目录。
+
+暂存一行后把工作树改成三行，按清单读当前文件应得三行，按 `--staged-content` 读索引应得一行。内容必须先验上游成功，不能把零字节当作成功凭据。Windows 和 Linux 对照中，真正的空文件和 `git add -N` 占位项可以指向同一个空对象，`git show :文件` 也无法区分。仍按下节的一次 `ls-files` 读取核定意向位。旧解析只检查行首和末尾的 `flags`，插入未知列也会放行。现在按顺序校验五行调试记录的字段、分隔符、十进制数和十六进制标志。未知格式退出 1，不取对象。占位项退出 4，真正的空文件退出 0。三种情况都没有内容输出。
 
 ## v0.12.1 响应文件路径与展开限制
 
@@ -114,7 +120,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.12.1`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.13.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -134,7 +140,7 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 | `-q, --quiet` | 只输出结果本身：仅文件排行 `count<TAB>path`，无表头 |
 | `-v, --verbose` | 详细模式：提交行用完整 sha、完整 ISO 时间、`Name <email>`，并在每条提交下列出文件 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `-h` / `--help` / `-V, --version` | 短帮助 / 完整帮助 / 版本 |
 | `--completion <bash\|zsh\|pwsh>` / `--man` | 单独生成补全脚本 / 完整手册，不查询仓库 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
@@ -358,7 +364,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -414,7 +420,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -545,7 +551,7 @@ I/O / 用法失败（未形成摘要）：
 - ❌ 不做三点范围、省略端点、多组范围，历史模式不把范围当成日期窗口或两棵树的净 diff
 - ❌ 不自写 revision 语法解释器；端点只交给官方 `rev-parse --verify`
 - ❌ 超限不返回截断结果来冒充完整摘要；不为凑满 `--limit` 在扩展名过滤后再查一次 git
-- 不做 man / completion 子命令；0.7以平坦 `--man` / `--completion` 生成工件，`--help` 提供11例，完整退出码表在手册。
+- 使用 `--man` 和 `--completion` 生成手册和补全，`--help` 和手册均列出退出码。
 
 ## 7. 依赖评估
 
@@ -568,7 +574,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.12.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.13.0`。
 
 ## 9. 实现与测试要点
 

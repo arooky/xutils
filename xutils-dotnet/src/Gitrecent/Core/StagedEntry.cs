@@ -38,19 +38,42 @@ internal static class StagedEntry
         if (fields[0] is not ("100644" or "100755")) throw BadRecord();
 
         // --debug 没有稳定格式，遇到未知布局或多条记录一律拒绝。
-        string[] lines = record[(nul + 1)..].Split('\n');
-        if (lines.Length != 6 || lines[5] != "" || !lines[0].StartsWith("  ctime:", StringComparison.Ordinal)
-            || !lines[1].StartsWith("  mtime:", StringComparison.Ordinal)
-            || !lines[2].StartsWith("  dev:", StringComparison.Ordinal)
-            || !lines[3].StartsWith("  uid:", StringComparison.Ordinal)
-            || !lines[4].StartsWith("  size:", StringComparison.Ordinal)) throw BadRecord();
-        const string marker = "\tflags: ";
-        int offset = lines[4].IndexOf(marker, StringComparison.Ordinal);
-        if (offset < 0 || !uint.TryParse(lines[4].AsSpan(offset + marker.Length),
-            NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint flags)) throw BadRecord();
+        uint flags = ReadFlags(record.AsSpan(nul + 1));
         const uint IntentToAdd = 0x20000000;
         if ((flags & IntentToAdd) != 0) throw Missing("该路径只有添加意向，请先暂存文件内容。");
         return fields[1];
+    }
+
+    private static uint ReadFlags(ReadOnlySpan<char> debug)
+    {
+        // 不能跳过未知列再搜索 flags，否则将来布局变化可能把占位项当成已暂存的空文件。
+        ReadNumber(ref debug, "  ctime: ");
+        ReadNumber(ref debug, ":");
+        ReadNumber(ref debug, "\n  mtime: ");
+        ReadNumber(ref debug, ":");
+        ReadNumber(ref debug, "\n  dev: ");
+        ReadNumber(ref debug, "\tino: ");
+        ReadNumber(ref debug, "\n  uid: ");
+        ReadNumber(ref debug, "\tgid: ");
+        ReadNumber(ref debug, "\n  size: ");
+        const string marker = "\tflags: ";
+        if (!debug.StartsWith(marker, StringComparison.Ordinal) || debug[^1] != '\n') throw BadRecord();
+        ReadOnlySpan<char> hex = debug[marker.Length..^1];
+        if (hex.Length is < 1 or > 8 || hex.ContainsAnyExcept("0123456789abcdefABCDEF")
+            || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out uint flags))
+            throw BadRecord();
+        return flags;
+    }
+
+    private static void ReadNumber(ref ReadOnlySpan<char> text, string prefix)
+    {
+        if (!text.StartsWith(prefix, StringComparison.Ordinal)) throw BadRecord();
+        text = text[prefix.Length..];
+        int n = 0;
+        while (n < text.Length && char.IsAsciiDigit(text[n])) n++;
+        if (n is < 1 or > 10 || !uint.TryParse(text[..n], NumberStyles.None, CultureInfo.InvariantCulture, out _))
+            throw BadRecord();
+        text = text[n..];
     }
 
     internal static ReadOnlyMemory<byte> Blob(ReadOnlyMemory<byte> response, string oid)
@@ -69,6 +92,7 @@ internal static class StagedEntry
     }
 
     private static GitrecentException Invalid(string message) => new("invalid_path", message, ExitCodes.InvalidInput);
-    private static GitrecentException Missing(string message) => new("not_found", message, ExitCodes.NotFound);
+    private static GitrecentException Missing(string message)
+        => new("not_found", message, ExitCodes.NotFound) { HasGuidance = true };
     private static GitrecentException BadRecord() => GitrecentException.GitFailed("无法确认唯一的索引记录或完整的对象内容。");
 }

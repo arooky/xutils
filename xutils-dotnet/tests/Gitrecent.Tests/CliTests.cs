@@ -361,7 +361,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.12.1\n", r.StdOut);
+        Assert.Equal("gitrecent 0.13.0\n", r.StdOut);
     }
 
     [Theory]
@@ -393,7 +393,7 @@ public partial class CliTests
     }
 
     [Fact]
-    public void Help_ExplainsTasksAndPaths_ManualOwnsErrorReference()
+    public void Help_ExplainsTasksAndPaths_WithExitReference()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
@@ -406,7 +406,7 @@ public partial class CliTests
         Assert.Contains("Git 仓库", r.StdOut);
         Assert.Contains("查看版本", r.StdOut);
         Assert.DoesNotContain("envelope", r.StdOut);
-        Assert.DoesNotContain("退出码:", r.StdOut);
+        Assert.Contains(HelpText.ExitCodeTable.ReplaceLineEndings("\n"), r.StdOut);
         Assert.DoesNotContain("Show help", r.StdOut);
         CliResult man = Run("--man");
         Assert.Equal(0, man.Exit);
@@ -442,7 +442,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.12.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.13.0", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));
@@ -804,6 +804,31 @@ public partial class CliTests
     }
 
     [Fact]
+    public void ShortHelp_ExamplesAndLiteralHelpPath()
+    {
+        CliResult help = Run("-h");
+        Assert.Equal(0, help.Exit);
+        Assert.Empty(help.StdErr);
+        Assert.Equal(help, Run("-h", "--no-color"));
+        Assert.Equal(help, Run("--no-color", "-h"));
+        Assert.Equal(Run("--help"), Run("-h", "--help"));
+        Assert.Contains("gitrecent --help", help.StdOut);
+        Assert.Contains("磁盘内容", help.StdOut);
+        Assert.DoesNotContain('\u001b', help.StdOut);
+        string[] lines = help.StdOut.TrimEnd().Split('\n');
+        Assert.InRange(lines.Length, 1, 24);
+        Assert.All(lines, line => Assert.InRange(line.Sum(c => c < 128 ? 1 : 2), 0, 58));
+        Assert.Contains("  gitrecent", lines);
+        Assert.Contains("  gitrecent --limit 5 -- README.md", lines);
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "one\n", "readme");
+        repo.Commit("other", "two\n", "other");
+        Assert.Contains("commits    2", RunInCwd(repo.Root).StdOut);
+        Assert.Contains("commits    1", RunInCwd(repo.Root, "--limit", "5", "--", "README.md").StdOut);
+        Assert.Contains("commits    0", RunInCwd(repo.Root, "--", "-h").StdOut);
+    }
+
+    [Fact]
     public void SingleFilePositional_StillRepoNotPathspec()
     {
         using var repo = new TempRepo();
@@ -811,6 +836,17 @@ public partial class CliTests
         CliResult r = RunInCwd(repo.Root, "keep.txt");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Contains("not a directory", r.StdErr);
+        Assert.Contains("gitrecent -- README.md", r.StdErr);
+        CliResult json = RunInCwd(repo.Root, "keep.txt", "--json");
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        Assert.Empty(json.StdErr);
+        JsonElement error = Envelope(json.StdOut).GetProperty("error");
+        Assert.Equal("not_a_directory", error.GetProperty("code").GetString());
+        Assert.Contains("gitrecent -- README.md", error.GetProperty("message").GetString());
+        CliResult staged = RunInCwd(repo.Root, "--repo", "keep.txt", "--staged-content", "readme");
+        Assert.Equal(ExitCodes.InvalidInput, staged.Exit);
+        Assert.Contains("--repo 需要仓库目录", staged.StdErr);
+        Assert.DoesNotContain("gitrecent -- README.md", staged.StdErr);
     }
 
     [Fact]

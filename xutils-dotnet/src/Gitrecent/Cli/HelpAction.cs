@@ -43,6 +43,8 @@ internal sealed class GitrecentHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.ExitCodeTable);
         return ExitCodes.Ok;
     }
 }

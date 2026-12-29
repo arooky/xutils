@@ -122,7 +122,7 @@ internal static class CommandRuntime
         string? directory = parsed.GetValue(query.ContentRepo);
         if (directory is not null && string.IsNullOrWhiteSpace(directory))
             throw GitrecentException.InvalidPath(directory);
-        string repo = ResolveRepo(directory);
+        string repo = ResolveRepo(directory, contentRepo: true);
         ReadOnlyMemory<byte> bytes = GitProcess.StagedContent(repo, path);
         GitProcess.ThrowIfInterrupted();
         RawOutput.Write(bytes.Span);
@@ -203,7 +203,7 @@ internal static class CommandRuntime
         return merged;
     }
 
-    private static string ResolveRepo(string? repo)
+    private static string ResolveRepo(string? repo, bool contentRepo = false)
     {
         if (repo is not null && repo != "-" && repo.StartsWith('-'))
         {
@@ -244,7 +244,7 @@ internal static class CommandRuntime
             FileAttributes attributes = File.GetAttributes(full);
             if ((attributes & FileAttributes.Directory) == 0 || !Directory.Exists(full))
             {
-                throw GitrecentException.NotADirectory(full);
+                throw GitrecentException.NotADirectory(full, contentRepo);
             }
         }
         catch (GitrecentException)
@@ -318,6 +318,7 @@ internal static class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            if (e.HasGuidance) return e.ExitCode;
             Console.Error.WriteLine(e.ExitCode switch
             {
                 ExitCodes.Usage => "用 gitrecent --help 查看仓库、路径和时间筛选用法。",

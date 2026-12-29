@@ -1,13 +1,13 @@
 # 用 gitrecent 查看近期提交和未提交的改动
 
-在已有提交的 Git 仓库根目录执行。先看最近五次提交，再缩小到某个文件。
+在已有提交的 Git 仓库根目录执行。先看最近的提交，再只看触及 `README.md` 的最近五次提交。
 
 ```sh
-gitrecent --limit 5
+gitrecent
 gitrecent --limit 5 -- README.md
 ```
 
-上方的 `commits`、`authors` 和 `files` 分别汇总提交、作者和文件数量，下面列出提交明细。符合条件的提交不足五条时，只列已有记录。
+上方的 `commits`、`authors` 和 `files` 分别汇总提交、作者和文件数量，下面列出提交明细。默认最多显示十条。第一个位置参数是仓库目录，筛选文件要放在 `--` 后。没有匹配也会成功。用 `gitrecent -h` 速查这两种写法，`gitrecent --help` 查看完整选项和退出码。
 
 **按文件筛选时请保留 `--`。** 第一个位置参数是仓库目录。第二条里的 `README.md` 写在 `--` 后，才表示文件路径。只想追溯某一行时，用 [gitwhy](gitwhy.md)。
 
@@ -43,14 +43,19 @@ gitrecent --untracked --files-only --existing -0
 
 ## 读取即将提交的文件内容
 
-在 Bash 中，假设索引里已有 `README.md`，下面两条命令分别统计暂存行数、保存暂存区中的文件内容。重定向会创建或覆盖 `staged.bin`。
+假设索引里已有 `README.md`。在 Bash 中先把原始字节写入本次创建的私有文件，成功后再统计 LF 的个数。原文可能含敏感信息，示例结束时删除该临时文件。
 
 ```bash
-(set -o pipefail; gitrecent --staged-content README.md | wc -l)
-gitrecent --staged-content README.md > staged.bin
+(
+  staged=$(mktemp) || exit 1
+  trap 'rm -f -- "$staged"' EXIT
+  gitrecent --staged-content README.md > "$staged" && wc -l < "$staged"
+)
 ```
 
-如果暂存了以 LF 结束的一行，随后把工作树文件改成三行，第一条仍输出 1。第二条保留暂存时的原始字节，包括 CRLF、NUL 和非 UTF-8 数据，不额外加换行。只向管道或文件输出，直接写终端会退出 2。请检查退出码再用输出文件，空文件也会成功。
+暂存了以 LF 结束的一行后把工作树改成三行，上例仍输出 1。用 `--staged --files-only` 列出路径再读磁盘会读到三行。用 `linex` 等工具检查同一份内容，见[只检查准备提交的内容](../task-chains.md#只检查准备提交的内容)。
+
+`--staged-content` 保留 CRLF、NUL 和非 UTF-8 数据，不额外加换行。只向管道或文件输出，直接写终端会退出 2。真正的空文件成功返回零字节。无法识别 Git 索引记录格式时退出 1，也没有内容输出。请始终先检查退出码。
 
 路径始终从仓库根算起，大小写要完全一致。可用 `gitrecent --repo 项目 --staged-content 'src/中 文.cs' > staged.bin`，也可在子目录执行。一次只读一个文件，不展开通配符。与选项同名时用 `--staged-content=--help`。不要和其他查询、清单或 JSON 混用。首次提交前、文件改名后或从工作树删除后都能按索引中的现名读取。
 

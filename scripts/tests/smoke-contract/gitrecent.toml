@@ -1,10 +1,17 @@
 old = '0.7.0'
-version = "0.12.1"
+version = "0.13.0"
 occurrences = 5
 
 [[edit]]
 at = 225
 text = '''
+        Invoke-Case -Name '短帮助区分路径与暂存内容' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('-h', '--no-color') `
+            -Validate { param($r)
+                $r.StdOut.Contains('gitrecent --limit 5 -- README.md') -and $r.StdOut.Contains('gitrecent --help') -and
+                    $r.StdOut.Contains('磁盘内容') -and $r.StdErr.Length -eq 0
+            }
+
         Invoke-Case -Name '--files-only --existing -0 按扩展名导出' -Exe $Gitrecent -Expect 0 -UseArgumentList `
             -CliArgs @('--files-only', '--existing', '-0', '--extensions', 'cs', $gitrecentRepo) `
             -Validate { param($r)

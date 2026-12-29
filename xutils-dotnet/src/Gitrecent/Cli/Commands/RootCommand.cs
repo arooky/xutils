@@ -245,7 +245,7 @@ internal static class RootCommand
         root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Description = "查看用法和示例";
+        helpOption.Description = "用 -h 快速查阅，--help 查看完整选项、示例和退出码";
         helpOption.Action = new GitrecentHelpAction();
 
         QueryOptions attachedQuery = query;

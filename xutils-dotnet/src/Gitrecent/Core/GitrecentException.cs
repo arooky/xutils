@@ -9,6 +9,9 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     /// <summary>对应的进程退出码（conventions §2）。</summary>
     public int ExitCode { get; } = exitCode;
 
+    // 错误已指向可行的下一步，不要再建议用户检查无关的仓库或 PATH。
+    public bool HasGuidance { get; init; }
+
     public static GitrecentException Usage(string message)
         => new("usage", message, ExitCodes.Usage);
 
@@ -39,8 +42,11 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException DaysAndSince()
         => new("usage", "--days and --since cannot be used together", ExitCodes.Usage);
 
-    public static GitrecentException NotADirectory(string path)
-        => new("not_a_directory", $"not a directory: '{path}'", ExitCodes.InvalidInput);
+    public static GitrecentException NotADirectory(string path, bool contentRepo)
+        => new("not_a_directory", $"not a directory: '{path}' " + (contentRepo
+            ? "--repo 需要仓库目录，文件名请放在 --staged-content 后。"
+            : "第一个位置参数应是仓库目录。按文件筛选请把文件名放在 -- 后，例如 gitrecent -- README.md。"),
+            ExitCodes.InvalidInput) { HasGuidance = true };
 
     public static GitrecentException InvalidPath(string path)
         => new("invalid_path", $"invalid repository path: '{path}'", ExitCodes.InvalidInput);
