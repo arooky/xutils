@@ -11,6 +11,20 @@ spec.loader.exec_module(daily)
 
 
 class HelpTests(unittest.TestCase):
+    def test_short_help(self):
+        good = ('jsoncheck  检查文件\n  jsoncheck config.json\n  jsoncheck --get /name config.json\n'
+                '空行报错，留意敏感内容。详见 jsoncheck --help\n')
+        full = '完整选项与退出码'
+        check = daily.inspect_short
+        self.assertFalse(check('jsoncheck', good + '中' * 30, full))
+        for bad in (good + '中' * 31, good + '\n' * 20, good.replace('敏感', ''),
+                    good.replace('--get', '--getx'), good.replace('jsoncheck --help', '--help'),
+                    good.replace('检查文件', 'check')):
+            with self.subTest(bad=bad):
+                self.assertTrue(check('jsoncheck', bad, full))
+        self.assertTrue(check('jsoncheck', good, good))
+        self.assertTrue(check('jsoncheck', good, '选项'))
+
     def sample(self, line, example='headx demo.zip', title='文件类型', limit=4):
         return daily.inspect_help('headx', f'{title}\n\n  {line}\n  -h, --help\n', example, limit)
 

@@ -15,6 +15,13 @@ ENGLISH_HEADING = re.compile(
     r'^\s*(?:usage|description|options|arguments|positionals|commands|subcommands|examples)'
     r'\s*[:：]', re.I)
 FIXTURE = re.compile(r'(?i)samples[/\\]fixtures(?:[/\\]|$)')
+SHORT_HELP = {
+    # 与对照表的首例一起覆盖两条命令。这里只核对文本，工具自身的测试负责执行。
+    'logx': ('echo "connection refused" | logx --stats -q -', ('跳过空行', '敏感')),
+    'jsoncheck': ('jsoncheck --get /name config.json', ('空行', '敏感')),
+    'runx': ('runx --dry-run -- runx --version', ('秘密', '子进程失败')),
+    'gitrecent': ('gitrecent --limit 5 -- README.md', ('磁盘内容', '暂存版本', '敏感')),
+}
 
 
 def width(line):
@@ -51,6 +58,25 @@ def inspect_help(tool, text, example, limit):
                 exampleWidth=width(example), maxWidth=max(columns, default=0),
                 rowsToExample={str(n): sum(max(1, (c+n-1)//n) for c in columns[:first])
                                for n in (60, 80, 120)} if first else {}, errors=errors)
+
+
+def inspect_short(tool, text, full):
+    example, risks = SHORT_HELP[tool]
+    lines = text.splitlines()
+    errors = []
+    if not lines or tool not in lines[0] or not CHINESE.search(lines[0]):
+        errors.append('首行缺少命令或中文用途')
+    if len(lines) > 23 or any(width(line) > 60 for line in lines):
+        errors.append('短帮助超过 60 列或 23 行')
+    if example not in {line.strip() for line in lines}:
+        errors.append('短帮助缺少另一条示例')
+    if any(word not in text for word in risks):
+        errors.append('短帮助缺少风险提示')
+    if tool + ' --help' not in text:
+        errors.append('短帮助缺少完整帮助命令')
+    if text.strip() == full.strip() or '退出码' not in full or '选项' not in full:
+        errors.append('完整帮助缺少独立的选项或退出码说明')
+    return errors
 
 
 def probe(program, option, work):
@@ -93,6 +119,9 @@ def run(folder, plan, work, limit):
                 metrics = inspect_help(tool, result['stdout'], example, limit)
                 result['metrics'] = metrics
                 details['errors'].extend(f'{flag} {s}' for s in metrics['errors'])
+        if tool in SHORT_HELP:
+            short, full = (p['stdout'] for p in details['probes'][:2])
+            details['errors'].extend(inspect_short(tool, short, full))
     return reports
 
 
