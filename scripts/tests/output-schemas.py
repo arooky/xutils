@@ -619,6 +619,15 @@ def contract(tool, executable, schemas, cwd):
                           "端口归属必须保留内核换行符之前的进程原名")
             plain = run("--json", "port", port)
             check("diagnostics" not in plain, "默认无诊断")
+            listeners = plain["result"]["listeners"]
+            check(any(item["pid"] == os.getpid() for item in listeners), "回环监听者已确认")
+            # 混合归属保留每条监听证据，未知进程号只能用 null 表达。
+            unknown = {**listeners[0], "pid": None, "name": ""}
+            listeners.append(unknown)
+            plain["result"]["listener_count"] += 1
+            validator.validate(plain)
+            unknown["pid"] = 0
+            reject(plain)
             evidence = run("--json", "--explain", "port", port)
             check(os.getpid() in evidence["diagnostics"]["evidence"]["confirmed_pids"], "归属证据")
             row = run("--json", "--diagnostics", "port", port)

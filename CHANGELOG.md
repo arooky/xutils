@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 使用 TCP 监听者的进程号 | [ownx 0.13.0](#ownx) 的 `-q` 去重并略过未确认项。读取 `listeners[].pid` 时先检查 `null`。 |
 | 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
 | 解析计时报告 | [timex 0.8.0](#timex) 被测命令前必须写 `--`。 |
 | 等待文件删除 | [waitx 0.12.0](#waitx) `--invert file` 只在路径不存在时满足。 |
@@ -324,10 +325,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## ownx
 
-- **[0.12.2](docs/tools/ownx.md#v0122-linux-进程名与文本列)** Linux 下进程名末尾原有的回车或换行会在端口查询的 JSON 中完整保留。文本表使用转义形式，脚本需要原名时请读取 `name`。
+- **[0.13.0](docs/tools/ownx.md#v0130-tcp-监听记录与已确认进程号)** 查询 TCP 监听者时，`-q` 按首次出现的顺序列出已确认的进程号，每个只列一次。普通表与 JSON 保留各条监听记录，未知归属分别显示“未确认”和 `null`。
 
 <details>
-<summary>ownx 的较早版本（6 条）</summary>
+<summary>ownx 的较早版本（7 条）</summary>
+
+- **[0.12.2](docs/tools/ownx.md#v0122-linux-进程名与文本列)** Linux 下进程名末尾原有的回车或换行会在端口查询的 JSON 中完整保留。文本表使用转义形式，脚本需要原名时请读取 `name`。
 
 - **[0.12.1](docs/tools/ownx.md#v0121-linux-端口查询按需查找持有者)** Linux 查询 TCP 或 UDP 端口时，没有匹配项就跳过进程文件描述符扫描。共享同一套接字的多个进程仍会分别列出。
 - **0.12.0** `--explain` 解释占用结论、可见依据和无法归属的记录，文本说明写入标准错误。

@@ -1,5 +1,5 @@
 # ownx 可执行文件 + 可单测的 core/output 静态库。
-set(OWNX_VERSION_VALUE "0.12.2")
+set(OWNX_VERSION_VALUE "0.13.0")
 
 set(OWNX_CORE_SRCS src/core/parse.cpp src/core/maps.cpp)
 if(WIN32)

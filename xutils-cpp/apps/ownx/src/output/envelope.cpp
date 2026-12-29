@@ -16,6 +16,7 @@
 
 #include <cstdlib>
 #include <string>
+#include <unordered_set>
 
 namespace ownx::output {
 namespace {
@@ -300,7 +301,7 @@ nlohmann::json result_json(const QueryResult& report) {
     nlohmann::json listeners = nlohmann::json::array();
     for (const auto& l : report.listeners) {
         listeners.push_back(nlohmann::json{
-            {"pid", l.pid},
+            {"pid", l.pid == 0 ? nlohmann::json(nullptr) : nlohmann::json(l.pid)},
             {"name", l.name},
             {"address", l.address},
             {"family", l.family},
@@ -519,7 +520,11 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     const bool color = with_name && color_on(opts);
 
     auto write_row = [&](std::uint32_t pid, const std::string& name, const std::string& address) {
-        out << pid;
+        if (report.kind == QueryKind::Port && pid == 0) {
+            out << "未确认";
+        } else {
+            out << pid;
+        }
         if (with_name) {
             out << '\t';
             const auto text = core::escape_table_text(name);
@@ -551,8 +556,20 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         }
         return;
     }
+    if (opts.quiet) {
+        std::unordered_set<std::uint32_t> seen;
+        for (const auto& l : report.listeners) {
+            if (l.pid != 0 && seen.insert(l.pid).second) out << l.pid << '\n';
+        }
+        return;
+    }
+    std::size_t unresolved = 0;
     for (const auto& l : report.listeners) {
+        if (l.pid == 0) ++unresolved;
         write_row(l.pid, l.name, l.address);
+    }
+    if (unresolved && !opts.explain) {
+        err << "ownx: 有 " << unresolved << " 条监听记录无法归属\n";
     }
 }
 

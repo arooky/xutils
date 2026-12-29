@@ -8,7 +8,8 @@ inline constexpr std::string_view kHelpDescription = R"(查出本机哪个进程
 示例（假设服务监听 8080，请换成要查的端口）
   ownx 8080
   ownx --json 8080
-默认显示 PID 和进程名。未见监听返回 1，监听不保证连通。权限不足可能只看到部分持有者。)";
+默认显示 PID 和进程名。未见监听返回 1，监听不保证连通。权限不足可能只看到部分持有者。
+TCP 查询的 -q 只列已确认的 PID，每个一次。无法归属的行显示“未确认”，JSON 中 pid 为 null。)";
 
 inline constexpr std::string_view kHelpFooter = R"(ownx <port> 等同于 ownx port <port>，只查 TCP LISTEN。详情见 ownx <子命令> --help。
 PowerShell 示例（创建本机临时 TCP 监听，查询后自动停止）
@@ -37,7 +38,8 @@ Linux / POSIX shell 示例（当前进程用 $$，PowerShell 用 $PID）
 inline constexpr std::string_view kPortHelp = R"(
 只查 TCP LISTEN，不含已建立连接；同一端口同时查询 IPv4/IPv6。
 ownx port <port> 是 ownx <port> 的别名，JSON command 仍为 ownx。
-默认 pid<TAB>name；-q 只印 PID；-v 附 bind 地址。无人监听：1/no_listener。
+默认逐条显示 PID 和进程名，-v 附绑定地址。-q 按首次出现顺序列出已确认的 PID，每个一次。
+部分监听无法归属时显示“未确认”，JSON 中 pid 为 null。全部无法归属返回 5，未见监听返回 1。
 示例（先按根帮助在 PowerShell 中启动 $listener，查询后 Stop）：
   ownx $listener.LocalEndpoint.Port
   ownx --json port $listener.LocalEndpoint.Port

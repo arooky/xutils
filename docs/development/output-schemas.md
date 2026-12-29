@@ -22,7 +22,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Emptyx](../schemas/emptyx-output.schema.json) | 一次扫描 | 文件和目录分别计数 |
 | [Sizex](../schemas/sizex-output.schema.json) | 大小统计 | 路径字节数非负，损坏清单须拒绝 |
 | [Pidofx](../schemas/pidofx-output.schema.json) | 查询进程 | 仅显式诊断增加父进程读取状态，ppid 仍为整数 |
-| [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | 端口查询的命令名沿用 ownx。诊断范围须与查询一致，显式说明中的 PID 只来自已确认的归属 |
+| [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | TCP 监听记录的 PID 为正整数，未确认时为 `null`。诊断范围须与查询一致，显式说明中的 PID 只来自已确认的归属 |
 | [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 本地字面地址可离线检查，记录与显式解析器诊断分开 |
 | [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | 按动作验证。清单只供只读命令使用，备份冲突的 `result` 为 null |
 | [Exitx](../schemas/exitx-output.schema.json) | 数字解释、`last` 和 `run` | 正常退出核对有符号、无符号、十六进制与匹配列表。Unix 信号终止单列信号编号和名称 |

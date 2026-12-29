@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -827,6 +828,23 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     };
     const auto partial = render();
     const auto& proof = partial.at("diagnostics").at("evidence");
+    CHECK(partial["result"]["listener_count"] == 4);
+    REQUIRE(partial["result"]["listeners"].size() == 4);
+    CHECK(partial["result"]["listeners"][3].at("pid").is_null());
+    auto text = [&](bool quiet) {
+        std::ostringstream out, err;
+        RenderOptions options;
+        options.no_color = true;
+        options.quiet = quiet;
+        write_query(out, err, r, options);
+        return std::make_pair(out.str(), err.str());
+    };
+    const auto normal = text(false);
+    CHECK(normal.first == "7\t甲\n7\t甲\n3\t乙\n未确认\t\n");
+    CHECK(normal.second.find("1 条监听记录无法归属") != std::string::npos);
+    const auto quiet = text(true);
+    CHECK(quiet.first == "7\n3\n");
+    CHECK(quiet.second.empty());
     CHECK(proof.at("matches") == 4);
     CHECK(proof.at("unresolved") == 1);
     const auto pids = nlohmann::json::array({3, 7});
@@ -838,6 +856,7 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     r.unattributed_records = 2;
     r.exit_code = 5;
     r.error = ErrorInfo{"permission_denied", "无法解析监听该端口的进程"};
+    CHECK(text(true).first.empty());
     const auto unknown = render();
     CHECK(unknown.at("result").is_null());
     CHECK(unknown["diagnostics"]["observation"] == "unknown");
@@ -845,6 +864,21 @@ TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空�
     CHECK(unknown["diagnostics"]["evidence"]["matches"] == 2);
     CHECK(unknown["diagnostics"]["evidence"]["unresolved"] == 2);
     CHECK(unknown["diagnostics"]["evidence"]["confirmed_pids"] == nlohmann::json::array());
+}
+
+TEST_CASE("TCP 的静默去重不改变 UDP 按地址逐条输出") {
+    using namespace ownx::output;
+    QueryResult r;
+    r.kind = QueryKind::Udp;
+    r.command = "udp";
+    r.udp_holders = {{7, "甲", "udp", "::", "ipv6"}, {7, "甲", "udp", "0.0.0.0", "ipv4"}};
+    r.holder_count = 2;
+    RenderOptions options;
+    options.quiet = true;
+    std::ostringstream out, err;
+    write_query(out, err, r, options);
+    CHECK(out.str() == "7\n7\n");
+    CHECK(err.str().empty());
 }
 
 TEST_CASE("解释资源依据沿用各类记录的统计口径") {
@@ -1051,7 +1085,7 @@ TEST_CASE("本机 bind 后找到监听者退出 0") {
     bool found = false;
     const auto self = current_pid();
     for (const auto& item : j["result"]["listeners"]) {
-        if (item["pid"].get<std::uint32_t>() == self) {
+        if (item.at("pid") == self) {
             found = true;
             CHECK(item["name"].is_string());
             CHECK(item["address"].is_string());
@@ -1353,7 +1387,7 @@ TEST_CASE("Linux fork 后共享监听 socket 的父子 PID 都出现且同 PID �
     int parent_rows = 0;
     int child_rows = 0;
     for (const auto& item : j["result"]["listeners"]) {
-        const auto pid = item["pid"].get<std::uint32_t>();
+        const auto& pid = item.at("pid");
         if (pid == parent_pid) {
             ++parent_rows;
         }
