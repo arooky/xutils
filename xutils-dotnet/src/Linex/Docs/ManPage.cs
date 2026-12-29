@@ -105,6 +105,9 @@ internal static class ManPage
         重定向文本同样分块统计，清单先整份校验。Unix 路径中的 .. 按实际目录解释。
         目录按深度持有祖先句柄；Windows读共享保护目录节点，Unix用自有fd别名枚举。
         Linux需要/proc/self/fd可访问，不可用时不回退到可切换路径。macOS与ARM未实跑。
+        .br
+        Linux 在扩展名筛选前跳过非 UTF\-8 名称，保留其余统计并返回 1。
+        errors 每项以 invalid_encoding 标记所在目录。合法的 U+FFFD 照常统计。
         .SH EXIT STATUS
         .TP
         .B 0

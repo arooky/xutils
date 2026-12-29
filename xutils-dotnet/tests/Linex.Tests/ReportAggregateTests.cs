@@ -83,7 +83,7 @@ public class ReportAggregateTests
 
         using JsonDocument doc = JsonDocument.Parse(JsonOut.Envelope(report));
         JsonElement root = doc.RootElement;
-        Assert.Equal("0.8.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.8.1", root.GetProperty("version").GetString());
         Assert.DoesNotContain("bytes", human, StringComparison.Ordinal);
         JsonElement result = root.GetProperty("result");
         Assert.False(result.TryGetProperty("metrics", out _));

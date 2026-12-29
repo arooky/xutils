@@ -912,6 +912,18 @@ def contract(tool, executable, schemas, cwd):
             reject(limited)
             run("--diagnose", "--json", "one.zip", code=2)
         if tool == "linex":
+            (cwd / "partial").mkdir()
+            (cwd / "partial" / "ok.txt").write_bytes(b"ok\n")
+            (cwd / "partial" / "bad.txt").write_bytes(b"\xff")
+            partial = run("--json", "partial", code=1)
+            errors = partial["result"]["errors"]
+            check(partial["result"]["files"] == 1 and len(errors) == 1, "保留已统计文件和逐项错误")
+            for field in ("path", "code", "message"):
+                broken = deepcopy(partial)
+                del broken["result"]["errors"][0][field]
+                reject(broken)
+            errors[0]["code"] = ""
+            reject(partial)
             text = "\ufeff" + "a" * 65531 + "中\r\n🙂\n"
             stats = run("--json", "--text-metrics", "-", text=text)["result"]
             check(stats["metrics"] == {"bytes": len(text.encode()), "scalars": len(text) - 1, "words": 2}

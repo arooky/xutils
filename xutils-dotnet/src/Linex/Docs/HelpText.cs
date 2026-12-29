@@ -24,6 +24,7 @@ internal static class HelpText
     internal static string Extra => """
         省略路径时统计当前目录；- 读取标准输入，多路径合并统计。
         普通文件和重定向文本分块读取，按 Unicode 标量计算行长。
+        Linux 目录内非 UTF-8 名称会被跳过，保留其余统计并返回 1。
         --files0-from - 读取路径清单，空清单统计零个文件，清单中的 - 是文件名。
         --text-metrics、--histogram、--longer-than 互斥；扩展名只筛目录。
         减号开头或名为man/completion的文件用 ./名称，或放在 -- 后。

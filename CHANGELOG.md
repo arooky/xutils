@@ -227,11 +227,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## linex
 
-- **[0.8.0](docs/tools/linex.md#v080-定位最长行与超长行)** 详细输出和 JSON 增加最长行位置 `longest_at`，空文件不虚构行号。
+- **[0.8.1](docs/tools/linex.md#v081-linux-目录中无法解码的名称)** Linux 上的非 UTF-8 目录项会记为错误，返回 1 并保留可读文件的统计。名称中本来就有 `�` 的文件仍按原名统计。
 
 <details>
-<summary>linex 的较早版本（6 条）</summary>
+<summary>linex 的较早版本（7 条）</summary>
 
+- **[0.8.0](docs/tools/linex.md#v080-定位最长行与超长行)** 详细输出和 JSON 增加最长行位置 `longest_at`，空文件不虚构行号。
 - **[0.7.2](docs/tools/linex.md#v072-批量目录扫描)** 统计大量文件时减少重复分配的内存，并分块写出 JSON。文件明细仍按原顺序排列，编码问题和读取错误仍归到对应文件。
 - **[0.7.1](docs/tools/linex.md#v071-路径去重与分块统计)** 逐块读取文本，跨块统计换行和 Unicode 字符。在 Unix 上，目录链接后的 `..` 不再导致不同文件被合并计数。
 - **0.7.0** `--files0-from` 可读取 NUL 分隔的路径清单，保留特殊文件名并降低大清单的内存占用。标准输入的文本用法不变。

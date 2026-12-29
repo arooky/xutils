@@ -1,6 +1,6 @@
 # linex — 文本行统计器
 
-> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-29
+> 版本：v0.8.1 · 技术栈：C#/.NET · 修订：2026-12-30
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -10,6 +10,14 @@
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 </details>
+
+## v0.8.1 Linux 目录中无法解码的名称
+
+`linex src` 递归统计目录并输出摘要。若 `x�.txt` 中间的 U+FFFD（字节 `EF BF BD`）和只有字节 `FF` 的另一个名称在解码后变成相同的字符串，按路径去重会漏掉一个文件，还可能报告统计完整。
+
+对照 GNU findutils 4.10.0 的 `find . -type f -print0`，NUL 分隔的字节流可以区分两者。Linex 的路径用于打开文件、去重和显示，要求能无损表示为 Unicode。Linux 在已固定的目录中用 `readdir64` 单次读取原始名称，按目录记录长度限定读取范围，严格解码 UTF-8。合法的 U+FFFD 照常处理。只有通过解码的名称才参与后续排序、类型检查和扩展名筛选。Windows 继续使用原生的 Unicode 名称。
+
+每个无法解码的名称跳过一次。文件类型和后缀均不作推断，即使设置了 `--extensions` 也记录错误。文本诊断指出所在目录，JSON 的 `result.errors[]` 以该目录为 `path`，`code` 为 `invalid_encoding`。保留其余统计，返回 1 和 `partial_failure`。如果错误发生在输入的 `--files0-from` 清单本身，仍在扫描前拒绝整份清单并返回 3。
 
 ## v0.8.0 定位最长行与超长行
 
@@ -108,7 +116,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.8.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.8.1`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -143,7 +151,7 @@ linex man                                             # 输出 roff 手册页
 输入来源：
 
 - 给出文件路径：按文件读取；Windows 上路径同时接受 `/` 与 `\`
-- 给出目录：递归展开普通文件。符号链接、junction、其他重解析点，以及 FIFO 等非普通文件**不进入、不当文本、不记入 `errors`**（避免成环，也不把链接目标或管道算进本次展开）
+- 给出目录时递归展开普通文件。Linux 先检查目录项名称，无法按 UTF-8 解码的项记入 `errors`。其余项按类型处理，符号链接、junction、其他重解析点和 FIFO 等非普通文件不进入、不当文本、不记入 `errors`。
 - 显式路径本身是重解析点 → `not_a_file`，退出码 **3**，不打开链接目标
 - 显式路径是 FIFO、socket、字符设备、块设备或其他非普通文件 → `not_a_file`，退出码 **3**，读取内容前判定，不打开
 - 参数为 `-`：把 stdin 的**原始字节**整份当作一份 UTF-8 文本（名为 `-`）。非法 UTF-8 → 退出码 **3**（不经控制台编码把非法字节换成 U+FFFD）
@@ -383,7 +391,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -414,7 +422,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -455,7 +463,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -494,7 +502,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -537,7 +545,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "linex",
   "ok": false,
   "result": {
@@ -596,7 +604,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 `hits[]`：`path`, `line`（1-based）, `length`（rune 数）；均不可空。不包含行文本。
 
-`errors[]`：`path`, `code`, `message`。
+`errors[]` 包含 `path`、`code`、`message`。名称解码失败时 `path` 指向所在目录，正文解码失败时指向文件。
 
 人类轨与 `--json` 轨共用 `LineReport`（conventions §3.1）。
 
@@ -653,7 +661,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.1`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 

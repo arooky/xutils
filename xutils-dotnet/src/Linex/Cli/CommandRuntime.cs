@@ -3,6 +3,7 @@ using System.CommandLine.Parsing;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
+using XUtils.Cli;
 
 namespace Linex;
 
@@ -253,8 +254,17 @@ internal static partial class CommandRuntime
             {
                 pin = new DirectoryPin(nativePath, displayPath);
                 bool ordered = true;
-                foreach (string entry in Directory.EnumerateFileSystemEntries(pin.NativePath))
+                IEnumerable<string?> names = OperatingSystem.IsLinux()
+                    ? LinuxDirectory.Enumerate(pin.NativePath, includeDirectory: true)
+                    : Directory.EnumerateFileSystemEntries(pin.NativePath);
+                foreach (string? entry in names)
                 {
+                    if (entry is null)
+                    {
+                        errors.Add(new SkipError(displayPath, "invalid_encoding",
+                            $"目录 '{displayPath}' 中有非 UTF-8 名称，已跳过该项。"));
+                        continue;
+                    }
                     if (ordered && entries.Count > start && string.CompareOrdinal(entries[^1], entry) > 0)
                         ordered = false;
                     entries.Add(entry);

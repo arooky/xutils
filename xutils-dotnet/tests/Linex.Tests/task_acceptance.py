@@ -21,7 +21,7 @@ def run(name,args,expected=0,check=lambda v,e:True,data=None,cwd=root,channels='
  except (ValueError,KeyError,TypeError,UnicodeError) as error:row['failure']=repr(error)
  save();return r
 
-def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.8.0' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
+def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.8.1' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
 for name,text in [('linex','首文件\n\n标识最长\n'),('linex.exe','另一文件\n第二行\n')]:
  (root/name).write_text(text,encoding='utf-8')
 run('首linex路径混合stdin',['linex','-','--json'],data=b'stdin\nsecond\n',check=stat(2,5))
@@ -85,6 +85,31 @@ partial=root/'partial';partial.mkdir();(partial/'正常中文.txt').write_text('
 run('人类部分失败明确诊断',[str(partial)],1,channels='both',check=lambda v,e:'files      1' in v and '坏编码中文.txt' in e and '二进制.bin' in e and '部分文件未统计' in e)
 run('JSON部分失败同源且stderr空',['--json',str(partial)],1,check=lambda v,e:v['error']['code']=='partial_failure' and len(v['result']['errors'])==2 and v['result']['files']==1)
 run('显式NUL文件仍计入',['--json',str(partial/'二进制.bin')],check=stat(1,1,2))
+folder=root/'names'/'nested';folder.mkdir(parents=True)
+valid=folder/'x\ufffd.txt';valid.write_bytes(b'valid\n')
+args=['--json',str(folder.parent)]
+run('合法U+FFFD文件名保真',args,check=lambda v,e:v['ok'] and v['result']['items'][0]['path']==str(valid) and not v['result']['errors'])
+if sys.platform=='linux':
+ raw=folder/os.fsdecode(b'x\xff.txt')
+ raw.write_bytes(b'raw\nsecond\n')
+ try:
+  def invalid_name(files):
+   def check(v,e):
+    result=v['result'];errors=result['errors']
+    return (not v['ok'] and v['error']['code']=='partial_failure' and
+            result['files']==result['lines']==files and
+            [item['path'] for item in result['items']]==([str(valid)] if files else []) and
+            len(errors)==1 and errors[0]['code']=='invalid_encoding' and errors[0]['path']==str(folder) and
+            'UTF-8' in errors[0]['message'] and '\ufffd' not in errors[0]['message'])
+   return check
+  run('非UTF8与合法名碰撞保留可读文件',args,1,check=invalid_name(1))
+  run('扩展名筛选前识别非UTF8名称',['-e','cs',*args],1,check=invalid_name(0))
+  run('文本指出坏名称所在目录',[str(folder.parent)],1,channels='both',
+      check=lambda v,e:'files      1' in v and str(folder) in e and 'UTF-8' in e)
+  valid.unlink()
+  run('仅有非UTF8名称也报告部分失败',args,1,check=invalid_name(0))
+ finally:
+  raw.unlink()
 run('人类具体缺值恢复',['--longer-than'],2,channels='stderr',check=lambda v,e:'非负整数' in e)
 run('失败后恢复正常查询',['--json','notes.txt'],check=stat(1,3,81))
 # 长Unicode输出跨16Ki UTF16块；pipe/file精确字节证明，不以屏幕缓冲API替代非BMP断言。
