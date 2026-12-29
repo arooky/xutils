@@ -1096,6 +1096,11 @@ def contract(tool, executable, schemas, cwd):
         check(row["result"]["query"]["minimal"], "精简视图")
     elif tool == "watchfile":
         row = run()
+        check(row["result"]["overflowed"] is False, "正常保存未收到溢出通知")
+        malformed(row, "overflowed", "false")
+        missing = deepcopy(row)
+        del missing["result"]["overflowed"]
+        reject(missing)
         malformed(row, "count", -1)
         for patch in ({"diff_cache_limited": False}, {"diff_cache_limited": True, "diff": ""},
                       {"diff_cache_limited": True, "truncated": False}):

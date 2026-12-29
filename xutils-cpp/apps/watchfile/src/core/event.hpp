@@ -63,6 +63,7 @@ struct EventBatch {
     std::string path;
     std::optional<std::string> old_path;
     std::uint64_t count = 0;
+    bool overflowed = false;
     std::optional<std::string> hash;
     DiffObservation diff;
 };

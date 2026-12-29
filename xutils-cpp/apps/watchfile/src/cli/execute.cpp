@@ -140,6 +140,7 @@ int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const ou
     ev.path = std::move(batch.path);
     ev.old_path = std::move(batch.old_path);
     ev.count = batch.count;
+    ev.overflowed = batch.overflowed;
     ev.backend = backend;
     ev.include_hash = opts.hash;
     ev.hash = std::move(batch.hash);
@@ -152,6 +153,13 @@ int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const ou
         ev.diff_truncated = diff.truncated;
     }
 
+    // 子命令可能长时间阻塞。警告先送到 stderr，刷新失败时不再启动命令。
+    if (ev.overflowed) {
+        output::write_human_error(std::cerr, "监视事件可能遗漏，请重新扫描目录");
+        if (!output::flush_standard_streams()) {
+            return core::kExitNo;
+        }
+    }
     if (opts.then_flag) {
         std::optional<int> code;
         const int rc = invoke_then(opts, render, code);

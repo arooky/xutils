@@ -8,7 +8,7 @@
 | [找到最大的文件](tools/sizex.md) | `sizex --top-files 3 .` | 默认按逻辑长度排名。按磁盘分配空间排名时加 `--allocated --top-by allocated` |
 | [列出空文件](tools/emptyx.md) | `emptyx --kind file .` | 默认显示类型和路径。只列路径加 `-q`，用 NUL 分隔加 `-0` |
 | [判断是否需要重新生成产物](tools/newerx.md) | `newerx input.txt output.txt` | 输入文件更新时返回 0。只比较时间 |
-| [等待下一次保存](tools/watchfile.md) | `watchfile . --once --timeout 8s` | 第一批变化。可在另一个终端修改文件 |
+| [等待下一次保存](tools/watchfile.md) | `watchfile . --once --timeout 8s` | 观察第一批变化。收到溢出警告时应重新核对目录 |
 | [整理包含 `..` 的路径](tools/pathx.md) | `pathx normalize draft/../report.csv` | 处理后的路径字符串。要确认文件实际指向哪里，用 `resolve` |
 | [核对下载文件与副本](tools/hashx.md) | `hashx compare before.txt copy.txt` | 内容相同时显示 `equal`。验证下载来源还需可信的摘要 |
 | [判断扩展名是否可信](tools/headx.md) | `headx demo.zip` | 根据文件头识别的格式和起始字节 |

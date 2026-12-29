@@ -11,7 +11,11 @@ inline constexpr std::string_view kHelpDescription = R"(监视文件或目录变
 
 启动后在另一个终端或编辑器里新建 watchfile-demo/probe.txt。
 收到变化时显示时间、事件和路径，退出 0。8 秒内无变化则退出 124。
-去掉 --once 和 --timeout 8s 可持续观察，按 Ctrl+C 停止。)";
+去掉 --once 和 --timeout 8s 可持续观察，按 Ctrl+C 停止。
+
+默认合并连续变化，路径取本批最后一条。--debounce 0 可逐条查看。
+监视事件可能遗漏时，先向 stderr 警告再执行 --then。请重新扫描目录。
+--json 的 result.overflowed 表示本批是否收到溢出通知。)";
 
 inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
 

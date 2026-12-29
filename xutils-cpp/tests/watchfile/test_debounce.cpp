@@ -93,6 +93,9 @@ TEST_CASE("按到达顺序合并与逐批扫描等价，末条决定新旧路径
                     const auto expected = first == middle && middle == last ? first : EventKind::Mixed;
                     CHECK(b.kind == expected);
                     CHECK(b.count == 3);
+                    const bool overflowed = first == EventKind::Overflow || middle == EventKind::Overflow
+                                            || last == EventKind::Overflow;
+                    CHECK(b.overflowed == overflowed);
                     CHECK(b.path == tail);
                     CHECK(b.old_path == (expected == EventKind::Renamed ? old : std::nullopt));
                     CHECK(b.hash == hash);

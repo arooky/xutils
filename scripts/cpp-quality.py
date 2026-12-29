@@ -66,7 +66,7 @@ def check_suite(planned, actual, linux, sanitized):
     expected = {tool + "_tests" for tool in TOOLS}
     expected.update(("encx_atomic_failure_tests", "encx_backup_plan"))
     expected.add("pidofx_command_line")
-    expected.update(("watchfile_help_tasks", "watchfile_prepared_diff", "watchfile_then_control"))
+    expected.update(("watchfile_help_tasks", "watchfile_prepared_diff", "watchfile_then_control", "watchfile_overflow"))
     for tool in ("hashx", "headx"):
         expected.update((tool + "_completion_tests", tool + "_bash_completion_tests"))
     for mode in ("limited", "full", "json", "quiet", "dot", "pretty", "human", "mixed", "ancestors", "duplicate"):

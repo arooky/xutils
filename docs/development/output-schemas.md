@@ -39,7 +39,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Timex](../schemas/timex-output.schema.json) | 计时报告 | stdout 仅一份 JSON。`child_output` 标明子进程输出去向，默认 stderr，可丢弃或分文件保存 |
 | [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 查询项数组保留同名参数和顺序。解码结果的 `output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | `file` 默认检查存在，`non_empty: true` 表示要求非空普通文件。稳定时间仅用于非单次、非反转的文件观察 |
-| [Watchfile](../schemas/watchfile-output.schema.json) | 每个事件一行 | 用本地临时文件触发一次事件，逐行验证 |
+| [Watchfile](../schemas/watchfile-output.schema.json) | 每批事件一行 | 检查每批都有布尔字段 `result.overflowed`。合并为 `mixed` 也要保留收到的溢出通知 |
 
 测试逐项验证工具名、实物版本、业务退出码与输出结构，另外构造错误类型、遗漏字段、错用场景和矛盾状态。仅解析 stdout，stderr 保留诊断。每个 Schema 使用自身的定义，验证前拒绝外部引用。字段之间的计数关系、排序、文件变化、流转发和保密要求继续由行为测试验证。Whichx 的独立用例见 [JSON 契约检查](whichx-json-contract.md)。
 

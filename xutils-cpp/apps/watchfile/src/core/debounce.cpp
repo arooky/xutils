@@ -5,7 +5,8 @@
 namespace watchfile::core {
 
 void PendingBatch::append(TimedEvent event) {
-    // 成批后只有总数和种类依赖前缀。其余字段始终属于同一条末事件。
+    // 溢出属于整批，不能因种类合并为 mixed 或后续路径变化而丢失。
+    batch_.overflowed = batch_.overflowed || event.kind == EventKind::Overflow;
     if (empty()) {
         batch_.kind = event.kind;
     } else if (batch_.kind != event.kind) {

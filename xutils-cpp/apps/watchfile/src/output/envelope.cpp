@@ -91,6 +91,7 @@ nlohmann::ordered_json result_json(const EventResult& ev) {
     j["path"] = ev.path;
     j["old_path"] = ev.old_path ? nlohmann::json(*ev.old_path) : nlohmann::json(nullptr);
     j["count"] = ev.count;
+    j["overflowed"] = ev.overflowed;
     j["backend"] = ev.backend;
     if (ev.include_hash) {
         j["hash"] = ev.hash ? nlohmann::json(*ev.hash) : nlohmann::json(nullptr);

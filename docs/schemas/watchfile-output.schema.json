@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:watchfile:output:0.8.7",
-  "title": "watchfile 0.8.7 单条观察事件",
+  "$id": "urn:xutils:watchfile:output:0.9.0",
+  "title": "watchfile 0.9.0 单批观察事件",
   "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "watchfile"},
-    "version": {"const": "0.8.7"},
+    "version": {"const": "0.9.0"},
     "command": {"enum": ["watchfile"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -36,13 +36,14 @@
     },
     "result": {
       "type": "object",
-      "required": ["time", "kind", "path", "old_path", "count", "backend", "then_exit_code"],
+      "required": ["time", "kind", "path", "old_path", "count", "overflowed", "backend", "then_exit_code"],
       "properties": {
         "time": {"type": "string", "minLength": 1},
         "kind": {"type": "string", "minLength": 1},
         "path": {"type": "string"},
         "old_path": {"anyOf": [{"type": "string"}, {"type": "null"}]},
         "count": {"type": "integer", "minimum": 0},
+        "overflowed": {"type": "boolean", "description": "本批是否收到至少一条溢出通知。为 true 时可能遗漏事件，为 false 也不保证变化完整。"},
         "backend": {"type": "string", "minLength": 1},
         "then_exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
         "hash": {"anyOf": [{"type": "string"}, {"type": "null"}]},

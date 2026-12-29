@@ -636,6 +636,8 @@ TEST_CASE("--help 含两个真实任务、十条负例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleExt)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExamplePoll)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
+    CHECK(out.find("result.overflowed") != std::string::npos);
+    CHECK(out.find("重新扫描目录") != std::string::npos);
 }
 
 TEST_CASE("示例 1：空闲超时退出 124") {
@@ -965,6 +967,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
 #endif
     const auto kind = j["result"]["kind"].get<std::string>();
     CHECK((kind == "created" || kind == "modified"));
+    CHECK(j["result"].at("overflowed") == false);
     CHECK(j["result"]["path"].get<std::string>().find("probe.txt") != std::string::npos);
     CHECK_FALSE(j["result"].contains("hash"));
     CHECK_FALSE(j["result"].contains("diff"));

@@ -47,6 +47,7 @@ TEST_CASE("健康事件双轨与then_failed单个JSON保持") {
     event.path = "probe.txt";
     event.backend = "poll";
     event.then_exit_code = 7;
+    event.overflowed = true;
     std::ostringstream out;
     std::ostringstream err;
     watchfile::output::RenderOptions render;
@@ -56,6 +57,7 @@ TEST_CASE("健康事件双轨与then_failed单个JSON保持") {
     CHECK(body["ok"] == false);
     CHECK(body["error"]["code"] == "then_failed");
     CHECK(body["result"]["then_exit_code"] == 7);
+    CHECK(body["result"].at("overflowed") == true);
     CHECK(err.str().empty());
 }
 

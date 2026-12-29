@@ -18,6 +18,7 @@ struct EventResult {
     std::string path;
     std::optional<std::string> old_path;
     std::uint64_t count = 1;
+    bool overflowed = false;
     std::string backend;
     bool include_hash = false;
     std::optional<std::string> hash;
