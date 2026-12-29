@@ -127,6 +127,49 @@ public class CliLinesTests
     }
 
     [Fact]
+    public void InsertedLine_ChangesWorktreeCoordinatesOnly()
+    {
+        using var repo = new CliTests.TempRepo();
+        repo.Commit("README.md", "one\ntwo\n", "first");
+        string first = repo.RevParse("HEAD");
+        repo.Commit("README.md", "one\nchanged\n", "second");
+        string head = repo.RevParse("HEAD");
+        repo.Write("README.md", Secret + "\none\nchanged\n");
+
+        var inserted = CliTests.RunInCwd(repo.Root, "--line", "1", "README.md");
+        Assert.Equal(ExitCodes.NotFound, inserted.Exit);
+        Assert.Empty(inserted.StdOut);
+        Assert.Contains("工作树第 1 行尚未提交", inserted.StdErr);
+        Assert.Contains("--revision HEAD", inserted.StdErr);
+        Assert.Contains("行号可能不同", inserted.StdErr);
+        AssertNoSecret(inserted);
+
+        var moved = CliTests.RunInCwd(repo.Root, "--line", "2", "README.md");
+        Assert.Contains("revision   工作树", moved.StdOut);
+        Assert.Contains(first[..7], moved.StdOut);
+        var quiet = CliTests.RunInCwd(repo.Root, "-q", "--line", "2", "README.md");
+        Assert.Equal(first[..7] + "\n", quiet.StdOut);
+        var json = CliTests.RunInCwd(repo.Root, "--json", "--line", "2", "README.md");
+        JsonElement work = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal(first, work.GetProperty("sha").GetString());
+        Assert.False(work.TryGetProperty("revision", out _));
+
+        var history = CliTests.RunInCwd(repo.Root, "--json", "--line", "2", "--history", "1", "README.md");
+        Assert.Equal(head, Envelope(history.StdOut).GetProperty("result").GetProperty("sha").GetString());
+        var single = CliTests.RunInCwd(repo.Root, "--json", "--revision", "HEAD", "--line", "2", "README.md");
+        Assert.Equal(head, Envelope(single.StdOut).GetProperty("result").GetProperty("sha").GetString());
+        foreach (string[] args in new[] { new[] { "--json", "--lines", "2:2", "README.md" },
+                                        new[] { "--json", "--revision", "HEAD", "--lines", "2:2", "README.md" } })
+        {
+            var range = CliTests.RunInCwd(repo.Root, args);
+            JsonElement result = Envelope(range.StdOut).GetProperty("result");
+            Assert.Equal(head, result.GetProperty("revision").GetString());
+            Assert.Equal(head, result.GetProperty("lines")[0].GetProperty("sha").GetString());
+            AssertNoSecret(range);
+        }
+    }
+
+    [Fact]
     public void Lines_DirtyTree_DoesNotLeakUncommitted()
     {
         using var repo = new CliTests.TempRepo();

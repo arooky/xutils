@@ -52,11 +52,14 @@ internal static class ManPage
         .TP
         .B \-\-line N
         .ad l
-        查询工作区第N行归属；N为一基正整数。指定revision时改看历史快照。
+        单行查询默认使用已保存的工作树，第一个行号为 1。尚未提交的行返回 4。
+        要和区间查询核对同一坐标，指定 \fB\-\-revision HEAD\fR。插入或删除行会改变行号。
+        单行摘要的 revision 标为工作树或完整提交号。未指定修订时单行 JSON 省略 revision。
         .TP
         .B \-\-history [N]
         .ad l
-        查询路径最近N次提交，默认10。独立的下一token只有纯十进制数字才是N；其余作为路径。与line组合查询该行变更历史。
+        查询路径最近N次提交，默认10。独立的下一token只有纯十进制数字才是N；其余作为路径。
+        与 line 组合时从指定提交或默认的 HEAD 查询行历史，忽略未提交内容。
         .TP
         .B \-\-compare REV
         与lines同用，按相同行号比较基准与目标提交（默认HEAD）的归属。

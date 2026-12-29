@@ -1,8 +1,14 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.8.2 · 技术栈：C#/.NET · 修订：2026-12-27。
+> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-29。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.9.0 区分工作树与提交行号
+
+查询已保存文件的一行时，`--line N` 默认跟随 [Git blame 的行号选择](https://github.com/git/git/blob/master/Documentation/git-blame.adoc)，使用工作树。摘要标出 `revision   工作树`。仅当这次单行归属返回全零对象号时，报 `no_history` / 4，说明本行尚未提交、可加 `--revision HEAD` 查提交以及行号可能改变。不能把没有提交的仓库、未跟踪路径或越界行都判为未提交编辑。诊断不拼接文件正文，也不将任意文件名插入命令。
+
+`--lines N:N` 仍默认先固定 HEAD 的提交号，再从快照读取同一行号。插入首行后，原首行在工作树中变为第二行，在 HEAD 中仍为第一行。两种查询都显式指定同一提交才能稳定对照。`--line N --history` 采用 `git log -L`，行号来自指定提交或默认 HEAD。保留静默输出、JSON 字段与按坐标比较的语义。
 
 ## v0.8.2 响应文件路径与展开限制
 
@@ -127,7 +133,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.2`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.9.0`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -139,7 +145,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.9.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -234,7 +240,7 @@ git rev-parse --verify --end-of-options <REV>^{commit}
 
 路径按**目标树当时的名称**解析：工作区里已经删除、或已经改成目录，仍可查询该 OID 上的历史名称。最后变更 / `--history` 不要求路径在该快照里仍是文件（删除提交本身可以是最后一次变更）。`--line` 与 `--lines` 要求它在该 OID 上是可 blame 的普通文件。
 
-结果携带快照标识：JSON 追加 `revision`（完整 OID）。人类轨在非 `-q` 时增加 `revision` 行；`-q` 仍只输出原有短 sha。未传 `--revision` 时不出现该字段、不出现该行。
+指定快照时，JSON 追加 `revision`（完整 OID）。文本在非 `-q` 时列出 `revision`，`-q` 仍只输出原有短 sha。未指定修订的单行归属摘要标明工作树，单行 JSON 仍省略 `revision`。
 
 #### 2.1.4 `--lines <START:END>`（v0.5）
 
@@ -339,6 +345,7 @@ message    fix: 修正日志目录路径
 ```
 path       config/app.toml
 line       1
+revision   工作树
 commit     d1b228e
 author     林舟
 date       2026-09-17
@@ -481,7 +488,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -513,7 +520,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -558,7 +565,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -669,7 +676,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.9.0`。
 
 ## 9. 实现与测试要点
 

@@ -106,7 +106,7 @@ if ($needGitwhy) {
 
         Invoke-Case -Name '--version 输出' -Exe $Gitwhy -Expect 0 `
             -CliArgs @('--version') `
-            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.8.2' }
+            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.9.0' }
 
         Invoke-Case -Name '临时文件最后变更' -Exe $Gitwhy -Expect 0 `
             -CliArgs @($note) `
@@ -117,7 +117,7 @@ if ($needGitwhy) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $hasRevision = $null -ne $o.result.PSObject.Properties['revision']
-                $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.8.2' -and
+                $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.9.0' -and
                     $o.command -eq 'gitwhy' -and $null -eq $o.error -and
                     $o.result.follow -eq $false -and $null -eq $o.result.line -and
                     $null -eq $o.result.history -and $null -eq $o.result.commits -and
@@ -129,7 +129,7 @@ if ($needGitwhy) {
             -CliArgs @('--follow', '--json', $note) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.8.2' -and $o.result.follow -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.9.0' -and $o.result.follow -eq $true -and
                     $null -eq $o.result.line -and $o.result.subject -eq 'second note'
             }
 
@@ -137,7 +137,7 @@ if ($needGitwhy) {
             -CliArgs @('--line', '1', '--json', $note) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.8.2' -and $o.result.line -eq 1 -and
+                $o.ok -eq $true -and $o.version -eq '0.9.0' -and $o.result.line -eq 1 -and
                     $o.result.follow -eq $false -and $o.result.subject -eq 'first note' -and
                     $r.StdOut -notmatch 'alpha'
             }
@@ -171,7 +171,7 @@ if ($needGitwhy) {
             -CliArgs @('--history', '2', '--json', $note) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.8.2' -and $o.result.history -eq 2 -and
+                $o.ok -eq $true -and $o.version -eq '0.9.0' -and $o.result.history -eq 2 -and
                     @($o.result.commits).Count -eq 2 -and
                     $o.result.sha -eq $o.result.commits[0].sha -and
                     $o.result.subject -eq 'second note'
@@ -181,7 +181,7 @@ if ($needGitwhy) {
             -CliArgs @('--json', '--lines', '1:2', $note) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.8.2' -and
+                $o.ok -eq $true -and $o.version -eq '0.9.0' -and
                     $o.result.start_line -eq 1 -and $o.result.end_line -eq 2 -and
                     @($o.result.lines).Count -eq 2 -and
                     $o.result.lines[0].subject -eq 'first note' -and

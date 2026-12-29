@@ -18,13 +18,16 @@ internal static class RootCommand
           gitwhy README.md
           gitwhy --json README.md
           gitwhy --follow README.md
-          以下行号须在文件内，范围示例需要至少两行。
+          编辑器已保存的行号按工作树查询，尚未提交的行返回 4。
           gitwhy --line 1 README.md
+          以下两条按 HEAD 中的行号查询。工作树插入或删除行后，行号可能不同。
+          gitwhy --lines 1:1 README.md
+          gitwhy --revision HEAD --line 1 README.md
           gitwhy --line 1 README.md --show-files
           gitwhy README.md --show-files
           gitwhy --history 2 README.md
+          下面的范围需要文件至少有两行。
           gitwhy --lines 1:2 README.md
-          gitwhy --revision HEAD --line 1 README.md
           比较示例需要上一个提交，按行号对照，不跟随行移动。
           gitwhy --compare HEAD~1 --lines 1:2 README.md
           下列重定向会创建或覆盖文件。

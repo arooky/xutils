@@ -277,7 +277,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.8.2\n", r.StdOut);
+        Assert.Equal("gitwhy 0.9.0\n", r.StdOut);
     }
 
     [Theory]
@@ -285,6 +285,7 @@ public class CliTests
     [InlineData("gitwhy --json README.md")]
     [InlineData("gitwhy --follow README.md")]
     [InlineData("gitwhy --line 1 README.md")]
+    [InlineData("gitwhy --lines 1:1 README.md")]
     [InlineData("gitwhy --line 1 README.md --show-files")]
     [InlineData("gitwhy README.md --show-files")]
     [InlineData("gitwhy --history 2 README.md")]
@@ -342,7 +343,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.8.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.9.0", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);

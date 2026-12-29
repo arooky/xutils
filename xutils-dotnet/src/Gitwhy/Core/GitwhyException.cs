@@ -42,6 +42,9 @@ internal sealed class GitwhyException(string code, string message, int exitCode)
     public static GitwhyException NoHistory(string path)
         => new("no_history", $"no commit history for path '{path}'", ExitCodes.NotFound);
 
+    public static GitwhyException UncommittedLine(int line)
+        => new("no_history", $"工作树第 {line} 行尚未提交。加 --revision HEAD 查看已提交版本，行号可能不同。", ExitCodes.NotFound);
+
     public static GitwhyException GitNotFound()
         => new("git_not_found", "git executable not found on PATH", ExitCodes.NotFound);
 

@@ -102,6 +102,10 @@ internal sealed record WhyReport(
         if (Line is int line)
         {
             sb.Append($"{Label("line", color)} {line}\n");
+            if (Revision is null)
+            {
+                sb.Append($"{Label("revision", color)} 工作树\n");
+            }
         }
 
         if (Revision is not null)

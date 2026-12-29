@@ -60,7 +60,7 @@ internal sealed record GlobalOptions(
         };
         var lineOption = new Option<string?>("--line")
         {
-            Description = "查看第N行的归属；可搭配 --history",
+            Description = "查工作树第 N 行的归属。配 --revision 查提交，配 --history 查行历史",
             Arity = ArgumentArity.ExactlyOne,
         };
         var historyOption = new Option<string?>("--history")

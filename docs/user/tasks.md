@@ -59,7 +59,7 @@
 | --- | --- | --- |
 | [最近提交了什么](tools/gitrecent.md) | `gitrecent --limit 5` | 先看提交、作者和文件数量，再读最近五条记录 |
 | [哪些提交改过这份文件](tools/gitrecent.md) | `gitrecent --limit 5 -- README.md` | 只看涉及这份文件的最近五条记录。文件名要放在 `--` 后面 |
-| [谁最后改了第一行](tools/gitwhy.md) | `gitwhy --revision HEAD --line 1 README.md` | 查看作者和提交说明。行号以 `HEAD` 中的文件为准 |
+| [谁最后改了第一行](tools/gitwhy.md) | `gitwhy --revision HEAD --line 1 README.md` | 指定 `HEAD` 以提交为准。省略版本时，单行归属按工作树，区间和 `--history` 按 `HEAD` |
 
 暂存后又改了文件时，用 `gitrecent --staged-content` 读取将要提交的内容。把暂存路径直接交给其他命令，它们通常读到磁盘上的新内容。见[只检查准备提交的内容](task-chains.md#只检查准备提交的内容)。
 

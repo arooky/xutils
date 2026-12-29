@@ -145,8 +145,14 @@ internal static class CommandRuntime
             {
                 string blameText = GitProcess.Blame(identity.TopLevel, pathspec, lineNumber, revision);
                 ParsedChange? blamed = GitBlameParser.Parse(blameText);
-                if (blamed is null || GitBlameParser.IsUncommitted(blamed.Sha))
+                if (blamed is null)
                 {
+                    throw GitwhyException.NoHistory(raw);
+                }
+                if (GitBlameParser.IsUncommitted(blamed.Sha))
+                {
+                    // 只有未指定修订的单行 blame 能把全零提交解释成工作树编辑。
+                    if (revision is null) throw GitwhyException.UncommittedLine(lineNumber);
                     throw GitwhyException.NoHistory(raw);
                 }
 
