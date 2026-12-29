@@ -6,13 +6,10 @@ namespace Runx.Tests;
 public partial class ShowTests
 {
     [Fact]
-    public void Publication_SingleWriter_InterruptedMarker_Recover()
+    public void Publication_SingleWriter_InterruptedMarker_IsNotReused()
     {
         using var pair = new RecordPair();
-        pair.Save("before", 1);
-        string dir = Path.Combine(pair.Root, "before");
-        string path = Path.Combine(dir, "run.json");
-        string original = File.ReadAllText(path);
+        string dir = Directory.CreateDirectory(Path.Combine(pair.Root, "interrupted")).FullName;
         string spawn = Path.Combine(pair.Root, "spawn");
         using (var locked = OutputDirectory.Open(dir))
         {
@@ -20,18 +17,46 @@ public partial class ShowTests
             var conflict = Run(["--out", dir, "--", .. Fixtures.TouchMarker(spawn).Tokens()]);
             Assert.Equal(3, conflict.Exit);
             Assert.False(File.Exists(spawn));
-            Assert.Equal(original, File.ReadAllText(path));
             AssertInvalid(Run("show", dir, "--json"));
         }
         AssertInvalid(Run("show", dir, "--json"));
         Assert.Equal(3, Run("compare", dir, dir).Exit);
-        Assert.Equal(4, Run("--out", dir, "--", Fixtures.Missing).Exit);
-        Assert.Equal(original, File.ReadAllText(path));
-        AssertInvalid(Run("show", dir, "--json"));
-        Assert.Equal(0, Run(["--out", dir, "--tee", "--", .. Fixtures.Echo.Tokens()]).Exit);
-        Assert.False(File.Exists(Path.Combine(dir, OutputDirectory.Incomplete)));
-        Assert.Equal(0, Run("show", dir).Exit);
-        Assert.Equal(0, Run("compare", dir, dir).Exit);
+        Assert.Equal(3, Run(["--out", dir, "--tee", "--", .. Fixtures.TouchMarker(spawn).Tokens()]).Exit);
+        Assert.False(File.Exists(spawn));
+        Assert.Equal(Path.Combine(dir, OutputDirectory.Incomplete), Assert.Single(Directory.GetFileSystemEntries(dir)));
+        string fresh = Path.Combine(pair.Root, "fresh");
+        Assert.Equal(0, Run(["--out", fresh, "--tee", "--", .. Fixtures.Echo.Tokens()]).Exit);
+        Assert.False(File.Exists(Path.Combine(fresh, OutputDirectory.Incomplete)));
+        Assert.Equal(0, Run("show", fresh).Exit);
+        Assert.Equal(0, Run("compare", fresh, fresh).Exit);
+    }
+
+    [Theory]
+    [InlineData("stdout")]
+    [InlineData("stderr")]
+    [InlineData("run.json")]
+    [InlineData(OutputDirectory.Incomplete)]
+    public void Publication_DryRunDoesNotReserve_RealRunRechecks(string name)
+    {
+        using var pair = new RecordPair();
+        string dir = Directory.CreateDirectory(Path.Combine(pair.Root, "record")).FullName;
+        string spawn = Path.Combine(pair.Root, "spawn");
+        string[] args = ["--out", dir, "--json", "--", .. Fixtures.TouchMarker(spawn).Tokens()];
+        Assert.Equal(0, Run(["--dry-run", .. args]).Exit);
+        Assert.Empty(Directory.GetFileSystemEntries(dir));
+        string path = Path.Combine(dir, name);
+        File.WriteAllText(path, "original");
+        foreach (var result in new[] {Run(["--dry-run", .. args]), Run(args)})
+        {
+            Assert.Equal(3, result.Exit);
+            var error = Envelope(result.StdOut).GetProperty("error");
+            Assert.Equal("invalid_out", error.GetProperty("code").GetString());
+            Assert.Contains(name, error.GetProperty("message").GetString());
+            Assert.Contains("新目录", error.GetProperty("message").GetString());
+            Assert.False(File.Exists(spawn));
+            Assert.Equal(path, Assert.Single(Directory.GetFileSystemEntries(dir)));
+            Assert.Equal("original", File.ReadAllText(path));
+        }
     }
 
     [Fact]

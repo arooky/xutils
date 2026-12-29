@@ -7,7 +7,7 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.11.2' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.12.0' and not r.stderr)
 for cmd in [[],['show'],['output'],['compare']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
@@ -107,17 +107,49 @@ if os.name != 'nt':
     path.rename(root/'real-stderr')
     path.symlink_to(root/'real-stderr')
     run('定位拒绝链接', [*args,'--json'], 3, lambda r:j(r)['error']['code']=='invalid_record')
+# 子程序每次启动追加一字节。先验证新记录可读，再逐字节比对碰撞前后的全部目录项。
+counter=root/'starts'
+counted=[sys.executable,'-I','-c',
+    'import os,sys; open("starts","ab").write(b"x"); os.write(1,sys.argv[1].encode()); os.write(2,b"err")']
+recordDir=root/'fresh'
+recordDir.mkdir()
+(recordDir/'other').write_bytes(b'keep')
+run('无冲突只启动一次',['--json','--out',recordDir,'--',*counted,'first'],
+    check=lambda r:j(r)['ok'] and counter.read_bytes()==b'x' and (recordDir/'other').read_bytes()==b'keep')
+run('完整记录回读',['show',recordDir,'--json'],check=lambda r:j(r)['result']['stdout_bytes']==5)
+def snapshot(d):
+    return {p.name:p.read_bytes() for p in d.iterdir()}
+for name in ['complete','stdout','stderr','run.json','.runx-incomplete']:
+    out=recordDir
+    if name!='complete':
+        out=root/('conflict-'+name)
+        out.mkdir()
+        (out/name).write_bytes(b'' if name=='.runx-incomplete' else b'keep\x00\xff')
+    before=snapshot(out)
+    for preview in [True,False]:
+        run(('预演' if preview else '执行')+'保护已有项-'+name,
+            ['--json','--out',out, *(['--dry-run'] if preview else []),'--',*counted,'second'],3,
+            lambda r:j(r)['error']['code']=='invalid_out' and '新目录' in j(r)['error']['message']
+            and j(r)['result'] is None and counter.read_bytes()==b'x' and snapshot(out)==before)
+run('旧记录仍可读',['output',recordDir,'--raw'],check=lambda r:r.stdout==b'first')
+# 预检查过后才出现报告。不得替换，未完成标记要留下，不能自动重跑。
+late=root/'late'
+run('执行中出现同名报告',['--json','--out',late,'--',sys.executable,'-I','-c',
+    'import pathlib; open("starts","ab").write(b"x"); pathlib.Path("late/run.json").write_bytes(b"keep")'],3,
+    lambda r:j(r)['error']['code']=='invalid_out' and j(r)['result'] is None
+    and counter.read_bytes()==b'xx' and (late/'run.json').read_bytes()==b'keep'
+    and (late/'.runx-incomplete').is_file() and not list(late.glob('.runx-*.tmp')))
 # 外层进程可被强制终止。子程序只在夹具中等待短时限和释放信号，避免留下长驻进程。
 hold="import pathlib,time;pathlib.Path('started').touch();next((i for i in range(400) if pathlib.Path('release').exists() or time.sleep(.02)),None);pathlib.Path('finished').touch()"
-q=subprocess.Popen([str(exe),'--out','before','--',sys.executable,'-c',hold],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+q=subprocess.Popen([str(exe),'--out','interrupted','--',sys.executable,'-c',hold],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 try:
  for _ in range(200):
   if (root/'started').exists():break
   time.sleep(.02)
  assert (root/'started').exists()
- run('同目录独占',['--out','before','--json','--',sys.executable,'-c',"open('unexpected','w')"],3,lambda r:j(r)['error']['code']=='invalid_out' and not (root/'unexpected').exists())
- run('拒绝读取写入中记录',['show','before','--json'],3,lambda r:j(r)['error']['code']=='invalid_record')
- run('拒绝定位写入中记录',['compare','after','before','--byte-diff','--json'],3,
+ run('同目录独占',['--out','interrupted','--json','--',sys.executable,'-c',"open('unexpected','w')"],3,lambda r:j(r)['error']['code']=='invalid_out' and not (root/'unexpected').exists())
+ run('拒绝读取写入中记录',['show','interrupted','--json'],3,lambda r:j(r)['error']['code']=='invalid_record')
+ run('拒绝定位写入中记录',['compare','after','interrupted','--byte-diff','--json'],3,
      lambda r:j(r)['error']['code']=='invalid_record' and j(r)['result'] is None)
 finally:
  q.kill();q.wait(timeout=5);(root/'release').touch()
@@ -125,10 +157,12 @@ for _ in range(100):
  if (root/'finished').exists():break
  time.sleep(.02)
 assert (root/'finished').exists()
-run('拒绝导出中断记录',['output','before','--raw'],3,lambda r:not r.stdout)
-run('拒绝比较中断记录',['compare','before','after','--json'],3,lambda r:j(r)['result'] is None)
-run('中断后重新写入',['--out','before','--','dotnet','--version'])
-run('中断后复核',['compare','before','after','-q'])
+run('拒绝导出中断记录',['output','interrupted','--raw'],3,lambda r:not r.stdout)
+run('拒绝比较中断记录',['compare','interrupted','after','--json'],3,lambda r:j(r)['result'] is None)
+run('中断后拒绝接管',['--out','interrupted','--',*counted,'unexpected'],3,
+    lambda r:counter.read_bytes()==b'xx' and (root/'interrupted/.runx-incomplete').is_file())
+run('改用新目录',['--out','replacement','--','dotnet','--version'])
+run('新目录复核',['compare','replacement','after','-q'])
 payload=bytes(range(256))*280+b'\x00\xff\r\n'+ '中文😀'.encode();(root/'source').write_bytes(payload)
 code="import os,sys;os.write(1,open('source','rb').read());os.write(2,b'err\\x00\\xff');sys.exit(7)"
 run('非零记录',['--json','--out','record','--tail-bytes','13','--',sys.executable,'-c',code],1,lambda r:j(r)['result']['exit_code']==7 and not r.stderr)
@@ -155,11 +189,11 @@ if sys.platform.startswith('linux'):
     assert sorted(p.name for p in (root/'large').iterdir()) == ['.runx-incomplete', 'stderr', 'stdout']
     assert (root/'large/stdout').read_bytes() == b'new' and (root/'large/stderr').read_bytes() == b'err'
     run('超限旧记录保全', ['--out', 'record', '--', *child], 3,
-        lambda r: not r.stdout and '1 MiB' in r.stderr.decode() and len(r.stderr) < 500)
+        lambda r: not r.stdout and '新目录' in r.stderr.decode() and len(r.stderr) < 500)
     assert (root/'record/run.json').read_bytes() == record
-    assert (root/'record/stdout').read_bytes() == b'new'
-    run('同长度重写记录超限', ['--json', '--out', 'history', '--', *child], 3, lambda r:j(r)['error']['code']=='invalid_out')
-    run('旧记录与等长新捕获不得混用',['output','history','--raw'],3,lambda r:not r.stdout)
+    assert (root/'record/stdout').read_bytes() == payload
+    run('冲突优先于超限判定', ['--json', '--out', 'history', '--', *child], 3, lambda r:j(r)['error']['code']=='invalid_out')
+    run('保留旧捕获',['output','history','--raw'],check=lambda r:r.stdout==b'old')
 run('子进程超时',['--timeout','100ms','--json','--',sys.executable,'-c','import time;time.sleep(5)'],124,lambda r:j(r)['result']['timed_out'])
 child="import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(2)'])"
 t=time.monotonic();run('父退出后持管道超时',['--timeout','100ms','--json','--',sys.executable,'-c',child],124,lambda r:j(r)['result']['timed_out'] and time.monotonic()-t<1.8)
@@ -177,5 +211,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.11.2')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.12.0')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

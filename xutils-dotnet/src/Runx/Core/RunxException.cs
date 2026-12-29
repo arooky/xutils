@@ -19,7 +19,28 @@ internal sealed class RunxException(string code, string message, int exitCode) :
         => new("invalid_out", $"invalid --out path '{path}'", ExitCodes.InvalidInput);
 
     public static RunxException Busy()
-        => new("invalid_out", "无法独占记录目录，请等待另一次写入完成或改用新目录。", ExitCodes.InvalidInput);
+        => new("invalid_out", "无法独占记录目录。请改用新目录。", ExitCodes.InvalidInput);
+
+    public static RunxException OutputConflict(string name)
+        => new("invalid_out", $"记录目录中已有 {name}。请保留原目录，改用新目录。", ExitCodes.InvalidInput);
+
+    // 即使 result 为空，也要告诉调用者外部动作是否可能已发生。保持原错误码和退出码。
+    internal RunxException ForRecording(RecordingStage stage)
+    {
+        string detail = stage switch
+        {
+            RecordingStage.Prepare => "准备记录目录或捕获文件失败，命令未启动。",
+            RecordingStage.Start => "命令启动失败，请保留现场并核对执行情况。",
+            RecordingStage.Capture => "命令已启动，捕获输出失败。",
+            RecordingStage.Verify => "命令已启动，校验捕获文件失败。",
+            RecordingStage.Publish => "命令已启动，发布记录失败。",
+            RecordingStage.Complete => "命令已启动，记录已保存，终端输出失败。",
+            _ => throw new ArgumentOutOfRangeException(nameof(stage)),
+        };
+        if (stage is RecordingStage.Capture or RecordingStage.Verify or RecordingStage.Publish)
+            detail += "请保留现场并核对执行结果，不要自动重跑。";
+        return new(Code, detail + Message, ExitCode);
+    }
 
     public static RunxException RecordTooLarge()
         => new("invalid_out", "命令已执行，run.json 超过 1 MiB，未保存本次记录。两路捕获已写入，重试前请检查执行结果。", ExitCodes.InvalidInput);

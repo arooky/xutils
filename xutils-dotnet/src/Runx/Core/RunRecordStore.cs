@@ -3,7 +3,7 @@ using System.Text;
 namespace Runx;
 
 /// <summary>
-/// <c>run.json</c> 的落盘与只读装载（I/O）。写出用同目录临时文件再原子 rename。
+/// <c>run.json</c> 的落盘与只读装载（I/O）。用同目录临时文件发布，不替换已有目录项。
 /// 装载不启动进程，只核对已有文件并按需有界读取尾段。
 /// </summary>
 internal static class RunRecordStore
@@ -32,15 +32,18 @@ internal static class RunRecordStore
 
         string finalPath = Path.Combine(directory.FullName, RunRecord.FileName);
         string tempName = directory.TemporaryName();
+        bool created = false;
         try
         {
-            using (var stream = directory.CreateTemporary(tempName))
+            using (var stream = directory.CreateNew(tempName))
             {
+                created = true;
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
 
-            directory.Replace(tempName, RunRecord.FileName);
+            directory.PublishRecord(tempName);
+            if (OperatingSystem.IsWindows()) created = false; // 移动成功，临时名已不属于本次写入。
         }
         catch (RunxException)
         {
@@ -62,7 +65,7 @@ internal static class RunRecordStore
         }
         finally
         {
-            directory.DeleteTemporary(tempName);
+            if (created) directory.DeleteTemporary(tempName);
         }
     }
 

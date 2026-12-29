@@ -36,7 +36,7 @@ def invoke(name, directory, command=None, acceptable=(0,)):
     return r
 
 
-for stream in ['stdout', 'stderr', 'run.json']:
+for stream in ['stdout', 'stderr', 'run.json', *([] if a.expect_vulnerable else ['.runx-incomplete'])]:
     for kind in ['symlink', 'hardlink', 'dangling']:
         d = root / (stream.replace('.', '-') + '-' + kind)
         out = d / 'out'
@@ -49,13 +49,17 @@ for stream in ['stdout', 'stderr', 'run.json']:
             os.link(victim, item)
         else:
             item.symlink_to(victim)
-        invoke(kind + '-' + stream, out)
+            # Windows 读回的绝对链接可能带设备前缀。比较原始链接文本，断链也适用。
+            original_target = os.readlink(item)
+        result = invoke(kind + '-' + stream, out, acceptable=(0,) if a.expect_vulnerable else (3,))
         preserved = not victim.exists() if kind == 'dangling' else victim.read_bytes() == protected
         expected = not preserved if a.expect_vulnerable and stream != 'run.json' else preserved
         rows[-1].update(passed=rows[-1]['passed'] and expected, victim_preserved=preserved,
                         victim_sha256=hashlib.sha256(victim.read_bytes()).hexdigest() if victim.exists() else None)
         if not a.expect_vulnerable:
-            rows[-1]['passed'] &= item.is_file() and not item.is_symlink()
+            rows[-1]['passed'] &= json.loads(result.stdout)['error']['code'] == 'invalid_out'
+            rows[-1]['passed'] &= list(out.iterdir()) == [item]
+            rows[-1]['passed'] &= item.samefile(victim) if kind == 'hardlink' else item.is_symlink() and os.readlink(item) == original_target
 
 if not a.expect_vulnerable:
     for nested in [False, True]:
@@ -104,16 +108,13 @@ if not a.expect_vulnerable:
         victim = out / stream / 'protected'
         victim.write_bytes(protected)
         marker = out / 'spawned'
-        expected_exit, expected_error = (3, 'invalid_out') if stream == 'run.json' else ((5, 'permission_denied') if os.name == 'nt' else (1, 'output_io'))
-        result = invoke('目录替换失败-' + stream, out,
+        result = invoke('保留同名目录-' + stream, out,
                [sys.executable, '-c', 'import pathlib,sys;pathlib.Path(sys.argv[1]).touch()', str(marker)],
-               acceptable=(expected_exit,))
+               acceptable=(3,))
         obj = json.loads(result.stdout)
-        rows[-1].update(expected_exit=expected_exit, expected_error=expected_error)
-        rows[-1]['passed'] &= obj['error']['code'] == expected_error and obj['result'] is None
-        rows[-1]['passed'] &= victim.read_bytes() == protected and not list(out.glob('.runx-*.tmp'))
-        if stream != 'run.json':
-            rows[-1]['passed'] &= not marker.exists()
+        rows[-1]['passed'] &= obj['error']['code'] == 'invalid_out' and obj['result'] is None
+        rows[-1]['passed'] &= victim.read_bytes() == protected and list(out.iterdir()) == [out / stream]
+        rows[-1]['passed'] &= not marker.exists()
 
     # 已固定目录在执行期间被替换；Unix仍向旧句柄写，Windows须阻止目录重命名。
     d = root / 'directory-race'
@@ -200,11 +201,11 @@ if not a.expect_vulnerable:
                              stdout_base64=base64.b64encode(r.stdout).decode(), stderr_base64=base64.b64encode(r.stderr).decode(),
                              passed=r.returncode == 1 and isinstance(obj, dict)
                              and obj.get('error', {}).get('code') == 'output_io'
+                             and '捕获' in obj['error']['message'] and '命令已启动' in obj['error']['message']
                              and 'result' in obj and obj['result'] is None
                              and (out / '.runx-incomplete').is_file() and not (out / 'run.json').exists() and not list(out.glob('.runx-*.tmp'))))
         out = root / 'record-publish-fault'
         out.mkdir()
-        (out / 'run.json').write_bytes(protected)
         def limit_record():
             resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
@@ -214,12 +215,13 @@ if not a.expect_vulnerable:
             obj = json.loads(r.stdout)
         except ValueError:
             obj = None
-        rows.append(dict(name='真实记录发布限额故障保全旧记录', exit=r.returncode,
+        rows.append(dict(name='真实记录发布限额故障保留未完成标记', exit=r.returncode,
                          stdout_base64=base64.b64encode(r.stdout).decode(), stderr_base64=base64.b64encode(r.stderr).decode(),
                          passed=r.returncode == 3 and isinstance(obj, dict)
                          and obj.get('error', {}).get('code') == 'invalid_out'
+                         and '发布' in obj['error']['message'] and '命令已启动' in obj['error']['message']
                          and 'result' in obj and obj['result'] is None
-                         and (out / '.runx-incomplete').is_file() and (out / 'run.json').read_bytes() == protected
+                         and (out / '.runx-incomplete').is_file() and not (out / 'run.json').exists()
                          and not list(out.glob('.runx-*.tmp'))))
 
 report = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),

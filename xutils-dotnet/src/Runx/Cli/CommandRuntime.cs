@@ -19,6 +19,8 @@ internal static class CommandRuntime
         CancellationToken ct)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        bool recording = false;
+        OutputDirectory? outputDirectory = null;
         try
         {
             if (!hadSeparator)
@@ -41,32 +43,34 @@ internal static class CommandRuntime
                 throw RunxException.InvalidDuration(timeoutText!);
             bool context = parseResult.GetValue(tools.Context);
             bool snapshotEnv = parseResult.GetValue(tools.Env);
-            string? stdoutFile = null;
-            string? stderrFile = null;
-            bool persistOut = false;
-
+            recording = outDir is not null;
             if (ctx.DryRun)
             {
                 if (outDir is not null)
                 {
                     ValidateOutPath(outDir);
+                    if (Directory.Exists(outDir))
+                    {
+                        using var preview = OutputDirectory.Open(outDir);
+                        preview.EnsureAvailable();
+                    }
                 }
 
                 return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv, tailBytes, context));
             }
 
-            using OutputDirectory? outputDirectory = outDir is null ? null : PrepareOutDirectory(outDir);
-            if (outDir is not null)
+            outputDirectory = outDir is null ? null : PrepareOutDirectory(outDir);
+            string stdoutFile, stderrFile;
+            if (outputDirectory is not null)
             {
-                outputDirectory!.BeginPublication();
-                persistOut = true;
-                stdoutFile = Path.Combine(outputDirectory!.FullName, "stdout");
+                outputDirectory.BeginPublication();
+                stdoutFile = Path.Combine(outputDirectory.FullName, "stdout");
                 stderrFile = Path.Combine(outputDirectory.FullName, "stderr");
             }
             else
             {
-                stdoutFile = Path.GetTempFileName();
-                stderrFile = Path.GetTempFileName();
+                stdoutFile = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+                stderrFile = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
             }
 
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -87,12 +91,15 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes, outputDirectory, context: context);
-                if (persistOut)
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes, outputDirectory,
+                    captureFactory: outputDirectory is null ? CreateTemporaryCapture : null, context: context);
+                if (outputDirectory is not null)
                 {
                     // 捕获文件已在 CommandRunner 内刷盘并关闭。记录写失败改为 5 或 3，不再沿用本次运行的退出码。
-                    RunRecordStore.Write(outputDirectory!, report, Classify(report));
-                    outputDirectory!.CompletePublication();
+                    outputDirectory.Stage = RecordingStage.Publish;
+                    RunRecordStore.Write(outputDirectory, report, Classify(report));
+                    outputDirectory.CompletePublication();
+                    outputDirectory.Stage = RecordingStage.Complete;
                 }
 
                 return WriteCompleted(ctx, report);
@@ -110,26 +117,28 @@ internal static class CommandRuntime
                         // 测试重定向或无控制台
                     }
                 }
-
-                if (!persistOut)
-                {
-                    TryDelete(stdoutFile);
-                    TryDelete(stderrFile);
-                }
             }
         }
         catch (RunxException e)
         {
-            return Fail(ctx, e);
+            return ReportFailure(e);
         }
         catch (UnauthorizedAccessException e)
         {
-            return Fail(ctx, RunxException.PermissionDenied(e.Message));
+            return ReportFailure(RunxException.PermissionDenied(e.Message));
         }
         catch (IOException)
         {
-            return Fail(ctx, new RunxException("output_io", "捕获或输出读写失败", ExitCodes.ResultNo));
+            return ReportFailure(new RunxException("output_io", "捕获或输出读写失败", ExitCodes.ResultNo));
         }
+        finally
+        {
+            outputDirectory?.Dispose();
+        }
+
+        int ReportFailure(RunxException error) => Fail(ctx, recording
+            ? error.ForRecording(outputDirectory?.Stage ?? RecordingStage.Prepare)
+            : error);
     }
 
     /// <summary>预演只做既有路径检查。实际写入由 OutputDirectory 逐段检查，不探测折叠后的另一条路径。</summary>
@@ -247,23 +256,16 @@ internal static class CommandRuntime
         return e.ExitCode;
     }
 
-    private static void TryDelete(string? path)
+    private static FileStream CreateTemporaryCapture(string path)
     {
-        if (string.IsNullOrEmpty(path))
+        // 未指定 --out 时也只创建新文件。创建失败不按路径清理，避免删除同名项。
+        var options = new FileStreamOptions
         {
-            return;
-        }
-
-        try
-        {
-            File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // 临时文件清理失败不改变退出码
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.ReadWrite,
+            Options = FileOptions.DeleteOnClose,
+        };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        return new FileStream(path, options);
     }
 }

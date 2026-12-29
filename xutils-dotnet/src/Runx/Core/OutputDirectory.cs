@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace Runx;
 
-/// <summary>固定输出目录；用独占新文件替换目录项，不写入已有链接的目标。</summary>
+/// <summary>固定输出目录，独占创建本次记录，保留所有同名目录项及链接目标。</summary>
 internal sealed partial class OutputDirectory : IDisposable
 {
     private readonly List<SafeFileHandle> directories = [];
@@ -96,29 +96,22 @@ internal sealed partial class OutputDirectory : IDisposable
 
     internal FileStream CreateCapture(string name)
     {
-        string temp = TemporaryName();
-        FileStream? stream = null;
-        try
+        // 直接创建最终名字。部分挂载盘上，重命名已打开的文件会使原句柄无法查询长度。
+        try { return CreateNew(name); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            stream = CreateTemporary(temp);
-            Replace(temp, name);
-            return stream;
-        }
-        catch
-        {
-            stream?.Dispose();
+            if (EntryExists(name)) throw RunxException.OutputConflict(name);
             throw;
         }
-        finally { DeleteTemporary(temp); }
     }
 
     internal string TemporaryName() => ".runx-" + Guid.NewGuid().ToString("N") + ".tmp";
 
-    internal FileStream CreateTemporary(string name)
+    internal FileStream CreateNew(string name)
     {
         if (OperatingSystem.IsWindows())
             return new FileStream(Path.Combine(FullName, name), FileMode.CreateNew, FileAccess.ReadWrite,
-                FileShare.Read | FileShare.Delete, 4096, FileOptions.None);
+                FileShare.Read, 4096, FileOptions.None);
         // O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC；0600 不向其他身份暴露捕获秘密。
         int flags = OperatingSystem.IsMacOS() ? 2 | 0x200 | 0x800 | 0x100 | 0x1000000
             : 2 | 0x40 | 0x80 | 0x20000 | 0x80000;
@@ -129,11 +122,13 @@ internal sealed partial class OutputDirectory : IDisposable
         catch { handle.Dispose(); throw; }
     }
 
-    internal void Replace(string source, string target)
+    internal void PublishRecord(string source)
     {
+        // 即使命令执行期间出现同名项也不覆盖。Unix 将已刷盘的草稿链接到最终名字，
+        // 再由调用方清理草稿名。部分挂载盘不支持 renameat2(RENAME_NOREPLACE)。
         if (OperatingSystem.IsWindows())
-            File.Move(Path.Combine(FullName, source), Path.Combine(FullName, target), overwrite: true);
-        else if (RenameAt(DirectoryFd, source, DirectoryFd, target) != 0)
+            File.Move(Path.Combine(FullName, source), Path.Combine(FullName, RunRecord.FileName));
+        else if (LinkAt(DirectoryFd, source, DirectoryFd, RunRecord.FileName, 0) != 0)
             throw Error(Marshal.GetLastPInvokeError());
     }
 
@@ -169,8 +164,8 @@ internal sealed partial class OutputDirectory : IDisposable
     private static partial int OpenAt(int parent, string path, int flags, uint mode);
     [LibraryImport("libc", EntryPoint = "mkdirat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int MkdirAt(int parent, string path, uint mode);
-    [LibraryImport("libc", EntryPoint = "renameat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-    private static partial int RenameAt(int oldParent, string source, int newParent, string target);
+    [LibraryImport("libc", EntryPoint = "linkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int LinkAt(int oldParent, string source, int newParent, string target, int flags);
     [LibraryImport("libc", EntryPoint = "unlinkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int UnlinkAt(int parent, string path, int flags);
 }

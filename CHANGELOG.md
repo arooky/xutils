@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 反复使用同一个运行目录 | [runx 0.12.0](#runx) 遇到已有记录或未完成标记时拒绝启动。请为每次运行分配新目录。 |
 | 再次转换已备份的文件 | [encx 0.14.0](#encx) 拒绝覆盖旧备份。先把它另存到扫描范围外，再用 `--backup --dry-run` 检查。 |
 | 使用 TCP 监听者的进程号 | [ownx 0.13.0](#ownx) 的 `-q` 去重并略过未确认项。读取 `listeners[].pid` 时先检查 `null`。 |
 | 解析端口探测结果 | [portcheck 0.5.0](#portcheck) 将 `open` 和 `closed` 细分为具体状态。判断成功请读取 `result.reachable`。 |
@@ -455,10 +456,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## runx
 
-- **[0.11.2](docs/tools/runx.md#v0112-按实际目录处理上级路径)** `--out` 现在会在启动命令前检查 `..` 之前的目录。若 `step` 缺失、是链接或普通文件，请将 `step/../run-demo` 改为实际要写入的目录。Linux 读取旧记录时按真实目录解析路径。响应文件累计最多 8 MiB、65,536 个参数片段和 4,096 次引用，超限返回 2，请拆批执行。
+- **[0.12.0](docs/tools/runx.md#v0120-保留已有记录和中断现场)** `--out` 遇到 `stdout`、`stderr`、`run.json` 或 `.runx-incomplete` 时返回 3，预演也会提示冲突。修复部分 Linux 挂载盘上命令执行后无法读取捕获长度的问题。保存失败时，先根据诊断检查执行现场，不要自动重跑。
 
 <details>
-<summary>runx 的较早版本（10 条）</summary>
+<summary>runx 的较早版本（11 条）</summary>
+
+- **[0.11.2](docs/tools/runx.md#v0112-按实际目录处理上级路径)** `--out` 现在会在启动命令前检查 `..` 之前的目录。若 `step` 缺失、是链接或普通文件，请将 `step/../run-demo` 改为实际要写入的目录。Linux 读取旧记录时按真实目录解析路径。响应文件累计最多 8 MiB、65,536 个参数片段和 4,096 次引用，超限返回 2，请拆批执行。
 
 - **[0.11.1](docs/tools/runx.md#v0111-读取历史记录)** `show`、`output` 和 `compare` 读取 `run.json` 时，遇到损坏的字符编码会返回 3 和 `invalid_record`，不再用替换字符继续读取。请从可信副本恢复记录。二进制捕获内容仍按原字节导出和比较。比较时同步核验完整性，确认内容相同或定位靠后的差异时减少重复读取。
 - **[0.11.0](docs/tools/runx.md#v0110-定位两路输出的首个不同字节)** `compare --byte-diff` 分别定位完整 stdout 和 stderr 的首个差异，偏移从 0 开始，相同则为 `null`。只读已有记录，不重跑命令。原有 `--text-diff` 继续可用。

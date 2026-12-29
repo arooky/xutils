@@ -36,7 +36,7 @@ public class RunRecordTests
             "exit       0\nduration   45.125 ms\nstdout     14\nstderr     0\n",
             report.ToHumanBlock(color: false, verbose: false));
         Assert.Equal(
-            """{"tool":"runx","version":"0.11.2","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
+            """{"tool":"runx","version":"0.12.0","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
             JsonOut.Envelope(report, command: JsonOut.ShowCommandName));
     }
 
@@ -117,6 +117,25 @@ public class RunRecordTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Write_ConcurrentRecord_IsNotReplaced()
+    {
+        string dir = Directory.CreateTempSubdirectory("runx-report-race-").FullName;
+        try
+        {
+            using var output = OutputDirectory.Open(dir);
+            output.BeginPublication();
+            string path = Path.Combine(dir, "run.json");
+            File.WriteAllText(path, "original");
+            var error = Assert.Throws<RunxException>(() => RunRecordStore.Write(output, Sample(), null));
+            Assert.Equal("invalid_out", error.Code);
+            Assert.Equal("original", File.ReadAllText(path));
+            Assert.True(File.Exists(Path.Combine(dir, OutputDirectory.Incomplete)));
+            Assert.Empty(Directory.GetFiles(dir, ".runx-*.tmp"));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
     }
 
     [Fact]

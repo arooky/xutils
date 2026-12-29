@@ -24,7 +24,7 @@ internal static class HelpText
           runx --env --json -- dotnet --version
           runx --tail-bytes 256 --json -- dotnet --version
           runx --tail-bytes 256 -- dotnet --version
-          保存记录会覆盖同名文件，请使用新目录。show 和 output 只读取这次记录。
+          每次保存请使用新目录。show 和 output 只读取这次记录。
           runx --out runx-out -- dotnet --version
           以下示例另存工作目录、平台和映像路径，路径可能敏感。
           runx --context --out before -- dotnet --version
@@ -36,13 +36,13 @@ internal static class HelpText
           runx --man > runx.1
 
         执行选项:
-          --out <dir>        保存 stdout、stderr 和 run.json，覆盖同名文件
+          --out <dir>        保存 stdout、stderr 和 run.json，已有同名项时拒绝启动
           --timeout <时长>   到期停止命令，如500ms、5s、1m30s
           --context          用 -v 或 --json 查看启动目录、平台、路径和依据，随记录保存
           --tee              实时把两路输出作为UTF8文本显示到stderr
           --env              显式把继承环境加入JSON报告，可能含秘密
           --tail-bytes <N>    报告每一路最后N字节，1..1048576；可能含秘密
-          --dry-run          只报告将执行的命令，不启动、不写记录
+          --dry-run          检查已有目录的冲突，不启动、不写记录
           --json             输出JSON报告
           -q, --quiet        只输出子进程退出码
           -v, --verbose      显示命令和记录路径
@@ -55,7 +55,9 @@ internal static class HelpText
         run.json 超过 1 MiB 时返回 3。命令已执行，本次记录未保存。
         记录中的argv可能含秘密。show/output/compare只读历史，不重新执行命令。
         run.json 编码损坏时返回 3（invalid_record），不会导出捕获内容。
-        .runx-incomplete 表示写入未完成。新版记录核验两路内容，旧记录仅验长度。
+        已有同名项或 .runx-incomplete 时返回 3，请改用新目录。
+        若命令已启动但记录失败，请保留现场、核对执行结果，不要自动重跑。
+        新版记录核验两路内容，旧记录仅验长度。
         compare 比较命令、参数、退出状态和两路输出，忽略耗时波动。
         可给 compare 提供 Driftx 和 Whichx 报告做脱敏诊断，参见 runx compare --help。
         """;

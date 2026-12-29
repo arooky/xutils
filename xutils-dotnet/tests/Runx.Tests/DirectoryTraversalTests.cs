@@ -40,18 +40,16 @@ public partial class ShowTests
     }
 
     [Fact]
-    public void Output_ExistingDirectoryBeforeParent_AllowsNestedCreationAndReuse()
+    public void Output_ExistingDirectoryBeforeParent_AllowsNestedCreationAndRejectsAliasReuse()
     {
         using var pair = new RecordPair();
         Directory.CreateDirectory(Path.Combine(pair.Root, "existing", "child"));
         const string path = "existing/child/.././new/record";
-        foreach (string input in new[] { path, Path.Combine(pair.Root, path) })
-        {
-            var result = RunIn(pair.Root, ["--out", input, "--", .. Fixtures.Echo.Tokens()]);
-            Assert.Equal(ExitCodes.Ok, result.Exit);
-            Assert.Equal(ExitCodes.Ok, RunIn(pair.Root, "show", "existing/new/record").Exit);
-            Assert.Equal(ExitCodes.Ok, RunIn(pair.Root, "compare", input, "existing/new/record").Exit);
-        }
+        Assert.Equal(ExitCodes.Ok, RunIn(pair.Root, ["--out", path, "--", .. Fixtures.Echo.Tokens()]).Exit);
+        string alias = Path.Combine(pair.Root, path);
+        Assert.Equal(ExitCodes.InvalidInput, RunIn(pair.Root, ["--out", alias, "--", .. Fixtures.Echo.Tokens()]).Exit);
+        Assert.Equal(ExitCodes.Ok, RunIn(pair.Root, "show", "existing/new/record").Exit);
+        Assert.Equal(ExitCodes.Ok, RunIn(pair.Root, "compare", alias, "existing/new/record").Exit);
     }
 
     [LinuxRecordFact]

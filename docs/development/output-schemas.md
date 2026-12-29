@@ -10,7 +10,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 
 | 生产者 | 读取方式 | 判断要点 |
 |---|---|---|
-| [Runx](../schemas/runx-output.schema.json) | 执行、show、output、compare 各一个对象 | 预演没有执行时间和退出码。运行失败时可能仍有完整结果。环境和尾段在未请求时省略。磁盘记录另受记录格式约束。工作目录等上下文须显式请求 |
+| [Runx](../schemas/runx-output.schema.json) | 执行、show、output、compare 各一个对象 | 预演没有执行时间和退出码。目录冲突时为 `invalid_out`，`result` 为 null。捕获或发布失败也可能没有结果，需先核对命令是否已启动。环境、尾段和上下文按需提供。磁盘记录另受记录格式约束 |
 | [Logx](../schemas/logx-output.schema.json) | 静态输出校验整个对象，跟随模式每行用 `#/$defs/line` | 按字段统计时区分未展示条数、缺失与空值。统计对象不能当作跟随事件。日志输入是否为 JSONL 另由输入选项指定 |
 | [Diffline](../schemas/diffline-output.schema.json) | 每次一个对象 | 相同、不同和输入错误分开判断。不同仍有结果，每个差异块的种类与左右行数必须对应 |
 | [Jsoncheck](../schemas/jsoncheck-output.schema.json) | 按命令面选择相应结果 | 实际类型中的字符串 `"null"` 表示找到空值，缺失节点没有实际类型。结构比较按下标输出路径。基准模式每份输入或每条记录输出一个 JSON 对象 |

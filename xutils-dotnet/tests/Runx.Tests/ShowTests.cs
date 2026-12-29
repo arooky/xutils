@@ -100,7 +100,7 @@ public partial class ShowTests
             JsonElement o = Envelope(shown.StdOut);
             Assert.True(o.GetProperty("ok").GetBoolean());
             Assert.Equal("show", o.GetProperty("command").GetString());
-            Assert.Equal("0.11.2", o.GetProperty("version").GetString());
+            Assert.Equal("0.12.0", o.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
             Assert.False(o.TryGetProperty("record_version", out _));
             Assert.Equal(0, o.GetProperty("result").GetProperty("exit_code").GetInt32());
@@ -126,8 +126,9 @@ public partial class ShowTests
             Assert.Empty(shownHuman.StdErr);
             Assert.DoesNotContain("hello", shownHuman.StdOut);
 
-            CliResult json = Run(["--json", "--out", dir, "--", .. Fixtures.Echo.Tokens()]);
-            CliResult shown = Run("show", "--json", dir);
+            string jsonDir = Path.Combine(dir, "json");
+            CliResult json = Run(["--json", "--out", jsonDir, "--", .. Fixtures.Echo.Tokens()]);
+            CliResult shown = Run("show", "--json", jsonDir);
             JsonElement executed = Envelope(json.StdOut);
             JsonElement viewed = Envelope(shown.StdOut);
             Assert.Equal("runx", executed.GetProperty("command").GetString());
@@ -137,9 +138,9 @@ public partial class ShowTests
             Assert.Equal(JsonValueKind.Null, viewed.GetProperty("error").ValueKind);
             AssertSameResult(executed.GetProperty("result"), viewed.GetProperty("result"));
 
-            string record = File.ReadAllText(Path.Combine(dir, "run.json"));
+            string record = File.ReadAllText(Path.Combine(jsonDir, "run.json"));
             Assert.Contains("\"record_version\":2", record, StringComparison.Ordinal);
-            Assert.DoesNotContain(".tmp", string.Join('\n', Directory.GetFiles(dir)), StringComparison.Ordinal);
+            Assert.DoesNotContain(".tmp", string.Join('\n', Directory.GetFiles(jsonDir)), StringComparison.Ordinal);
             JsonElement file = Envelope(record);
             Assert.Equal("runx", file.GetProperty("command").GetString());
             Assert.Equal(2, file.GetProperty("record_version").GetInt32());

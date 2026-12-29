@@ -101,7 +101,9 @@ internal static class CommandRunner
         await using Stream stderr = OpenCapture(stderrFile, tee, liveLock, outputDirectory, captureFactory);
 
         var details = context ? ExecutionDetails.Prepare(fileName) : null;
+        outputDirectory?.CheckReportName();
         var stopwatch = Stopwatch.StartNew();
+        if (outputDirectory is not null) outputDirectory.Stage = RecordingStage.Start;
         try
         {
             process.Start();
@@ -128,6 +130,7 @@ internal static class CommandRunner
             throw RunxException.CommandFailed(fileName, e.Message);
         }
 
+        if (outputDirectory is not null) outputDirectory.Stage = RecordingStage.Capture;
         using var copyCancellation = new CancellationTokenSource();
         Task copyOut = CopyCaptureAsync(process.StandardOutput.BaseStream, stdout, copyCancellation.Token);
         Task copyErr = CopyCaptureAsync(process.StandardError.BaseStream, stderr, copyCancellation.Token);
@@ -177,6 +180,7 @@ internal static class CommandRunner
 
         RunReport Finish(int? exitCode, bool timedOut, bool cancelled)
         {
+            if (outputDirectory is not null) outputDirectory.Stage = RecordingStage.Verify;
             TailSegment? stdoutTail = null;
             TailSegment? stderrTail = null;
             if (tailBytes is int limit)
@@ -214,7 +218,7 @@ internal static class CommandRunner
     private static Stream OpenCapture(string path, bool tee, object? liveLock, OutputDirectory? directory,
         Func<string, Stream>? captureFactory)
     {
-        // I/O 边界允许测试注入写入/刷盘/关闭失败，生产调用始终使用固定目录的新文件。
+        // 无 --out 时使用随句柄关闭清理的临时捕获。测试也可在此注入写入/刷盘/关闭失败。
         if (captureFactory is not null)
         {
             Stream capture = captureFactory(path);

@@ -3,7 +3,7 @@ using Runx;
 
 namespace Runx.Tests;
 
-/// <summary>输出替换、失败释放与固定目录句柄回归；链接实跑另由进程验收覆盖。</summary>
+/// <summary>独占新建、失败释放与固定目录句柄回归；链接实跑另由进程验收覆盖。</summary>
 public class OutputDirectoryTests
 {
     [Theory]
@@ -84,37 +84,23 @@ public class OutputDirectoryTests
         }
     }
 
-    [Fact]
-    public void Capture_ReplacesEntry_WithoutWritingOldOpenFile()
+    [Theory]
+    [InlineData("stdout")]
+    [InlineData("stderr")]
+    public void Capture_AppearingAfterPreflight_IsPreserved(string name)
     {
         string dir = Directory.CreateTempSubdirectory("runx-output-").FullName;
         try
         {
-            string path = Path.Combine(dir, "stdout");
+            using var output = OutputDirectory.Open(dir);
+            output.BeginPublication();
+            string path = Path.Combine(dir, name);
             File.WriteAllText(path, "protected");
             using var old = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using (var output = OutputDirectory.Open(dir))
-            {
-                if (OperatingSystem.IsWindows())
-                {
-                    // Windows MoveFileEx 不保证替换仍有打开句柄的目标；拒绝必须保全旧数据。
-                    Assert.Throws<UnauthorizedAccessException>(() => output.CreateCapture("stdout"));
-                }
-                else
-                {
-                    using var capture = output.CreateCapture("stdout");
-                    capture.Write("new"u8);
-                    capture.Flush();
-                }
-                Assert.Equal("protected", new StreamReader(old, leaveOpen: true).ReadToEnd());
-                old.Dispose();
-                if (OperatingSystem.IsWindows())
-                {
-                    using var capture = output.CreateCapture("stdout");
-                    capture.Write("new"u8);
-                }
-            }
-            Assert.Equal("new", File.ReadAllText(path));
+            var error = Assert.Throws<RunxException>(() => output.CreateCapture(name));
+            Assert.Equal("invalid_out", error.Code);
+            Assert.Equal("protected", new StreamReader(old, leaveOpen: true).ReadToEnd());
+            Assert.Equal("protected", File.ReadAllText(path));
             Assert.Empty(Directory.GetFiles(dir, ".runx-*.tmp"));
         }
         finally { Directory.Delete(dir, recursive: true); }
@@ -128,10 +114,10 @@ public class OutputDirectoryTests
         {
             Directory.CreateDirectory(Path.Combine(dir, "stderr"));
             string marker = Path.Combine(dir, "spawned");
-            Exception error = await Assert.ThrowsAnyAsync<Exception>(() => CommandRunner.ExecuteAsync(
+            var error = await Assert.ThrowsAsync<RunxException>(() => CommandRunner.ExecuteAsync(
                 Fixtures.TouchMarker(marker).Tokens(), dir, Path.Combine(dir, "stdout"),
                 Path.Combine(dir, "stderr"), null, CancellationToken.None));
-            Assert.True(error is IOException or UnauthorizedAccessException);
+            Assert.Equal("invalid_out", error.Code);
             Assert.False(File.Exists(marker));
             using var exclusive = new FileStream(Path.Combine(dir, "stdout"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             Assert.Empty(Directory.GetFiles(dir, ".runx-*.tmp"));
@@ -140,7 +126,7 @@ public class OutputDirectoryTests
     }
 
     [Fact]
-    public void ReplaceFailure_RemovesTemporary_AndPreservesDirectory()
+    public void Capture_PreservesExistingDirectory()
     {
         string dir = Directory.CreateTempSubdirectory("runx-output-replace-").FullName;
         try
@@ -150,8 +136,8 @@ public class OutputDirectoryTests
             File.WriteAllText(Path.Combine(target, "protected"), "keep");
             using (var output = OutputDirectory.Open(dir))
             {
-                Exception error = Assert.ThrowsAny<Exception>(() => output.CreateCapture("stdout"));
-                Assert.True(error is IOException or UnauthorizedAccessException);
+                var error = Assert.Throws<RunxException>(() => output.CreateCapture("stdout"));
+                Assert.Equal("invalid_out", error.Code);
             }
             Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "protected")));
             Assert.Empty(Directory.GetFiles(dir, ".runx-*.tmp"));

@@ -175,6 +175,10 @@ def contract(tool, executable, schemas, cwd):
         dry = run("--json", "--dry-run", "--tail-bytes", "2", "--", *cmd)
         check("stdout_tail" not in dry["result"] and dry["result"]["exit_code"] is None, "预演")
         saved = run("--json", "--out", "record", "--tail-bytes", "2", "--", *cmd)
+        for preview in (("--dry-run",), ()):
+            occupied = run("--json", *preview, "--out", "record", "--", *cmd, code=3)
+            check(occupied["result"] is None and occupied["error"]["code"] == "invalid_out"
+                  and "未启动" in occupied["error"]["message"], "已有记录时必须明确拒绝启动")
         reject({**saved, "result": {**saved["result"], "stdout_tail": None}})
         run("show", "record", "--json")
         context = run("--json", "--context", "--out", "details", "--", *cmd)
