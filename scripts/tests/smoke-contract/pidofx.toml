@@ -1,6 +1,22 @@
 old = '0\.6\.3'
-version = "0.7.2"
+version = "0.8.0"
 occurrences = 1
+
+[[edit]]
+at = 40
+remove = 1
+text = '''
+                $null -eq $o.result.queries -and $o.result.command_line_unavailable -ge 0 -and
+                'command_line' -notin $o.result.processes[0].PSObject.Properties.Name
+        }
+
+    Invoke-Case -Name '--show-command-line 才显示原文' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--show-command-line', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -and @($o.result.processes | Where-Object { $_.command_line -like '*--show-command-line*' }).Count -ge 1
+'''
 
 [[edit]]
 at = 49

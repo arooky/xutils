@@ -54,8 +54,8 @@ std::vector<ProcessRecord> select_matches(const std::vector<ProcessRecord>& reco
     for (const auto& rec : records) {
         for (const auto& q : queries) {
             const bool hit = name_matches(rec.name, q, windows_names) ||
-                             (match_command_line && !rec.is_query_process &&
-                              command_line_matches(rec.command_line, q, windows_names));
+                             (match_command_line && !rec.is_query_process && rec.command_line &&
+                              command_line_matches(*rec.command_line, q, windows_names));
             if (hit) {
                 if (seen.insert(rec.pid).second) {
                     out.push_back(rec);

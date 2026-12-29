@@ -23,7 +23,7 @@ TEST_CASE("枚举只读匹配所需信息，按去重后的命中列表补取可
 #else
     const auto self = static_cast<std::uint32_t>(getpid());
 #endif
-    const auto snap = take_snapshot(false, true);
+    const auto snap = take_snapshot(true);
     REQUIRE(snap.ok);
     const auto it = std::find_if(snap.processes.begin(), snap.processes.end(),
                                  [&](const auto& row) { return row.pid == self; });
@@ -31,7 +31,7 @@ TEST_CASE("枚举只读匹配所需信息，按去重后的命中列表补取可
     CHECK(it->is_query_process);
     CHECK(std::count_if(snap.processes.begin(), snap.processes.end(),
                         [](const auto& row) { return row.is_query_process; }) == 1);
-    CHECK(it->command_line.empty());
+    CHECK_FALSE(it->command_line.has_value());
     CHECK(it->exe_path.empty());
     CHECK(it->started_at.empty());
     CHECK_FALSE(it->rss_bytes.has_value());
@@ -189,3 +189,97 @@ TEST_CASE("父进程号诊断保留整数零并区分两种来源") {
     CHECK(rows[1]["ppid_status"] == "unavailable");
     CHECK(err.str().empty());
 }
+
+#if defined(_WIN32) || defined(__linux__)
+TEST_CASE("部分命令行不可见和可见空串不能混淆") {
+    using namespace pidofx;
+    std::vector<core::ProcessRecord> rows(3);
+    for (std::uint32_t i = 0; i < 3; ++i) rows[i].pid = i + 1;
+    rows[2].is_query_process = true;
+    core::SnapshotReader reader;
+#ifdef _WIN32
+    reader.command_lines = [] { return core::CommandLineTable{{{1, ""}, {3, "private"}}, 0}; };
+#else
+    reader.command_line_path = [](std::uint32_t pid) -> std::string {
+        return pid == 1 ? "/dev/null" : "/proc/self/not-readable-for-this-test";
+    };
+#endif
+    const auto coverage = core::read_command_lines(rows, false, &reader);
+    CHECK(coverage.exit_code == 0);
+    CHECK(coverage.available == 1);
+    CHECK(coverage.unavailable == 1);
+    REQUIRE(rows[0].command_line.has_value());
+    CHECK(rows[0].command_line->empty());
+    CHECK_FALSE(rows[1].command_line.has_value());
+    CHECK_FALSE(rows[2].command_line.has_value());
+
+    output::QueryResult report;
+    report.include_command_line = true;
+    report.command_line_unavailable = coverage.unavailable;
+    report.processes.assign(rows.begin(), rows.begin() + 2);
+    report.match_count = 2;
+    std::ostringstream machine, quiet, warning, err;
+    output::RenderOptions options;
+    options.quiet = true;
+    output::write_query(quiet, warning, report, options);
+    CHECK(quiet.str() == "1\n2\n");
+    CHECK(warning.str().find("1 个进程的命令行无法读取") != std::string::npos);
+    options.json = true;
+    output::write_query(machine, err, report, options);
+    const auto result = nlohmann::json::parse(machine.str()).at("result");
+    CHECK(result["command_line_unavailable"] == 1);
+    CHECK(result["processes"][0]["command_line"] == "");
+    CHECK(result["processes"][1]["command_line"].is_null());
+    CHECK(err.str().empty());
+}
+
+TEST_CASE("整批命令行读取失败不是零匹配，不能因名字命中而误报成功") {
+    using namespace pidofx;
+    core::SnapshotReader reader;
+#ifdef _WIN32
+    reader.command_lines = [] { return core::CommandLineTable{{}, core::kExitNo}; };
+#else
+    reader.command_line_path = [](std::uint32_t) -> std::string { return "/proc/self"; };
+#endif
+    cli::GlobalOptions opts;
+    opts.names = {"pidofx_tests"};
+    opts.command_line = true;
+    opts.show_command_line = true;
+    const auto report = cli::exec_query(opts, &reader);
+    REQUIRE(report.error);
+    CHECK(report.exit_code == 1);
+    CHECK(report.error->code == "io_error");
+    CHECK(report.processes.empty());
+#ifdef _WIN32
+    reader.command_lines = [] { return core::CommandLineTable{{}, core::kExitPermission}; };
+    const auto denied = cli::exec_query(opts, &reader);
+    REQUIRE(denied.error);
+    CHECK(denied.exit_code == 5);
+    CHECK(denied.error->code == "permission_denied");
+#endif
+    opts.command_line = false;
+    opts.show_command_line = false;
+    CHECK(cli::exec_query(opts, &reader).exit_code == 0);
+}
+
+TEST_CASE("命令行文本不会把输入控制符当作字段边界或终端指令") {
+    using namespace pidofx::output;
+    QueryResult report;
+    report.include_command_line = true;
+    report.match_count = 1;
+    auto& row = report.processes.emplace_back();
+    row.pid = 53;
+    row.name = "name\n";
+    row.command_line = "中文\t\r\n\x1b[2J";
+    std::ostringstream human, machine, err;
+    RenderOptions options;
+    options.verbose = 1;
+    options.no_color = true;
+    write_query(human, err, report, options);
+    CHECK(human.str() == "53\tname\\n\t中文\\t\\r\\n\\x1b[2J\n");
+    options.json = true;
+    write_query(machine, err, report, options);
+    const auto result = nlohmann::json::parse(machine.str()).at("result");
+    CHECK(result["processes"][0]["command_line"] == *row.command_line);
+}
+#endif

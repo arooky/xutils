@@ -19,6 +19,8 @@ struct QueryResult {
     int match_count = 0;
     std::vector<core::ProcessRecord> processes;
     bool include_command_line = false;
+    bool hide_queries = false;
+    std::optional<std::size_t> command_line_unavailable;
     bool include_parent = false;
     bool include_diagnostics = false;
     bool include_paths = false;

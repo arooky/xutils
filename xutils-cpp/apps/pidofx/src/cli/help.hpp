@@ -58,15 +58,17 @@ inline constexpr std::string_view kHelpFooter = R"(
 available 表示成功读取（可以为 0），unavailable 表示读不到，父进程号以 0 占位。
 Linux 按进程名匹配时最多使用 15 字节（TASK_COMM_LEN 含结尾空字符）。
 --command-line 也查其他进程的命令行。当前 pidofx 只按进程名匹配。
--v 附进程名，与 --command-line 合用时还会显示命令行。
+-v 附进程名。只请求匹配时，文本和 JSON 都不回显命令行或查询词。
+--show-command-line 才显示原文，可单独配合按名称查找使用。参数可能含私密信息。
+部分命令行不可读会提示覆盖不足，成功 JSON 的 command_line_unavailable 给出数量。
 路径、启动时间或内存留空表示无法读取，JSON 中为 null。
 
 退出码：
   0 成功（至少一命中）
-  1 零匹配（no_match）、枚举中断（io_error）或写出失败
+  1 零匹配（no_match）、枚举中断或命令行查询失败（io_error）、写出失败
   2 用法错误
   3 输入无效（空名字、非目标平台）
-  5 无法取得进程快照或枚举时权限不足
+  5 进程枚举或整批命令行查询权限不足
   124 超时（预留）
 )";
 

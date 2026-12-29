@@ -81,7 +81,8 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式：附进程名（可叠加 -vv）");
-    app.add_flag("--command-line", opts.command_line, "按命令行子串匹配；-v 时展示 cmdline");
+    app.add_flag("--command-line", opts.command_line, "同时按其他进程的命令行子串匹配，不回显原文")->disable_flag_override();
+    app.add_flag("--show-command-line", opts.show_command_line, "输出命中进程的命令行，可能包含私密参数")->disable_flag_override();
     app.add_flag("--parent", opts.parent, "每个命中附带 ppid，不组树");
     app.add_flag("--diagnostics", opts.diagnostics, "配合 --parent，显示父进程号读取状态");
     app.add_flag("--paths", opts.paths, "每个命中附带可执行路径");

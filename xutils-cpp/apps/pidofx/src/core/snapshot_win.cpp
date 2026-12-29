@@ -48,9 +48,14 @@ std::string bstr_to_utf8(BSTR b) {
     return wide_to_utf8(std::wstring_view(b, SysStringLen(b)));
 }
 
-// WMI 整表一次查询。失败返回空表；调用方按 PID 填 ""，不把快照打成失败。
-std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
-    std::unordered_map<std::uint32_t, std::string> out;
+int wmi_error(HRESULT hr) {
+    return hr == E_ACCESSDENIED || hr == static_cast<HRESULT>(WBEM_E_ACCESS_DENIED) ? kExitPermission : kExitNo;
+}
+
+// WMI 查询或遍历中断时丢弃整表，不让空表冒充没有匹配。
+CommandLineTable query_wmi_command_lines() {
+    CommandLineTable out;
+    auto failed = [](HRESULT hr) { return CommandLineTable{{}, wmi_error(hr)}; };
 
     const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     bool uninit = false;
@@ -59,7 +64,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
     } else if (init == S_FALSE) {
         uninit = true;
     } else if (init != RPC_E_CHANGED_MODE) {
-        return out;
+        return failed(init);
     }
 
     HRESULT hr = CoInitializeSecurity(nullptr, -1, nullptr, nullptr, RPC_C_AUTHN_LEVEL_DEFAULT,
@@ -68,7 +73,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
         if (uninit) {
             CoUninitialize();
         }
-        return out;
+        return failed(hr);
     }
 
     IWbemLocator* locator = nullptr;
@@ -78,7 +83,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
         if (uninit) {
             CoUninitialize();
         }
-        return out;
+        return failed(hr);
     }
 
     IWbemServices* services = nullptr;
@@ -90,7 +95,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
         if (uninit) {
             CoUninitialize();
         }
-        return out;
+        return failed(hr);
     }
 
     hr = CoSetProxyBlanket(services, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
@@ -101,7 +106,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
         if (uninit) {
             CoUninitialize();
         }
-        return out;
+        return failed(hr);
     }
 
     IEnumWbemClassObject* enumerator = nullptr;
@@ -116,14 +121,17 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
         if (uninit) {
             CoUninitialize();
         }
-        return out;
+        return failed(hr);
     }
 
     for (;;) {
         IWbemClassObject* obj = nullptr;
         ULONG got = 0;
         const HRESULT next = enumerator->Next(WBEM_INFINITE, 1, &obj, &got);
+        if (next == WBEM_S_FALSE && got == 0) break;
         if (next != S_OK || got == 0 || obj == nullptr) {
+            if (obj) obj->Release();
+            out = failed(next);
             break;
         }
 
@@ -142,12 +150,10 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
             if (have_pid) {
                 VARIANT cmd_v;
                 VariantInit(&cmd_v);
-                std::string cmd;
                 if (SUCCEEDED(obj->Get(L"CommandLine", 0, &cmd_v, nullptr, nullptr)) && cmd_v.vt == VT_BSTR) {
-                    cmd = bstr_to_utf8(cmd_v.bstrVal);
+                    out.lines[pid] = bstr_to_utf8(cmd_v.bstrVal);
                 }
                 VariantClear(&cmd_v);
-                out[pid] = std::move(cmd);
             }
         }
         VariantClear(&pid_v);
@@ -233,7 +239,7 @@ std::optional<std::uint64_t> query_rss_bytes(std::uint32_t pid) {
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader) {
+Snapshot take_snapshot(bool with_parent, const SnapshotReader* reader) {
     Snapshot s;
     s.platform = "windows";
     const auto self = GetCurrentProcessId();
@@ -265,7 +271,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
         }
         r.name = wide_to_utf8(pe.szExeFile);
         s.processes.push_back(std::move(r));
-    } while (reader ? reader->next(snap, &pe) : Process32NextW(snap, &pe));
+    } while (reader && reader->next ? reader->next(snap, &pe) : Process32NextW(snap, &pe));
 
     const DWORD error = GetLastError();
     CloseHandle(snap);
@@ -273,18 +279,31 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
         return interrupted_snapshot(s.platform, error == ERROR_ACCESS_DENIED || error == ERROR_PRIVILEGE_NOT_HELD);
     }
 
-    if (with_command_line) {
-        const auto cmds = query_wmi_command_lines();
-        for (auto& rec : s.processes) {
-            const auto it = cmds.find(rec.pid);
-            if (it != cmds.end()) {
-                rec.command_line = it->second;
-            }
-        }
-    }
-
     s.ok = true;
     return s;
+}
+
+CommandLineCoverage read_command_lines(std::vector<ProcessRecord>& rows, bool include_self,
+                                       const SnapshotReader* reader) {
+    CommandLineCoverage coverage;
+    if (rows.empty()) return coverage;
+    auto table = reader && reader->command_lines ? reader->command_lines() : query_wmi_command_lines();
+    if (table.exit_code != kExitOk) {
+        coverage.exit_code = table.exit_code;
+        return coverage;
+    }
+    for (auto& row : rows) {
+        if (row.is_query_process && !include_self) continue;
+        auto it = table.lines.find(row.pid);
+        if (it != table.lines.end()) {
+            row.command_line = std::move(it->second);
+            ++coverage.available;
+        } else {
+            ++coverage.unavailable;
+        }
+    }
+    if (coverage.unavailable && !coverage.available) coverage.exit_code = kExitNo;
+    return coverage;
 }
 
 void read_details(std::vector<ProcessRecord>& matches, DetailFields fields) {

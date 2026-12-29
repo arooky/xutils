@@ -21,7 +21,17 @@ struct Snapshot {
 };
 
 // Windows 的父进程号随枚举项一起取得。Linux 在命中后才打开 stat。
-Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader = nullptr);
+Snapshot take_snapshot(bool with_parent, const SnapshotReader* reader = nullptr);
+
+struct CommandLineCoverage {
+    std::size_t available = 0;
+    std::size_t unavailable = 0;
+    int exit_code = kExitOk;
+};
+
+// 按命令行匹配时覆盖整份快照。仅显示时传入已按名称筛出的进程。
+CommandLineCoverage read_command_lines(std::vector<ProcessRecord>& rows, bool include_self,
+                                       const SnapshotReader* reader = nullptr);
 
 struct DetailFields {
     bool parent;

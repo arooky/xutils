@@ -335,7 +335,7 @@ TEST_CASE("示例 3：pidofx --command-line pidofx 退出 0") {
     CHECK_FALSE(strip_cr(r.out).empty());
 }
 
-TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
+TEST_CASE("示例 4：按命令行匹配的 JSON 不回显原文或查询词") {
     const auto r = run_pidofx({"--json", "--command-line", "pidofx"});
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
@@ -347,7 +347,9 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE_FALSE(j["result"]["processes"].empty());
     CHECK(j["result"]["processes"][0]["pid"].is_number_unsigned());
     CHECK(j["result"]["processes"][0]["name"].is_string());
-    CHECK(j["result"]["processes"][0]["command_line"].is_string());
+    CHECK_FALSE(j["result"]["processes"][0].contains("command_line"));
+    CHECK(j["result"]["queries"].is_null());
+    CHECK(j["result"]["command_line_unavailable"].is_number_unsigned());
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid_status"));
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
@@ -355,7 +357,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     CHECK_FALSE(j["result"]["processes"][0].contains("rss_bytes"));
 }
 
-TEST_CASE("-v --command-line 人类轨三列") {
+TEST_CASE("-v --command-line 人类轨仅 PID 和名称") {
     const auto r = run_pidofx({"-v", "--command-line", "pidofx"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -364,7 +366,22 @@ TEST_CASE("-v --command-line 人类轨三列") {
     const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
     const auto tab1 = line.find('\t');
     REQUIRE(tab1 != std::string::npos);
-    CHECK(line.find('\t', tab1 + 1) != std::string::npos);
+    CHECK(line.find('\t', tab1 + 1) == std::string::npos);
+}
+
+TEST_CASE("显式显示命令行不改变进程名匹配方式") {
+    const auto report = run_pidofx({"--show-command-line", "--json", "pidofx"});
+    REQUIRE(report.exit_code == 0);
+    const auto result = nlohmann::json::parse(report.out).at("result");
+    CHECK(result.at("queries") == nlohmann::json::array({"pidofx"}));
+    CHECK(result.at("command_line_unavailable").is_number_unsigned());
+    bool found_self = false;
+    for (const auto& row : result.at("processes")) {
+        const auto& value = row.at("command_line");
+        if (value.is_string() && value.get<std::string>().find("--show-command-line") != std::string::npos)
+            found_self = true;
+    }
+    CHECK(found_self);
 }
 
 bool parse_rfc3339_parts(std::string_view s, int& y, int& mo, int& d, int& h, int& mi, int& se) {

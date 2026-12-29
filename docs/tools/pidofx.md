@@ -1,6 +1,6 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.7.2 排除查询器自身的命令行误命中 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.7.2 · 日期：2026-12-29
+> 状态：v0.8.0 分开命令行匹配和显示 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.8.0 · 日期：2026-12-29
 
 v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `pidofx --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
@@ -11,6 +11,14 @@ v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 先按[进程名](#22-位置参数进程名)匹配，再按需增加父进程、路径、启动时间或内存字段。用 `--parent --diagnostics` 区分父进程号与读取失败，详见[枚举与可见性](#v070-枚举与可见性)。
 
 零匹配和部分枚举错误都可能返回 1。脚本请看[错误类别](#4-json-输出)和[退出码](#3-退出码表)。§2.0 记录各字段引入时的兼容条件。
+
+## v0.8.0 分开命令行匹配和显示
+
+在 Ubuntu 上为自建短时进程传入运行时生成的标记，procps-ng 4.0.4 的 `pgrep -f 标记` 只列 PID，`pgrep -af 标记` 才输出完整命令行，目标退出后 `pgrep -f` 返回 1。沿用这个分工，保留 pidofx 的名称精确匹配和字面子串搜索。`-v` 仍表示附进程名，`--json` 只切换格式。
+
+旧版共用匹配和输出开关，导致按参数查找时输出整条命令行，查询词也会进入 JSON。现在匹配后仅按 `--show-command-line` 保留原文。依赖旧输出的脚本需要加这个新选项，并区分 `null` 和空字符串。只显示时按名称命中后再取命令行，避免无关进程的读取失败影响结果。Windows 的 WMI 仍按批获取，按所需 PID 合并和统计。
+
+验收使用运行时生成的标记，检查目标启动前、运行中、退出后的 PID 和双流内容。单测分别注入部分不可读、整批拒绝和整批读取错误，避免把查询失败当作确实没有目标。
 
 <details>
 <summary>早期方案和版本沿革</summary>
@@ -60,7 +68,7 @@ pidofx 按进程名列出本次快照里匹配的 PID（可选附名称、命令
 pidofx <name>... [options]
 ```
 
-入口形态论证（conventions §1.1）：pidofx 只有一个核心动作——「按名列出匹配进程」。参数是名词（进程名），选项是修饰（`--json`、`-v`、`--command-line`、`--parent`、`--diagnostics`、`--paths`、`--started`、`--memory`）。做成 `pidofx list` 子命令会把尚未批准的 kill 升格进命令面。故采用**平坦式**。
+入口形态论证（conventions §1.1）：pidofx 只有一个核心动作——「按名列出匹配进程」。参数是名词（进程名），选项是修饰（`--json`、`-v`、`--command-line`、`--show-command-line`、`--parent`、`--diagnostics`、`--paths`、`--started`、`--memory`）。做成 `pidofx list` 子命令会把尚未批准的 kill 升格进命令面。故采用**平坦式**。
 
 对标：Linux `pidof`、`pgrep -f` / `pgrep -l`、PowerShell `Get-Process -Name`、`Get-CimInstance Win32_Process`。xutils 侧做成双轨输出；本版不做端口、组树。
 
@@ -100,9 +108,9 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult` |
 | `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**；有 `--parent` / `--paths` / `--started` / `--memory` 时也不打印 ppid / 路径 / 启动时刻 / RSS |
-| `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--parent` / `--paths` / `--started` / `--memory` 时附加列紧挨 PID（见 §2.2.2–§2.2.5）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
+| `-v, --verbose` | 详细模式：无 `--show-command-line` 时每行 `pid<TAB>name`；有 `--parent` / `--paths` / `--started` / `--memory` 时附加列紧挨 PID（见 §2.2.2–§2.2.5）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `-v` 行的 `name`，无色时仍打印 name，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.7.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.8.0` |
 
 **不提供 `--dry-run`**：pidofx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -126,25 +134,18 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 - **Windows**：对 Toolhelp `szExeFile` **大小写不敏感**。查询可带或不带 `.exe`（`explorer` 匹配 `explorer.exe`；`explorer.exe` 亦匹配）。不匹配完整路径。
 - **Linux**：读取 `/proc/<pid>/comm` 时只移除内核记录末尾追加的**一个 LF**，保留名字自身的 CR/LF（它们计入15字节），不做 trim；对 `/proc/<pid>/comm` **精确匹配**（内核 comm 最长 15 字节，截断后的名字才是匹配键；文档与 `--help` 注明）。无 `--command-line` 时不匹配 `cmdline` 的 argv0。
 
-### 2.2.1 `--command-line`（v0.2）
+### 2.2.1 命令行匹配和显示
 
-| Flag | 说明 |
+| 选项 | 作用 |
 |------|------|
-| `--command-line` | 布尔 flag，无短 flag、不取值。无配对 `--no-command-line` |
+| `--command-line` | 在名称匹配外，允许其他进程的命令行子串命中。仅匹配时，JSON 的 `queries` 为 `null`，省略进程的 `command_line` 字段。 |
+| `--show-command-line` | 为命中进程输出命令行原文。单用仍按名称匹配，与上一项同用时恢复查询词和命令行的输出。 |
 
-有该 flag 时：
+两项均为无值开关。多个查询词取并集，同一 PID 去重后按 PID 升序输出。Windows 子串匹配仅折叠 ASCII 大小写，Linux 区分大小写。当前查询进程只参与名称匹配。空命令行和未读到的命令行都不参与子串匹配。
 
-- **匹配**为名字规则（§2.2）或命令行子串命中。查询器自身仅参与名字匹配。多个查询词取并集，同 PID 去重并按 PID 升序输出。
-- **Windows** cmdline 子串：**ASCII 大小写不敏感**（与 `name_matches` 的 ASCII 折叠一致，不做完整 Unicode case fold）。
-- **Linux** cmdline 子串：**大小写敏感**。
-- 读不到的 cmdline 视为空字符串 `""`：不走子串命中，名字仍可命中。
-- 人类默认轨仍一行一个 PID（管道友好）。有 `--parent` / `--paths` / `--started` / `--memory` 时见 §2.2.2–§2.2.5。
-- **仅 `-v` 且未 `-q`**：每行 `pid<TAB>name<TAB>command_line`（第三列可空）；有 `--parent` / `--paths` / `--started` / `--memory` 时见 §2.2.2–§2.2.5。
-- JSON 每个 process **增加** `command_line`（string；读不到为 `""`）。
-
-无该 flag 时不读取 cmdline；JSON 进程对象不出现 `command_line` 键。
-
-`--command-line` 后面的非 option 词仍是位置参数进程名（例如 `pidofx --command-line foo` 表示查询 `foo`，不是给 flag 取值）。
+- 文本显式显示时追加最后一列，未读到时留空。名称、路径和命令行转义控制字符，防止换行或破坏列边界。`-q` 只输出 PID，省去单纯为显示而做的读取。
+- JSON 显式显示时，`command_line` 保留读到的值。空串表示读到了空命令行，`null` 表示未读到。
+- 部分不可读仍按可见范围匹配。成功的文本输出在 stderr 提示数量，成功 JSON 的 `command_line_unavailable` 返回计数。若没有命中，`no_match` 的消息也提示数量。查询失败或有待读进程且全部不可读时，按权限拒绝或其他错误分别返回 5 或 1，结果为 `null`。
 
 ### 2.2.2 `--parent`（v0.3）
 
@@ -159,8 +160,8 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 - **Linux**：读 `/proc/<pid>/stat`，按内核格式解析括号后的 ppid 字段。读失败或进程已消失则 `ppid=0`，该进程若已有 `comm` 仍可按名命中。
 - **人类默认轨**（未 `-v`、未 `-q`）：每行 `pid<TAB>ppid`。有 `--paths` / `--started` / `--memory` 时见 §2.2.3–§2.2.5。
 - **仅 `-v` 且未 `-q`**：
-  - 无 `--command-line`：`pid<TAB>ppid<TAB>name`
-  - 有 `--command-line`：`pid<TAB>ppid<TAB>name<TAB>command_line`（第四列可空）
+  - 无 `--show-command-line`：`pid<TAB>ppid<TAB>name`
+  - 有 `--show-command-line`：`pid<TAB>ppid<TAB>name<TAB>command_line`（第四列可空）
   - 有 `--paths` / `--started` / `--memory` 时路径、启动时刻与 RSS 插在 ppid 之后、name 之前，见 §2.2.3–§2.2.5。
 - **`-q` 优先**：即使有 `--parent` 也只印 PID。
 - JSON 每个 process **增加** `ppid`（uint32，始终出现，非 null）。写死为省略/null 二选一中的「有 flag 才出现、值为整数」：无 `--parent` 时**不得**出现 `ppid` 键。
@@ -197,8 +198,8 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
   - 有 `--parent`：每行 `pid<TAB>ppid<TAB>exe_path`
   - 有 `--started` / `--memory` 时启动时刻与 RSS 接在路径之后，见 §2.2.4、§2.2.5。
 - **仅 `-v` 且未 `-q`**（cmdline 仍在 name 之后）：
-  - 无 `--parent`：`pid<TAB>exe_path<TAB>name`；有 `--command-line` 再追加 `<TAB>command_line`
-  - 有 `--parent`：`pid<TAB>ppid<TAB>exe_path<TAB>name`；有 `--command-line` 再追加 `<TAB>command_line`
+  - 无 `--parent`：`pid<TAB>exe_path<TAB>name`；有 `--show-command-line` 再追加 `<TAB>command_line`
+  - 有 `--parent`：`pid<TAB>ppid<TAB>exe_path<TAB>name`；有 `--show-command-line` 再追加 `<TAB>command_line`
   - 有 `--started` / `--memory` 时启动时刻与 RSS 接在路径之后、name 之前，见 §2.2.4、§2.2.5。
 - **`-q` 优先**：即使有 `--paths` 也只印 PID。
 - JSON 每个 process **增加** `exe_path`：读到为 UTF-8 字符串，读不到为 **`null`**。无 `--paths` 时**不得**出现 `exe_path` 键。
@@ -227,7 +228,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
   - `--parent --paths --started`：每行 `pid<TAB>ppid<TAB>exe_path<TAB>started_at`
   - 有 `--memory` 时 RSS 接在启动时刻之后，见 §2.2.5。
 - **仅 `-v` 且未 `-q`**（cmdline 仍在 name 之后）：
-  - 仅 `--started`：`pid<TAB>started_at<TAB>name`；有 `--command-line` 再追加 `<TAB>command_line`
+  - 仅 `--started`：`pid<TAB>started_at<TAB>name`；有 `--show-command-line` 再追加 `<TAB>command_line`
   - 有 `--parent` / `--paths` 时按上表在 name 前插入对应列。
   - 有 `--memory` 时 RSS 接在启动时刻之后、name 之前，见 §2.2.5。
 - **`-q` 优先**：即使有 `--started` 也只印 PID。
@@ -259,7 +260,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
   - `--started --memory`：每行 `pid<TAB>started_at<TAB>rss_bytes`
   - `--parent --paths --started --memory`：每行 `pid<TAB>ppid<TAB>exe_path<TAB>started_at<TAB>rss_bytes`
 - **仅 `-v` 且未 `-q`**（cmdline 仍在 name 之后）：
-  - 仅 `--memory`：`pid<TAB>rss_bytes<TAB>name`；有 `--command-line` 再追加 `<TAB>command_line`
+  - 仅 `--memory`：`pid<TAB>rss_bytes<TAB>name`；有 `--show-command-line` 再追加 `<TAB>command_line`
   - 有 `--parent` / `--paths` / `--started` 时按上表在 name 前插入对应列。
 - **`-q` 优先**：即使有 `--memory` 也只印 PID。
 - JSON 每个 process **增加** `rss_bytes`：读到且乘积可装入 `uint64` 时为无符号整数；读不到、页大小无效或乘积溢出为 **`null`**。无 `--memory` 时**不得**出现 `rss_bytes` 键。
@@ -279,7 +280,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 9012
 ```
 
-`-v` 示例（无 `--command-line`、无 `--parent`、无 `--paths`、无 `--started`、无 `--memory`）：
+`-v` 示例（无 `--show-command-line`、无 `--parent`、无 `--paths`、无 `--started`、无 `--memory`）：
 
 ```
 6240	pidofx.exe
@@ -351,27 +352,27 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 6240	4120	C:\...\pidofx.exe	2026-09-20T05:12:34Z	12345678
 ```
 
-`-v --command-line` 示例：
+`-v --show-command-line` 示例：
 
 ```
-6240	pidofx.exe	"C:\...\pidofx.exe" --command-line pidofx
+6240	pidofx.exe	"C:\...\pidofx.exe" --show-command-line pidofx
 ```
 
-`-v --parent --command-line` 示例：
+`-v --parent --show-command-line` 示例：
 
 ```
-6240	4120	pidofx.exe	"C:\...\pidofx.exe" --parent --command-line pidofx
+6240	4120	pidofx.exe	"C:\...\pidofx.exe" --parent --show-command-line pidofx
 ```
 
-`-v --parent --paths --command-line` 示例：
+`-v --parent --paths --show-command-line` 示例：
 
 ```
-6240	4120	C:\...\pidofx.exe	pidofx.exe	"C:\...\pidofx.exe" --parent --paths --command-line pidofx
+6240	4120	C:\...\pidofx.exe	pidofx.exe	"C:\...\pidofx.exe" --parent --paths --show-command-line pidofx
 ```
 
 规则：
 
-- `-q`：与默认相同，一行一个 PID；并抑制 `-vv` 写到 stderr 的摘要；有 `--command-line` / `--parent` / `--paths` / `--started` / `--memory` 时也不打印额外列。
+- `-q`：与默认相同，一行一个 PID；并抑制 `-vv` 写到 stderr 的摘要；有 `--show-command-line` / `--parent` / `--paths` / `--started` / `--memory` 时也不打印额外列。
 - 失败（退出码 2/3/5，以及零匹配或枚举中断的 1）：人类轨不写 stdout；错误写 stderr。`--json` 仍输出 envelope。
 - 不把颜色当作唯一信息。
 
@@ -407,11 +408,11 @@ pidofx --command-line pidofx
 # → 退出码 0
 ```
 
-示例 4 — JSON 带 command_line：
+示例 4 — JSON 按名称或命令行匹配：
 
 ```bash
 pidofx --json --command-line pidofx
-# → stdout: envelope 同示例 2，且每个 process 含 command_line 字符串（读不到则为 ""），仍无 ppid / exe_path / started_at / rss_bytes 键
+# → stdout: queries 为 null，command_line_unavailable 为未读到的数量，进程对象只含 pid、name
 # → 退出码 0
 ```
 
@@ -494,15 +495,15 @@ pidofx --json --parent --diagnostics pidofx
 | 退出码 | 含义 | pidofx 触发场景 |
 |--------|------|-----------------|
 | 0 | 成功 | 至少一命中 |
-| 1 | 一般性失败 / 结果为否 | 零匹配（`no_match`）、非权限类枚举中断（`io_error`）或可返回的写入失败 |
+| 1 | 一般性失败 / 结果为否 | 零匹配（`no_match`）、非权限类枚举中断或整批命令行查询失败（`io_error`）或可返回的写入失败 |
 | 2 | 用法错误 | 未知 flag、缺少进程名、单独使用 `--diagnostics` |
 | 3 | 输入无效 | 空名字；macOS 等非目标平台（`unsupported_platform`） |
 | 4 | 资源不存在 | v0.6 不按 PID 查询，此码不会出现 |
-| 5 | 权限不足 | 枚举期间权限拒绝或快照打开失败（Toolhelp `CreateToolhelp32Snapshot` 失败，或无法读 `/proc`）。WMI / 单 PID cmdline、`/proc/<pid>/stat`、`QueryFullProcessImageName` / `/proc/<pid>/exe`、`GetProcessTimes` / `starttime`、`GetProcessMemoryInfo` / `/proc/<pid>/statm` 读失败**不**触发本码 |
+| 5 | 权限不足 | 枚举期间权限拒绝或快照打开失败（Toolhelp `CreateToolhelp32Snapshot` 失败，或无法读 `/proc`）。命令行整批查询因权限不足失败也返回 5。部分 PID 无法读取命令行、`/proc/<pid>/stat`、`QueryFullProcessImageName` / `/proc/<pid>/exe`、`GetProcessTimes` / `starttime`、`GetProcessMemoryInfo` / `/proc/<pid>/statm` 读失败**不**触发本码 |
 | 10-63 | 工具自定义 | 暂无占用（v0.6 不占用自定义段） |
 | 124 | 超时 | 预留（v0.6 无超时控制，此码不会出现） |
 
-v0.7 实际可能出现的退出码为 **0、1、2、3、5**。枚举中断的 1 和 5 用受控注入验证，真实环境权限不足另行记录。
+v0.8 实际可能出现的退出码为 **0、1、2、3、5**。枚举中断的 1 和 5 用受控注入验证，真实环境权限不足另行记录。
 
 报错策略：
 
@@ -520,7 +521,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -540,15 +541,16 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
     "platform": "windows",
-    "queries": ["pidofx"],
+    "queries": null,
+    "command_line_unavailable": 0,
     "match_count": 1,
     "processes": [
-      { "pid": 6240, "name": "pidofx.exe", "command_line": "\"C:\\\\...\\\\pidofx.exe\" --json --command-line pidofx" }
+      { "pid": 6240, "name": "pidofx.exe" }
     ]
   },
   "error": null
@@ -560,7 +562,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -580,7 +582,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -600,7 +602,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -620,7 +622,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -640,7 +642,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "pidofx",
   "ok": false,
   "result": null,
@@ -657,7 +659,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
 | `platform` | string | 否 | `windows` 或 `linux` |
-| `queries` | string[] | 否 | 本次查询的进程名，顺序与命令行一致 |
+| `queries` | string[] | 是 | 仅命令行匹配而不显示时为 `null`，其他时候按原顺序列出查询词 |
+| `command_line_unavailable` | integer | 否 | 只在请求匹配或显示命令行时出现。匹配时统计参与读取的快照记录，仅显示时统计名称命中的记录。0 表示所需记录均可读 |
 | `match_count` | integer | 否 | `processes` 长度 |
 | `processes` | array | 否 | 命中列表，已按 pid 升序、同 pid 去重 |
 
@@ -667,7 +670,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 |------|------|------|
 | `pid` | uint32 | 始终出现，非 null |
 | `name` | string | 始终出现。Windows `szExeFile` / Linux `comm`（去尾部换行） |
-| `command_line` | string | **仅当传入 `--command-line` 时出现**。Windows 为 WMI `CommandLine`（UTF-8）；Linux 为 `/proc/<pid>/cmdline`（内部 `\0` 改为空格，去尾部空白）。读不到或内核线程空 cmdline 均为 `""`。无该 flag 时**不得**出现此键 |
+| `command_line` | string 或 null | 仅 `--show-command-line` 时出现。未读到时为 `null`，读到空值为 `""` |
 | `ppid_status` | string | 仅显式 `--parent --diagnostics` 时出现。`available` 或 `unavailable`，见 §2.2.2 |
 | `ppid` | uint32 | **仅当传入 `--parent` 时出现**。Windows 为 Toolhelp `th32ParentProcessID`；Linux 为 `/proc/<pid>/stat` 解析出的父 PID。读不到则为 `0`。非 null。无该 flag 时**不得**出现此键 |
 | `exe_path` | string\|null | **仅当传入 `--paths` 时出现**。Windows 为 `QueryFullProcessImageNameW`（失败则 Toolhelp 模块 `szExePath`）；Linux 为 `readlink /proc/<pid>/exe`。读到为 UTF-8 字符串，读不到为 **`null`**。无该 flag 时**不得**出现此键。字段名写死为 `exe_path`，不用 `path` |
@@ -696,7 +699,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 - 枚举：`CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32FirstW` / `Process32NextW`。
 - 记录 `th32ProcessID` 与 `szExeFile`。无 `--paths` 且无 `--started` 且无 `--memory` 时**不** `OpenProcess`，不读 PEB，不查询路径 / 会话 / WOW64。
 - 进程名：`szExeFile` 经 UTF-16 → UTF-8。
-- cmdline（仅 `--command-line`）：一次 WMI 查询 `SELECT ProcessId, CommandLine FROM Win32_Process`，按 PID 合并进 Toolhelp 记录。`CommandLine` 为 `VT_NULL` 或查询失败的 PID 填 `""`。WMI 整体失败时快照仍成功、全部 `command_line` 为空（匹配退回仅名字）。
+- 命令行按需通过 WMI 查询 `SELECT ProcessId, CommandLine FROM Win32_Process`，按 PID 合并。缺行或 `VT_NULL` 等非字符串视为不可读。整批查询或枚举中断丢弃结果，权限拒绝返回 5，其余返回 1。
 - ppid（仅 `--parent` 输出）：同一 Toolhelp 快照的 `th32ParentProcessID`。无该 flag 时两轨均不输出此字段。
 - 路径（仅 `--paths`）：对每个命中进程 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `QueryFullProcessImageNameW`；失败再 `CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid)` 取第一个模块 `szExePath`。两者都失败则该进程路径为空（JSON `null`）。单 PID 失败不把整次快照打成退出码 5。
 - 启动时刻（仅 `--started`）：对每个命中进程 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessTimes` 取 `CreationTime`，按 100ns 间隔减去 1601→1970 纪元差、截断为 Unix 秒，再格式化为 UTC RFC3339。Toolhelp 无创建时间字段。失败则该进程时刻为空（JSON `null`）。单 PID 失败不把整次快照打成退出码 5。
@@ -706,7 +709,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 - 枚举：读 `/proc` 下纯数字目录。某 PID 在读 `comm` 前消失则跳过。
 - `comm`：`/proc/<pid>/comm`，去掉末尾换行。匹配键最长 15 字节（内核截断）。
-- cmdline（仅 `--command-line`）：读 `/proc/<pid>/cmdline`，内部 `\0` 改为空格，去掉尾部空白。读失败或空则 `""`。
+- 命令行按需读取 `/proc/<pid>/cmdline`。内部 `\0` 改为空格，去掉尾部空白，保留可读的空字符串。单项打开或读取失败记为不可读。
 - ppid（仅 `--parent`）：读 `/proc/<pid>/stat`，定位最后一个 `)` 之后解析 state 与 ppid。读失败则为 `0`。无该 flag 且无 `--started` 时不读 `stat`。
 - 路径（仅 `--paths`）：`readlink /proc/<pid>/exe`。读失败则为空（JSON `null`）。无该 flag 时不读 `exe`。
 - 启动时刻（仅 `--started`）：读 `/proc/<pid>/stat` 的 `starttime`；快照级读一次 `/proc/stat` 的 `btime` 与 `sysconf(_SC_CLK_TCK)`。换算失败则为空（JSON `null`）。无该 flag 时不解析 `starttime`、不读 `btime`。
@@ -796,9 +799,9 @@ xutils-cpp/
 
 - §2.5 十三条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
 - `--help` 文本含这十三条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `pidofx 0.7.2`。
+- `-V` → `pidofx 0.8.0`。
 - 示例 2：进程对象**不得**含 `command_line` 键，也**不得**含 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
-- 示例 4：每个 process 的 `command_line` 为 string，无 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
+- 示例 4：`queries` 为 `null`，进程对象只含 PID 和名称。加 `--show-command-line` 才有 `command_line` 且恢复 `queries`。
 - 示例 5：人类轨每行两列十进制整数（`pid<TAB>ppid`）。
 - 示例 6：每个 process 的 `ppid` 为 uint32，无 `command_line` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 7：人类轨每行 `pid<TAB>exe_path`（第一列为十进制整数）。
@@ -818,14 +821,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.7.2`、显式父进程读取状态及默认省略、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，保留 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。本版不修改发行配置。
+`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.8.0`、显式父进程读取状态及默认省略、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，保留 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。本版不修改发行配置。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`pidofx.exe` / `pidofx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `pidofx 0.7.0`。保留既有版本。
+- `-V/--version` 输出 `pidofx 0.8.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -838,8 +841,8 @@ xutils-cpp/
 | 路径 | 本版改动 |
 |------|----------|
 | `xutils-cpp/apps/pidofx/**`、`xutils-cpp/tests/pidofx/**` | 实现与测试 |
-| `scripts/smoke/cases/pidofx.ps1` | 版本串 `0.7.0`、父进程状态与兼容性 |
-| `README.md` | pidofx 行升到 v0.7.0 |
+| `scripts/smoke/cases/pidofx.ps1` | 版本串 `0.8.0`、父进程状态与兼容性 |
+| `docs/schemas/pidofx-output.schema.json` | 限定隐藏查询、不可读计数及命令行字段 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | 发行配置 | 不改 |

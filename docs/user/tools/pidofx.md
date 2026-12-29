@@ -20,7 +20,17 @@ pidofx --command-line worker.py
 
 进程名匹配或命令行包含查询词都算命中。当前这次查询只按进程名匹配，所以输入的 `worker.py` 不会让 pidofx 把自己列出来。`pidofx --command-line pidofx` 仍能按名称查到自身。
 
-权限不足时可能读不到命令行。`-v` 或 `--json` 会显示读到的完整命令行，分享前请检查敏感参数。
+从 0.8.0 起，`--command-line` 只扩大搜索范围。单独加 `-v` 或 `--json` 也不会回显命令行和查询词。此时 JSON 的 `queries` 为 `null`，进程对象省略 `command_line`。
+
+确实需要核对参数时，显式加 `--show-command-line`。这个选项单独使用时仍按名称搜索。可与 `--command-line` 同时使用，输出中可能有令牌、路径等敏感信息，分享前请检查。
+
+```sh
+pidofx --json --show-command-line pidofx
+```
+
+文本把命令行放在最后一列，控制字符转义显示，`-q` 只打印 PID。JSON 的 `command_line` 为字符串，未读到时为 `null`，读到空命令行时为 `""`。
+
+查询命令行时，部分进程不可读可能造成漏报。文本会给出提示，成功 JSON 的 `command_line_unavailable` 给出未读到的数量。匹配时统计参与查询的进程，只显示时统计名称命中的进程。
 
 ## 同时查看父进程信息
 
@@ -40,9 +50,9 @@ pidofx --json --parent --diagnostics pidofx
 
 工具只读查询当前可见的进程。权限、命名空间和进程退出都可能影响可见范围。用 `--json` 查看 `error.code`。
 
-- `no_match` 表示枚举完成，但在可见范围内没有匹配项，返回 1。
-- `io_error` 表示枚举中途失败，返回 1。工具丢弃不完整的快照，可稍后重试。
-- `permission_denied` 表示快照无法打开或枚举时权限不足，返回 5。
+- `no_match` 表示枚举完成，但在可见范围内没有匹配项，返回 1。若提示部分命令行不可读，仍有漏报可能。
+- `io_error` 表示枚举中途失败或整批命令行查询失败，返回 1，可稍后重试。
+- `permission_denied` 表示快照无法打开、枚举时权限不足或命令行查询因权限问题整批不可用，返回 5。
 
 ## 使用提示
 

@@ -6,7 +6,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.7\.2' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.8\.0' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -37,7 +37,16 @@ if ($needPidofx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.match_count -ge 1 -and
-                $null -ne $o.result.processes[0].command_line
+                $null -eq $o.result.queries -and $o.result.command_line_unavailable -ge 0 -and
+                'command_line' -notin $o.result.processes[0].PSObject.Properties.Name
+        }
+
+    Invoke-Case -Name '--show-command-line 才显示原文' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--show-command-line', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -and @($o.result.processes | Where-Object { $_.command_line -like '*--show-command-line*' }).Count -ge 1
         }
 
     Invoke-Case -Name '--json --parent envelope' -Exe $Pidofx -Expect 0 `
@@ -55,7 +64,7 @@ if ($needPidofx) {
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -ceq '0.7.2' -and $o.result.match_count -ge 1 -and
+            $o.ok -eq $true -and $o.version -ceq '0.8.0' -and $o.result.match_count -ge 1 -and
                 @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
                 @($o.result.processes | Where-Object {
                     ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or

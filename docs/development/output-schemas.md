@@ -21,7 +21,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Recentx](../schemas/recentx-output.schema.json) | 一次扫描 | 分组计数与总数一致。时间上界不含终点 |
 | [Emptyx](../schemas/emptyx-output.schema.json) | 一次扫描 | 文件和目录分别计数 |
 | [Sizex](../schemas/sizex-output.schema.json) | 大小统计 | 路径字节数非负，损坏清单须拒绝 |
-| [Pidofx](../schemas/pidofx-output.schema.json) | 查询进程 | 仅显式诊断增加父进程读取状态，ppid 仍为整数 |
+| [Pidofx](../schemas/pidofx-output.schema.json) | 查询进程 | 仅匹配命令行时 `queries` 为 null。`--show-command-line` 显式回显，未读到为 null。`command_line_unavailable` 表示不可读的数量 |
 | [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | TCP 监听记录的 PID 为正整数，未确认时为 `null`。诊断范围须与查询一致，显式说明中的 PID 只来自已确认的归属 |
 | [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 本地字面地址可离线检查，记录与显式解析器诊断分开 |
 | [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | 清单只供只读命令使用。预检发现备份冲突时 `result` 为 null，写入时才发现的冲突保留逐文件结果 |

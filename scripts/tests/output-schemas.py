@@ -637,6 +637,15 @@ def contract(tool, executable, schemas, cwd):
         name = Path(sys.executable).name if os.name == "nt" else Path("/proc/self/comm").read_text().strip()
         simple = run("--json", "--parent", name)["result"]["processes"]
         check(all("ppid_status" not in item for item in simple), "默认无诊断")
+        hidden = run("--json", "--command-line", name)
+        files = hidden["result"]["processes"]
+        check(hidden["result"]["queries"] is None and all("command_line" not in p for p in files),
+              "按命令行查找不允许回显")
+        files[0]["command_line"] = "not-requested"
+        reject(hidden)
+        visible = run("--json", "--show-command-line", name)
+        check(all("command_line" in p for p in visible["result"]["processes"]), "显式请求命令行")
+        malformed(visible, "command_line_unavailable", -1)
         row = run("--json", "--parent", "--diagnostics", name)
         rows = row["result"]["processes"]
         check(len(rows) == row["result"]["match_count"] and any(x["pid"] == os.getpid() for x in rows), "当前进程")

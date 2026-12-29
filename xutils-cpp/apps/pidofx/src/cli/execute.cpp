@@ -10,8 +10,9 @@ namespace pidofx::cli {
 
 output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotReader* reader) {
     output::QueryResult report;
-    report.queries = opts.names;
-    report.include_command_line = opts.command_line;
+    report.include_command_line = opts.show_command_line && (opts.json || !opts.quiet);
+    report.hide_queries = opts.command_line && !report.include_command_line;
+    if (!report.hide_queries) report.queries = opts.names;
     report.include_parent = opts.parent;
     report.include_diagnostics = opts.diagnostics;
     report.include_paths = opts.paths;
@@ -36,7 +37,7 @@ output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotRe
         }
     }
 
-    const auto snap = core::take_snapshot(opts.command_line, opts.parent, reader);
+    auto snap = core::take_snapshot(opts.parent, reader);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -44,20 +45,35 @@ output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotRe
         return report;
     }
 
+    auto load_lines = [&](std::vector<core::ProcessRecord>& rows) {
+        const auto coverage = core::read_command_lines(rows, report.include_command_line, reader);
+        report.command_line_unavailable = coverage.unavailable;
+        if (coverage.exit_code == core::kExitOk) return true;
+        report.exit_code = coverage.exit_code;
+        report.error = coverage.exit_code == core::kExitPermission
+            ? output::ErrorInfo{"permission_denied", "权限不足，无法查询命令行"}
+            : output::ErrorInfo{"io_error", "命令行查询失败，无法判断完整结果"};
+        return false;
+    };
+    if (opts.command_line && !load_lines(snap.processes)) return report;
+
     const bool windows_names = snap.platform == "windows";
     report.processes =
         core::select_matches(snap.processes, opts.names, windows_names, opts.command_line);
+    if (!opts.command_line && report.include_command_line && !load_lines(report.processes)) {
+        report.processes.clear();
+        return report;
+    }
+    if (!report.include_command_line) {
+        for (auto& p : report.processes) p.command_line.reset();
+    }
     report.match_count = static_cast<int>(report.processes.size());
     if (report.processes.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < opts.names.size(); ++i) {
-            if (i > 0) {
-                joined += ", ";
-            }
-            joined += opts.names[i];
-        }
+        std::string message = "可见范围内没有匹配的进程";
+        if (report.command_line_unavailable.value_or(0) > 0)
+            message += "，有 " + std::to_string(*report.command_line_unavailable) + " 个进程的命令行无法读取";
         report.exit_code = core::kExitNo;
-        report.error = output::ErrorInfo{"no_match", "没有匹配的进程：" + joined};
+        report.error = output::ErrorInfo{"no_match", std::move(message)};
         return report;
     }
 

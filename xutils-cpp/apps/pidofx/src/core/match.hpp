@@ -14,7 +14,7 @@ struct ProcessRecord {
     bool ppid_available = false;
     bool is_query_process = false;
     std::string name;
-    std::string command_line;
+    std::optional<std::string> command_line;
     std::string exe_path;
     std::string started_at;
     std::optional<std::uint64_t> rss_bytes;

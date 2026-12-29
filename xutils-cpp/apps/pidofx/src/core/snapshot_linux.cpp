@@ -8,6 +8,8 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
+#include <memory>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -55,8 +57,19 @@ std::string read_comm(std::uint32_t pid) {
     return s;
 }
 
-std::string read_cmdline(std::uint32_t pid) {
-    std::string raw = read_all("/proc/" + std::to_string(pid) + "/cmdline", true);
+std::optional<std::string> read_cmdline(const std::string& path, bool& denied) {
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(std::fopen(path.c_str(), "rb"), &std::fclose);
+    if (!file) {
+        if (errno == EACCES || errno == EPERM) denied = true;
+        return std::nullopt;
+    }
+    std::string raw;
+    char buffer[4096];
+    while (const auto n = std::fread(buffer, 1, sizeof(buffer), file.get())) raw.append(buffer, n);
+    if (std::ferror(file.get())) {
+        if (errno == EACCES || errno == EPERM) denied = true;
+        return std::nullopt;
+    }
     for (char& c : raw) {
         if (c == '\0') {
             c = ' ';
@@ -139,7 +152,7 @@ std::optional<std::uint32_t> parse_ppid_from_stat(std::string_view line) {
 }
 #endif
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotReader* reader) {
+Snapshot take_snapshot(bool with_parent, const SnapshotReader* reader) {
     (void)with_parent;
     Snapshot s;
 #if defined(__linux__)
@@ -155,7 +168,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
     for (;;) {
         // 单项信息读取可能改变 errno，必须在每次 readdir 前单独清零。
         errno = 0;
-        dirent* ent = reader ? reader->next(dir) : readdir(dir);
+        dirent* ent = reader && reader->next ? reader->next(dir) : readdir(dir);
         if (ent == nullptr) {
             const int error = errno;
             closedir(dir);
@@ -175,22 +188,41 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, const SnapshotR
         if (r.name.empty()) {
             continue;
         }
-        if (with_command_line) {
-            r.command_line = read_cmdline(pid);
-        }
         s.processes.push_back(std::move(r));
     }
     s.ok = true;
     return s;
 #else
-    (void)with_command_line;
     (void)reader;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.7 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
+}
+
+CommandLineCoverage read_command_lines(std::vector<ProcessRecord>& rows, bool include_self,
+                                       const SnapshotReader* reader) {
+    CommandLineCoverage coverage;
+#if defined(__linux__)
+    bool denied = false;
+    for (auto& row : rows) {
+        if (row.is_query_process && !include_self) continue;
+        const auto path = reader && reader->command_line_path ? reader->command_line_path(row.pid)
+            : "/proc/" + std::to_string(row.pid) + "/cmdline";
+        row.command_line = read_cmdline(path, denied);
+        if (row.command_line) ++coverage.available;
+        else ++coverage.unavailable;
+    }
+    if (coverage.unavailable && !coverage.available)
+        coverage.exit_code = denied ? kExitPermission : kExitNo;
+#else
+    (void)rows;
+    (void)include_self;
+    (void)reader;
+#endif
+    return coverage;
 }
 
 void read_details(std::vector<ProcessRecord>& matches, DetailFields fields) {

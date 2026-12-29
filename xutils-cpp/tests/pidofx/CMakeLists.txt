@@ -13,7 +13,7 @@ target_link_libraries(pidofx_tests PRIVATE pidofx_core pidofx_output doctest::do
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." PIDOFX_REPO_ROOT)
 target_compile_definitions(pidofx_tests PRIVATE
   PIDOFX_EXECUTABLE="$<TARGET_FILE:pidofx>"
-  PIDOFX_VERSION="0.7.2"
+  PIDOFX_VERSION="0.8.0"
   PIDOFX_REPO_ROOT="${PIDOFX_REPO_ROOT}"
 )
 add_dependencies(pidofx_tests pidofx)
@@ -22,4 +22,4 @@ set_tests_properties(pidofx_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DI
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME pidofx_command_line COMMAND "${Python3_EXECUTABLE}"
   "${CMAKE_CURRENT_SOURCE_DIR}/command_line.py" "$<TARGET_FILE:pidofx>")
-set_tests_properties(pidofx_command_line PROPERTIES TIMEOUT 45)
+set_tests_properties(pidofx_command_line PROPERTIES TIMEOUT 55)

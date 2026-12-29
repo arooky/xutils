@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:pidofx:output:0.7",
-  "title": "pidofx 0.7 的 JSON 输出",
+  "$id": "urn:xutils:pidofx:output:0.8",
+  "title": "pidofx 0.8 的 JSON 输出",
   "description": "成功、部分结果和错误使用同一外层结构。数量、顺序、状态与退出码由实物测试核对。",
   "type": "object",
   "required": [
@@ -117,6 +117,11 @@
         "match_count",
         "processes"
       ],
+      "if": {"properties": {"queries": {"type": "null"}}},
+      "then": {
+        "required": ["command_line_unavailable"],
+        "properties": {"processes": {"items": {"not": {"required": ["command_line"]}}}}
+      },
       "properties": {
         "platform": {
           "enum": [
@@ -124,8 +129,12 @@
             "windows"
           ]
         },
+        "command_line_unavailable": {
+          "type": "integer",
+          "minimum": 0
+        },
         "queries": {
-          "type": "array",
+          "type": ["array", "null"],
           "items": {
             "type": "string"
           }

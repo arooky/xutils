@@ -3,6 +3,7 @@
 #include "snapshot.hpp"
 
 #include <functional>
+#include <unordered_map>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -21,12 +22,22 @@
 
 namespace pidofx::core {
 
-// 仅注入“取下一项”的系统边界，测试仍打开真实快照并读取真实记录。
+#ifdef _WIN32
+// 空 BSTR 可读，字段缺失或 VT_NULL 则没有表项。整批失败另记，不能据空表推断。
+struct CommandLineTable {
+    std::unordered_map<std::uint32_t, std::string> lines;
+    int exit_code = kExitOk;
+};
+#endif
+
+// 注入系统读取边界，测试仍打开真实进程快照。
 struct SnapshotReader {
 #ifdef _WIN32
     std::function<BOOL(HANDLE, PROCESSENTRY32W*)> next;
+    std::function<CommandLineTable()> command_lines;
 #elif defined(__linux__)
     std::function<dirent*(DIR*)> next;
+    std::function<std::string(std::uint32_t)> command_line_path;
 #endif
 };
 
