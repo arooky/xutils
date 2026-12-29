@@ -9,7 +9,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') -UseArgumentList `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '^hashx 0\.14\.2\r?\n$' }
+        -Validate { param($r) $r.StdOut -match '^hashx 0\.14\.3\r?\n$' }
 
     foreach ($shell in @('bash', 'zsh', 'pwsh')) {
         Invoke-Case -Name "completion $shell 静态工件" -Exe $Hashx -Expect 0 `
@@ -19,7 +19,7 @@ if ($needHashx) {
     }
     Invoke-Case -Name 'man 静态 roff' -Exe $Hashx -Expect 0 `
         -CliArgs @('man') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.14\.2' -and $r.StdOut -match '\.SH 退出状态' -and [string]::IsNullOrEmpty($r.StdErr) }
+        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.14\.3' -and $r.StdOut -match '\.SH 退出状态' -and [string]::IsNullOrEmpty($r.StdErr) }
     Invoke-Case -Name 'completion 未知 shell' -Exe $Hashx -Expect 2 `
         -CliArgs @('completion', 'fish') -RequiresPath $Hashx -SkipReason $HashxSkipReason
     Invoke-Case -Name 'man 不支持 JSON' -Exe $Hashx -Expect 2 `
@@ -31,7 +31,7 @@ if ($needHashx) {
         -Validate { param($r) ($r.StdOut | ConvertFrom-Json).result.files[0].hash -eq $hashxHex -and [string]::IsNullOrEmpty($r.StdErr) }
     Invoke-Case -Name 'help 含日常摘要与清单任务示例' -Exe $Hashx -Expect 0 `
         -CliArgs @('--help') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx before\.txt' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
+        -Validate { param($r) $r.StdOut.Contains('hashx verify --root . SHA256SUMS') -and $r.StdOut -match 'hashx before\.txt' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
 
     Invoke-Case -Name 'hash --json --files0-from 缺值 command=hash' -Exe $Hashx -Expect 2 `
         -CliArgs @('hash', '--json', '--files0-from') `

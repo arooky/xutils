@@ -11,7 +11,7 @@
 | [diffline](../user/tools/diffline.md) | `diffline before.txt before.txt` | 用同一个稳定、可读的文本文件验证相同，返回 0 |
 | [emptyx](../user/tools/emptyx.md) | `emptyx --kind file .` | 在当前目录树找零字节文件，可准备一个空文件 |
 | [encx](../user/tools/encx.md) | `encx README.txt` | 准备一份 UTF-8 文本，只读检查编码、BOM 和换行 |
-| [hashx](../user/tools/hashx.md) | `hashx before.txt` | 准备可读文件，计算默认 SHA-256 |
+| [hashx](../user/tools/hashx.md) | `hashx verify --root . SHA256SUMS` | 准备可信清单及列出的文件，确认每项通过 |
 | [headx](../user/tools/headx.md) | `headx demo.zip` | 准备含文件条目的 ZIP，按内容识别类型 |
 | [linex](../user/tools/linex.md) | `linex notes.txt` | 写两行长短不同的文本，查看行数与最长行 |
 | [newerx](../user/tools/newerx.md) | `newerx source.txt build.txt` | 比较修改时间。先写构建结果，隔几秒写源文件，第一个更新时返回 0 |

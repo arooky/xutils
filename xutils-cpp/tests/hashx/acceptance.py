@@ -23,7 +23,7 @@ exe, repo = a.executable.resolve(), a.repo.resolve()
 a.out.mkdir(parents=True, exist_ok=False)
 records, groups = [], []
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-version = '0.14.2'
+version = '0.14.3'
 
 def run(args, expected=0, body=b'', cwd=repo):
     result = subprocess.run([str(exe), *map(str, args)], input=body, cwd=cwd,
@@ -48,6 +48,8 @@ def examples():
         root = Path(tmp)
         for name in ('before.txt', 'copy.txt', 'changed.txt'):
             (root / name).write_bytes(b'changed' if name == 'changed.txt' else b'abc')
+        value = hashlib.sha256(b'abc').hexdigest()
+        (root / 'SHA256SUMS').write_bytes(f'{value}  before.txt\n{value}  copy.txt\n'.encode())
         for folder in ('demo', 'backup'):
             (root / folder).mkdir()
             for name in ('one', 'two'):
@@ -55,6 +57,26 @@ def examples():
             snapshot = 'before.json' if folder == 'demo' else 'after.json'
             (root / snapshot).write_bytes(run(['manifest', folder, '--json'], cwd=root).stdout)
         run_examples(root)
+        args = ['verify', '--root', '.', 'SHA256SUMS']
+        for content, status, reason in [(b'abc', 'match', ''), (b'abd', 'mismatch', '摘要不符'),
+                                         (None, 'missing', '清单中的项目缺失')]:
+            second = root / 'copy.txt'
+            if content is None:
+                second.unlink()
+            else:
+                second.write_bytes(content)
+            code = int(bool(reason))
+            label = 'FAILED' if code else 'OK'
+            human = run(args, code, cwd=root)
+            assert human.stdout.decode().splitlines() == ['before.txt: OK', 'copy.txt: ' + label]
+            verbose = run([*args, '-v'], code, cwd=root)
+            assert verbose.stdout == human.stdout
+            if reason:
+                assert '"copy.txt"：' + reason in verbose.stderr.decode()
+            else:
+                assert not verbose.stderr
+            report = jr(args, code, cwd=root)['result']
+            assert [(f['path'], f['status']) for f in report['files']] == [('before.txt', 'match'), ('copy.txt', status)]
 
 def run_examples(root):
     for command in ('', 'hash', 'compare', 'manifest', 'verify', 'duplicates', 'diff', 'completion', 'man'):

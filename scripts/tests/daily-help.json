@@ -8,7 +8,7 @@
   "exitx": "exitx 127",
   "gitrecent": "gitrecent",
   "gitwhy": "gitwhy README.md",
-  "hashx": "hashx before.txt",
+  "hashx": "hashx verify --root . SHA256SUMS",
   "headx": "headx demo.zip",
   "jsoncheck": "jsoncheck config.json",
   "kvx": "kvx inspect app.env",

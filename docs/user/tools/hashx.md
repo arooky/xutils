@@ -1,6 +1,35 @@
 # 用 hashx 核对下载文件和本地副本
 
-有两个文件时，可以直接比较。把 `before.txt` 原样复制为 `copy.txt`，再执行下面的命令。
+## 用可信清单核对下载
+
+先通过可信渠道取得发布者的 `SHA256SUMS`。检查清单中的文件名和路径，把列出的文件放到对应位置。在下载目录执行
+
+```sh
+hashx verify --root . SHA256SUMS
+```
+
+`--root .` 让相对路径从当前目录开始查找，不能限制清单里的绝对路径。清单有多项时会逐项核对。每项显示 `OK` 或 `FAILED`，全部通过返回 0。改动一个字节或缺少一项都返回 1，即使其他文件都通过。内容相符只能说明与这份清单一致，无法证明发布者身份。
+
+若要定位失败原因，下面两条命令分别给出详细诊断和结构化结果。
+
+```sh
+hashx verify --root . -v SHA256SUMS
+hashx verify --root . --json SHA256SUMS
+```
+
+`-v` 在标准错误中指出失败文件和原因。脚本可读 `result.files` 中每项的 `path` 与 `status`。`match` 是相符，`mismatch` 是不符，`missing` 是缺失。读取失败时检查 `error`，不要只看第一项。
+
+### 只有一个可信的 SHA-256 值
+
+可将完整摘要、两个空格和文件名写成一行 GNU 格式的 `SHA256SUMS`，再用上面的命令核对。例如 `before.txt` 只有三个字节 `abc`，没有换行或 BOM，对应的清单是
+
+```text
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  before.txt
+```
+
+## 比较两个本地副本
+
+把 `before.txt` 原样复制为 `copy.txt`，再执行下面的命令。
 
 ```sh
 hashx compare before.txt copy.txt
@@ -8,22 +37,14 @@ hashx compare before.txt copy.txt
 
 两份内容相同时显示 `equal`。哪怕只改变换行形式或字节顺序标记，摘要也会变化。要看具体哪一行变了，用 [diffline](diffline.md)。
 
-## 只有一个文件和预期摘要
+## 只计算文件摘要
 
 ```sh
 hashx before.txt
 hashx -q before.txt
 ```
 
-默认计算 SHA-256，先显示摘要再显示文件名。`-q` 只输出摘要，方便和发布者提供的完整值逐字符核对。
-
-例如，文件恰好包含三个字节 `abc`，没有换行或 BOM，SHA-256 应为
-
-```text
-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
-```
-
-请通过可信渠道取得预期摘要。两个文件的内容相同无法证明来源相同。
+默认计算 SHA-256，先显示摘要再显示文件名。`-q` 只输出摘要。自己对下载文件计算得到的值不能替代独立取得的可信清单。
 
 ## 根据 NUL 路径清单计算摘要
 

@@ -3671,8 +3671,10 @@ TEST_CASE("v0.13 子命令帮助展示实际参数数量与可用通用选项") 
 TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
     const auto result = run_hashx({"--help"});
     REQUIRE(result.exit_code == 0);
-    const auto first = result.out.find("hashx before.txt");
+    const auto first = result.out.find("hashx verify --root . SHA256SUMS");
     REQUIRE(first != std::string::npos);
+    CHECK(first < result.out.find("hashx before.txt"));
+    CHECK(result.out.find("不能证明来源可信") != std::string::npos);
     CHECK(result.out.substr(0, first).find("示例") != std::string::npos);
     CHECK(result.out.find("选项") != std::string::npos);
     CHECK(result.out.find("OPTIONS:") == std::string::npos);

@@ -371,6 +371,9 @@ NUL 清单须非空，每条路径都要以 NUL 结尾。零字节、空项或�
 .TP
 .B verify [--root 目录] [--strict] [--exclude 模式] 清单
 接受JSON目录清单或GNU校验和行；精确的 - 从标准输入读取。
+下载后先从可信渠道取得 SHA256SUMS。每行是完整的 SHA-256 摘要、两个空格和文件名。
+先检查路径。--root 指定相对路径的起点，不限制绝对路径。内容相符不能证明来源可信。
+每项显示 OK 或 FAILED。用 -v 在标准错误查看失败原因，或在 JSON 的 result.files 中区分 mismatch 与 missing。
 0 表示全部通过，1 表示不一致或部分失败。JSON 中声明的大小也会核对。--strict 还检查未收录文件，v2 同时核对目录。--exclude 仅筛选额外扫描。严格核对的根目录不存在返回 4，无权列举返回 5。
 .TP
 .B duplicates [--quick] [--exclude 模式] 目录
@@ -426,6 +429,11 @@ NUL 清单须非空，每条路径都要以 NUL 结尾。零字节、空项或�
 .SH 退出状态
 0 成功；1 比较不同、核对失败或部分失败；2 用法错误；3 输入无效；4 资源不存在；5 权限不足。
 .SH 示例
+把可信清单和其中列出的文件放在当前目录，先核对下载内容。
+.nf
+hashx verify --root . SHA256SUMS
+hashx verify --root . -v SHA256SUMS
+.fi
 在当前目录准备文件 before.txt、它的副本 copy.txt 和一个含文件的 demo 目录。
 .nf
 hashx before.txt

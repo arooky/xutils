@@ -34,6 +34,20 @@ class DailyExamplesTests(unittest.TestCase):
                 with self.subTest(tool=tool), self.assertRaises(ValueError):
                     EXAMPLES['check'](tool, work, {'PATH': tmp}, 12345, '', '')
 
+    def test_hashx_first_example_checks_the_listed_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            EXAMPLES['prepare']('hashx', work, {})
+            self.assertEqual(PLAN['hashx'], 'hashx verify --root . SHA256SUMS')
+            self.assertEqual((work / 'before.txt').read_bytes(), b'abc')
+            digest = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+            self.assertEqual((work / 'SHA256SUMS').read_bytes(), f'{digest}  before.txt\n'.encode())
+            check = EXAMPLES['check']
+            check('hashx', work, {}, 1, 'before.txt: OK\n', '')
+            for text in ('before.txt: FAILED', 'other.txt: OK', digest + '  before.txt'):
+                with self.subTest(text=text), self.assertRaises(ValueError):
+                    check('hashx', work, {}, 1, text, '')
+
     def test_busy_loopback_does_not_probe_another_service(self):
         with tempfile.TemporaryDirectory() as tmp, patch('socket.socket') as create:
             fake = create.return_value.__enter__.return_value

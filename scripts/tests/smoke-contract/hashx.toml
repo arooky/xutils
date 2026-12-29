@@ -1,12 +1,12 @@
 old = '0\.13\.0'
-version = "0.14.2"
+version = "0.14.3"
 occurrences = 2
 
 [[edit]]
 at = 34
 remove = 1
 text = '''
-        -Validate { param($r) $r.StdOut -match 'hashx before\.txt' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
+        -Validate { param($r) $r.StdOut.Contains('hashx verify --root . SHA256SUMS') -and $r.StdOut -match 'hashx before\.txt' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
 '''
 
 [[edit]]

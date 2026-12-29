@@ -5,10 +5,16 @@
 namespace hashx::cli {
 
 // --help 一句话定位、USAGE、§2.9 示例、退出码表。测试只做子串断言。
-inline constexpr std::string_view kHelpDescription = R"(计算文件的 SHA-256 摘要，或比较两个文件的内容。
+inline constexpr std::string_view kHelpDescription = R"(用可信清单核对下载文件，计算摘要或比较本地副本。
 
-准备一个 before.txt 文件和它的副本 copy.txt。
+把可信的 SHA256SUMS 和清单中的文件放在当前目录。
 示例：
+  hashx verify --root . SHA256SUMS
+  hashx verify --root . -v SHA256SUMS
+逐项显示 OK 或 FAILED。全部通过返回 0，核对未通过返回 1。
+内容相符不能证明来源可信。用 -v 查原因，--json 查逐项状态。
+
+只算摘要或比较副本时，准备 before.txt 和它的副本 copy.txt。
   hashx before.txt
   hashx -q before.txt
   hashx compare before.txt copy.txt
@@ -134,8 +140,14 @@ inline std::string_view help_examples(std::string_view command) {
 缺省不进入目录链接；--follow 允许进入并防止循环。结果输出到标准输出，可用重定向保存。
 )";
     if (command == "verify") return R"(
-准备一个含文件的 demo 目录，下面会生成清单并立即核对。
+先从可信渠道取得 SHA256SUMS。每行写 SHA-256 摘要、两个空格和文件名。
 示例：
+  hashx verify --root . SHA256SUMS
+  hashx verify --root . --json SHA256SUMS
+--root 指定相对路径的起点，不限制绝对路径。请先核对清单中的路径。
+逐项结果见 result.files，mismatch 表示不符，missing 表示缺失。
+
+另准备一个含文件的 demo 目录，下面会生成清单并立即核对。
   hashx manifest demo --json | hashx verify -
   hashx manifest demo --json | hashx verify --strict -
   hashx manifest --directories demo --json | hashx verify --strict -

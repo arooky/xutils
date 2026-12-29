@@ -26,7 +26,7 @@ CASES = {
     'exitx': ['127'],
     'gitrecent': [],
     'gitwhy': ['README.md'],
-    'hashx': ['before.txt'],
+    'hashx': ['verify', '--root', '.', 'SHA256SUMS'],
     'headx': ['demo.zip'],
     'jsoncheck': ['config.json'],
     'kvx': ['inspect', 'app.env'],
@@ -52,7 +52,7 @@ FILES = {
     'diffline': {'before.txt': 'before\n'},
     'emptyx': {'empty.txt': '', 'other.txt': 'x'},
     'encx': {'README.txt': '练习文字\n'},
-    'hashx': {'before.txt': 'before\n'},
+    'hashx': {'before.txt': 'abc', 'SHA256SUMS': hashlib.sha256(b'abc').hexdigest() + '  before.txt\n'},
     'jsoncheck': {'config.json': '{"x":1}'},
     'kvx': {'app.env': 'PORT=8080\n'},
     'linex': {'notes.txt': 'line1\nline2\n'},
@@ -193,8 +193,7 @@ def check(tool, work, env, pid, out, err):
         expected = 'commits 1' if tool == 'gitrecent' else 'path README.md'
         ensure(expected in words and 'daily-fixture' in words and 'Demo' in words, '未找到练习仓库的唯一提交')
     elif tool == 'hashx':
-        digest = hashlib.sha256((work / 'before.txt').read_bytes()).hexdigest()
-        ensure(text.split() == [digest, 'before.txt'], 'SHA-256 或文件名不符合输入')
+        ensure(text == 'before.txt: OK', '示例清单中的文件未通过核对')
     elif tool == 'headx':
         ensure('Kind: zip' in words and '50 4b 03 04' in words, '未识别 ZIP 文件头')
     elif tool == 'jsoncheck':

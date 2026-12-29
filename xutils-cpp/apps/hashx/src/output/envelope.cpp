@@ -280,6 +280,15 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
             out << path << ": " << label << '\n';
         }
         if (!match && opts.verbose > 0 && !opts.quiet) {
+            // 详细诊断也能单独重定向。转义文件名中的引号、换行和控制字符。
+            err << "hashx: " << nlohmann::json(path).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace)
+                << "：";
+            if (f.status == "missing") err << "清单中的项目缺失";
+            else if (f.status == "extra") err << "清单未收录此项";
+            else if (f.status == "mismatch" && !f.error) err << "摘要不符";
+            else if (f.status == "mismatch") err << "内容不符";
+            else err << "无法核对";
+            err << '\n';
             if (f.expected) {
                 err << "  expected=" << *f.expected << '\n';
             }

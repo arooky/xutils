@@ -253,7 +253,7 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     auto* verify = app.add_subcommand("verify", "按清单核对当前文件");
     verify->usage("用法：hashx verify [选项] <清单文件或->");
     verify->add_option("manifest-file", verify_file, "清单文件；精确的 - 表示从标准输入读取")->required();
-    auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
+    auto* root_opt = verify->add_option("--root", verify_root, "从指定目录查找相对路径，覆盖清单内 root");
     verify->add_flag("--strict", verify_strict, "未收录的普通文件也失败，v2 同时检查未收录目录");
     verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余项扫描（可重复）")
         ->allow_extra_args(false)
