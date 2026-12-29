@@ -51,6 +51,13 @@ public static class Program
 
     private static async Task<int> RunAsync(string[] args)
     {
+        // 只处理独立的根短帮助。子命令、响应文件及 -- 后的参数仍按原规则解析。
+        if (args is ["-h"] or ["-h", "--no-color"] or ["--no-color", "-h"])
+        {
+            Console.WriteLine(HelpText.Quick);
+            return ExitCodes.Ok;
+        }
+
         int separator = Array.IndexOf(args, "--");
         bool hadSeparator = separator >= 0;
         string[] runxArgs = hadSeparator ? args[..separator] : args;

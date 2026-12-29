@@ -2,6 +2,27 @@ namespace Runx;
 
 internal static class HelpText
 {
+    internal const string Quick = """
+        runx  运行命令，查看退出码、耗时和两路输出大小
+
+        用法  runx [选项] -- 命令 [参数...]
+
+        示例  确认 runx 在 PATH 中，先预览再运行
+          runx --dry-run -- runx --version
+          runx -- runx --version
+
+        --dry-run    只预览，不启动命令
+        --tee        同时查看两路输出
+        --out 目录   保存记录，写文件前请选新目录
+        --context    另记工作目录、平台和程序路径依据
+        --json       输出机器可读报告
+
+        记录中的参数和输出可能含秘密，请妥善保管。
+        子进程失败时 runx 返回 1，原退出码见报告。
+
+        完整选项看 runx --help，比较记录看 runx compare --help
+        """;
+
     internal const string Root = """
         运行一条命令并报告结果。用 --out 保存记录，之后可查看或导出输出。
 
@@ -47,7 +68,8 @@ internal static class HelpText
           -q, --quiet        只输出子进程退出码
           -v, --verbose      显示命令和记录路径
           --no-color         禁用颜色
-          -h, --help         查看用法和示例
+          -h                 查看简明用法
+          --help             查看完整选项和示例
           -V, --version      查看版本
 
         执行成功返回0，子进程失败或取消返回1，超时返回124；不透传子进程退出码。
@@ -88,6 +110,7 @@ internal static class HelpText
         仅离线读取显式提供的报告，每份最多 1 MiB。报告诊断不影响结论，不显示路径或变量名值。
         查找路径按原文比较，大小写也有区别。拼写不同不能证明是不同文件。
         未采集的上下文无法事后补齐。未知用 null，不能据此推断目录或程序路径相同。
+        没有环境基线时，可用 driftx verify 核对项目要求。查找报告应在当时用 whichx --json 生成。
         只报告上下文变化和路径来源，上下文不影响结论。
         用法错误 2，记录无效或未发布 3，记录不存在 4，权限不足 5，比较读写失败 10。
         """ + "\n\n" + CompareCommand.Examples;

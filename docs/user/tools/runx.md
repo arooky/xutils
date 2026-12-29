@@ -1,5 +1,12 @@
 # 用 runx 保存一次运行的输出和退出码
 
+先用 `runx -h` 查看简明帮助。确认 `runx` 在 PATH 中，可先预览，再运行一次版本查询。完整参考见 `runx --help`。
+
+```sh
+runx --dry-run -- runx --version
+runx -- runx --version
+```
+
 构建失败后想看完整输出，可以让 `runx` 保存运行记录。先在私有目录里用本机 Git 演示。选择新的 `run-demo` 目录名，命令参数和输出可能含有敏感信息。
 
 ```sh
@@ -81,6 +88,8 @@ runx compare run-demo run-here --json
 
 ## 用离线报告解释差异
 
+如果没有旧基线，先用 [driftx verify](driftx.md#不生成快照直接核对项目要求) 检查项目当前的要求。无法事后恢复的旧程序路径或旧环境请保留为未知。
+
 这个练习可以单独运行。需要 Git、[driftx](driftx.md) 和 [whichx](whichx.md)。在新的私有空目录中操作，重定向会覆盖同名文件。用 Bash 或 PowerShell 7.4 及以上版本保留 UTF-8 输出。每次先采集 PATH 和命令查找结果，再用 `--context` 记录实际运行。快照和查找报告必须由当时的环境生成。
 
 先在第一个环境中运行以下三条命令。
@@ -110,6 +119,10 @@ runx compare run-left run-right --which-before left.json --which-after right.jso
 在 `result.diagnostics.drift` 看 PATH 是仅调整顺序，还是有条目增减。上游若另有工具或环境变量比较，Runx 也会显示变化条数，未比较的范围为 null。若 `env_state_only` 为 true，原值是否一致无法确定。`scope_gaps` 提醒你哪些类别缺少采集依据。
 
 在 `result.diagnostics.resolution` 看是否选中了不同的路径。两边的 `path_index` 从 1 开始，`matches_recorded_path` 表示查找路径和执行记录中的路径是否逐字相同。未找到、未用 `--context` 或当时未能取得路径时，此项为 null。即使在 Windows 上，`dotnet.EXE` 和 `dotnet.exe` 也会判为拼写不同。脚本解释器、符号链接或采集时间不同也可能导致路径不一致，报告不能证明当时执行的文件身份。
+
+例如目录甲和乙中都有同名程序，第二次将乙排在甲之前。`path_reordered` 为 true 且没有目录增减时，说明顺序变了。再看 `selected_changed` 判断首选是否改变。最后单独看退出码和两路输出，两个版本也可能产生相同结果。只检查 PATH 时，`tool_changes` 和 `env_changes` 为 null。
+
+不要把 `before-path.json` 直接交给 `whichx --env`。快照保存目录数组，Whichx 需要 [PATH 原始字符串](whichx.md#排查相对搜索目录)。要保留当时的首选路径，应当时就运行 `whichx --json` 并保存查找报告。
 
 Runx 不会自行采集或重跑命令，环境和查找结果不影响执行记录比较的退出码。每份报告最多 1 MiB，须为单份 UTF-8 JSON 对象。查找报告须成对提供，查询名必须与对应记录的第一个参数完全一致。单独使用 Driftx 报告无需提供查找报告。报告无效返回 3，找不到返回 4。诊断只显示变化和数量，原始报告仍可能含路径和环境变量原值，请妥善保管。
 

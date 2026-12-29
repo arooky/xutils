@@ -64,6 +64,30 @@ public class DocumentationTests
         var result = Run(args); Assert.Equal(2, result.Exit); Assert.Empty(result.Out);
     }
 
+    [Fact]
+    public void QuickHelp_StandaloneOnly_PreservesChildArguments()
+    {
+        var quick = Run("-h");
+        Assert.Equal(0, quick.Exit);
+        Assert.Empty(quick.Err);
+        Assert.Contains("runx --dry-run -- runx --version", quick.Out);
+        Assert.Contains("runx -- runx --version", quick.Out);
+        Assert.Contains("含秘密", quick.Out);
+        Assert.Contains("runx --help", quick.Out);
+        Assert.DoesNotContain('\x1b', quick.Out);
+        Assert.Equal(quick, Run("-h", "--no-color"));
+        Assert.Equal(quick, Run("--no-color", "-h"));
+        var full = Run("--help");
+        Assert.NotEqual(quick.Out, full.Out);
+        Assert.Contains("--tail-bytes", full.Out);
+        Assert.Equal(full, Run("-h", "--help"));
+        Assert.Equal(full, Run("--help", "-h"));
+        var child = Run("--dry-run", "--json", "--", "tool", "-h");
+        Assert.Equal(0, child.Exit);
+        using var doc = System.Text.Json.JsonDocument.Parse(child.Out);
+        Assert.Equal("-h", doc.RootElement.GetProperty("result").GetProperty("argv")[1].GetString());
+    }
+
     [Theory]
     [InlineData("compare")]
     [InlineData("show")]
@@ -71,6 +95,7 @@ public class DocumentationTests
     public void SubcommandHelp_IsTaskSpecific(string command)
     {
         var result = Run(command, "-h"); Assert.Equal(0, result.Exit);
+        Assert.Equal(result, Run(command, "--help"));
         Assert.Contains("runx " + command, result.Out); Assert.Contains("示例", result.Out);
         Assert.DoesNotContain("--env", result.Out);
         if (command == "compare")

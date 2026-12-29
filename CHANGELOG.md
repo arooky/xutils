@@ -484,11 +484,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## runx
 
-- **[0.13.0](docs/tools/runx.md#v0130-直接读懂两次运行的差异)** `compare` 默认给出两路输出的首差字节偏移，保留 `--byte-diff`。缺少上下文时会明确提示。脚本请检查 `before_source` 和 `after_source` 是否为空。
+- **[0.14.0](docs/tools/runx.md#v0140-一屏查看运行入口)** 用 `-h` 查看运行、保存记录的示例与风险，`--help` 继续提供完整参考。
 
 <details>
-<summary>runx 的较早版本（12 条）</summary>
+<summary>runx 的较早版本（13 条）</summary>
 
+- **[0.13.0](docs/tools/runx.md#v0130-直接读懂两次运行的差异)** `compare` 默认给出两路输出的首差字节偏移，保留 `--byte-diff`。缺少上下文时会明确提示。脚本请检查 `before_source` 和 `after_source` 是否为空。
 - **[0.12.0](docs/tools/runx.md#v0120-保留已有记录和中断现场)** `--out` 遇到 `stdout`、`stderr`、`run.json` 或 `.runx-incomplete` 时返回 3，预演也会提示冲突。修复部分 Linux 挂载盘上命令执行后无法读取捕获长度的问题。保存失败时，先根据诊断检查执行现场，不要自动重跑。
 - **[0.11.2](docs/tools/runx.md#v0112-按实际目录处理上级路径)** `--out` 现在会在启动命令前检查 `..` 之前的目录。若 `step` 缺失、是链接或普通文件，请将 `step/../run-demo` 改为实际要写入的目录。Linux 读取旧记录时按真实目录解析路径。响应文件累计最多 8 MiB、65,536 个参数片段和 4,096 次引用，超限返回 2，请拆批执行。
 

@@ -24,7 +24,8 @@ internal static class ManPage
         --context 在报告和记录中附加 context，含 working_directory、platform、executable_path 和 path_source。用 -v 或 --json 查看，路径可能敏感。process_image 为观察到的映像（可能是解释器），explicit_path 仅按命令参数推断，unavailable 表示未知。
         --timeout接受低于4294967295毫秒的正时长，如500ms、5s、1m30s，覆盖等待与捕获排空。到期或取消终止仍可登记的进程树；不承诺控制任意脱离的daemon。未指定timeout不添加截止。
         --tee实时将两路输出UTF8替换解码到stderr，捕获字节不变。--env显式把继承环境加入当前JSON报告。--tail-bytes接受1..1048576，报告各流原始末尾字节、base64与替换解码文本。base64不是脱敏。
-        --dry-run检查已有目录的同名项，不启动、不写文件，但--env仍按要求读取环境。--json输出同一模型；-q仅退出码，-v增加命令与路径；--no-color禁用颜色，NO_COLOR及非TTY也禁色；-h帮助，-V版本。
+        --dry-run检查已有目录的同名项，不启动、不写文件，但--env仍按要求读取环境。--json输出同一模型；-q仅退出码，-v增加命令与路径；--no-color禁用颜色，NO_COLOR及非TTY也禁色；-V版本。
+        单独 runx -h 显示一屏简明用法，可同时指定 --no-color。runx --help 显示完整参考。子命令的 -h 与 --help 显示本级帮助。
         写入前独占目录并设置 .runx-incomplete，发布后移除。中断或失败后请保留现场，检查命令副作用。确认需要重试时改用新目录。
         .SH 历史读取
         run.json 按 UTF-8 严格读取，兼容 UTF-8 BOM 和带 BOM 的 UTF-16、UTF-32。编码损坏返回 3（invalid_record），不导出捕获内容。捕获文件可包含任意字节。
