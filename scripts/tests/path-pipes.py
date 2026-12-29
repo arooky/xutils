@@ -1,16 +1,23 @@
 """在临时目录验证内核管道与 Bash、PowerShell 原生字节管道，检查内容与失败传播。"""
 
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
+from functools import partial
 import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples/path_list.py"
+consume_paths = runpy.run_path(str(EXAMPLE))["consume_paths"]
 
 
 def program(name):
@@ -271,6 +278,95 @@ class PathPipes(unittest.TestCase):
         for sink in (self.hash_files, self.size_files):
             rejected, _ = self.chain([sink], (3,), payload=raw)
             self.assertIsNone(json.loads(rejected)["result"])
+
+    def test_convert_drive_lists(self):
+        # 两个方向都只比较字节，不访问示例盘符或依赖 WSL 挂载。
+        windows = "C:\\资料\\样本 abc.txt.bak\0D:\\第二项\0".encode()
+        wsl = "/mnt/c/资料/样本 abc.txt.bak\0/mnt/d/第二项\0".encode()
+        for target, raw, expected in (("wsl", windows, wsl), ("windows", wsl, windows)):
+            with self.subTest(target=target):
+                command = ["pathx", "convert", "--to", target, "--read0", "-0", "-"]
+                converted, _ = self.chain([command], (0,), payload=raw)
+                self.assertEqual(converted, expected)
+
+    def test_convert_truncated_path(self):
+        # 用另一端的分隔符表示同一临时目录中的相对路径，两端均实读文件。
+        folder = Path("资料")
+        (self.cwd / folder).mkdir()
+        name = folder / "样本 abc.txt"
+        backup = folder / "样本 abc.txt.bak"
+        (self.cwd / name).write_bytes(b"ab")
+        (self.cwd / backup).write_bytes(b"new file\n")
+        target = "windows" if os.name == "nt" else "wsl"
+        raw = ("资料/样本 abc.txt.bak\0" if os.name == "nt" else "资料\\样本 abc.txt.bak\0").encode()
+        cut = raw[:-len(b".bak\0")]
+        rejected, _ = self.chain([self.hash_files], (3,), payload=cut)
+        self.assertEqual(json.loads(rejected)["error"]["code"], "invalid_input")
+        convert = ["pathx", "convert", "--to", target, "--read0", "-0", "-"]
+        for sink in (self.hash_files, self.size_files):
+            with self.subTest(sink=sink[0]), chdir(self.cwd):
+                # 无保护时转换会给截断的文件名补 NUL，两端均成功读取错误文件。
+                wrong, _ = self.chain([convert, sink], (0, 0), payload=cut)
+                consumer = [program(sink[0]), *sink[1:]]
+                source = subprocess.CompletedProcess(["recentx"], 0, stdout=raw)
+                good = consume_paths(source, program("pathx"), target, consumer)
+                if sink == self.hash_files:
+                    self.check_hashes(wrong, {str(name): b"ab"})
+                    self.check_hashes(good, {str(backup): b"new file\n"})
+                else:
+                    for data, path, size in ((wrong, name, 2), (good, backup, 9)):
+                        rows = json.loads(data)["result"]["paths"]
+                        self.assertEqual([(r["path"], r["bytes"]) for r in rows], [(str(path), size)])
+                with patch("subprocess.run") as run:
+                    with self.assertRaises(ValueError):
+                        consume_paths(subprocess.CompletedProcess(["recentx"], 0, cut),
+                                      program("pathx"), target, consumer)
+                    run.assert_not_called()
+
+    def test_check_before_conversion(self):
+        consumer = [program("hashx"), *self.hash_files[1:]]
+        raw = b"C:\\a\0"
+        with patch("subprocess.run") as run:
+            for payload in (None, "", b"\0", b"\0" + raw, raw + b"\0" + raw, raw + b"\xff\0", raw[:-1]):
+                with self.subTest(payload=payload), self.assertRaises(ValueError):
+                    consume_paths(subprocess.CompletedProcess(["recentx"], 0, payload),
+                                  program("pathx"), "wsl", consumer)
+            empty = subprocess.CompletedProcess(["recentx"], 0, b"")
+            self.assertIsNone(consume_paths(empty, program("pathx"), "wsl", consumer))
+            # 即使已有完整前缀或没有输出，失败的扫描也不能按成功或零目标处理。
+            for payload in (raw, b""):
+                with self.subTest(failed=payload):
+                    with self.assertRaises(subprocess.CalledProcessError) as caught:
+                        consume_paths(subprocess.CompletedProcess(["recentx"], 23, payload),
+                                      program("pathx"), "wsl", consumer)
+                    self.assertEqual(caught.exception.returncode, 23)
+            run.assert_not_called()
+
+    def test_failed_conversion_discards_partial_list(self):
+        # 合法 NUL 清单中的第二条无盘符可还原。转换仍输出其余两条，不能交给下游。
+        source = subprocess.CompletedProcess(["recentx"], 0, b"dir/a\0/home/b\0dir/c\0")
+        consumer = [program("hashx"), *self.hash_files[1:]]
+        with chdir(self.cwd), patch("subprocess.run", wraps=partial(subprocess.run, stderr=subprocess.PIPE)) as run:
+            with self.assertRaises(subprocess.CalledProcessError) as caught:
+                consume_paths(source, program("pathx"), "windows", consumer)
+            run.assert_called_once()
+        self.assertEqual(caught.exception.returncode, 3)
+        self.assertEqual(caught.exception.stdout, b"dir\\a\0dir\\c\0")
+
+        # 模拟转换报告成功却只留下两条完整记录，仍不能启动消费端。
+        fewer = subprocess.CompletedProcess(["pathx"], 0, caught.exception.stdout)
+        with patch("subprocess.run", return_value=fewer) as run:
+            with self.assertRaises(ValueError):
+                consume_paths(source, program("pathx"), "windows", consumer)
+            run.assert_called_once()
+
+    def test_consumer_failure_is_reported(self):
+        source = subprocess.CompletedProcess(["recentx"], 0, b"missing\0")
+        consumer = [program("hashx"), *self.hash_files[1:]]
+        with chdir(self.cwd), self.assertRaises(subprocess.CalledProcessError) as caught:
+            consume_paths(source, program("pathx"), "windows", consumer)
+        self.assertEqual(caught.exception.returncode, 4)
+        self.assertEqual(caught.exception.cmd, consumer)
 
     def git_repository(self, net=False):
         outer = self.cwd

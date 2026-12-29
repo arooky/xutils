@@ -79,6 +79,45 @@ raw.decode("utf-8")  # 检查编码，仍把原始字节交给下游
 subprocess.run(["sizex", "--read0", "--json", "-"], input=raw, check=True)
 ```
 
+## 在 Windows 和 WSL 之间传递清单
+
+要在另一端核对最新报告的摘要，先确认两边看到的是同一个目录。下面假设 Windows 的 `C:\work\reports` 在 WSL 的 Ubuntu 中挂载为 `/mnt/c/work/reports`。目录中只放练习文件，名称在两边都有效。Windows 程序在 `C:\xutils\bin`，Linux 程序在 `/usr/local/bin`。按实际情况替换为可信的程序和目录。
+
+示例需要 WSL 互操作。从 WSL 调用 Windows 程序时，先用 `test -x /mnt/c/xutils/bin/recentx.exe` 确认挂载盘上的程序可执行。若无法启动对端程序，应在生产端单独生成清单，确认退出成功后，再把原始二进制文件交给读取端。
+
+在**读取文件的一端**，从仓库根目录用 Python 3.12 或更高版本运行。示例直接启动对端的 Recentx，把退出状态和原始字节一起交给[清单检查函数](../../scripts/examples/path_list.py)。清单和输出均暂存在内存中，适合小批量核对。
+
+```python
+import os
+import subprocess
+import sys
+
+from scripts.examples.path_list import consume_paths
+
+if os.name == "nt":  # WSL 生成，Windows 读取
+    producer = [r"C:\Windows\System32\wsl.exe", "-d", "Ubuntu", "--exec",
+                "/usr/local/bin/recentx", "--top", "1", "-0", "/mnt/c/work/reports"]
+    pathx, hashx, target = r"C:\xutils\bin\pathx.exe", r"C:\xutils\bin\hashx.exe", "windows"
+else:  # Windows 生成，WSL 读取
+    producer = ["/mnt/c/xutils/bin/recentx.exe", "--top", "1", "-0", r"C:\work\reports"]
+    pathx, hashx, target = "/usr/local/bin/pathx", "/usr/local/bin/hashx", "wsl"
+
+source = subprocess.run(producer, stdout=subprocess.PIPE, timeout=30)
+report = consume_paths(source, pathx, target, [hashx, "hash", "--files0-from", "-", "--json"])
+if report is None:
+    print("没有命中，已跳过核对")
+else:
+    sys.stdout.buffer.write(report)
+```
+
+1. 先检查生产者退出码。即使收到一条完整路径，生产者失败也要丢弃输出。成功且零字节时，示例允许零目标并跳过转换和摘要。必须找到报告的任务应在收到 `None` 时判为失败。
+2. 对非空清单，先拒绝非法 UTF-8、空项和未以 NUL 结束的末项。假如 `样本 abc.txt.bak` 的末尾丢失了 `.bak` 和 NUL，先转换会补上 NUL，两端都有可能成功读到同目录的 `样本 abc.txt`。
+3. 检查通过才用 `pathx convert --to windows --read0 -0 -` 或 `pathx convert --to wsl --read0 -0 -` 转换。转换成功、输出格式有效且记录数不变，才启动 Hashx。否则丢弃已写出的路径。
+
+格式或条数不对时抛出 `ValueError`，任一进程返回非零时抛出 `subprocess.CalledProcessError`。三个进程分别限时 30 秒，超时抛出 `subprocess.TimeoutExpired`。
+
+转换前就已丢失的整条记录无法靠分隔符或前后计数发现。Pathx 按路径写法转换，不查询实际挂载表，也无法证明文件在扫描后没有被替换。需要核对文件数量和内容时，另与可信的预期清单和摘要比较。
+
 ## 本地回归
 
 ```sh
@@ -88,5 +127,7 @@ python -B scripts/tests/path-pipes.py --bin ./bin
 提供九款可信的本机程序及其运行依赖，即 Gitrecent、Recentx、Emptyx、Pathx、Hashx、Sizex、Linex、Encx 和 Headx。需要 Git、Bash 和 PowerShell 7.4+。Windows 默认按 Git 安装位置寻找 Git Bash。可用 `--bash`、`--pwsh` 指定程序绝对路径。
 
 脚本将零字节、单个 NUL、两条路径间的空项、截断、合法特殊文件名分别直送六种读取器，检查退出码、错误和实际输出。内核管道逐段检查生产者、规范化和摘要结果。非 root 的 Linux 测试还用不可读子目录制造真实的部分扫描失败。
+
+跨系统用例分两步，不要求安装 WSL。先比对 Windows 和 WSL 绝对路径双向转换的原始字节，不访问示例盘符。再在本机临时目录中，用另一平台的分隔符传入相对路径。截去 `.bak` 和末尾 NUL 后，直接转换会让 Hashx 和 Sizex 从 9 字节的目标改读另一个 2 字节文件。测试核对上面的检查函数能在转换前拦截截断，并在转换部分失败或丢项时阻止后续读取。
 
 在隔离的临时 Git 仓库中，Bash 和 PowerShell 各检查两种真实生产者、字面路径、空流、截断、空项、部分输出后失败与四个下游的 28 种组合。Bash 检查各段退出码。PowerShell 单独检查相同生产者的状态和原始输出，再核对直连的末端状态与内容。两者还测试错误参数和输出有效前缀后退出 23 的生产者，确认先暂存再检查的流程不会在失败时运行下游。结束时核对工作树内业务文件的名称与内容。测试不访问远端，不修改持久的 Git 配置。

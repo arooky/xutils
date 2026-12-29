@@ -36,6 +36,8 @@ printf './a\n\n./c\n' | pathx normalize -
 
 **在规范化之前检查原始清单。** 如果最后一项本是 `a.csv.bak`，却只收到 `a.csv` 而没有结尾 NUL，`pathx normalize --read0 -0 -` 仍会输出带 NUL 的 `a.csv`。下游无法判断原来发生过截断。必须整批成功时，先把原始字节保存在扫描目录外，核对[上游退出码和清单格式](../../development/path-pipes.md)，再决定是否需要规范化。
 
+在 Windows 和 WSL 之间传递绝对路径时，`convert` 也会补齐末项。请先确认两边的挂载位置，再按[跨系统交接示例](../../development/path-pipes.md#在-windows-和-wsl-之间传递清单)检查原始清单，转换成功后才读取文件。
+
 ## 查看各部分
 
 ```sh
