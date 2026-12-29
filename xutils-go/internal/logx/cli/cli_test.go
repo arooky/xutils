@@ -79,7 +79,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.18.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.19.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -159,7 +159,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.18.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.19.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -378,7 +378,7 @@ func TestRelativeSince10mInjectedClock(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.18.0" || env.Result == nil || env.Result.Matched != 1 {
+	if env.Version != "0.19.0" || env.Result == nil || env.Result.Matched != 1 {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result.Events[0].Message != "recent-in-window" {
@@ -448,7 +448,7 @@ func TestFollowIdleJSONMatchesScan(t *testing.T) {
 	if len(envs) != 2 {
 		t.Fatalf("应两行 envelope，得到 %d\n%s", len(envs), out)
 	}
-	if !envs[0].OK || envs[0].Version != "0.18.0" || envs[0].Result == nil || envs[0].Result.Matched != 1 {
+	if !envs[0].OK || envs[0].Version != "0.19.0" || envs[0].Result == nil || envs[0].Result.Matched != 1 {
 		t.Fatalf("第1行 %+v", envs[0])
 	}
 	if len(envs[0].Result.Events) != 1 || envs[0].Result.Events[0].Message != "started" {

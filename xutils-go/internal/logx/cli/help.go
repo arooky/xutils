@@ -47,7 +47,7 @@ const helpExamples = `示例：筛选已有日志
   logx --input-format jsonl --stats --group-by level --top 5 samples/fixtures/logx-jsonl/app.jsonl
   # 统计服务与状态的组合。请先准备含 msg、service、status 的 requests.jsonl
   logx --input-format jsonl --stats --group-by service --group-with status --top 1 requests.jsonl
-  # 查看每个服务的 503 占比，保留该服务的全部直接命中作为分母
+  # 用全部请求作分母时不要加 --field status=503，否则只剩 503 请求
   logx --input-format jsonl --stats --group-by service --ratio-field status=503 --json requests.jsonl
   logx --stats --bucket 5m samples/fixtures/logx/app.log
   logx --stats --compare-window 2026-07-26/2026-07-27 --compare-window 2026-07-27/2026-07-28 samples/fixtures/logx/app.log
@@ -83,7 +83,8 @@ const helpDetails = `输入与输出：
   组合次数相同时先比较第一列，再比较第二列。未展示数按命中次数累计。
   同次数按类型名和值升序。空字符串、null、缺键分开计数，数组和对象各汇成一组。
   --ratio-field 按 --field 规则只计分子，分母为筛选后组内命中数。百分比四舍五入到两位。
-  仅限单字段分组，不能与 --group-with、--bucket 或 --compare-window 同用。--top 仍按分母排名。
+  仅限单字段分组，不能与 --group-with、--bucket 或 --compare-window 同用。
+  --top 按分母排名，omitted 统计未展示的命中次数。ratio_key_filtered 表示 --field 也筛选了占比字段。
   最多 65536 组，组值总量最多 4 MiB，超限返回 3。分组值可能含敏感信息。
   -A/-B/-C 按事件补上下文，不按物理行；0 命中仍成功。
   --json：静态输出一个 JSON 对象；-f 时每条输出事件一行 JSON 对象（JSONL），

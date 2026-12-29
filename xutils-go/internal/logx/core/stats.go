@@ -28,9 +28,10 @@ type Stats struct {
 }
 
 type FieldStats struct {
-	Field    string `json:"field"`
-	Top      *int   `json:"top"`
-	RatioKey string `json:"ratio_key,omitempty"`
+	Field            string `json:"field"`
+	Top              *int   `json:"top"`
+	RatioKey         string `json:"ratio_key,omitempty"`
+	RatioKeyFiltered *bool  `json:"ratio_key_filtered,omitempty"`
 	GroupRanking
 }
 

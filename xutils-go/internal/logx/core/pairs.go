@@ -34,6 +34,17 @@ func (in Input) NewStats(top *int) *Stats {
 		s := NewStats(in.GroupBy, top)
 		if in.ratio != nil && s.ByField != nil {
 			s.ByField.RatioKey = in.ratio.key
+			// 只说明分母是否受同键条件限制，不重复输出条件值。
+			filtered := false
+			if in.fields != nil {
+				for _, test := range in.fields.tests {
+					if test.key == in.ratio.key {
+						filtered = true
+						break
+					}
+				}
+			}
+			s.ByField.RatioKeyFiltered = &filtered
 			s.ratioCounts = make(map[groupKey]int)
 		}
 		return s

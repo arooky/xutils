@@ -115,7 +115,7 @@ logx --input-format jsonl --stats --group-by service --group-with status --top 1
 
 ## 各服务有多少请求返回 503
 
-沿用上面的四行 `requests.jsonl`。想知道每个服务的 503 占比，先保留所有请求，再用 `--ratio-field` 指定哪些请求算进分子。
+沿用上面的四行 `requests.jsonl`。排查失败请求时可能用了 `--field status=503`。**要算全部请求中的 503 占比，先移除这个筛选**，再用 `--ratio-field` 指定哪些请求算进分子。
 
 ```sh
 logx --input-format jsonl --stats --group-by service --ratio-field status=503 requests.jsonl
@@ -124,7 +124,16 @@ logx --input-format jsonl --stats --group-by service --ratio-field status=503 --
 
 api 有 2/3 的请求返回 503，占 66.67%。web 为 1/1，占 100.00%。在 `result.stats.by_field.groups[]` 中，`value` 是服务名，`ratio_count` 是分子，`count` 是分母，`ratio_pct` 是百分数，四舍五入到两位。JSON 中的 100 表示 100%。只加 `--top 1` 会保留请求最多的 api，同次数仍按类型名和值升序排列。
 
-分母只计经过 `--field`、时间和其他筛选后的直接命中，合并所有输入，忽略上下文。例如加 `--field service=api` 只剩 api 的 2/3。若加 `--field status=503`，分母也只剩 503，api 就成了 2/2。
+下面两条命令可以核对排名和分母。
+
+```sh
+logx --input-format jsonl --stats --group-by service --ratio-field status=503 --top 1 requests.jsonl
+logx --input-format jsonl --stats --group-by service --ratio-field status=503 --field status=503 requests.jsonl
+```
+
+第一条按分母排名，api 的 3 次命中排在 web 的 1 次之前。报告显示未展示 1 次命中，对应 `result.stats.by_field.omitted`。第二条先筛掉了 api 的 200 请求，因此显示 2/2，报告提示已用 `--field` 筛选占比字段。此时 `result.stats.by_field.ratio_key_filtered` 为 true。
+
+分母只计经过全部筛选的直接命中，合并所有输入，忽略上下文。上述标志为 false 时，时间范围或其他字段仍可能限制分母。例如只加 `--field service=api`，会只剩 api 的 2/3。
 
 分子按 `--field` 的规则匹配。状态缺失、为 null 或为数组、对象时只计入分母。服务名缺失和 null 各自成组。没有 503 的组仍显示 0.00%。筛选后没有请求则成功返回空列表。每次只能给一个占比条件，仅限静态 JSONL 单字段分组，不能同时用 `--group-with`、`--bucket`、`--compare-window` 或 `-f`。
 

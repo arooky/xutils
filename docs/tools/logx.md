@@ -1,8 +1,14 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 当前版本：v0.18.0 · 技术栈：Go
+> 当前版本：v0.19.0 · 技术栈：Go
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.19.0 解释占比分母和排名
+
+用 `logx --input-format jsonl --stats --group-by service --ratio-field status=503 requests.jsonl` 查看各服务的失败比例。对照 PowerShell 7.7 的 `Group-Object service`，在分组前加 `Where-Object status -eq 503` 会从分母中剔除其他状态。要看全部请求中的占比，应先分组再在每组内数 503。logx 保留现有一次扫描的统计规则，在装配统计对象时核对解析后的顶层键名，无需回读日志。
+
+仅计算占比时，`result.stats.by_field.ratio_key_filtered` 为布尔值，表示至少一个 `--field` 使用了与 `--ratio-field` 相同的键。值不同、条件重复或没有命中也按键判断。false 不排除其他筛选。普通报告在有同键筛选时给出移除筛选的提示，不在提示中复制条件值。使用 `--top` 时说明按筛选后的分母排名，`omitted` 仍按未展示的命中次数计。`-q`、退出码及原有 `result.fields` 保持不变。
 
 ## v0.18.0 终端控制字符
 
@@ -17,7 +23,7 @@
 `logx --input-format jsonl --stats --group-by service --ratio-field status=503 --json requests.jsonl` 读取[四行样本](../user/tools/logx.md#按服务和状态一起统计)。`result.matched` 为 4，`result.stats.by_field` 为
 
 ```json
-{"field":"service","top":null,"ratio_key":"status","distinct":2,"omitted":0,"groups":[{"type":"string","value":"api","count":3,"ratio_count":2,"ratio_pct":66.67},{"type":"string","value":"web","count":1,"ratio_count":1,"ratio_pct":100}]}
+{"field":"service","top":null,"ratio_key":"status","ratio_key_filtered":false,"distinct":2,"omitted":0,"groups":[{"type":"string","value":"api","count":3,"ratio_count":2,"ratio_pct":66.67},{"type":"string","value":"web","count":1,"ratio_count":1,"ratio_pct":100}]}
 ```
 
 - 本机 PowerShell 7.6.11 对照 `Get-Content requests.jsonl | ConvertFrom-Json | Group-Object service | ForEach-Object { "$($_.Name) $(@($_.Group | Where-Object status -eq 503).Count)/$($_.Count)" }` 得到 api 2/3、web 1/1。默认分组保留成员，缺键与 null 合并，坏行 `!` 在转换时报错。Logx 沿用单字段的类型区分，单遍累计，不留成员。旧命令加 `--field status=503` 会把总命中降到 3，无法单独给出原分母。

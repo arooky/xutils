@@ -27,6 +27,41 @@ func TestRatioHelpExampleAndPipe(t *testing.T) {
 		ratioFlags+" --no-color -", "ratio_human.golden")
 }
 
+func TestRatioExplainsDenominator(t *testing.T) {
+	for _, tc := range []struct {
+		flags    string
+		filtered bool
+		fraction string
+		omitted  int
+	}{
+		{"--top 1", false, "2/3", 1},
+		{"--field service=api", false, "2/3", 0},
+		{"--field status=503 --top 1", true, "2/2", 1},
+		{"--field service=api --field status=200", true, "0/1", 0},
+	} {
+		args := strings.Fields(ratioFlags + " " + tc.flags + " testdata/requests.jsonl")
+		out, diag, code := runCLI(args...)
+		if code != 0 || diag != "" || !strings.Contains(out, "筛选后组内命中") ||
+			strings.Contains(out, "已用 --field") != tc.filtered || strings.Contains(out, "503") ||
+			strings.Contains(out, "排名") != strings.Contains(tc.flags, "--top") ||
+			!strings.Contains(out, "\"api\"\t"+tc.fraction+"\t") {
+			t.Fatalf("%v: %q %q", args, out, diag)
+		}
+		data, diag, code := runCLI(append(args, "--json")...)
+		f := decodeEnvelope(t, data).Result.Stats.ByField
+		if code != 0 || diag != "" || f.RatioKeyFiltered == nil || *f.RatioKeyFiltered != tc.filtered ||
+			f.Omitted != tc.omitted {
+			t.Fatalf("%v: %s", args, data)
+		}
+	}
+	// 只检查顶层字面键，重复的冲突条件没有命中也能解释分母。
+	out, diag, code := runCLI(strings.Fields(ratioFlags + " --field=status=200 --field=status=503 --json testdata/requests.jsonl")...)
+	result := decodeEnvelope(t, out).Result
+	if code != 0 || diag != "" || result.Matched != 0 || result.Stats.ByField.RatioKeyFiltered == nil || !*result.Stats.ByField.RatioKeyFiltered {
+		t.Fatal(out, diag)
+	}
+}
+
 func TestRatioFilteredFilesAndTop(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "请求 乙.jsonl")
 	writeFile(t, path, "\ufeff"+`{"service":"api","status":200,"msg":"完成"}`+"\r\n"+
@@ -75,7 +110,8 @@ func TestRatioTypesAndOrder(t *testing.T) {
 {"msg":"x","service":"1"}`
 	out, diag, code := runCLIStdin(bytes.NewReader([]byte(data)), strings.Fields(ratioFlags+" --top 4 -")...)
 	want := `字段	"service"	展示 4/5 组	未展示 1 次命中
-占比字段	"status"	符合次数/组内命中	百分比
+占比字段	"status"	符合次数/筛选后组内命中	百分比
+排名	--top 按筛选后组内命中数降序排列
 分组	string	"1"	0/4	0.00%
 分组	missing	-	0/1	0.00%
 分组	null	-	1/1	100.00%

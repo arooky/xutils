@@ -1,6 +1,6 @@
 {
   "tool": "logx",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -24,6 +24,7 @@
         "field": "service",
         "top": null,
         "ratio_key": "status",
+        "ratio_key_filtered": false,
         "distinct": 2,
         "omitted": 0,
         "groups": [

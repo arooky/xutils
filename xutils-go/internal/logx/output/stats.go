@@ -37,8 +37,18 @@ func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
 			return err
 		}
 		if field.RatioKey != "" {
-			if _, err := fmt.Fprintf(w, "占比字段\t%q\t符合次数/组内命中\t百分比\n", field.RatioKey); err != nil {
+			if _, err := fmt.Fprintf(w, "占比字段\t%q\t符合次数/筛选后组内命中\t百分比\n", field.RatioKey); err != nil {
 				return err
+			}
+			if field.RatioKeyFiltered != nil && *field.RatioKeyFiltered {
+				if _, err := fmt.Fprintln(w, "分母\t已用 --field 筛选占比字段。要保留该字段的所有取值，请移除对应筛选。"); err != nil {
+					return err
+				}
+			}
+			if field.Top != nil {
+				if _, err := fmt.Fprintln(w, "排名\t--top 按筛选后组内命中数降序排列"); err != nil {
+					return err
+				}
 			}
 		}
 		if err := writeGroups(w, field.Groups); err != nil {

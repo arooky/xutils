@@ -277,7 +277,7 @@ def contract(tool, executable, schemas, cwd):
                     "xutils-go/internal/logx/cli/testdata/requests.jsonl").read_text(encoding="utf-8")
         ratio = run(*common, "--stats", "--group-by", "service", "--ratio-field", "status=503", "-", text=requests)
         field = ratio["result"]["stats"]["by_field"]
-        check(ratio["result"]["matched"] == 4 and field["ratio_key"] == "status"
+        check(ratio["result"]["matched"] == 4 and field["ratio_key"] == "status" and field["ratio_key_filtered"] is False
               and [(g["value"], g["ratio_count"], g["count"], g["ratio_pct"]) for g in field["groups"]]
               == [("api", 2, 3, 66.67), ("web", 1, 1, 100)], "按全部命中分组计算占比")
         for key, value in (("ratio_pct", 101), ("ratio_count", -1), ("ratio_count", 0.5),
@@ -289,6 +289,13 @@ def contract(tool, executable, schemas, cwd):
             else:
                 group[key] = value
             reject(broken)
+        restricted = run(*common, "--stats", "--group-by", "service", "--ratio-field", "status=503",
+                         "--field", "status=503", "--top", "1", "-", text=requests)
+        limited = restricted["result"]["stats"]["by_field"]
+        check(limited["ratio_key_filtered"] is True and limited["omitted"] == 1 and
+              limited["groups"][0]["count"] == limited["groups"][0]["ratio_count"] == 2, "同字段筛选改变分母")
+        limited.pop("ratio_key_filtered")
+        reject(restricted)
         field.pop("ratio_key")
         reject(ratio)
         pair = run(*common, "--stats", "--group-by", "service", "--group-with", "status",

@@ -1,5 +1,5 @@
 old = '0.11.3'
-version = "0.18.0"
+version = "0.19.0"
 occurrences = 14
 
 [[edit]]
@@ -44,7 +44,7 @@ text = '''
             $o = $r.StdOut | ConvertFrom-Json
             $f = $o.result.stats.by_field
             $a, $w = $f.groups
-            $o.ok -and $o.result.matched -eq 4 -and $f.ratio_key -ceq 'status' -and $f.groups.Count -eq 2 -and
+            $o.ok -and $o.result.matched -eq 4 -and $f.ratio_key -ceq 'status' -and $f.ratio_key_filtered -is [bool] -and -not $f.ratio_key_filtered -and $f.groups.Count -eq 2 -and
                 $a.value -ceq 'api' -and $a.count -eq 3 -and $a.ratio_count -eq 2 -and $a.ratio_pct -eq 66.67 -and
                 $w.value -ceq 'web' -and $w.count -eq 1 -and $w.ratio_count -eq 1 -and $w.ratio_pct -eq 100
         }

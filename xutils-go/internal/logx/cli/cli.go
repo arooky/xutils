@@ -233,7 +233,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 	if opts.Stats {
 		// 统计只关心直接命中，保留参数回显即可，无需缓存前文。
 		scanWindow = core.Context{}
-		stats = opts.Input.NewStats(opts.Top)
+		stats = opts.Input.ForFilter(filter).NewStats(opts.Top)
 		stats.SetBucket(opts.BucketSeconds)
 		stats.Comparison = opts.Comparison
 		emit = stats.Add
@@ -328,7 +328,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	buckets := fs.StringArray("bucket", nil, "静态统计的时间间隔，1s 到 24h 的整秒值，例如 5m")
 	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
 	partners := fs.StringArray("group-with", nil, "与 --group-by 一起按两个顶层键的组合统计")
-	ratios := fs.StringArray("ratio-field", nil, "按组计算符合 KEY=VALUE 的比例，只指定一次")
+	ratios := fs.StringArray("ratio-field", nil, "按组计算符合 KEY=VALUE 的比例，分母为筛选后的组内命中数")
 	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
 	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 	fs.Usage = func() {}
