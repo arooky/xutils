@@ -5,7 +5,7 @@
 
 namespace proctree::cli {
 inline std::string manual() {
-    return std::string(".TH PROCTREE 1 \"2026-12-13\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
+    return std::string(".TH PROCTREE 1 \"2026-12-29\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
 .SH NAME
 proctree \- 查看进程之间的父子关系
 .SH SYNOPSIS
@@ -22,7 +22,7 @@ bash|zsh|pwsh
 进程可能在采集期间退出或改变；
 结果不保证是同一时刻的原子快照。
 文本树按需读取附加列，默认视图和 \-q 不主动查询路径、内存或账户。
-JSON 和 JSONL 默认包含所有节点字段和 result.dot，可能包含敏感的命令行参数。
+JSON 和 JSONL 默认只保留节点关系和所选字段。祖先链因深度限制未显示目标时，target_truncated 为 true。
 .PP
 可用 pidofx 核实同名进程，或用 ownx 确认本机端口的监听者，
 再用 \-\-pid 查询树。每次查询的时间不同，应核对名称和路径以防 PID 已被重用。
@@ -74,9 +74,13 @@ Windows 忽略 ASCII 大小写及末尾 .exe；Linux 区分大小写，按内核
 输出结构化 JSON；监控时改为 JSONL。包含 tool、version、command、ok、result、error。
 .TP
 .B \-\-minimal
-须配合 \-\-json。节点仅保留 pid、ppid、name、children。
+须配合 \-\-json，显式选择默认模式。节点仅保留 pid、ppid、name、children。
 仅按 \-\-show 增加本平台路径、内存或用户名，按 \-\-format dot 生成图。
 不采集命令行，\-v 和 \-q 不改变精简字段。
+.TP
+.B \-\-full
+须配合 \-\-json，不能与 \-\-minimal 同用。恢复全部节点字段和 result.dot。
+Linux 会尝试读取并输出完整命令行，分享前请检查敏感参数。
 .TP
 .B \-\-diagnostics
 按节点说明字段状态。JSON 放在 field_status，文本和图写入标准错误，\-q 抑制文本诊断。

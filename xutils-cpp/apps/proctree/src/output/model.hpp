@@ -36,6 +36,7 @@ struct QueryResult {
     bool diagnostics = false;
     int process_count = 0;
     bool truncated = false;
+    bool target_truncated = false;
     std::string dot;
     std::vector<core::TreeNode> roots;
     std::optional<ErrorInfo> error;

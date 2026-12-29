@@ -181,8 +181,9 @@ static int run_impl(int argc, char** argv) {
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "用法与常见任务");
     app.set_version_flag("-V,--version", std::string("proctree ") + proctree::kToolVersion, "显示版本");
-    app.add_flag("--json", opts.json, "输出 JSON；监控时每个快照一行");
-    app.add_flag("--minimal", opts.minimal, "仅与 --json 同用，保留进程关系和显式选择的列与图")->disable_flag_override();
+    app.add_flag("--json", opts.json, "默认只列进程关系，监控时每个快照一行");
+    app.add_flag("--minimal", opts.minimal, "显式选择默认的精简 JSON")->disable_flag_override();
+    app.add_flag("--full", opts.full, "仅与 --json 同用，采集全部详情并附图，Linux 包括可读命令行")->disable_flag_override();
     app.add_flag("--diagnostics", opts.diagnostics, "说明各节点的详情字段状态，文本写入标准错误");
     app.add_flag("-q,--quiet", opts.quiet, "文本输出仅列 PID，每行一个");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
@@ -279,6 +280,10 @@ static int run_impl(int argc, char** argv) {
     }
 
     const bool compact_json = opts.json && opts.watch;
+    if (opts.full && (!opts.json || opts.minimal)) {
+        fail_usage(opts.json, compact_json, "--full 需要 --json 且不能与 --minimal 同用");
+        return core::kExitUsage;
+    }
     if (opts.minimal && !opts.json) {
         fail_usage(false, false, "--minimal 必须与 --json 一起使用");
         return core::kExitUsage;

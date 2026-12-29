@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:proctree:output:0.7",
-  "title": "proctree 0.7 快照或单条监控事件",
+  "$id": "urn:xutils:proctree:output:0.8",
+  "title": "proctree 0.8 快照或单条监控事件",
   "description": "单次 JSON 与 JSONL 每一行使用同一对象。跨节点顺序、数量与列选择由命令测试核对。",
   "type": "object",
   "additionalProperties": false,
@@ -56,15 +56,20 @@
     "result": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["platform", "query", "process_count", "truncated", "roots"],
+      "required": ["platform", "query", "process_count", "truncated", "target_truncated", "roots"],
       "properties": {
         "platform": {"enum": ["windows", "linux"]},
         "query": {"$ref": "#/$defs/query"},
         "process_count": {"type": "integer", "minimum": 0},
         "truncated": {"type": "boolean"},
+        "target_truncated": {"type": "boolean"},
         "dot": {"type": "string", "pattern": "^digraph "},
         "roots": {"type": "array"}
       },
+      "allOf": [{
+        "if": {"properties": {"target_truncated": {"const": true}}},
+        "then": {"properties": {"truncated": {"const": true}, "query": {"properties": {"ancestors": {"const": true}}}}}
+      }],
       "if": {"properties": {"query": {"required": ["minimal"]}}},
       "then": {
         "properties": {"roots": {"items": {"$ref": "#/$defs/minimal_node"}}},

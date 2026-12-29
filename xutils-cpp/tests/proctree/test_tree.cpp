@@ -180,6 +180,7 @@ TEST_CASE("组树：depth 0 截孩子") {
     REQUIRE(f.roots.size() == 1);
     CHECK(f.roots[0].children.empty());
     CHECK(f.truncated);
+    CHECK_FALSE(f.target_truncated);
     CHECK(f.process_count == 1);
 }
 
@@ -284,7 +285,12 @@ TEST_CASE("ancestors：depth 0 截在森林根") {
     CHECK(f.roots[0].proc.pid == 1);
     CHECK(f.roots[0].children.empty());
     CHECK(f.truncated);
+    CHECK(f.target_truncated);
     CHECK(f.process_count == 1);
+    q.depth = 1;
+    CHECK(build_forest(rows, q, true).target_truncated);
+    q.depth = 2;
+    CHECK_FALSE(build_forest(rows, q, true).target_truncated);
 }
 
 TEST_CASE("ancestors：按名两匹配按目标 pid 排序且各走一条链") {

@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 用 JSON 读取完整进程树和 DOT | [proctree 0.8.0](#proctree) 默认精简。用 `--show` 选择字段，或用 `--json --full` 读取完整视图。 |
 | 读取配置检查和比较结果中的值 | [kvx 0.12.0](#kvx) 默认省略值。请按需用 `get`，或显式传入 `--reveal`。 |
 | 定期更新同一路径的环境快照 | [driftx 0.12.0](#driftx) 只新建快照，已有文件和末端链接都不能覆盖。先保存到新路径，成功后再切换基线。 |
 | 反复使用同一个运行目录 | [runx 0.12.0](#runx) 遇到已有记录或未完成标记时拒绝启动。请为每次运行分配新目录。 |
@@ -308,11 +309,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## proctree
 
-- **[0.7.1](docs/tools/proctree.md#v071-按展示范围构树和读取详情)** 按名称或 PID 查看浅层进程树时，只构建所需层级，并只为显示的进程读取详情，减少查询开销。
+- **[0.8.0](docs/tools/proctree.md#v080-默认按需采集)** 默认 JSON 精简，按 `--show` 请求额外字段。祖先视图被深度截断时，`target_truncated` 表明目标是否还在更深层。
 
 <details>
-<summary>proctree 的较早版本（5 条）</summary>
+<summary>proctree 的较早版本（6 条）</summary>
 
+- **[0.7.1](docs/tools/proctree.md#v071-按展示范围构树和读取详情)** 按名称或 PID 查看浅层进程树时，只构建所需层级，并只为显示的进程读取详情，减少查询开销。
 - **0.7.0** `--json --minimal` 输出精简关系树，`--diagnostics` 说明字段是否可见。修复特殊父子环重复展开的问题，改进深树检查。Linux 可区分空命令行和无法读取。
 - **0.6.3** 枚举中断时丢弃整次快照，权限不足返回 5，其他中断返回 1 和 `io_error`。连续监控报告错误后在下一轮重试。文本和 DOT 视图按需读取详情。JSON 和 JSONL 仍尝试采集完整字段，`-q` 不精简机器结果。
 - **0.6.2** 中文帮助先演示查询指定进程的关系，再介绍祖先链。

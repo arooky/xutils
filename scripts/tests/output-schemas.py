@@ -1133,7 +1133,14 @@ def contract(tool, executable, schemas, cwd):
             malformed(failure, "status", "closed")
     elif tool == "proctree":
         args = ("--pid", str(os.getpid()), "--json")
-        malformed(run(*args), "process_count", -1)
+        lean = run(*args)
+        check(lean["result"]["query"]["minimal"] and "dot" not in lean["result"]
+              and not lean["result"]["target_truncated"], "默认树省略 DOT，所选根可见")
+        malformed(lean, "process_count", -1)
+        reject({**lean, "result": {**lean["result"], "dot": "digraph x {}"}})
+        full = run(*args, "--full")
+        check("dot" in full["result"], "显式完整模式保留 DOT")
+        malformed(full, "target_truncated", "yes")
         row = run(*args, "--minimal", "--diagnostics")
         check(row["result"]["query"]["minimal"], "精简视图")
     elif tool == "watchfile":

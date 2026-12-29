@@ -83,6 +83,7 @@ void build_visible(ForestResult& out, const Link* target, const Query& query) {
         ++out.process_count;
         if (query.depth && remaining == 0) {
             out.truncated = true;
+            out.target_truncated = true;
             return;
         }
         if (query.depth) --remaining;

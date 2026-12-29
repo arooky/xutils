@@ -14,6 +14,7 @@ namespace proctree::cli {
 struct GlobalOptions {
     bool json = false;
     bool minimal = false;
+    bool full = false;
     bool diagnostics = false;
     bool quiet = false;
     bool no_color = false;

@@ -461,6 +461,7 @@ TEST_CASE("[artifacts] 手册和补全独立输出 UTF8 LF 文本") {
         CHECK(script.out.find('\r') == std::string::npos);
         CHECK(script.out.find("--pid") != std::string::npos);
         CHECK(script.out.find("--minimal") != std::string::npos);
+        CHECK(script.out.find("--full") != std::string::npos);
         CHECK(script.out.find("--diagnostics") != std::string::npos);
         CHECK(script.out.find("--timeout") != std::string::npos);
         const auto attached = run_proctree({"--completion=" + shell});
@@ -545,7 +546,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(canonical_json(strip_cr(r.out), j, true));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -558,18 +559,38 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(j["result"]["query"]["watch"] == false);
     CHECK(j["result"]["query"]["once"] == false);
     CHECK(j["result"]["query"]["interval"].is_null());
-    CHECK(j["result"]["dot"].is_string());
-    CHECK(j["result"]["dot"].get<std::string>().find("digraph") != std::string::npos);
+    CHECK_FALSE(j["result"].contains("dot"));
+    CHECK(j["result"]["query"]["minimal"] == true);
+    CHECK(j["result"]["target_truncated"] == false);
     CHECK(j["result"]["roots"].is_array());
     CHECK(j["result"]["process_count"].get<int>() >= 1);
     REQUIRE_FALSE(j["result"]["roots"].empty());
-    CHECK(j["result"]["roots"][0].contains("memory"));
-    CHECK(j["result"]["roots"][0].contains("user"));
+    const auto& root = j["result"]["roots"][0];
+    CHECK(root.size() == 4);
+    CHECK_FALSE(root.contains("cmdline"));
+    CHECK_FALSE(root.contains("user"));
+    CHECK_FALSE(root.contains("memory"));
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
     CHECK(j["result"]["platform"] == "linux");
 #endif
+}
+
+TEST_CASE("显式 --json --full 保留全部字段和 DOT，拒绝含糊的选项组合") {
+    const auto r = run_proctree({"--json", "--full", "--name", "proctree"});
+    REQUIRE(r.exit_code == 0);
+    const auto result = nlohmann::json::parse(r.out).at("result");
+    CHECK(result.at("dot").get<std::string>().starts_with("digraph"));
+    CHECK_FALSE(result.at("query").contains("minimal"));
+    const auto& root = result.at("roots").at(0);
+    CHECK(root.contains("cmdline"));
+    CHECK(root.contains("memory"));
+    CHECK(root.contains("user"));
+    CHECK(run_proctree({"--full"}).exit_code == 2);
+    const auto bad = run_proctree({"--json", "--minimal", "--full"});
+    REQUIRE(bad.exit_code == 2);
+    CHECK(nlohmann::json::parse(bad.out).at("error").at("code") == "usage_error");
 }
 
 TEST_CASE("示例 3：proctree --name proctree 自发现") {
@@ -626,7 +647,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -681,7 +702,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.7.1");
+        CHECK(ij["version"] == "0.8.0");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -698,7 +719,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.7.1");
+        CHECK(tj["version"] == "0.8.0");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -738,7 +759,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.7.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.8.0") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
@@ -922,8 +943,13 @@ TEST_CASE("真实 Spawn 子进程后 --json --pid --show path,memory,user") {
     REQUIRE(target != nullptr);
     CHECK(target->contains("memory"));
     CHECK(target->contains("user"));
+#ifdef _WIN32
     CHECK(target->contains("exe_path"));
+    CHECK_FALSE(target->contains("exe"));
+#else
+    CHECK_FALSE(target->contains("exe_path"));
     CHECK(target->contains("exe"));
+#endif
     if (!(*target)["memory"].is_null()) {
         CHECK((*target)["memory"].is_number_integer());
         CHECK((*target)["memory"].get<std::uint64_t>() > 0);

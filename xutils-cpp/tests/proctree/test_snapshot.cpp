@@ -105,7 +105,7 @@ TEST_CASE("[snapshot] 持续监控丢弃失败拍并用全新快照恢复") {
     std::ostringstream out, err;
     REQUIRE(cli::run_watch(opts, render, out, err, deps) == 0);
     CHECK(err.str().empty());
-    CHECK(probe.dot == 1);
+    CHECK(probe.dot == 0);
     std::istringstream lines(out.str());
     std::string line;
     REQUIRE(static_cast<bool>(std::getline(lines, line)));
@@ -123,7 +123,7 @@ TEST_CASE("[snapshot] 精简采集跳过命令行、会话及所有未选详情�
     for (const std::string mode : {"base", "memory", "path", "user", "dot"}) {
         CAPTURE(mode);
         cli::GlobalOptions opts;
-        opts.minimal = opts.diagnostics = opts.json = true;
+        opts.diagnostics = opts.json = true;
         opts.verbose = 1;
         opts.depth = 0;
 #ifdef _WIN32
@@ -179,7 +179,7 @@ TEST_CASE("[snapshot] Linux 命令行区分 EOF、打开失败、读取失败和
         stop_after_one(probe, 0);
         probe.cmdline_path = [&](std::uint32_t) { return path; };
         cli::GlobalOptions opts;
-        opts.json = opts.diagnostics = true;
+        opts.full = opts.json = opts.diagnostics = true;
         const auto report = cli::exec_query(opts, &probe);
         REQUIRE(report.exit_code == 0);
         REQUIRE(probe.cmdline == 1);
@@ -207,7 +207,7 @@ TEST_CASE("[snapshot] Linux 命令行区分 EOF、打开失败、读取失败和
 TEST_CASE("[snapshot] 按名无匹配时不为无关进程读取详情") {
     cli::GlobalOptions opts;
     opts.name = "proctree/no-such-process/in-this-test";
-    opts.json = true;
+    opts.full = opts.json = true;
     core::SnapshotProbe probe;
     const auto report = cli::exec_query(opts, &probe);
     REQUIRE(probe.accepted > 0);
@@ -299,7 +299,7 @@ TEST_CASE("[snapshot] 真实采集按输出所需字段执行，JSON 保持完�
         opts.pid = static_cast<std::uint32_t>(getpid());
 #endif
         opts.depth = 0;
-        opts.json = mode == "json" || mode == "json-quiet";
+        opts.full = opts.json = mode == "json" || mode == "json-quiet";
         opts.quiet = mode == "quiet" || mode == "json-quiet";
         opts.verbose = mode == "verbose" || opts.quiet ? 1 : 0;
         if (mode == "dot" || mode == "dot-only" || opts.quiet) opts.format = core::OutputFormat::Dot;

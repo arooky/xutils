@@ -34,7 +34,7 @@ proctree --pid 1234 --ancestors --show path
 proctree --name proctree --depth 1 --show memory
 ```
 
-`--depth 0` 只列展示根，`--depth 1` 再列直接子进程。加上 `--ancestors` 后，层数从最外层祖先算起，想保留目标时注意给祖先链留足深度。筛选后只为展示范围内的进程读取内存，同一拍的重叠节点共用一次读数。若进程在采集期间退出，节点仍可能出现，但内存等详情可能缺失。
+`--depth 0` 只列展示根，`--depth 1` 再列直接子进程。加上 `--ancestors` 后，层数从最外层祖先算起，若目标未显示，非静默文本会提示它位于更深层，JSON 的 `result.target_truncated` 为 `true`。增大或去掉 `--depth` 可查看目标。筛选后只为展示范围内的进程读取内存，同一拍的重叠节点共用一次读数。若进程在采集期间退出，节点仍可能出现，但内存等详情可能缺失。
 
 ## 选择要看的内容
 
@@ -42,16 +42,18 @@ proctree --name proctree --depth 1 --show memory
 proctree --name proctree -q
 ```
 
-`-q` 每行只列一个 PID，包括展示范围内的子进程。默认文本和仅 PID 视图不额外读取账户、内存或可执行路径。想查看指定列可用 `--show path,memory,user`。默认机器输出 `--json` 包含全部字段和 DOT，也可能含命令行参数，分享前请检查内容。
+`-q` 每行只列一个 PID，包括展示范围内的子进程。默认文本和仅 PID 视图不额外读取账户、内存或可执行路径。想查看指定列可用 `--show path,memory,user`。默认的 `--json` 也只保留进程关系，既不采集命令行，也不附图。
 
 ## 只把进程关系和需要的列交给脚本
 
 ```sh
-proctree --name proctree --json --minimal
-proctree --name proctree --json --minimal --show memory --diagnostics
+proctree --name proctree --json
+proctree --name proctree --json --show memory --diagnostics
 ```
 
 第一条的节点只有 `pid`、`ppid`、`name` 和 `children`。第二条加入内存字节数和节点的 `field_status`。精简模式跳过命令行，仅按 `--show` 查询指定列，仅在明确加上 `--format dot` 时生成图。需要逐行快照可加 `--watch --once`，持续观察时去掉 `--once`，按 Ctrl+C 停止。进程名仍可能含敏感信息。
+
+从 `0.8.0` 起，`--json` 和监控的 JSONL 默认使用原来的 `--minimal` 形式，原开关仍可用。只要图时加 `--format dot`。确需沿用旧的全字段输出时使用 `--json --full`，不能再加 `--minimal`。完整视图会附图，Linux 还会读取可见进程的命令行。路径、账户名和参数可能包含私密信息，分享前请检查。
 
 `available` 表示有值，`empty` 表示空字符串，`unavailable` 表示尝试取值但无法取得，`not_requested` 表示没有请求，`not_applicable` 表示平台不适用。完整 JSON 中 Linux 命令行无法读取时为 `null`，读到空内容才是 `""`。在文本树或 DOT 上使用 `--diagnostics` 时，说明写到标准错误，`-q` 可隐藏。
 

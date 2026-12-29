@@ -46,8 +46,9 @@ inline constexpr std::string_view kHelpFooter = R"(
 
 持续观察用 --watch，按 Ctrl+C 停止；搭配 --json 时每次快照输出一行 JSON。
 按名称查询未匹配时返回 1，指定 PID 不存在时返回 4。
-枚举中断会丢弃整拍。读取错误返回 1，权限不足返回 5。默认 JSON 保留完整字段和 DOT。
-精简结果不采集命令行，只在 --format dot 时生成图。字段不可用与未请求分开报告。
+枚举中断会丢弃整拍。读取错误返回 1，权限不足返回 5。默认 JSON 仅含关系和所选详情。
+默认不采集命令行，按 --show 选列，按 --format dot 附图。
+使用 --json --full 可恢复完整输出，Linux 命令行可能含私密参数。
 Linux 按 comm 精确匹配，名称最长 15 字节（TASK_COMM_LEN=16 含终止符）。
 完整选项说明、平台限制和退出码：proctree --man
 )";

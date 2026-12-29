@@ -242,6 +242,7 @@ nlohmann::json result_json(const QueryResult& report) {
           {"interval", opt_str(report.query.interval)}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
+        {"target_truncated", report.target_truncated},
     };
     if (report.minimal) result["query"]["minimal"] = true;
     if (!report.minimal || report.query.format == "dot") result["dot"] = report.dot;
@@ -382,6 +383,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     if (!opts.quiet) {
+        if (report.target_truncated) {
+            err << "proctree: 有匹配目标位于更深层，请增大 --depth 或去掉深度限制。\n";
+        }
         if (report.diagnostics) write_status(err, report);
         for (const auto& w : report.warnings) {
             err << "proctree: " << w << '\n';

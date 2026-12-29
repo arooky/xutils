@@ -53,11 +53,11 @@ output::QueryResult exec_query(const GlobalOptions& opts, core::SnapshotProbe* p
     q.depth = opts.depth;
     q.ancestors = opts.ancestors;
 
-    report.minimal = opts.minimal;
+    report.minimal = opts.json && !opts.full;
     report.diagnostics = opts.diagnostics;
-    const bool verbose_path = !opts.minimal && !opts.quiet && opts.verbose > 0;
+    const bool verbose_path = !report.minimal && !opts.quiet && opts.verbose > 0;
     auto& fields = report.fields;
-    if (opts.json && !opts.minimal) {
+    if (opts.json && opts.full) {
         fields = {.path = true, .memory = true, .user = true, .machine_details = true};
     } else if (opts.json || !opts.quiet) {
         fields.path = verbose_path;
@@ -119,7 +119,8 @@ output::QueryResult exec_query(const GlobalOptions& opts, core::SnapshotProbe* p
     report.roots = std::move(forest.roots);
     report.process_count = forest.process_count;
     report.truncated = forest.truncated;
-    if ((opts.json && !opts.minimal) ||
+    report.target_truncated = forest.target_truncated;
+    if ((opts.json && opts.full) ||
         ((opts.json || !opts.quiet) && opts.format == core::OutputFormat::Dot)) {
         if (probe) ++probe->dot;
         report.dot = core::format_dot(report.roots, opts.show, windows, verbose_path);

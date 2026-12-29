@@ -54,6 +54,7 @@ struct ForestResult {
     std::vector<TreeNode> roots;
     int process_count = 0;
     bool truncated = false;
+    bool target_truncated = false;
     std::vector<std::string> warnings;
     bool found = true;
     int match_count = 0;

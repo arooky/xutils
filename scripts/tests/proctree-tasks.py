@@ -42,9 +42,16 @@ def main():
         assert lines and all(line.isdigit() for line in lines) and not quiet.stderr
         base = ["--pid", pid, "--depth", "0"]
         data = json.loads(run(base + ["--json", "--show", "path,memory,user"]).stdout)
-        assert data["result"]["dot"].startswith("digraph")
+        assert "dot" not in data["result"] and data["result"]["query"]["minimal"]
+        assert "cmdline" not in data["result"]["roots"][0]
         assert data["result"]["roots"][0]["pid"] == fixture.pid
-        assert all(key in data["result"]["roots"][0] for key in ("memory", "user", "exe", "exe_path"))
+        path_key = "exe_path" if os.name == "nt" else "exe"
+        assert all(key in data["result"]["roots"][0] for key in ("memory", "user", path_key))
+        full = json.loads(run(base + ["--json", "--full"]).stdout)["result"]
+        assert full["dot"].startswith("digraph") and "cmdline" in full["roots"][0]
+        cut = json.loads(run(base + ["--json", "--ancestors"]).stdout)["result"]
+        assert cut["truncated"] and cut["target_truncated"]
+        assert "更深层" in run(base + ["--ancestors"]).stderr.decode("utf-8")
         assert run(base + ["--quiet"]).stdout.strip() == pid.encode()
         assert b"digraph" in run(base + ["--format", "dot"]).stdout
         data = json.loads(run(["--pid", pid, "--ancestors", "--json"]).stdout)
