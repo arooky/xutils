@@ -16,6 +16,11 @@ func TestDailyHelpAndUnknownOption(t *testing.T) {
 	if !found || strings.Count(before, "\n")+2 > 15 {
 		t.Fatalf("前 15 行缺少首例 %s", example)
 	}
+	for _, note := range []string{"空项返回 3", "末项缺 NUL 仍会统计", "上游成功"} {
+		if !strings.Contains(help, note) {
+			t.Errorf("--read0 帮助缺少 %q", note)
+		}
+	}
 	out, diagnostic, code := runCLI(t, "--bad-option")
 	if code != 2 || out != "" || !strings.Contains(diagnostic, "未知选项 --bad-option") || strings.Contains(diagnostic, "unknown flag") {
 		t.Fatalf("%d %q %q", code, out, diagnostic)

@@ -34,7 +34,9 @@ Unix 下，若目录参数包含 `link/../data`，榜单会保留链接后的 `.
 printf '%s\n' demo . | sizex --json -
 ```
 
-行清单接受 LF、CRLF 和无换行的末条，跳过空白行。路径本身含换行时可用 `find demo -type f -print0 | sizex --read0 --json -`。NUL 模式保留路径里的空白，空记录会使整批失败。每条路径最多 1 MiB，不含终止符或行模式的首行 BOM。路径还需符合系统限制。
+行清单接受 LF、CRLF 和无换行的末条，跳过空白行。路径本身含换行时可用 `find demo -type f -print0 | sizex --read0 --json -`。每条路径最多 1 MiB，不含终止符或行模式的首行 BOM。路径还需符合系统限制。
+
+`--read0` 保留路径里的空白。零字节输入成功，`result.paths` 是空数组。一个 NUL 代表空记录，整批失败并返回 3。**末项即使没有 NUL 也会参与统计。** 如果 `a.csv.bak` 被截成 `a.csv`，恰好后者也存在，统计会成功。处理外部清单前先核对[上游状态和原始字节](../../development/path-pipes.md)。
 
 清单按字节切分，不检查 UTF-8。Unix 上包含非 UTF-8 字节的文件名可用 NUL 模式传递，人类轨保留原字节。[JSON 输出](../../schemas/sizex-output.schema.json)会把无效字节替换为 U+FFFD，不能用来还原原文件名。Windows 建议用 UTF-8 输入。
 

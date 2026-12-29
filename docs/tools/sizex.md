@@ -1,6 +1,10 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.9.4 分批读取目录 · 技术栈：Go · 版本目标：0.9.4
+> 状态：v0.9.5 说明路径清单边界 · 技术栈：Go · 版本目标：0.9.5
+
+## v0.9.5 说明路径清单边界
+
+`sizex --read0 --json -` 接受零字节流和无末尾 NUL 的最后一个非空路径，与逐行协议接受无 LF 的末行一致。空记录（单个 NUL 或连续 NUL）仍为 `invalid_input`，退出 3，整批无结果。直接读取原始清单时，此处与 `hashx hash --files0-from -` 要求非空且有末尾 NUL 的规则不同。为兼容已有脚本保留两种行为，帮助中提示先检查上游状态和清单完整性，见[管道对照](../development/path-pipes.md)。
 
 ## v0.9.4 分批读取目录
 
@@ -120,7 +124,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.9.4`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.9.5`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -245,7 +249,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.9.4","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.9.5","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -399,7 +403,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -431,7 +435,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -444,7 +448,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "sizex",
   "ok": false,
   "result": {
