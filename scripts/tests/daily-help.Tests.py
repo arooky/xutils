@@ -17,7 +17,9 @@ class HelpTests(unittest.TestCase):
         full = '完整选项与退出码'
         check = daily.inspect_short
         self.assertFalse(check('jsoncheck', good + '中' * 30, full))
-        for bad in (good + '中' * 31, good + '\n' * 20, good.replace('敏感', ''),
+        edge = '中\t' * 7 + 'abcd'
+        self.assertFalse(check('jsoncheck', good + edge, full))
+        for bad in (good + '中' * 31, good + edge + 'e', good + '\n' * 20, good.replace('敏感', ''),
                     good.replace('--get', '--getx'), good.replace('jsoncheck --help', '--help'),
                     good.replace('检查文件', 'check')):
             with self.subTest(bad=bad):
@@ -34,6 +36,19 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(daily.width('中a\u0301'), 3)
         self.assertEqual(self.sample('headx demo.zip', title='文' * 31)['rowsToExample'],
                          {'60': 4, '80': 3, '120': 3})
+
+    def test_tabs_follow_display_columns(self):
+        for line, expected in [('\t\t', 16), ('a\t' * 7, 56), ('中\t' * 8, 64),
+                               ('中文测试\t', 16), ('😀\tA', 9), ('e\u0301abcdef\t', 8)]:
+            with self.subTest(line=line):
+                self.assertEqual(daily.width(line), expected)
+
+    def test_tabs_at_wrap_boundary(self):
+        for suffix, columns, rows in [('abcd', 60, 3), ('abcde', 61, 4)]:
+            with self.subTest(columns=columns):
+                row = self.sample('headx demo.zip', title='中\t' * 7 + suffix)
+                self.assertEqual(row['maxWidth'], columns)
+                self.assertEqual(row['rowsToExample'], {'60': rows, '80': 3, '120': 3})
 
     def test_root_usage_is_not_example(self):
         for line in ('headx <path>', 'headx demo.zip.more', 'headx demo.zip --verbose',

@@ -25,10 +25,14 @@ SHORT_HELP = {
 
 
 def width(line):
-    """按常见中英文字符宽度估算。组合字符不占单独一格，不推断具体字体。"""
-    return sum(0 if unicodedata.combining(ch) else
-               2 if unicodedata.east_asian_width(ch) in 'WF' else 1
-               for ch in line.expandtabs(8))
+    """估算单行显示列数。制表位每 8 列一个，按已占用的列推进。"""
+    columns = 0
+    for ch in line:
+        if ch == '\t':
+            columns += 8 - columns % 8
+        elif not unicodedata.combining(ch):
+            columns += 2 if unicodedata.east_asian_width(ch) in 'WF' else 1
+    return columns
 
 
 def inspect_help(tool, text, example, limit):
