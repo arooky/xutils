@@ -81,7 +81,7 @@ def group(name, action):
 
 
 version = run("版本", ["--version"]).stdout.decode().strip().split()[-1]
-check(version == "0.13.2")
+check(version == "0.14.0")
 gnu = os.name == "nt"
 
 
@@ -186,23 +186,29 @@ def files_and_output():
             bak = Path(str(f)+".bak")
             f.write_bytes(raw); bak.write_bytes(b"KEEP")
             before = (f.read_bytes(), f.stat().st_mtime_ns, bak.read_bytes(), bak.stat().st_mtime_ns)
-            jrun("dry-run原样-"+enc, ["convert", f, "--from", enc, "--to", "utf-8", "--backup", "--dry-run"])
+            conflict = jrun("旧备份冲突-"+enc, ["convert", f, "--from", enc, "--to", "utf-8", "--backup", "--dry-run"], 3)
+            check(conflict["error"]["code"] == "backup_conflict" and conflict["result"] is None)
             check(before == (f.read_bytes(), f.stat().st_mtime_ns, bak.read_bytes(), bak.stat().st_mtime_ns))
+            bak.unlink()
+            jrun("dry-run原样-"+enc, ["convert", f, "--from", enc, "--to", "utf-8", "--backup", "--dry-run"])
+            check(before[:2] == (f.read_bytes(), f.stat().st_mtime_ns) and not bak.exists())
             j = jrun("文件正向-"+enc, ["convert", f, "--from", enc, "--to", "utf-8", "--backup"])
             check(f.read_bytes() == text and bak.read_bytes() == raw)
             stdin = jrun("stdin同源-"+enc, ["convert", "-", "--from", enc, "--to", "utf-8"], body=raw)
             expected = j["result"]["files"][0].copy(); expected["path"] = "-"
             check(stdin["result"]["files"][0] == expected)
+            bak.unlink()
             jrun("文件反向-"+enc, ["convert", f, "--from", "utf-8", "--to", enc, "--backup"])
             check(f.read_bytes() == raw and bak.read_bytes() == text)
-            before = (f.stat().st_mtime_ns, bak.read_bytes())
+            bak.unlink()
+            before = f.stat().st_mtime_ns
             check(not jrun("无变化-"+enc, ["convert", f, "--from", enc, "--to", enc, "--backup"])["result"]["files"][0]["changed"])
-            check(before == (f.stat().st_mtime_ns, bak.read_bytes()))
+            check(before == f.stat().st_mtime_ns and not bak.exists())
             for flags in ([], ["-q"], ["-v"], ["--no-color"], ["-q", "-vv"]):
                 p = run("stdin双流-"+enc+str(flags), ["convert", "-", "--from", enc, "--to", "utf-8", *flags], body=raw)
                 check(p.stdout == text)
                 check(bool(p.stderr) == (flags == ["-v"]))
-            f.unlink(); bak.unlink()
+            f.unlink()
 
         bad_cases = [("cp932", "utf-8", b"A\x82"), ("cp932", "utf-8", b"A\xed\x40"),
                      ("utf-8", "cp932", "A€".encode()), ("utf-8", "cp1252", "A😀".encode()),
@@ -211,7 +217,7 @@ def files_and_output():
             f = root / "bad.bin"; bak = Path(str(f)+".bak")
             f.write_bytes(body); bak.write_bytes(b"KEEP")
             before = (f.read_bytes(), f.stat().st_mtime_ns, bak.read_bytes())
-            check(jrun(f"失败保原件{i}", ["convert", f, "--from", source, "--to", target, "--backup"], 3)["error"]["code"] == "decode_error")
+            check(jrun(f"失败保原件{i}", ["convert", f, "--from", source, "--to", target], 3)["error"]["code"] == "decode_error")
             check(before == (f.read_bytes(), f.stat().st_mtime_ns, bak.read_bytes()))
             link = root / "link.bin"
             try:
@@ -309,11 +315,14 @@ def os_boundaries():
                 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             target = root/"limit.txt"; target.write_bytes(b"AA")
             for backup in (False, True):
-                bak = Path(str(target)+".bak"); bak.write_bytes(b"KEEP")
-                before = bak.read_bytes()
+                bak = Path(str(target)+".bak")
+                if backup:
+                    bak.unlink()
+                else:
+                    bak.write_bytes(b"KEEP")
                 j = jrun("OS关闭失败-"+str(backup), ["convert", target, "--from", "utf-8", "--to", "utf-8-bom", *(["--backup"] if backup else [])], 1, preexec_fn=limit)
                 check(j["error"]["code"] == "io_error" and target.read_bytes() == b"AA")
-                check(bak.read_bytes() == before)
+                check(not bak.exists() if backup else bak.read_bytes() == b"KEEP")
                 check(not Path(str(target)+".encx.tmp").exists() and not Path(str(bak)+".encx.tmp").exists())
         else:
             # 真实 Windows 共享句柄拒绝替换：允许读写，拒绝 delete。

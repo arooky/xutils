@@ -210,7 +210,7 @@ static int run_impl(int argc, char** argv) {
     convert->add_option("--from", convert_from, "源编码，默认自动检测");
     convert->add_option("--to", convert_to, "目标编码")->required();
     convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
-    convert->add_flag("--backup", convert_backup, "写回前把原文复制为同目录 .bak");
+    convert->add_flag("--backup", convert_backup, "写回前新建同目录 .bak，不覆盖已有备份");
     convert->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -232,7 +232,7 @@ static int run_impl(int argc, char** argv) {
     newline->add_option("--from", newline_from, "源编码（默认 auto）");
     newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();
     newline->add_flag("--dry-run", newline_dry, "只报告，不写盘");
-    newline->add_flag("--backup", newline_backup, "写回前把原文复制为同目录 .bak");
+    newline->add_flag("--backup", newline_backup, "写回前新建同目录 .bak，不覆盖已有备份");
     newline->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);

@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 再次转换已备份的文件 | [encx 0.14.0](#encx) 拒绝覆盖旧备份。先把它另存到扫描范围外，再用 `--backup --dry-run` 检查。 |
 | 使用 TCP 监听者的进程号 | [ownx 0.13.0](#ownx) 的 `-q` 去重并略过未确认项。读取 `listeners[].pid` 时先检查 `null`。 |
 | 解析端口探测结果 | [portcheck 0.5.0](#portcheck) 将 `open` 和 `closed` 细分为具体状态。判断成功请读取 `result.reachable`。 |
 | 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
@@ -132,10 +133,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## encx
 
-- **[0.13.2](docs/tools/encx.md#v0132-路径清单的读取上限)** 检查和查找时，`--files0-from` 分块读取路径。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。请按完整的 NUL 记录分批处理。
+- **[0.14.0](docs/tools/encx.md#v0140-保护已有备份)** `convert` 和 `newline` 使用 `--backup` 时，已有 `.bak` 也会触发 `backup_conflict`，即使已经排除这些文件。预检冲突返回 3，整批不写入。执行期间才发生的冲突按文件报告，保留已完成的改写。
 
 <details>
-<summary>encx 的较早版本（5 条）</summary>
+<summary>encx 的较早版本（6 条）</summary>
+
+- **[0.13.2](docs/tools/encx.md#v0132-路径清单的读取上限)** 检查和查找时，`--files0-from` 分块读取路径。单条路径最多 96 KiB，整份清单最多 16 MiB、10 万项。**超限返回 3**。请按完整的 NUL 记录分批处理。
 
 - **[0.13.1](docs/tools/encx.md#v0131-批量备份写入保护)** 用 `--backup` 批量转换编码或换行时，先检查备份路径是否会覆盖同批输入。预演也会报告冲突。Linux 上的备份保留原文件的读取限制。
 - **0.13.0** 新增 `--files0-from`，按清单逐项检查编码和换行。清单模式只读，不能批量改写文件。

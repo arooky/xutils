@@ -62,8 +62,14 @@ struct ListResult {
 
 ListResult list_targets(std::string_view path_utf8, std::span<const std::string> exclude = {});
 
-// 按已展开的整批路径检查，返回首个冲突的中文诊断。保留显式指定但不存在的输入名。
-std::optional<std::string> backup_conflict(std::span<const std::string> paths, std::span<const ListResult> lists);
+struct WriteError {
+    std::string message;
+    int exit_code = kExitNo;
+    const char* code() const { return exit_code == kExitInvalid ? "backup_conflict" : "io_error"; }
+};
+
+// 保留显式指定但不存在的输入名。检查备份末段时不跟随链接。
+std::optional<WriteError> check_backup_plan(std::span<const std::string> paths, std::span<const ListResult> lists);
 
 struct ReadResult {
     bool ok = false;
@@ -80,8 +86,8 @@ ReadResult read_all_bytes(std::string_view open_utf8);
 ReadResult read_path_list(std::string_view source, std::vector<std::string>& paths);
 ReadResult read_stdin_bytes();
 
-bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err);
-bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err,
-                  unsigned source_mode);
+std::optional<WriteError> atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes);
+std::optional<WriteError> write_backup(std::string_view dest_utf8, std::span<const std::byte> original,
+                                       unsigned source_mode);
 
 }  // namespace encx::core

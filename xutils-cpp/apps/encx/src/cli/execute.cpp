@@ -308,9 +308,9 @@ void rewrite_files(output::Report& report, const std::vector<std::string>& paths
     if (backup) {
         lists.reserve(paths.size());
         for (const auto& p : paths) lists.push_back(core::list_targets(p, exclude));
-        if (auto error = core::backup_conflict(paths, lists)) {
-            report.exit_code = core::kExitInvalid;
-            report.error = output::ErrorInfo{"backup_conflict", std::move(*error)};
+        if (auto error = core::check_backup_plan(paths, lists)) {
+            report.exit_code = error->exit_code;
+            report.error = output::ErrorInfo{error->code(), std::move(error->message)};
             return;
         }
     }
@@ -336,13 +336,14 @@ void rewrite_files(output::Report& report, const std::vector<std::string>& paths
             }
             auto c = transform(item, read.bytes);
             if (c.file.ok && c.have_encoded && c.file.changed && !report.dry_run) {
-                std::string err;
-                if ((backup && !core::write_backup(item.open_utf8, read.bytes, err, read.source_mode)) ||
-                    !core::atomic_write(item.open_utf8, c.encoded, err)) {
+                std::optional<core::WriteError> error;
+                if (backup) error = core::write_backup(item.open_utf8, read.bytes, read.source_mode);
+                if (!error) error = core::atomic_write(item.open_utf8, c.encoded);
+                if (error) {
                     c.file.ok = false;
                     c.file.changed = false;
-                    c.file.error = output::ErrorInfo{"io_error", std::move(err)};
-                    c.file.exit_code = core::kExitNo;
+                    c.file.error = output::ErrorInfo{error->code(), std::move(error->message)};
+                    c.file.exit_code = error->exit_code;
                 }
             }
             bump(report, c.file.exit_code);

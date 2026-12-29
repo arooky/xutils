@@ -46,7 +46,8 @@ paths.bin 是以 NUL 分隔并终止的 UTF-8 路径清单。默认列出非 UTF
   encx convert README.txt --from utf-8 --to utf-8-bom --backup
 
 默认就地改写；先用 --dry-run 预览，--backup 在改写前保存原字节到 .bak。
---backup 会覆盖已有备份。重复输入或备份与本批输入冲突时返回 3，整批不写入。
+--backup 不覆盖旧备份。预检发现已有 .bak 或批内路径冲突，整批不写入，预览也返回 3。
+先把旧备份移到输入目录外。执行中出现同名备份时保留该原件，已完成项不回滚。
 单独 - 从标准输入读取并把转换结果写到标准输出，不支持 --backup。
 显式编码另支持 iso-8859-1、shift-jis、cp932（ms932）、windows-1252（cp1252）。
 CP932 与 Shift_JIS、Windows-1252 与 ISO-8859-1 分别处理，不能混用。
@@ -59,7 +60,8 @@ CP932 与 Shift_JIS、Windows-1252 与 ISO-8859-1 分别处理，不能混用。
   encx newline README.txt --to lf --backup
 
 默认就地改写；--dry-run 只预览，--backup 改写前保存原字节到 .bak。
---backup 会覆盖已有备份。重复输入或备份与本批输入冲突时返回 3，整批不写入。
+--backup 不覆盖旧备份。预检发现已有 .bak 或批内路径冲突，整批不写入，预览也返回 3。
+先把旧备份移到输入目录外。执行中出现同名备份时保留该原件，已完成项不回滚。
 保持原编码，目标换行可选 lf、crlf 或 cr。单独 - 作为标准输入输出过滤器。
 --json 返回处理报告，不与标准输入过滤器的转换内容混合输出。
 )";

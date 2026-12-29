@@ -1,12 +1,22 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.13.2 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.13.2 · 日期：2026-12-23
+> 状态：v0.14.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.14.0 · 日期：2026-12-29
 
 > 清单入口见 v0.13.0 节，输入上限见 v0.13.2 节，默认入口及帮助沿用下方日常用法；旧版本段落保留演进记录，不代表本版已经验收通过。
 
 ## 现行契约
 
 直接给文件名只检查编码和换行。筛选文件用 `find`。改写前先查[编码名](#22-编码名)，再对 `convert` 或 `newline` 使用 `--dry-run` 预览。实际改写针对文件路径，单独的 `-` 采用[标准输入过滤](#27-stdin)。
+
+### v0.14.0 保护已有备份
+
+沿用下文 GNU sed 4.9 的对照。旧版只比较本批输入与输出名称。第二次执行时，若 `--exclude "*.bak"` 让旧备份退出输入集合，写回阶段就会用本次原文替换它。为保留首次改写前的字节，`convert` 和 `newline` 采用以下规则。
+
+- `--backup` 预检整批时检查每个备份路径的末段，不跟随链接。只要已有目录项（含目录、硬链接和断链）或批内名称冲突，立即报告路径和 `backup_conflict`，返回 3，`result=null`。无法检查路径时报 `io_error`，返回 1。两者都不写入。预检先于内容比较，也适用于 `--dry-run`。
+- 先将旧备份移到输入目录外再运行。不能通过排除输入来允许替换，不增加强制覆盖选项。预检通过不代表预留了文件名。
+- 完成转换且内容变化后，先将原字节完整写入临时文件。Windows 通过固定句柄提交 `FileRenameInfo`，禁止替换。POSIX 用 `linkat` 从私有目录发布到空闲名称，再清理私有临时文件。新备份权限受 `0666`、读取原件的文件描述符所见权限和创建策略限制。文件系统不支持硬链接时报告 I/O 错误，保留原件。
+- 执行中同名备份先被占用，报告该项 `backup_conflict`（3）和路径，保留原件与抢先创建的备份。继续处理其他文件，按已有规则汇总退出码。成功和失败并存时顶层为 `partial_failure`。若备份成功后原件替换失败，保留已发布的备份。没有整批回滚，也不会锁住原件或父目录。
+- [预检测试](../../xutils-cpp/tests/encx/backup-plan.py)核对原件、备份和目录项。另在[系统调用测试](../../xutils-cpp/tests/encx/test_atomic_failures.cpp)中于第二项发布前插入真实同名备份，核对首项成功、第二项拒绝及两份备份的内容。
 
 ### v0.13.2 路径清单的读取上限
 
@@ -24,8 +34,8 @@
 
 - `convert` 或 `newline` 指定 `--backup` 后，先按目录遍历和 `--exclude` 规则展开一次路径，再同时检查所有输入及其 `.bak`。重复输入、输入与备份重合、不同路径指向同一普通文件均拒绝。显式指定但暂不存在的名字也为输入保留。检查不依赖内容是否会变化，`--dry-run` 与实际写入相同。发现冲突返回 `backup_conflict` / 3，`result=null`，本批不写入任何文件。
 - 解析父目录后比较末段名称，Windows 忽略大小写。能取得文件标识时再比较文件身份，覆盖硬链接和符号链接别名。只指定单个链接时仍读链接目标并替换链接所在目录项，其它硬链接保留原字节。路径检查要求额外保存整批文件名，文件内容仍逐个读取。
-- 无冲突时仍只在内容改变后备份，已有同名普通备份可覆盖。POSIX 以 `0666`、原件读取句柄的权限位、已有普通备份的权限位取交集后创建备份，创建时仍受系统权限策略限制。不复制执行位、所有者或 ACL。原件替换规则不变。
-- 检查只约束本批，无法阻止后续外部改名或并发写入。单文件替换仍是原子操作。后续文件读取、转换、备份或替换失败沿用逐项错误处理，不回滚已完成项。回归见[批量备份实物测试](../../xutils-cpp/tests/encx/backup-plan.py)。
+- v0.13.1 曾允许覆盖同名普通备份，v0.14.0 起拒绝。无冲突时仍只在内容改变后创建备份。不复制执行位、所有者或 ACL。原件替换规则不变。
+- 批内别名检查不阻止外部改名。单文件替换仍是原子操作。后续文件读取、转换、备份或替换失败沿用逐项错误处理，不回滚已完成项。回归见[批量备份实物测试](../../xutils-cpp/tests/encx/backup-plan.py)。
 
 ### v0.13.0 只读 NUL 路径清单
 
@@ -95,9 +105,9 @@ JSON 的 `command` 记录实际操作（`inspect` / `find` / `convert` / `newlin
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.13.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.14.0` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
-| `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
+| `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`，已存在则预检拒绝）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
 
 ### 2.2 编码名
@@ -212,7 +222,7 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dr
 规则：
 
 - 无 `--dry-run`、路径为真实文件：就地改写。先在同目录以不可预测名称 `.encx.tmp.<随机部分>` 建立临时对象（POSIX 为 0700 私有目录内的文件）（Windows 系统随机数 + CREATE_NEW；POSIX mkdtemp(0700) + openat(O_EXCL|O_NOFOLLOW)），通过取得的原生句柄完整写入、刷新并检查关闭成功后，再替换目标。已有旁侧文件或链接不打开、不截断；失败通过仍持有的文件句柄或私有目录句柄清理，只清理本次创建的文件。成功后不留临时文件。替换失败时删除本次临时文件并**保留原目标**（已有空目录不得被删掉再换成文件）。POSIX：`rename` 失败后直接返回失败，不得 `remove` 目标再重试。Windows：DuplicateHandle 守护句柄保留 DELETE 权限，写句柄关闭后通过 SetFileInformationByHandle(FileRenameInfo) 提交；失败通过同句柄 FileDispositionInfo 删除，不按路径重新打开临时文件。POSIX：固定私有目录 dirfd，以 renameat 提交、unlinkat 清理 payload，最后 rmdir 私有空目录。`newline` 写回走同一路径
-- `--backup`（v0.7）：仅真实路径、`changed=true`、非 `--dry-run` 时，在 replace **之前**把已读原字节写成同目录 `<文件名>.bak`（已存在则覆盖）。backup 失败则不写目标，该条目 `io_error`、退出 **1**。`changed=false` 不写 `.bak`（已有 `.bak` 也不删）。JSON 不新增 `backup` 键；人类轨不打印 `.bak` 路径
+- `--backup` 仅对内容改变的真实路径在写回前创建 `<文件名>.bak`。冲突报告 `backup_conflict`，其他写入失败报告 `io_error`。具体阶段见上方 v0.14.0 规则。
 - 单独 `-`（v0.5）：读 stdin 全部字节，**不写盘、不写 `.bak`**。对 `-` 传 `--backup` → 退出码 **2**（进入 I/O 前，`usage_error`）。人类轨且非 `--json` 且非 `--dry-run` 时，stdout **只**放转码后的字节（Windows 二进制模式，避免擅自改换行）；状态行不写 stdout（`-v` 时写 stderr）。`--json` 占用 stdout，故不吐转换体，envelope 的 `files[0].path` 为 `-`
 - 有 `--dry-run`：只报告将发生的变更，字节与 mtime 不变、**不写 `.bak`**（可与 `--backup` 同现）；stdin 模式下 stdout **不吐转换体**（人类轨 `would convert - : ...`）
 - 递归时 `--exclude` 命中的文件不转码、不出现在 `files[]`（§2.8）
@@ -221,7 +231,7 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dr
 - 输出字节与输入完全相同 → `changed=false`；文件路径不写盘，退出 **0**。stdin 过滤器人类轨非 dry-run / 非 JSON 时仍把（相同）字节写到 stdout
 - `--from auto` 且检测为 binary / unknown：该参数是**文件或单独 `-`** → 条目 **3** `binary_file` / `unsupported_encoding`（stdin 不吐转换体）；该文件来自**目录遍历** → 跳过、警告、最终 **1**
 - `--from` 显式指定：按该编码解码，失败 → **3** `decode_error`（目录内同为该条目失败，continue）。`iso-8859-1`、`shift-jis`、`cp932` 与 `windows-1252` 及其别名只在 `convert --from/--to` 合法
-- 先把整个文件解码再编码；整份编解码成功后才输出转换体，且 `changed=true` 才进入既有 backup / atomic_write。编解码失败不改原件、已有 `.bak` 或符号链接，不留 `.encx.tmp`；stdin 不吐部分转换体。成功写回的链接契约不变；替换失败仍保留原件，备份语义与 v0.7 相同
+- 先把整个文件解码再编码；整份编解码成功后才输出转换体，且 `changed=true` 才进入既有 backup / atomic_write。编解码失败不改原件、已有 `.bak` 或符号链接，不留 `.encx.tmp`；stdin 不吐部分转换体。成功写回的链接契约不变；替换失败仍保留原件，备份按 v0.14.0 的规则预检和发布
 - 显式遗留编码沿用 exact 往返：非法或截断输入、目标无法表示的字符、iconv 成功但返回非可逆次数，或反向转换字节与输入不同，均为 `decode_error` / **3**。不得静默丢字节或替换成问号。Shift_JIS 既有欧元、表情、Unicode 标签字符与不可逆反斜杠 / ASCII 波浪号拒绝不变；CP932 的后端映射差异及重复映射拒绝见 §5
 - Windows-1252 未分配字节 `81/8D/8F/90/9D` 在解码输入与编码输出两端明确拒绝（`decode_error` / **3**），不依赖后端宽松程度
 - `utf-16` 与四种显式遗留目标写回都不加 BOM
@@ -521,7 +531,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.13.2",
+  "version": "0.14.0",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -686,7 +696,7 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 - 临时文件 `convert --to utf-8-bom --backup`：`.bak` 字节与写回前原文相同；目标已转码
 - 临时文件 `--dry-run --backup` 无 `.bak`
 - `changed=false`（已是目标编码/换行）不写 `.bak`
-- 已有 `.bak` 被覆盖为本次原文
+- 已有 `.bak` 时预检拒绝，备份和原件都不变
 - `convert - --backup` / `newline - --backup` → 2，进入 I/O 前
 - `inspect --backup` / `find --backup` → 2
 - newline 实写 `--backup`：`.bak` 为原文 LF 字节
@@ -744,7 +754,7 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.13.2`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
+- `-V/--version` 输出 `encx 0.14.0`。v0.12.0 当时的目标为独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）。Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

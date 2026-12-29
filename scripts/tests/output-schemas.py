@@ -838,6 +838,9 @@ def contract(tool, executable, schemas, cwd):
             (cwd / "data.bak").write_bytes(b"old\n")
             for cmd in [("convert", "--from", "utf-8", "--to", "utf-8-bom"), ("newline", "--to", "crlf")]:
                 for mode in [("--dry-run",), ()]:
+                    existing = run(*cmd, "--backup", "--json", *mode, "data", code=3)
+                    check(existing["result"] is None and existing["error"]["code"] == "backup_conflict"
+                          and "data.bak" in existing["error"]["message"], "已有备份不必同时是输入文件")
                     rejected = run(*cmd, "--backup", "--json", *mode, "data", "data.bak", code=3)
                     check(rejected["result"] is None and rejected["error"]["code"] == "backup_conflict",
                           "写入与预演均应识别同批备份冲突")

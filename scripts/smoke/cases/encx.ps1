@@ -32,7 +32,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.13\.2' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.14\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -98,7 +98,7 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.13.2' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.14.0' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
@@ -145,7 +145,7 @@ if ($needEncx) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
                 $after = [System.IO.File]::ReadAllBytes($encxSjisTmp)
-                $o.ok -eq $true -and $o.version -eq '0.13.2' -and
+                $o.ok -eq $true -and $o.version -eq '0.14.0' -and
                     $f.encoding_from -eq 'shift-jis' -and $f.encoding_to -eq 'utf-8' -and
                     $after.Length -eq 3 -and $after[0] -eq 0xE3 -and $after[1] -eq 0x81 -and $after[2] -eq 0x82
             }
@@ -170,7 +170,7 @@ if ($needEncx) {
                 -Validate { param($r)
                     $o = $r.StdOut | ConvertFrom-Json
                     $f = $o.result.files[0]
-                    $o.ok -eq $true -and $o.version -eq '0.13.2' -and
+                    $o.ok -eq $true -and $o.version -eq '0.14.0' -and
                         $f.encoding_from -eq $codec.Name -and $f.encoding_to -eq 'utf-8' -and
                         [System.IO.File]::ReadAllText($encxCodecTmp) -ceq $codec.Text -and
                         [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxCodecBak)) -eq [Convert]::ToHexString($codec.Bytes)
@@ -195,13 +195,22 @@ if ($needEncx) {
     $encxUndefinedBak = $encxUndefinedTmp + '.bak'
     try {
         [System.IO.File]::WriteAllBytes($encxUndefinedTmp, [byte[]](0x41, 0x81))
-        [System.IO.File]::WriteAllBytes($encxUndefinedBak, [byte[]](0x4B))
-        Invoke-Case -Name 'windows-1252 未分配字节保留原件和 bak' -Exe $Encx -Expect 3 `
+        Invoke-Case -Name 'windows-1252 未分配字节拒绝转换且不创建备份' -Exe $Encx -Expect 3 `
             -CliArgs @('convert', $encxUndefinedTmp, '--from', 'cp1252', '--to', 'utf-8', '--backup', '--json') `
             -RequiresPath $Encx -SkipReason $EncxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $false -and $o.result.files[0].error.code -eq 'decode_error' -and
+                    [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedTmp)) -eq '4181' -and
+                    -not [System.IO.File]::Exists($encxUndefinedBak)
+            }
+        [System.IO.File]::WriteAllBytes($encxUndefinedBak, [byte[]](0x4B))
+        Invoke-Case -Name '备份冲突先于解码，保留原件和旧备份' -Exe $Encx -Expect 3 `
+            -CliArgs @('convert', $encxUndefinedTmp, '--from', 'cp1252', '--to', 'utf-8', '--backup', '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'backup_conflict' -and
                     [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedTmp)) -eq '4181' -and
                     [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedBak)) -eq '4B'
             }
@@ -235,7 +244,7 @@ if ($needEncx) {
     Invoke-Case -Name 'man roff' -Exe $Encx -Expect 0 `
         -CliArgs @('man') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.13\.2' }
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.14\.0' }
 
     Invoke-Case -Name 'man 多余参数' -Exe $Encx -Expect 2 `
         -CliArgs @('man', 'extra') `

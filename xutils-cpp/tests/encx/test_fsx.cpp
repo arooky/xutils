@@ -80,10 +80,8 @@ TEST_CASE("atomic_write 替换已有普通文件且 .encx.tmp 不残留") {
         REQUIRE(out);
         out.write("old", 3);
     }
-    std::string err;
     const auto payload = bytes_of("new-bytes");
-    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(dest), payload, err));
-    CHECK(err.empty());
+    CHECK_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), payload).has_value());
     CHECK(std::filesystem::is_regular_file(dest));
     CHECK(read_file_bytes(dest) == payload);
     CHECK_FALSE(tree_has_encx_tmp(dir.path));
@@ -96,10 +94,10 @@ TEST_CASE("atomic_write 以已有空目录为目标必须失败并保留目录")
     REQUIRE(std::filesystem::is_directory(dest));
     REQUIRE(std::filesystem::is_empty(dest));
 
-    std::string err;
     const auto payload = bytes_of("must-not-land");
-    CHECK_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), payload, err));
-    CHECK(err.find("无法替换目标文件") != std::string::npos);
+    const auto error = encx::core::atomic_write(encx::core::path_to_utf8(dest), payload);
+    REQUIRE(error.has_value());
+    CHECK(error->message.find("无法替换目标文件") != std::string::npos);
     CHECK(std::filesystem::is_directory(dest));
     CHECK(std::filesystem::is_empty(dest));
     CHECK_FALSE(std::filesystem::is_regular_file(dest));
@@ -337,10 +335,9 @@ TEST_CASE("固定旁侧文件和硬链接碰撞不截断，独占临时文件并
     const auto linked_dest = dir.path / "linked.txt";
     auto linked_side = linked_dest; linked_side += ".encx.tmp";
     std::filesystem::create_hard_link(protected_file, linked_side);
-    std::string err;
-    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), err));
+    CHECK_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW")).has_value());
     CHECK(read_file_bytes(side) == bytes_of("KEEP-SIDECAR"));
-    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(linked_dest), bytes_of("NEW"), err));
+    CHECK_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(linked_dest), bytes_of("NEW")).has_value());
     CHECK(read_file_bytes(protected_file) == bytes_of("KEEP-LINK-TARGET"));
     CHECK(read_file_bytes(linked_side) == bytes_of("KEEP-LINK-TARGET"));
     std::vector<std::thread> writers;
@@ -348,8 +345,7 @@ TEST_CASE("固定旁侧文件和硬链接碰撞不截断，独占临时文件并
     for (int i = 0; i < 12; ++i) {
         writers.emplace_back([&, i] {
             const std::vector<std::byte> body(128 * 1024, static_cast<std::byte>('A' + i));
-            std::string error;
-            if (encx::core::atomic_write(encx::core::path_to_utf8(dest), body, error)) ++successes;
+            if (!encx::core::atomic_write(encx::core::path_to_utf8(dest), body)) ++successes;
         });
     }
     for (auto& writer : writers) writer.join();
@@ -371,8 +367,7 @@ TEST_CASE("临时路径符号链接不跟随，目标链接只替换链接本身
     auto side = dest; side += ".encx.tmp";
     std::filesystem::create_symlink(protected_file, side);
     std::filesystem::create_symlink(protected_file, dest);
-    std::string err;
-    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), err));
+    CHECK_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW")).has_value());
     CHECK(std::filesystem::is_symlink(side));
     CHECK_FALSE(std::filesystem::is_symlink(dest));
     CHECK(read_file_bytes(dest) == bytes_of("NEW"));
@@ -383,12 +378,11 @@ TEST_CASE("临时路径符号链接不跟随，目标链接只替换链接本身
 #ifndef _WIN32
 TEST_CASE("替换保留目标权限位，新建采用普通文件默认权限且不修改全局umask") {
     OwnedTempDir dir;
-    std::string error;
     for (const mode_t mode : {0644, 0755, 0600}) {
         const auto dest = dir.path / ("mode-" + std::to_string(mode));
         { std::ofstream out(dest); out << "ORIGINAL"; }
         REQUIRE(::chmod(dest.c_str(), mode) == 0);
-        REQUIRE(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), error));
+        REQUIRE_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW")).has_value());
         struct stat result{};
         REQUIRE(::stat(dest.c_str(), &result) == 0);
         CHECK((result.st_mode & 0777) == mode);
@@ -399,7 +393,7 @@ TEST_CASE("替换保留目标权限位，新建采用普通文件默认权限且
     REQUIRE(reference_fd >= 0);
     ::close(reference_fd);
     const auto fresh = dir.path / "fresh";
-    REQUIRE(encx::core::atomic_write(encx::core::path_to_utf8(fresh), bytes_of("NEW"), error));
+    REQUIRE_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(fresh), bytes_of("NEW")).has_value());
     struct stat reference_stat{}, fresh_stat{};
     REQUIRE(::stat(reference.c_str(), &reference_stat) == 0);
     REQUIRE(::stat(fresh.c_str(), &fresh_stat) == 0);

@@ -1,5 +1,5 @@
 old = '0.12.0'
-version = "0.13.2"
+version = "0.14.0"
 occurrences = 3
 
 [[edit]]
@@ -36,6 +36,34 @@ at = 11
 remove = 1
 text = '''
         -Validate { param($r) $r.StdOut -match 'encx {{regex}}' }
+'''
+
+[[edit]]
+at = 174
+text = '''
+        Invoke-Case -Name 'windows-1252 未分配字节拒绝转换且不创建备份' -Exe $Encx -Expect 3 `
+            -CliArgs @('convert', $encxUndefinedTmp, '--from', 'cp1252', '--to', 'utf-8', '--backup', '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.result.files[0].error.code -eq 'decode_error' -and
+                    [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedTmp)) -eq '4181' -and
+                    -not [System.IO.File]::Exists($encxUndefinedBak)
+            }
+'''
+
+[[edit]]
+at = 175
+remove = 1
+text = '''
+        Invoke-Case -Name '备份冲突先于解码，保留原件和旧备份' -Exe $Encx -Expect 3 `
+'''
+
+[[edit]]
+at = 180
+remove = 1
+text = '''
+                $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'backup_conflict' -and
 '''
 
 [[edit]]

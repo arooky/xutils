@@ -1,5 +1,6 @@
 // 本测试单独编译 fsx.cpp，仅在测试翻译单元替换系统调用，不进入产品。
 #include "core/fsx.hpp"
+#include "cli/execute.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,16 @@ namespace {
 enum class Fault { none, setup, write, flush, close, replace };
 Fault fault = Fault::none;
 int fault_hits = 0;
+std::filesystem::path raced_backup;
+void inject_competitor(const std::filesystem::path& path) {
+    if (!raced_backup.empty() && path == raced_backup) {
+        REQUIRE_FALSE(std::filesystem::exists(path));
+        std::ofstream out(path, std::ios::binary);
+        out << "OTHER";
+        REQUIRE(out.good());
+        raced_backup.clear();
+    }
+}
 #ifdef _WIN32
 HANDLE writing = INVALID_HANDLE_VALUE;
 bool collide_once = false;
@@ -50,12 +61,11 @@ HANDLE WINAPI test_create(LPCWSTR p, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sec
 #ifdef _WIN32
 TEST_CASE("随机候选的真实独占碰撞必须重试并保留碰撞文件") {
     const auto dest = std::filesystem::temp_directory_path() / ("encx-exclusive-" + std::to_string(GetCurrentProcessId()));
-    std::string error;
     const std::vector<std::byte> payload(3, std::byte{'X'});
     collide_once = true;
     probe_guard = true;
     guard_probes = 0;
-    REQUIRE(encx::core::atomic_write(encx::core::path_to_utf8(dest), payload, error));
+    REQUIRE_FALSE(encx::core::atomic_write(encx::core::path_to_utf8(dest), payload).has_value());
     probe_guard = false;
     CHECK(guard_probes == 1);
     REQUIRE_FALSE(collision_path.empty());
@@ -98,6 +108,10 @@ BOOL WINAPI test_close(HANDLE h) {
 }
 BOOL WINAPI test_move(HANDLE h, FILE_INFO_BY_HANDLE_CLASS type, LPVOID data, DWORD size) {
     if (type == FileRenameInfo && fault == Fault::replace) { ++fault_hits; SetLastError(ERROR_ACCESS_DENIED); return FALSE; }
+    if (type == FileRenameInfo && !raced_backup.empty()) {
+        const auto* info = static_cast<const FILE_RENAME_INFO*>(data);
+        inject_competitor(std::wstring(info->FileName, info->FileNameLength / sizeof(wchar_t)));
+    }
     return SetFileInformationByHandle(h, type, data, size);
 }
 #else
@@ -128,6 +142,11 @@ int test_rename(int fd, const char* a, int destfd, const char* b) {
     if (fault == Fault::replace) { ++fault_hits; errno = EACCES; return -1; }
     return ::renameat(fd, a, destfd, b);
 }
+int test_link(int fd, const char* a, int destfd, const char* b, int flags) {
+    if (fault == Fault::replace) { ++fault_hits; errno = EACCES; return -1; }
+    inject_competitor(b);
+    return ::linkat(fd, a, destfd, b, flags);
+}
 #endif
 }
 #ifdef _WIN32
@@ -143,6 +162,7 @@ int test_rename(int fd, const char* a, int destfd, const char* b) {
 #define fsync test_flush
 #define close test_close
 #define renameat test_rename
+#define linkat test_link
 #endif
 #include "../../apps/encx/src/core/fsx.cpp"
 #undef write
@@ -166,13 +186,13 @@ TEST_CASE("写入刷新关闭替换各阶段失败均保全目标和旁侧文件
             { std::ofstream out(actual_dest); out << "ORIGINAL"; }
             { std::ofstream out(side); out << "UNRELATED"; }
             fault = f; fault_hits = 0;
-            std::string error;
             const std::vector<std::byte> payload(9, std::byte{'X'});
-            const bool ok = backup ? encx::core::write_backup(encx::core::path_to_utf8(dest), payload, error, 0600)
-                                   : encx::core::atomic_write(encx::core::path_to_utf8(dest), payload, error);
-            CHECK_FALSE(ok);
+            const auto error = backup ? encx::core::write_backup(encx::core::path_to_utf8(dest), payload, 0600)
+                                      : encx::core::atomic_write(encx::core::path_to_utf8(dest), payload);
+            REQUIRE(error.has_value());
             CHECK(fault_hits == 1);
-            CHECK_FALSE(error.empty());
+            CHECK(error->exit_code == 1);
+            CHECK_FALSE(error->message.empty());
             fault = Fault::none;
             CHECK(encx::core::read_all_bytes(encx::core::path_to_utf8(actual_dest)).bytes.size() == 8);
             std::ifstream original(actual_dest); std::string text; original >> text; CHECK(text == "ORIGINAL");
@@ -180,5 +200,54 @@ TEST_CASE("写入刷新关闭替换各阶段失败均保全目标和旁侧文件
             for (const auto& entry : std::filesystem::directory_iterator(dir))
                 CHECK_FALSE(entry.path().filename().string().starts_with(".encx.tmp."));
         }
+    }
+}
+
+TEST_CASE("备份提交前出现同名文件时只拒绝本项并保留已完成项") {
+    const auto dir = std::filesystem::temp_directory_path() / ("encx-backup-race-" + std::to_string(
+#ifdef _WIN32
+        GetCurrentProcessId()
+#else
+        getpid()
+#endif
+    ));
+    REQUIRE(std::filesystem::create_directory(dir));
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { raced_backup.clear(); std::filesystem::remove_all(path); }
+    } cleanup{dir};
+    const auto read = [](const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    for (const bool newline : {true, false}) {
+        const auto sub = dir / (newline ? "newline" : "convert");
+        REQUIRE(std::filesystem::create_directory(sub));
+        const auto first = sub / "first";
+        const auto second = sub / "second";
+        const auto backup = sub / "second.bak";
+        for (const auto& path : {first, second}) { std::ofstream out(path, std::ios::binary); out << "A\n"; }
+        const std::vector<std::string> paths{encx::core::path_to_utf8(first), encx::core::path_to_utf8(second)};
+        raced_backup = backup;
+        const auto report = newline
+            ? encx::cli::exec_newline({}, paths, "auto", "crlf", false, true, {})
+            : encx::cli::exec_convert({}, paths, "auto", "utf-8-bom", false, true, {});
+        REQUIRE(raced_backup.empty());
+        REQUIRE(report.files.size() == 2);
+        CHECK(report.exit_code == 3);
+        REQUIRE(report.error.has_value());
+        CHECK(report.error->code == "partial_failure");
+        CHECK(report.files[0].ok);
+        CHECK(report.files[0].changed);
+        CHECK_FALSE(report.files[1].ok);
+        CHECK_FALSE(report.files[1].changed);
+        REQUIRE(report.files[1].error.has_value());
+        CHECK(report.files[1].error->code == "backup_conflict");
+        CHECK(report.files[1].error->message.find("second.bak") != std::string::npos);
+        CHECK(read(first) == (newline ? "A\r\n" : "\xef\xbb\xbf" "A\n"));
+        CHECK(read(sub / "first.bak") == "A\n");
+        CHECK(read(second) == "A\n");
+        CHECK(read(backup) == "OTHER");
+        CHECK(std::distance(std::filesystem::directory_iterator(sub), std::filesystem::directory_iterator{}) == 4);
     }
 }

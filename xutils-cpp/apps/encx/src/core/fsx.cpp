@@ -528,8 +528,8 @@ ReadResult read_stdin_bytes() {
     return r;
 }
 
-static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err,
-                              [[maybe_unused]] std::optional<unsigned> backup_mode) {
+static std::optional<WriteError> atomic_write_impl(std::string_view dest_utf8, std::span<const std::byte> bytes,
+                                                   std::optional<unsigned> backup_mode) {
     const auto dest = utf8_to_path(dest_utf8);
     auto parent = dest.parent_path();
     if (parent.empty()) parent = ".";
@@ -551,8 +551,7 @@ static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::b
         if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
     }
     if (file.handle == INVALID_HANDLE_VALUE) {
-        err = "无法独占创建临时文件：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法独占创建临时文件：" + std::string(dest_utf8)};
     }
     // 守护句柄继续固定本次创建的对象；关闭写句柄后也不再按临时路径重开。
     WinHandle guard;
@@ -560,8 +559,7 @@ static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::b
                          0, FALSE, DUPLICATE_SAME_ACCESS)) {
         FILE_DISPOSITION_INFO disposition{TRUE};
         SetFileInformationByHandle(file.handle, FileDispositionInfo, &disposition, sizeof(disposition));
-        err = "无法固定临时文件句柄：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法固定临时文件句柄：" + std::string(dest_utf8)};
     }
     auto cleanup = [&] {
         FILE_DISPOSITION_INFO disposition{TRUE};
@@ -582,42 +580,40 @@ static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::b
     file.handle = INVALID_HANDLE_VALUE;
     const bool closed = CloseHandle(closing) != 0;
     if (!written || !closed) {
-        err = !written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：";
-        err += std::string(dest_utf8);
         cleanup();
-        return false;
+        return WriteError{(!written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：") + std::string(dest_utf8)};
     }
     std::error_code absolute_error;
     const auto target = std::filesystem::absolute(dest, absolute_error).wstring();
     const auto name_bytes = target.size() * sizeof(wchar_t);
     std::vector<std::byte> rename_storage(sizeof(FILE_RENAME_INFO) + name_bytes);
     auto* rename_info = reinterpret_cast<FILE_RENAME_INFO*>(rename_storage.data());
-    rename_info->ReplaceIfExists = TRUE;
+    rename_info->ReplaceIfExists = backup_mode ? FALSE : TRUE;
     rename_info->RootDirectory = nullptr;
     rename_info->FileNameLength = static_cast<DWORD>(name_bytes);
     std::copy(target.begin(), target.end(), rename_info->FileName);
     if (absolute_error || !SetFileInformationByHandle(guard.handle, FileRenameInfo, rename_info,
                                                      static_cast<DWORD>(rename_storage.size()))) {
         const auto system_error = absolute_error ? static_cast<DWORD>(absolute_error.value()) : GetLastError();
-        err = "无法替换目标文件：" + std::string(dest_utf8);
-        err += "（系统错误 " + std::to_string(system_error) + "）";
         cleanup();
-        return false;
+        if (backup_mode && (system_error == ERROR_ALREADY_EXISTS || system_error == ERROR_FILE_EXISTS)) {
+            return WriteError{"备份路径冲突：" + std::string(dest_utf8) + " 已存在，未改写该原件。", kExitInvalid};
+        }
+        return WriteError{(backup_mode ? "无法创建备份：" : "无法替换目标文件：") + std::string(dest_utf8) +
+                          "（系统错误 " + std::to_string(system_error) + "）"};
     }
 #else
     auto pattern = (parent / ".encx.tmp.XXXXXX").string();
     // 私有目录阻止其它用户在关闭文件后替换 payload；提交和清理都通过固定的 dirfd。
     if (::mkdtemp(pattern.data()) == nullptr) {
-        err = "无法独占创建临时目录：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法独占创建临时目录：" + std::string(dest_utf8)};
     }
     tmp = pattern;
     PosixFd directory;
     directory.fd = ::open(tmp.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
     if (directory.fd < 0) {
         ::rmdir(tmp.c_str());
-        err = "无法打开临时目录：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法打开临时目录：" + std::string(dest_utf8)};
     }
     bool owns_payload = false;
     auto cleanup = [&] {
@@ -625,33 +621,19 @@ static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::b
         ::rmdir(tmp.c_str());
     };
     PosixFd file;
-    // 备份在创建时就限制权限。源权限来自读取原字节的同一 fd，并与现有备份取交集。
-    // 不修改进程 umask，也不通过事后 chmod 放宽创建时的限制。
-    mode_t create_mode = 0666;
-    if (backup_mode) {
-        create_mode &= *backup_mode;
-        struct stat previous{};
-        if (::lstat(dest.c_str(), &previous) == 0) {
-            if (S_ISREG(previous.st_mode)) create_mode &= previous.st_mode;
-        } else if (errno != ENOENT) {
-            cleanup();
-            err = "无法检查已有备份权限：" + std::string(dest_utf8);
-            return false;
-        }
-    }
+    // 使用读取原件的同一 fd 取得权限。创建时受 umask 限制，不事后放宽。
+    const mode_t create_mode = 0666 & backup_mode.value_or(0666);
     file.fd = ::openat(directory.fd, "payload", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, create_mode);
     if (file.fd < 0) {
         cleanup();
-        err = "无法独占创建临时文件：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法独占创建临时文件：" + std::string(dest_utf8)};
     }
     owns_payload = true;
     struct stat original{};
     if (!backup_mode && ::stat(dest.c_str(), &original) == 0 && S_ISREG(original.st_mode) &&
         ::fchmod(file.fd, original.st_mode & 0777) != 0) {
         cleanup();
-        err = "无法保留目标权限：" + std::string(dest_utf8);
-        return false;
+        return WriteError{"无法保留目标权限：" + std::string(dest_utf8)};
     }
     bool written = ::fcntl(file.fd, F_SETFD, FD_CLOEXEC) != -1;
     std::size_t offset = 0;
@@ -668,32 +650,38 @@ static bool atomic_write_impl(std::string_view dest_utf8, std::span<const std::b
     // close 返回 EINTR 时也不重试：Linux 可能已释放 fd，重试可能关闭其它线程的新 fd。
     const bool closed = ::close(closing) == 0;
     if (!written || !closed) {
-        err = !written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：";
-        err += std::string(dest_utf8);
         cleanup();
-        return false;
+        return WriteError{(!written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：") + std::string(dest_utf8)};
     }
-    if (::renameat(directory.fd, "payload", AT_FDCWD, dest.c_str()) != 0) {
-        // rename 失败必须保留原目标（含已有空目录）。不得先删除目标再重试。
-        err = "无法替换目标文件：" + std::string(dest_utf8);
+    if (backup_mode) {
+        // linkat 只会新增目录项。即使预检后出现同名文件或断链，也不能替换它。
+        const int error = ::linkat(directory.fd, "payload", AT_FDCWD, dest.c_str(), 0) == 0 ? 0 : errno;
         cleanup();
-        return false;
+        if (error == EEXIST) {
+            return WriteError{"备份路径冲突：" + std::string(dest_utf8) + " 已存在，未改写该原件。", kExitInvalid};
+        }
+        if (error != 0) {
+            return WriteError{"无法创建备份：" + std::string(dest_utf8) + "（系统错误 " + std::to_string(error) + "）"};
+        }
+    } else {
+        if (::renameat(directory.fd, "payload", AT_FDCWD, dest.c_str()) != 0) {
+            // 不能先删除目标再重试。
+            cleanup();
+            return WriteError{"无法替换目标文件：" + std::string(dest_utf8)};
+        }
+        ::rmdir(tmp.c_str());
     }
-    ::rmdir(tmp.c_str());
 #endif
-    return true;
+    return std::nullopt;
 }
 
-bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err) {
-    return atomic_write_impl(dest_utf8, bytes, err, std::nullopt);
+std::optional<WriteError> atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes) {
+    return atomic_write_impl(dest_utf8, bytes, std::nullopt);
 }
 
-bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err,
-                  unsigned source_mode) {
-    // 同目录 <文件名>.bak；已存在则覆盖。读写是 I/O。
-    std::string bak(dest_utf8);
-    bak += ".bak";
-    return atomic_write_impl(bak, original, err, source_mode);
+std::optional<WriteError> write_backup(std::string_view dest_utf8, std::span<const std::byte> original,
+                                       unsigned source_mode) {
+    return atomic_write_impl(std::string(dest_utf8) + ".bak", original, source_mode);
 }
 
 }  // namespace encx::core

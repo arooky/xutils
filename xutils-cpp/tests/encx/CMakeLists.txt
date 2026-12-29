@@ -18,7 +18,7 @@ add_dependencies(encx_tests encx)
 add_test(NAME encx_tests COMMAND encx_tests)
 set_tests_properties(encx_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DIR:encx>")
 
-add_executable(encx_atomic_failure_tests test_main.cpp test_atomic_failures.cpp)
+add_executable(encx_atomic_failure_tests test_main.cpp test_atomic_failures.cpp ../../apps/encx/src/cli/execute.cpp)
 target_link_libraries(encx_atomic_failure_tests PRIVATE encx_core doctest::doctest)
 add_test(NAME encx_atomic_failure_tests COMMAND encx_atomic_failure_tests)
 

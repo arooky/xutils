@@ -52,7 +52,7 @@ class BackupPlan {
     std::map<FileId, std::string_view> files_;
 
 public:
-    std::optional<std::string> add(std::string_view input, bool will_write) {
+    std::optional<WriteError> add(std::string_view input, bool will_write) {
         const auto path = utf8_to_path(input);
         auto parent = path.parent_path();
         if (parent.empty()) parent = ".";
@@ -70,7 +70,17 @@ public:
             backup_key += ".bak";
             auto backup_path = path;
             backup_path += ".bak";
-            if (auto other = reserve(backup_key, backup_path, input)) return message(*other, input);
+            std::error_code ec;
+            const auto status = fs::symlink_status(backup_path, ec);
+            if (status.type() != fs::file_type::not_found) {
+                const auto name = path_to_utf8(backup_path);
+                if (ec) return WriteError{"无法检查备份路径：" + name + "。本批未写入。"};
+                return WriteError{"备份路径冲突：" + name + " 已存在。请先把旧备份移到输入目录外，本批未写入。",
+                                  kExitInvalid};
+            }
+            // 不存在的备份只需保留名字，不打开可能刚被其它进程创建的对象。
+            const auto [entry, unique] = entries_.emplace(backup_key, input);
+            if (!unique) return message(entry->second, input);
         }
         return std::nullopt;
     }
@@ -86,14 +96,14 @@ private:
         return std::nullopt;
     }
 
-    static std::string message(std::string_view first, std::string_view second) {
-        return "输入或 .bak 备份路径冲突：" + std::string(first) + " 与 " + std::string(second) +
-               "。请移除重复路径或排除备份文件，本批未写入。";
+    static WriteError message(std::string_view first, std::string_view second) {
+        return {"输入或 .bak 备份路径冲突：" + std::string(first) + " 与 " + std::string(second) +
+                "。请检查重复输入和备份名称，本批未写入。", kExitInvalid};
     }
 };
 }  // namespace
 
-std::optional<std::string> backup_conflict(std::span<const std::string> paths, std::span<const ListResult> lists) {
+std::optional<WriteError> check_backup_plan(std::span<const std::string> paths, std::span<const ListResult> lists) {
     BackupPlan plan;
     for (std::size_t i = 0; i < lists.size(); ++i) {
         if (lists[i].failed_top) {
