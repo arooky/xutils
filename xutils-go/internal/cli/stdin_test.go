@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -18,6 +19,46 @@ func runStdin(t *testing.T, stdin string, args ...string) (stdout, stderr string
 	var outBuf, errBuf bytes.Buffer
 	exit = runWith(args, &outBuf, &errBuf, strings.NewReader(stdin), false, false)
 	return normalizeSep(outBuf.String()), normalizeSep(errBuf.String()), exit
+}
+
+func TestManifestPathIdentity(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const valid, raw = "中\ufffd.txt", "中\xff.txt"
+	if err := os.WriteFile(valid, []byte("abc"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.WriteFile(raw, []byte("12345"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sep := range []string{"\n", "\x00"} {
+		args := []string{"--json", "-"}
+		if sep == "\x00" {
+			args = append([]string{"--read0"}, args...)
+		}
+		checkSize := func(path string, size int64) {
+			t.Helper()
+			out, diag, code := runStdin(t, path+sep, args...)
+			var env output.Envelope
+			if code != 0 || json.Unmarshal([]byte(out), &env) != nil || env.Result == nil ||
+				len(env.Result.Paths) != 1 || env.Result.Paths[0].Bytes != size {
+				t.Fatalf("路径 %q 统计错误 %d %q %q", path, code, out, diag)
+			}
+		}
+		checkSize(valid, 3)
+		if runtime.GOOS != "windows" {
+			checkSize(raw, 5)
+			continue
+		}
+		for _, input := range []string{raw + sep, valid + sep + raw, "missing" + sep + raw + sep + valid + sep} {
+			out, diag, code := runStdin(t, input, args...)
+			if code != core.ExitInvalidInput || !strings.Contains(out, `"invalid_input"`) ||
+				!strings.Contains(out, `"result": null`) || !strings.Contains(diag, "UTF-8") {
+				t.Fatalf("应在访问任何文件前拒绝 %q，得到 %d %q %q", input, code, out, diag)
+			}
+		}
+	}
 }
 
 func TestRun_StdinDash_SynthesizesOneResult(t *testing.T) {
@@ -53,7 +94,7 @@ func TestRun_StdinDash_JSONSingleEnvelope(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
 		t.Fatalf("JSON 解析失败：%v\n%s", err, stdout)
 	}
-	if !env.OK || env.Version != "0.9.5" || env.Result == nil || len(env.Result.Paths) != 2 {
+	if !env.OK || env.Version != "0.9.6" || env.Result == nil || len(env.Result.Paths) != 2 {
 		t.Fatalf("单个 envelope 的 paths 应对应两行输入：%+v", env)
 	}
 	if env.Result.Paths[0].Path != "tree" || env.Result.Paths[1].Path != "small" {

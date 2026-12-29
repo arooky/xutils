@@ -242,6 +242,23 @@ class PathPipes(unittest.TestCase):
                 self.assertIn(b"UTF-8", errors[1])
                 self.check_hashes(data, {"ok": b"", "bad-�": b""})
 
+    def test_size_manifest_name_identity(self):
+        # 不能用 JSON 显示的名字判断实际打开了哪个文件，用不同大小作对照。
+        (self.cwd / "x�.txt").write_bytes(b"abc")
+        valid = "x�.txt\0".encode()
+        raw = b"x\xff.txt\0"
+        data, _ = self.chain([self.size_files], (0,), payload=valid)
+        self.assertEqual(json.loads(data)["result"]["paths"][0]["bytes"], 3)
+        if os.name == "nt":
+            data, _ = self.chain([self.size_files], (3,), payload=valid + raw)
+            doc = json.loads(data)
+            self.assertEqual(doc["error"]["code"], "invalid_input")
+            self.assertIsNone(doc["result"])
+        else:
+            (self.cwd / os.fsdecode(raw[:-1])).write_bytes(b"12345")
+            data, _ = self.chain([self.size_files], (0,), payload=valid + raw)
+            self.assertEqual([item["bytes"] for item in json.loads(data)["result"]["paths"]], [3, 5])
+
     def test_byte_order_marks_and_final_record(self):
         # UTF-8 BOM 是路径字符。UTF-16 的两种字节序都应判为非法 UTF-8，不能切换编码。
         (self.cwd / "\ufeffname").write_bytes(b"with-bom")

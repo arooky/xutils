@@ -16,7 +16,7 @@ func TestDailyHelpAndUnknownOption(t *testing.T) {
 	if !found || strings.Count(before, "\n")+2 > 15 {
 		t.Fatalf("前 15 行缺少首例 %s", example)
 	}
-	for _, note := range []string{"空项返回 3", "末项缺 NUL 仍会统计", "上游成功"} {
+	for _, note := range []string{"空项返回 3", "末项缺 NUL 仍会统计", "上游成功", "Windows", "UTF-8", "Unix 保留路径原字节"} {
 		if !strings.Contains(help, note) {
 			t.Errorf("--read0 帮助缺少 %q", note)
 		}

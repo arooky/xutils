@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"unicode/utf8"
 
 	"github.com/xutils/xutils-go/internal/core"
 )
@@ -148,17 +150,23 @@ type manifest struct {
 
 func readManifest(ctx context.Context, s *scratch, r io.Reader, read0 bool) (*manifest, *core.Error) {
 	m := &manifest{data: spool{owner: s, budget: manifestBudget}}
-	empty := false
+	var invalid *core.Error
 	var header [4]byte
 	err := scanStdinPaths(r, read0, func(path string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		// 空记录延后判定，继续扫描以维持读入错误的优先级。
-		if path == "" {
-			empty = true
+		// 保留首个无效记录，继续扫描以维持读入错误的优先级。
+		if invalid != nil {
+			return nil
 		}
-		if empty {
+		switch {
+		case path == "":
+			invalid = &core.Error{Code: core.CodeInvalidInput, Message: "路径参数为空字符串"}
+			return nil
+		case runtime.GOOS == "windows" && !utf8.ValidString(path):
+			// 转为 Windows 宽字符路径后，坏字节可能指向真实的 U+FFFD 文件。
+			invalid = &core.Error{Code: core.CodeInvalidInput, Message: fmt.Sprintf("Windows 路径清单第 %d 项不是有效的 UTF-8", m.count+1)}
 			return nil
 		}
 		binary.LittleEndian.PutUint32(header[:], uint32(len(path)))
@@ -180,8 +188,8 @@ func readManifest(ctx context.Context, s *scratch, r io.Reader, read0 bool) (*ma
 	if err != nil {
 		return nil, &core.Error{Code: core.CodeIOError, Message: fmt.Sprintf("读取或暂存 stdin 失败：%v", err)}
 	}
-	if empty {
-		return nil, &core.Error{Code: core.CodeInvalidInput, Message: "路径参数为空字符串"}
+	if invalid != nil {
+		return nil, invalid
 	}
 	return m, nil
 }

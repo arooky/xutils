@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,12 +65,27 @@ func TestManifestRoundtripAndInterruption(t *testing.T) {
 	path := strings.Repeat("z", maxStdinRecord)
 	var s scratch
 	defer s.close()
-	m, err := readManifest(ctx, &s, strings.NewReader(path+"\x00x\n\xff\x00"), true)
+	tail := "x\n\xff"
+	if runtime.GOOS == "windows" {
+		// 首项已落盘。中间项编码无效时仍须清理，后续读入错误优先。
+		for _, tc := range []struct {
+			last string
+			code int
+		}{{"last", 3}, {path + "a", 1}} {
+			out, _, code := runStdin(t, path+"\x00"+tail+"\x00"+tc.last, "--read0", "--json", "-")
+			entries, err := os.ReadDir(root)
+			if code != tc.code || !strings.Contains(out, `"result": null`) || err != nil || len(entries) != 0 {
+				t.Fatalf("预检或清理失败 %d %v %v", code, entries, err)
+			}
+		}
+		tail = "x\n\ufffd"
+	}
+	m, err := readManifest(ctx, &s, strings.NewReader(path+"\x00"+tail+"\x00"), true)
 	if err != nil || m.count != 2 || m.data.file == nil || m.data.mem.Len() != 0 {
 		t.Fatal(err)
 	}
 	var got []string
-	if e := m.each(ctx, func(p string) *core.Error { got = append(got, p); return nil }); e != nil || len(got) != 2 || got[0] != path || got[1] != "x\n\xff" {
+	if e := m.each(ctx, func(p string) *core.Error { got = append(got, p); return nil }); e != nil || len(got) != 2 || got[0] != path || got[1] != tail {
 		t.Fatal("清单未保留原字节")
 	}
 	// 临时区位于被统计的目录内，串行和并行都不能计入自身。

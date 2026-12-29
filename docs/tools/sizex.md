@@ -1,6 +1,12 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.9.5 说明路径清单边界 · 技术栈：Go · 版本目标：0.9.5
+> 状态：v0.9.6 核对 Windows 清单编码 · 技术栈：Go · 版本目标：0.9.6
+
+## v0.9.6 核对 Windows 清单编码
+
+Windows 把路径转换成宽字符时，非法字节可能变成 U+FFFD。若 `x�.txt` 确实存在，原来查找 `x\xff.txt` 可能返回这个文件的大小。逐行与 NUL 清单在切分后、暂存每条路径前验证 UTF-8，合法的 U+FFFD 照常访问。遇到无效项仍读完清单，读入错误优先。否则在访问首个路径前以 `invalid_input` 退出 3，JSON 的 `result` 为 `null`。
+
+沿用 Unix 文件系统的字节路径语义，类似 `du --files0-from` 可接收含任意非 NUL 字节的名称。测试用不同大小的文件区分两条路径，另以缺失路径在前、坏编码在后的清单检查预检顺序。清单终止规则不变。
 
 ## v0.9.5 说明路径清单边界
 
@@ -124,7 +130,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.9.5`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.9.6`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -178,7 +184,7 @@ sizex [选项] [路径...]
 
 **读入契约**（stdin 是 I/O，不得当纯函数）：
 
-- 可移植文本接口使用 UTF-8。清单按字节切分，不额外验证 UTF-8。Unix 将路径原字节交文件系统，人类轨路径保留原字节，Windows 由 Go 的系统路径转换规则决定。JSON 始终是有效 UTF-8，Go encoding/json 将无效 UTF-8 字节替换为 U+FFFD，不保证文件名可逆，两个不同字节串也可能显示相同。
+- 可移植文本接口使用 UTF-8。清单按字节切分，Windows 要求每条路径都是有效 UTF-8。Unix 将路径原字节交文件系统，人类轨路径保留原字节。JSON 始终是有效 UTF-8，Go encoding/json 将无效 UTF-8 字节替换为 U+FFFD，不保证文件名可逆，两个不同字节串也可能显示相同。
 - **行协议**（未传 `--read0`，v0.5，不变）：行尾接受 LF / CRLF（去掉可选的 `\r`）。一行一个路径；**空行跳过**（去掉行尾 `\r` 后长度为 0，或 `TrimSpace` 后为空）。首行若带 UTF-8 BOM（`U+FEFF`）则剥掉，不把 BOM 算进路径。
 - **NUL 协议**（`--read0`，v0.7，切分对齐 pathx §2.6）：记录终止符是 NUL（`\0`），不是「分隔符再补一条空记录」。
   - `a\0b\0` → 记录 `a`、`b`（尾随 NUL 不产生空记录，对齐 `find -print0`）。
@@ -249,7 +255,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.9.5","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.9.6","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -403,7 +409,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -435,7 +441,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -448,7 +454,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "command": "sizex",
   "ok": false,
   "result": {
