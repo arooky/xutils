@@ -1,8 +1,14 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 版本：v0.14.2 · 技术栈：C#/.NET · 修订：2026-12-23
+> 版本：v0.15.0 · 技术栈：C#/.NET · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.15.0 一屏查看校验入口
+
+在窄终端排查配置时，先要知道怎样检查文件、提取值和判断是否可以继续。沿用 [ripgrep 的分层帮助](https://github.com/BurntSushi/ripgrep/blob/master/GUIDE.md) 思路，单独 `-h`（可带 `--no-color`）展示一个输入和两条可运行命令，提醒提取值的披露风险。`--help` 保留选项和示例，补齐退出码与 JSONL 排错方法。混合其他参数仍由原解析器处理，帮助不读取输入。
+
+JSONL 按物理行计数，空行也是失败记录。先看 `--quality` 整批退出状态，失败时用 `--json` 的 `record_line` 定位。只有通过时才能把同一份原文交给日志统计，报告本身不作为事件输入。以中间有空行的三行输入和两行有效输入对照验收。
 
 ## v0.14.2 长值、长行和首错
 
@@ -913,7 +919,7 @@ v0.5 只交付 `--expect-type` 原文档根类型断言：六个小写取值、�
 
 ### 帮助与离线工件
 
-根首句为“检查JSON文件或标准输入，支持多文件和JSONL逐条校验。”，一份短选项表；说明0全部通过、1校验未通过及JSONL继续处理，通用错误表/字段/标准细节放完整手册。h/V描述中文，全部示例实际可跑且有对应黑盒。帮助不输出envelope/机器轨/历史补丁堆叠，不以只读非目标替代任务定位。保留pretty仅单JSON、sort需pretty、pretty/get互斥、get在JSON仅单文档而JSONL可多记录/多文件、stdin不可混路径等适用限制。
+根命令的 `--help` 说明 0 全部通过、1 校验未通过及 JSONL 继续处理，并列出退出码。字段和标准细节放完整手册。h/V 描述中文，全部示例有对应黑盒测试。帮助保留 pretty 仅单 JSON、sort 需 pretty、pretty/get 互斥、get 在 JSON 仅单文档而 JSONL 可多记录或多文件、stdin 不可混路径等适用限制。
 
 新增平坦--completion <bash|zsh|pwsh>与--man，单独生成，不读stdin/文件、不抢completion/man位置文件；--消歧减号文件，旧./-file继续可用。工件不能与校验输入或显式业务选项/--json混合，false/重复工件错误2，帮助/版本照常短路。补全使用shell成熟文件/枚举API，只建议合法组合；不执行jsoncheck/候选/Pointer，不写profile，不输出配置值。Bash4+、标准zsh compinit、PowerShell7真实消费；不承诺未实跑macOS或所有终端模拟器。PowerShell零候选的宿主文件回退按事实记录，不用异常/伪造空候选规避。
 

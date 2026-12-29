@@ -30,6 +30,9 @@ internal sealed class JsoncheckHelpAction : SynchronousCommandLineAction
         Console.WriteLine("  jsoncheck --man");
         Console.WriteLine();
         Console.WriteLine(HelpText.Extra);
+        Console.WriteLine("单独用 -h 查看一屏示例，--help 查看完整参考。");
+        Console.WriteLine("JSONL 空行也是一条无效记录。逐行报告用 record_line 定位，整批用 --quality 检查。");
+        Console.WriteLine("校验失败就停止。需要继续统计时，请交给下游同一份原始日志，避免误用校验报告。");
         Console.WriteLine("\n选项:");
         var rows = command.Options.Where(option => !option.Hidden).Select(option =>
         {
@@ -42,6 +45,8 @@ internal sealed class JsoncheckHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.ExitCodeTable);
         return ExitCodes.Ok;
     }
 }

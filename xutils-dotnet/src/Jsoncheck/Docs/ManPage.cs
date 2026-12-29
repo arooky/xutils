@@ -130,7 +130,7 @@ internal static class ManPage
         单独输出本手册。
         .TP
         .B \-h, \-\-help / \-V, \-\-version
-        查看用法或版本。
+        \-h 查看检查和取值示例，\-\-help 查看完整选项、示例和退出码。另可查看版本。
         .SH INPUT AND LIMITS
         重定向或文件输入严格UTF8，坏字节返回3，不用替代字符隐藏错误。
         .br

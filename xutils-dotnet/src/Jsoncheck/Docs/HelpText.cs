@@ -6,6 +6,27 @@ namespace Jsoncheck;
 /// </summary>
 internal static class HelpText
 {
+    internal const string Short = """
+        jsoncheck  检查JSON文件或管道，提取字段
+
+        用法  jsoncheck [选项] 文件，或用 - 读取管道
+
+        示例  将 {"name":"demo"} 保存为 config.json
+          jsoncheck config.json
+          jsoncheck --get /name config.json
+
+        第一条检查语法，第二条输出 "demo"。
+        提取的值可能含敏感信息，分享前请核对。
+
+          --assert 指针         检查指定节点是否存在
+          --input-format jsonl  逐行检查，空行也会报错
+          --quality             汇总 JSONL 整批质量
+          --json                输出校验报告
+
+        退出码 0 表示通过。失败时先排查，再处理原文。
+        更多示例、规则和退出码见 jsoncheck --help
+        """;
+
     /// <summary>示例段（转发 RootCommand.Examples，就近维护于命令装配处，conventions §14.2）。</summary>
     internal const string Examples = RootCommand.Examples;
 

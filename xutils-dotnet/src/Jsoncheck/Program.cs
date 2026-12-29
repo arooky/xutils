@@ -40,6 +40,12 @@ public static class Program
     // 进程内测试保留注入的Console；只有真实入口装配系统标准流。
     internal static int Run(string[] args)
     {
+        if (args is ["-h"] or ["-h", "--no-color"] or ["--no-color", "-h"])
+        {
+            Console.WriteLine(HelpText.Short);
+            return ExitCodes.Ok;
+        }
+
         int separator = Array.IndexOf(args, "--");
         string[] options = separator < 0 ? args : args[..separator];
         string[] literalFiles = separator < 0 ? [] : args[(separator + 1)..];

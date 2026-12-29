@@ -51,7 +51,11 @@ def call(name, args, code=0, data=b'', validate=lambda out, err: not err):
     row['passed'] = True; save()
     return out
 
-help_text = call('根帮助', ['-h'])
+short = call('根短帮助', ['-h'])
+assert 'jsoncheck --help' in short and '空行' in short and '敏感' in short
+assert [line.strip() for line in short.splitlines() if line.startswith('  jsoncheck ')] == [
+    'jsoncheck config.json', 'jsoncheck --get /name config.json']
+help_text = call('完整帮助', ['--help'])
 expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --json -',
     'jsoncheck --pretty --sort-keys config.json', 'jsoncheck --get /name config.json',
     'jsoncheck --assert /name --assert string:/name config.json',
@@ -64,7 +68,7 @@ expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --jso
     'jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl',
     'jsoncheck --completion bash > jsoncheck-completion.bash', 'jsoncheck --man > jsoncheck.1']
 assert [line.strip() for line in help_text.splitlines() if line.startswith('  jsoncheck ')][5:] == expected
-assert '查看版本' in help_text and '查看用法和示例' in help_text and 'envelope' not in help_text and '退出码:' not in help_text
+assert '查看版本' in help_text and '查看用法和示例' in help_text and 'envelope' not in help_text and '退出码:' in help_text
 call('示例-校验文件', ['config.json'], validate=lambda out, err: out.startswith('valid\n') and not err)
 call('示例-多文件', ['a.json', 'b.json'], validate=lambda out, err: len(out.splitlines()) == 2 and not err)
 call('示例-标准输入JSON报告', ['--json', '-'], data=original, validate=lambda out, err: json.loads(out)['ok'] and not err)
@@ -153,7 +157,7 @@ call('无法比较', ['diff', 'bad.json', 'before.json', '--structure', '--json'
      validate=lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.14.2' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.15.0' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

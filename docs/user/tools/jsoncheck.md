@@ -1,5 +1,7 @@
 # 用 jsoncheck 校验 JSON 并提取字段
 
+用 `jsoncheck -h` 快速查看检查和取值示例。用 `jsoncheck --help` 查完整选项和退出码。处理逐行日志时，先[校验原文再统计](../tasks.md#查看这次运行里哪个服务最常出现)。空行也会导致校验失败。
+
 将下面一行保存为 UTF-8 文件 `config.json`。
 
 ```json
