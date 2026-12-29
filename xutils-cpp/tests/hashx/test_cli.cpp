@@ -3681,6 +3681,9 @@ TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
     CHECK(result.out.find("samples/fixtures/") == std::string::npos);
     const auto subcommand = run_hashx({"hash", "--help"});
     REQUIRE(subcommand.exit_code == 0);
+    CHECK(result.out.find("非空清单") != std::string::npos);
+    CHECK(subcommand.out.find("零字节清单、空项或末项缺 NUL") != std::string::npos);
+    CHECK(subcommand.out.find("上游成功") != std::string::npos);
     CHECK(subcommand.out.find("位置参数:") != std::string::npos);
     CHECK(subcommand.out.find("选项:") != std::string::npos);
     CHECK(subcommand.out.find("OPTIONS:") == std::string::npos);

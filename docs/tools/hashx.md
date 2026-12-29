@@ -1,6 +1,6 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.14.1 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.1 · 日期：2026-12-22
+> 状态：v0.14.2 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.2 · 日期：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -11,6 +11,10 @@
 - [标准输入的四种用法](#28-stdin)区分内容、换行路径列表、NUL 路径列表和校验清单。数据命令返回[单个 JSON 结果](#4-json-输出)，比较或核对有差异时另看[退出码表](#3-退出码表)。
 - 不改输入文件。大清单、排序和分组可能使用私有临时数据库，具体限制见[流式输入与工作区](#v013-流式输入与私有工作区补充设计)。
 - [非目标](#6-非目标)界定写入边界。工具自行写清单文件仍是文末 §10 的候选。
+
+### v0.14.2 说明空路径清单的处理
+
+`hashx hash --files0-from -` 要求至少一条路径。零字节输入、空项和末项缺少 NUL 都是 `invalid_input`，退出 3，`result=null`。延续此约束以免把没有核对任何目标误当作已取得摘要。与 `sizex --read0 -` 对空流和非空末项的处理有意不同。上游可能已写出部分路径才报告失败，必须整批成功时应先核对生产者退出码。核对的是原始字节，不能先经过会重新补齐终止符的转换。见[管道对照](../development/path-pipes.md)。
 
 ### v0.14.1 严格核对与清单完整性
 
@@ -160,7 +164,7 @@ v0.12.1 兼容：只修复静态补全上下文与过期版本 fallback，不改
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件大小与耗时；可叠加 `-vv` 追加已读字节（既有非动画诊断）。stdout 不受影响；与进度同用时先清行再写诊断 |
 | `--progress` | 六个数据子命令接受；opt-in 单行进度，仅 stderr TTY 且非 `-q`。可与 `--json` 同用，只影响 stderr；非 TTY 静默忽略 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于 `verify` 人类轨的 OK/FAILED 标签，无色时改为纯文本 `OK`/`FAILED`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.14.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.14.2` |
 | `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512` · `blake3`。大小写不敏感，只接受这些规范名（拒绝 `sha-256` / `blake-3` / `b3`）。JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 **JSON** 清单时以清单内 `algorithm` 为准；若同时传入本 flag 且与清单字面不一致 → 退出码 **2**。GNU 64 hex 与 `blake3` 的消歧见 §2.5 |
 
 **不提供 `--dry-run`**：结果写到 stdout，工具不改源文件，也不自行保存清单。大任务可能使用私有临时工作区。
@@ -683,7 +687,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "command": "hash",
   "ok": true,
   "result": {
@@ -707,7 +711,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "command": "hash",
   "ok": false,
   "result": {
@@ -731,7 +735,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.14.1",
+  "version": "0.14.2",
   "command": "compare",
   "ok": false,
   "result": {

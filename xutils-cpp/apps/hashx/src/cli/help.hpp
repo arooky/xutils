@@ -83,6 +83,7 @@ inline constexpr std::string_view kHelpFooter = R"(
 
 常用选项：--algorithm 选择算法；-q 只输出摘要；--json 输出 JSON。
 用 - 读取标准输入内容；--files-from/--files0-from 从清单批量读取路径。
+--files0-from 要求非空清单，每项都须以 NUL 结尾。请先确认上游成功。
 文件名与操作同名时用 --，例如 hashx -- hash。比较/核对：0 相同或通过，1 不同或未通过。
 更多用法：hashx <操作> --help；完整手册：hashx man。
 )";
@@ -110,6 +111,8 @@ inline std::string_view help_examples(std::string_view command) {
 
 缺省 SHA-256；多个文件各输出一行，读取失败的文件报告错误，其余文件继续处理。
 用 --files-from 逐行读取路径，--files0-from 按 NUL 分隔读取；-q 只输出摘要。
+--files0-from 遇到零字节清单、空项或末项缺 NUL 时整批拒绝，返回 3。
+请先确认上游成功。若没有找到文件，可跳过本次计算。
 完整边界与退出码见 hashx man。
 )";
     if (command == "compare") return R"(
