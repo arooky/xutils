@@ -1,6 +1,14 @@
 # newerx — 比较两个路径谁更新
 
-> 版本：v0.5.5 · 技术栈：C#/.NET · 修订于 2026-12-29
+> 版本：v0.5.6 · 技术栈：C#/.NET · 修订于 2026-12-30
+
+## v0.5.6 Linux 递归比较时核对目录项名称
+
+`newerx --recursive src build` 比较两棵树中最新的节点，并给出各自的证据路径。如果源目录有两个看起来都叫 `x�.txt` 的文件，一个中间是合法的 U+FFFD（字节 `EF BF BD`），另一个只有字节 `FF`，用替换字符解码再打开会两次读取前者。后者即使更新，脚本也可能误判为无需重建。
+
+对照 GNU findutils 4.10.0 的 `find . -type f -print0`，NUL 分隔的输出能原样保留这两种名称。Newerx 需要返回能定位证据的 Unicode 路径。Linux 从已固定的父目录描述符枚举，用 `readdir64` 读取原始名称，在按名称打开后代前严格解码 UTF-8。遇到无法解码的名称立即停止，报告所在目录，返回 3 和 `invalid_path`。文本不输出比较结果，JSON 的 `result` 为 `null`。不按显示文本推测具体文件，也不跳过该项继续选取赢家。
+
+合法的 U+FFFD 正常参与比较。默认只比较两个节点时不枚举后代。Windows 继续从目录句柄获取 UTF-16 名称。两端保留原有证据排序和链接规则。
 
 ## v0.5.5 区分无需重建和检查失败
 
@@ -206,6 +214,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 - 用显式栈做深度优先遍历。只压入普通目录，栈帧数随当前深度增长。
 - 任一根或非链接后代节点的属性读取失败，或普通目录枚举权限失败：整次比较 `permission_denied` / **5**，`result=null`。
 - 扫描中路径消失：`not_found` / **4**，`result=null`。
+- Linux 在判断后代类型前检查目录项名称。名称无法按 UTF-8 解码时返回 `invalid_path` / **3**，`result=null`。
 - 不得用部分扫描结果宣布赢家。
 - 观察到的是遍历当时的 mtime，不承诺整树快照。不加锁、不重试、不设取消协议、不算内容哈希。
 
@@ -278,6 +287,7 @@ second_ticks <int64>
 - 缺参数 / 多余位置参数 / 未知 flag / `--tolerance` 缺参数 → 退出码 **2**（解析期，人类轨写 stderr；`--json` 解析错误返回 usage envelope）
 - 空路径 → `error.code="invalid_path"`，退出码 **3**
 - `--recursive` 时任一侧不是目录（文件与目录混用或两个文件）→ `error.code="invalid_path"`，退出码 **3**
+- Linux 递归遇到非 UTF-8 目录项名称 → `error.code="invalid_path"`，退出码 **3**
 - 非法 duration → `error.code="invalid_duration"`，退出码 **3**
 - 显式路径是链接或重解析点 → `error.code="not_a_file"`，退出码 **3**
 - 路径不存在，或递归扫描中消失 → `error.code="not_found"`，退出码 **4**

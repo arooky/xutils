@@ -1,5 +1,5 @@
 """Newerx真实产物两任务、所有帮助例、绑定/容差/恢复与精确UTF8字节；只用自建夹具。"""
-import argparse,base64,hashlib,json,os,subprocess
+import argparse,base64,hashlib,json,os,subprocess,sys
 from pathlib import Path
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('executable',type=Path);p.add_argument('--report',required=True,type=Path);p.add_argument('--fixtures',required=True,type=Path);a=p.parse_args();exe=a.executable.resolve();root=a.fixtures.resolve();root.mkdir(parents=True,exist_ok=False);rows=[];completed=False;env={**os.environ,'NO_COLOR':'1'}
 def save():a.report.write_text(json.dumps(dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),completed=completed,records=rows,passed=sum(r['passed'] for r in rows),failed=sum(not r['passed'] for r in rows)),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -35,6 +35,30 @@ for name in ['left/sub','right']:(root/name).mkdir(parents=True)
 (root/'left/sub/fresh').touch();stamp(root/'left/sub/fresh',old+60);stamp(root/'left/sub',old);stamp(root/'left',old);stamp(root/'right',old+10)
 run('任务2默认仅根',['--json','left','right'],1,lambda o,e:json.loads(o)['result']['newer']=='second' and 'first_evidence_path' not in json.loads(o)['result'])
 run('任务2递归后代',['--json','--recursive','left','right'],0,lambda o,e:json.loads(o)['result']['newer']=='first' and json.loads(o)['result']['first_evidence_path']==str(root/'left/sub/fresh'))
+folder=root/'names'/'nested';folder.mkdir(parents=True)
+valid=folder/'x\ufffd.txt';valid.touch();stamp(valid,old+4)
+stamp(folder,old);stamp(folder.parent,old)
+args=['--json','--recursive','names','right']
+run('合法U+FFFD可作为时间证据',args,1,lambda o,e:not e and json.loads(o)['result']['first_evidence_path']==str(valid))
+if sys.platform=='linux':
+ raw=folder/os.fsdecode(b'x\xff.txt')
+ raw.touch()
+ try:
+  # 合法名早于产物，原始 FF 名晚于产物。误开同名项会把检查失败伪装成无需重建。
+  stamp(raw,old+12);stamp(folder,old)
+  def invalid_name(out,err):
+   report=json.loads(out)
+   return (not err and report['ok'] is False and report['result'] is None and
+           report['error']['code']=='invalid_path' and str(folder) in report['error']['message'] and
+           'UTF-8' in report['error']['message'] and '\ufffd' not in report['error']['message'])
+  run('非UTF8与合法名碰撞时不给结论',args,3,invalid_name)
+  run('非UTF8在第二棵树也停止比较',['--json','--recursive','right','names'],3,invalid_name)
+  run('非UTF8文本诊断无赢家',['--recursive','names','right'],3,lambda o,e:not o and str(folder) in e and 'UTF-8' in e)
+  run('默认只比较根不受后代影响',['--json','names','right'],1,lambda o,e:not e and json.loads(o)['result']['newer']=='second')
+  valid.unlink()
+  run('仅有非UTF8名称也准确归因',args,3,invalid_name)
+ finally:
+  raw.unlink()
 run('递归文件不允许',['--json','--recursive',first,second],3,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='invalid_path')
 run('缺失错误无赢家',['--json',first,'不存在中文'],4,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='not_found')
 run('输入缺失也不触发构建',['--json','不存在中文',second],4,lambda o,e:json.loads(o)['result'] is None and json.loads(o)['error']['code']=='not_found')

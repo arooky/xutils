@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:newerx:output:0.5.5",
-  "title": "newerx 0.5.5 路径与目录树修改时间比较",
-  "description": "单个比较结果。仅递归比较完成时同时给出两侧证据路径。",
+  "$id": "urn:xutils:newerx:output:0.5.6",
+  "title": "newerx 0.5.6 路径与目录树修改时间比较",
+  "description": "单个比较结果。仅递归比较完成时同时给出两侧证据路径。Linux 目录项名称无法解码时返回 invalid_path，result 为 null。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "newerx"},
-    "version": {"const": "0.5.5"},
+    "version": {"const": "0.5.6"},
     "command": {"enum": ["newerx"]},
     "ok": {"type": "boolean"},
     "result": {},

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using XUtils.Cli;
 
 namespace Newerx;
 
@@ -99,8 +100,18 @@ internal sealed partial class MetadataNode : IDisposable
         try
         {
             if (OperatingSystem.IsWindows()) return WindowsNames();
-            string path = OperatingSystem.IsLinux() ? DescriptorPath : FullPath;
-            return Directory.EnumerateFileSystemEntries(path).Select(Path.GetFileName).Select(name => name!).ToList();
+            if (OperatingSystem.IsLinux())
+            {
+                var names = new List<string>();
+                foreach (string? name in LinuxDirectory.Enumerate(DescriptorPath, includeDirectory: false))
+                {
+                    if (name is null)
+                        throw NewerxException.InvalidPath($"目录 '{FullPath}' 中有非 UTF-8 名称，无法比较整棵目录树。");
+                    names.Add(name);
+                }
+                return names;
+            }
+            return Directory.EnumerateFileSystemEntries(FullPath).Select(Path.GetFileName).Select(name => name!).ToList();
         }
         catch (NewerxException) { throw; }
         catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)

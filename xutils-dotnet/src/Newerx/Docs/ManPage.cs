@@ -61,6 +61,10 @@ newerx \- 比较两个路径谁更新
 .br
 显式根链接拒绝。
 .br
+Linux 遇到非 UTF-8 名称时停止递归，返回 3 和 invalid_path，指出所在目录。
+.br
+合法的 U+FFFD 照常比较。默认只比较两侧根节点时不检查后代名称。
+.br
 .TP
 .B --json
 输出JSON报告。
