@@ -1,4 +1,9 @@
 #include "cli/help.hpp"
+#ifdef __linux__
+#include "core/ext.hpp"
+#include "core/glob.hpp"
+#include "core/watch.hpp"
+#endif
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -1646,6 +1651,44 @@ TEST_CASE("--ext rename 旧名命中则保留") {
     CHECK(j["result"].value("path", std::string{}).find("gone.md") != std::string::npos);
     CHECK(j["result"].value("old_path", std::string{}).find("keep.txt") != std::string::npos);
 }
+
+#ifdef __linux__
+TEST_CASE("inotify 跨读取配对重命名，移出仍能在期限内交付") {
+    using namespace watchfile::core;
+    const auto dir = make_temp_dir();
+    const auto outside = make_temp_dir();
+    write_text(dir / "keep.txt", "keep\n");
+    WatchConfig config;
+    config.watch_dir = dir;
+    config.user_path = path_utf8(dir);
+    config.filter_utf8 = "keep.txt";
+    auto opened = open_watch(config);
+    REQUIRE(opened.watcher != nullptr);
+    SUBCASE("IN_MOVED_FROM 恰好填满 4096 字节，下一次 read 才能取得新名") {
+        // 先排队 127 条 32 字节的短名事件。文件过滤在读取之后，不影响缓冲区边界。
+        for (int i = 0; i < 127; ++i) {
+            REQUIRE(std::filesystem::create_directory(dir / std::to_string(i)));
+        }
+        require_rename(dir / "keep.txt", dir / "dropped.tmp");
+        const auto batch = opened.watcher->wait(std::chrono::seconds{1});
+        REQUIRE(batch.events.size() == 1);
+        const auto& event = batch.events.front();
+        CHECK(event.kind == EventKind::Renamed);
+        CHECK(event.path == "dropped.tmp");
+        CHECK(event.old_path == "keep.txt");
+        CHECK(event_ext_allowed(event.path, event.old_path, {"txt"}));
+        CHECK(event_excluded(event.path, event.old_path, {"*.tmp"}));
+    }
+    SUBCASE("移出监视目录没有配对，不能等待下一条无关事件") {
+        require_rename(dir / "keep.txt", outside / "gone.txt");
+        const auto batch = opened.watcher->wait(std::chrono::milliseconds{1});
+        REQUIRE(batch.events.size() == 1);
+        CHECK(batch.events.front().kind == EventKind::Deleted);
+        CHECK(batch.events.front().path == "keep.txt");
+        CHECK(opened.watcher->wait(std::chrono::milliseconds{0}).events.empty());
+    }
+}
+#endif
 
 TEST_CASE("--exclude 任一侧命中优先于 --ext") {
     const auto dir = make_temp_dir();

@@ -9,6 +9,7 @@
 #include <sys/inotify.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -97,49 +98,75 @@ public:
     void request_stop() override { stop_.store(true); }
 
     WaitResult wait(std::chrono::milliseconds timeout) override {
+        using clock = std::chrono::steady_clock;
+        const auto start = clock::now();
         WaitResult out;
+        if (!read_events(timeout.count() < 0 ? -1 : wait_slice_ms(timeout), out) || pending_from_.empty()) {
+            return out;
+        }
+
+        // 同一次 rename 的两条通知可能跨 read，甚至分两次入队。只为未配对的
+        // MOVED_FROM 短暂续读，不让真实移出或连续写入无限推迟交付。
+        const auto pairing = clock::now();
+        constexpr std::chrono::milliseconds grace{5};
+        const auto budget = timeout.count() < 0 ? grace : std::min(grace, remaining_wait(timeout, pairing - start));
+        for (int i = 0; i < 8 && !pending_from_.empty() && !out.watch_gone; ++i) {
+            const auto left = remaining_wait(budget, clock::now() - pairing);
+            // 原等待已到期时，只检查一次已经就绪的后续数据。
+            if ((i != 0 && left.count() == 0) || !read_events(wait_slice_ms(left), out)) {
+                break;
+            }
+        }
+        for (const auto& [cookie, path] : pending_from_) {
+            emit(EventKind::Deleted, path, std::nullopt, out);
+            drop_tree(path);
+        }
+        pending_from_.clear();
+        return out;
+    }
+
+private:
+    bool read_events(int timeout_ms, WaitResult& out) {
         if (stop_.load()) {
             out.stopped = true;
-            return out;
+            return false;
         }
         pollfd pfd{};
         pfd.fd = fd_;
         pfd.events = POLLIN;
-        const int to = timeout.count() < 0 ? -1 : wait_slice_ms(timeout);
-        const int pr = poll(&pfd, 1, to);
+        const int pr = poll(&pfd, 1, timeout_ms);
         if (stop_.load()) {
             out.stopped = true;
-            return out;
+            return false;
         }
         if (pr == 0) {
-            return out;
+            return false;
         }
         if (pr < 0) {
             if (errno == EINTR) {
                 if (stop_.load()) {
                     out.stopped = true;
                 }
-                return out;
+                return false;
             }
             out.watch_gone = true;
             out.gone_message = "poll 失败";
-            return out;
+            return false;
         }
         alignas(inotify_event) char buf[4096];
         const ssize_t n = read(fd_, buf, sizeof(buf));
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                return out;
+                return false;
             }
             out.watch_gone = true;
             out.gone_message = "读取 inotify 失败";
-            return out;
+            return false;
         }
         parse(buf, static_cast<std::size_t>(n), out);
-        return out;
+        return true;
     }
 
-private:
     int try_add(const std::filesystem::path& abs, const std::string& rel) {
         if (const auto it = rel_to_wd_.find(rel); it != rel_to_wd_.end()) {
             return it->second;
@@ -344,11 +371,6 @@ private:
             }
             off += rec;
         }
-        for (auto& kv : pending_from_) {
-            emit(EventKind::Deleted, kv.second, std::nullopt, out);
-            drop_tree(kv.second);
-        }
-        pending_from_.clear();
     }
 
     void emit(EventKind kind, const std::string& name, const std::optional<std::string>& old_name, WaitResult& out) {

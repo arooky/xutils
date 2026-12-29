@@ -162,6 +162,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 ## watchfile
 
 - **[0.9.0](docs/tools/watchfile.md#v090-合并后仍能判断本批是否收到溢出通知)** 事件合并后仍能看到溢出通知。每批 JSON 新增 `result.overflowed`，收到溢出通知时，在启动 `--then` 之前向标准错误发出警告。旧记录缺少该字段，不能据此排除事件遗漏。
+- Linux 上的重命名通知分两次读取时，watchfile 会尝试配对新旧路径，避免将被 `--exclude` 排除的改名误报为删除并触发后续命令。
 
 <details>
 <summary>watchfile 的较早版本（7 条）</summary>

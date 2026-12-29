@@ -526,7 +526,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
   - `IN_CREATE` → `created`
   - `IN_DELETE` → `deleted`
   - `IN_MODIFY` / `IN_ATTRIB` / `IN_CLOSE_WRITE` → `modified`
-  - `IN_MOVED_FROM` + 同 cookie 的 `IN_MOVED_TO` → `renamed`
+  - `IN_MOVED_FROM` + 同 cookie 的 `IN_MOVED_TO` → `renamed`。两条通知可能分属两次读取。若首批读完仍有旧名待配对，在原等待剩余额度内最多再等 5 毫秒、再读 8 个 4096 字节的缓冲区。剩余额度为零时只检查一次已经就绪的数据。已配对的两端共同参与排除和后缀过滤。到达上限仍未配对的旧名按移出处理，输出 `deleted`，迟到的新名按移入处理，输出 `created`。这限制了真实移出的额外等待，也避免连续写入阻止已有事件交付。
   - `IN_Q_OVERFLOW` → `overflow`
   - 根的 `IN_DELETE_SELF` / `IN_IGNORED` / `IN_MOVE_SELF` → `watch_gone`
 - 事件 `path` = `join(watch_rel, name)`（`/`）。Ctrl+C：`SIGINT`/`SIGTERM` 置位并靠 `poll` 返回。
@@ -693,6 +693,7 @@ xutils-cpp/
 - `--ext` 后缀边界 I/O：`.env`、尾点、无后缀、大小写不一致的名字不结束 `--once`；随后命中文件才结束。名为 `keep.txt` 的目录也命中（词法，不要求普通文件）。
 - `--ext` rename：`noise.log` → `keep.txt` 保留（新名命中）；预置 `keep.txt` 再改名为 `gone.md` 保留（旧名命中）。
 - `--ext` 与 `--exclude`：任一侧命中 exclude 时，即使另一侧命中 ext 仍排除；进程在排除后的 rename 上保持运行，直到未被排除且命中 ext 的文件出现。
+- Linux 原生监视先排队 127 条短名目录创建事件，再将 `keep.txt` 改名为 `dropped.tmp`。旧名恰好填满第一个缓冲区，下一次读取应配成一次重命名，排除规则能看到两端。另验真实移出在没有后续事件时仍交付一次删除。
 - `--ext` 全过滤：只写不命中文件，且 debounce 长于 timeout → **124**（被滤事件不进入 pending，超时不把它们冲刷成成功批）。
 - `--ext` + `--once --then`：噪声不跑命令；命中文件后命令跑完，`then_exit_code` 为 0。
 - `--ext` + `--hash`：噪声不结束；命中文件的 `result.hash` 为该文件内容的 64 位小写 hex。
