@@ -13,6 +13,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
+| 从分解报告读取原始 URL | [urlx 0.12.0](#urlx) 遮蔽非空密码，不能从报告还原完整凭据。精简 URL 和显式转换仍可能包含密码。 |
 | 读取文件头或文本首行 | [headx 0.17.0](#headx) 默认将 `magic`、`text.preview` 置为 `null`。按需使用 `--preview` 或 `--hex N`。 |
 | 用 JSON 读取完整进程树和 DOT | [proctree 0.8.0](#proctree) 默认精简。用 `--show` 选择字段，或用 `--json --full` 读取完整视图。 |
 | 读取配置检查和比较结果中的值 | [kvx 0.12.0](#kvx) 默认省略值。请按需用 `get`，或显式传入 `--reveal`。 |
@@ -391,11 +392,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## urlx
 
-- **[0.11.0](docs/tools/urlx.md#v0110-区分解码字节与可显示文本)** `decode --json` 新增 `output_utf8`。如果为 `false`，说明字节无法完整表示为 UTF-8 文本，请从 `output_hex` 还原原始字节。文本模式仍直接输出原字节。
+- **[0.12.0](docs/tools/urlx.md#v0120-分解报告遮蔽密码)** 分解 URL 时，密码字段和地址副本同步遮蔽。文本字段中的换行和控制字符会转义。路径和查询参数仍可能包含敏感信息。
 
 <details>
-<summary>urlx 的较早版本（4 条）</summary>
+<summary>urlx 的较早版本（5 条）</summary>
 
+- **[0.11.0](docs/tools/urlx.md#v0110-区分解码字节与可显示文本)** `decode --json` 新增 `output_utf8`。如果为 `false`，说明字节无法完整表示为 UTF-8 文本，请从 `output_hex` 还原原始字节。文本模式仍直接输出原字节。
 - **0.10.0** 单独运行 `--completion bash`、`--completion zsh` 或 `--completion pwsh` 生成静态补全脚本，按当前操作提示选项和枚举值。补全不解析或回显 URL，不读取历史、访问网络或执行输入。解析、编码和管道用法不变。
 - **0.9.5** 帮助先演示离线解析完整地址，并用引号保护查询参数和片段。
 - **0.9.4** 国际化域名处理更新至 x/net/idna 0.62.0 和 x/text 0.43.0。Windows 与 Linux 的命令、默认行为、JSON 字段和退出码不变，仍不发起网络请求。

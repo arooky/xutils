@@ -103,10 +103,15 @@ func ParseWith(raw string, normalize bool) Outcome {
 
 	user := ""
 	password := ""
+	normalized := serialize(u, normalize)
+	var quietURL string
 	if u.User != nil {
 		user = u.User.Username()
-		if p, ok := u.User.Password(); ok {
-			password = p
+		if p, ok := u.User.Password(); ok && p != "" {
+			quietURL = normalized
+			password = "***"
+			input = maskParsedURL(input)
+			normalized = maskParsedURL(normalized)
 		}
 	}
 
@@ -132,9 +137,23 @@ func ParseWith(raw string, normalize bool) Outcome {
 			RawQuery:    u.RawQuery,
 			Query:       query,
 			Fragment:    u.Fragment,
-			Normalized:  serialize(u, normalize),
+			Normalized:  normalized,
+			quietURL:    quietURL,
 		},
 	}
+}
+
+// 已解析的 userinfo 只在首个 authority 内。保持查询、路径和百分号编码的原始拼写。
+func maskParsedURL(s string) string {
+	before, rest, found := strings.Cut(s, "//")
+	if !found {
+		return "***"
+	}
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	return before + "//" + redactAuthority(rest[:end]) + rest[end:]
 }
 
 // querySegment 是 query 的一段原文及其解码后的 key/value。set 未改动段必须留 raw。
@@ -178,7 +197,7 @@ func splitQuery(raw string) []QueryPair {
 	return out
 }
 
-// RedactPassword 遮蔽诊断文本里 userinfo 的非空密码。成功报告的 input / password 不经过这里。
+// RedactPassword 遮蔽诊断文本里 userinfo 的非空密码。成功分解的 URL 另按其 authority 处理。
 //
 // authority 从方案的 :// 或协议相对 // 起算，不把查询串里更晚的 :// 当成起点。
 // 空白不断开 userinfo：畸形的 "user:secret value@host" 仍遮蔽密码。

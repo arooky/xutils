@@ -144,6 +144,45 @@ class Delivery(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "私有路径"):
                 d.check_public_sources()
 
+    def test_public_urlx_password_schema(self):
+        name = "urlx-output.schema.json"
+        original = p.loads((d.ROOT / "docs/schemas" / name).read_bytes())
+        mask = original["$defs"]["result"]["properties"]["password"]
+        self.assertEqual(mask["enum"], ["", "***"])
+
+        def check(doc, filename=name):
+            with tempfile.TemporaryDirectory() as folder, patch.object(d, "ROOT", Path(folder)):
+                d.save(d.ROOT / "docs/schemas" / filename, p.encoded(doc))
+                d.check_public_sources()
+
+        with self.subTest(declaration="现行掩码"):
+            check(original)
+        with self.subTest(declaration="普通敏感字段只声明类型"):
+            check({"properties": {"password": {"type": "string"}}}, "other.json")
+
+        # 不能因字段名相同而放行明文，也不能退回可接受任意字符串的类型声明。
+        for bad in ({"type": "string"}, dict(mask, enum=["", "***", "plain"]),
+                    dict(mask, enum=["", "plain"]), dict(mask, default="***"),
+                    dict(mask, examples=["plain"]), dict(mask, description="plain"),
+                    dict(mask, extra="plain"), {"$ref": "#/$defs/other"}):
+            with self.subTest(field=bad), self.assertRaises(ValueError):
+                check({"$defs": {"result": {"properties": {"password": bad}}}})
+
+        # 同样的声明出现在其他文件、层级、数组或敏感键下，也不能复用这条例外。
+        for doc, filename in (
+                (original, "other.json"),
+                ({"properties": {"password": mask}}, name),
+                ({"$defs": {"result": [{"properties": {"password": mask}}]}}, name),
+                ({"$defs": {"result": {"properties": {"token": mask}}}}, name)):
+            with self.subTest(filename=filename, keys=list(doc)), self.assertRaises(ValueError):
+                check(doc, filename)
+
+        # 通过当前字段的检查后，仍须检查文档其余部分和递归提取的文本。
+        for other in ({"$ref": "../other.json"}, {"description": "/home/developer/test"},
+                      {"description": "https://demo:plain@example.org/"}):
+            with self.subTest(other=other), self.assertRaises(ValueError):
+                check(dict(original, other=other))
+
     def test_project_pages_and_manual_targets(self):
         for name in ("docs/user/README.md", "docs/user/install.md"):
             self.check_local_links(d.ROOT, name)

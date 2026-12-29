@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.11.0"
+	Version       = "0.12.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"
@@ -48,6 +48,15 @@ type ParseReport struct {
 	Query       []QueryPair `json:"query"`
 	Fragment    string      `json:"fragment"`
 	Normalized  string      `json:"normalized"`
+	quietURL    string      // 仅供显式 -q 输出，不随分解报告序列化。
+}
+
+// QuietURL 保留可用于后续请求的地址；分解报告的 normalized 已遮蔽密码。
+func (r *ParseReport) QuietURL() string {
+	if r.quietURL != "" {
+		return r.quietURL
+	}
+	return r.Normalized
 }
 
 // CodecReport 是 encode/decode 的 envelope.result（设计文档 §4.3）。

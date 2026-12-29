@@ -1,5 +1,5 @@
 old = '0.9.3'
-version = "0.11.0"
+version = "0.12.0"
 occurrences = 4
 
 [[edit]]
@@ -20,4 +20,18 @@ text = '''
         -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
         -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
+'''
+
+[[edit]]
+at = 18
+text = '''
+    Invoke-Case -Name '分解密码和控制字符' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--json', 'https://user:MASK_THIS@example.org/a%0Ab?k=A+&k=%1B') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $o = ($r.StdOut | ConvertFrom-Json).result
+            ($r.StdOut + $r.StdErr) -cnotmatch 'MASK_THIS' -and $o.password -ceq '***' -and
+                $o.path -ceq "/a`nb" -and $o.query[0].value -ceq 'A+' -and $o.query[1].value -ceq [string][char]27
+        }
+
 '''

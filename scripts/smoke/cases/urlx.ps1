@@ -8,7 +8,7 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.11.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.12.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
@@ -28,6 +28,15 @@ if ($needUrlx) {
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
         -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
 
+    Invoke-Case -Name '分解密码和控制字符' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--json', 'https://user:MASK_THIS@example.org/a%0Ab?k=A+&k=%1B') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $o = ($r.StdOut | ConvertFrom-Json).result
+            ($r.StdOut + $r.StdErr) -cnotmatch 'MASK_THIS' -and $o.password -ceq '***' -and
+                $o.path -ceq "/a`nb" -and $o.query[0].value -ceq 'A+' -and $o.query[1].value -ceq [string][char]27
+        }
+
     Invoke-Case -Name '分解 HTTPS 分量' -Exe $Urlx -Expect 0 `
         -CliArgs @('https://user@example.com:8443/api?a=1#result') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
@@ -39,7 +48,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.11.0' -and $null -eq $o.error -and
+                $o.version -eq '0.12.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search' -and
                 $o.result.host_unicode -eq 'example.com'
         }
@@ -55,7 +64,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
-                $o.version -eq '0.11.0' -and $null -eq $o.error -and
+                $o.version -eq '0.12.0' -and $null -eq $o.error -and
                 $o.result.output -eq '中文'
         }
 
@@ -80,7 +89,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.11.0' -and $null -eq $o.error -and
+                $o.version -eq '0.12.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'xn--fsqu00a.com' -and
                 $o.result.host_unicode -eq '例子.com' -and
                 $o.result.normalized -eq 'https://xn--fsqu00a.com/'

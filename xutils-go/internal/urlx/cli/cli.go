@@ -139,7 +139,7 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 		}
 		if opts.JSON {
 			if outcome.ExitCode != core.ExitOK && outcome.Err != nil {
-				fmt.Fprintf(stderr, "urlx: 错误：%s\n", core.RedactPassword(outcome.Err.Message))
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", output.DisplayField(core.RedactPassword(outcome.Err.Message)))
 			}
 			if outcome.Err != nil {
 				outcome.Err.Message = core.RedactPassword(outcome.Err.Message)
@@ -152,7 +152,7 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 		}
 		if outcome.ExitCode != core.ExitOK {
 			if outcome.Err != nil {
-				fmt.Fprintf(stderr, "urlx: 错误：%s\n", core.RedactPassword(outcome.Err.Message))
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", output.DisplayField(core.RedactPassword(outcome.Err.Message)))
 			}
 			continue
 		}
@@ -334,7 +334,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := core.RedactPassword(err.Error())
-		fmt.Fprintf(stderr, "urlx: %s\n", core.RedactPassword(cliio.FlagError(err)))
+		fmt.Fprintln(stderr, output.FormatError(core.RedactPassword(cliio.FlagError(err))))
 		fmt.Fprintf(stderr, "运行 'urlx --help' 查看用法。\n")
 		if wantJSON {
 			_ = output.WriteJSON(stdout, core.CommandName, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
@@ -373,7 +373,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 		e = &core.Error{Code: core.CodeUsageError, Message: "未知错误"}
 	}
 	e.Message = core.RedactPassword(e.Message)
-	fmt.Fprintf(stderr, "urlx: 错误：%s\n", e.Message)
+	fmt.Fprintf(stderr, "urlx: 错误：%s\n", output.DisplayField(e.Message))
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
 			reportOutputError(stdout, stderr, werr)

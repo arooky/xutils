@@ -1094,6 +1094,12 @@ def contract(tool, executable, schemas, cwd):
             result["attempts"][-1]["records"] = None
             reject(row)
     elif tool == "urlx":
+        secret = "D02Password"
+        hidden = run("--json", f"https://user:{secret}@example.org/a?x=1&x=2#f")
+        check(hidden["result"]["password"] == "***" and secret not in json.dumps(hidden),
+              "分解报告的原始输入和规范化地址也要遮蔽密码")
+        hidden["result"]["password"] = secret
+        reject(hidden)
         row = run("--json", "https://user@example.com:8443/a?a=1&a=2#result")
         check(len(row["result"]["query"]) == 2, "重复参数")
         malformed(row, "query", "a")

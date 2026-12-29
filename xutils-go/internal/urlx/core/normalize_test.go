@@ -106,16 +106,16 @@ func TestNormalizeIPv6ZoneKeepsBrackets(t *testing.T) {
 	}
 }
 
-func TestNormalizeKeepsUserinfoPasswordInResult(t *testing.T) {
+func TestNormalizeKeepsPasswordOnlyInQuietURL(t *testing.T) {
 	out := ParseWith("https://user:s3cret@[::1]:443/a", true)
 	if out.ExitCode != ExitOK {
 		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
 	}
-	if out.Report.Normalized != "https://user:s3cret@[::1]/a" {
+	if out.Report.Normalized != "https://user:***@[::1]/a" || out.Report.QuietURL() != "https://user:s3cret@[::1]/a" {
 		t.Errorf("normalized=%q", out.Report.Normalized)
 	}
-	if out.Report.Password != "s3cret" || out.Report.Port != "443" || out.Report.HostPort != "[::1]:443" {
-		t.Errorf("结果字段应保留密码与原文端口：%+v", out.Report)
+	if out.Report.Password != "***" || out.Report.Port != "443" || out.Report.HostPort != "[::1]:443" {
+		t.Errorf("结果字段应遮蔽密码并保留原文端口：%+v", out.Report)
 	}
 }
 

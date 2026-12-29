@@ -505,12 +505,15 @@ func TestArtifactAcceptance(t *testing.T) {
 			if !strings.Contains(e, "***") {
 				t.Fatal(e)
 			}
-			if !strings.Contains(s, a) && !strings.Contains(s, b) {
+			if hidden := len(args) == 2; hidden == (strings.Contains(s, a) || strings.Contains(s, b)) {
 				t.Fatal("正常结果被错误删改", s)
 			}
 		}
 		s, _ := run(t, []string{"--json", u}, nil, 0)
-		fields(t, envelope(t, s, "urlx", true), map[string]any{"input": u, "password": a})
+		fields(t, envelope(t, s, "urlx", true), map[string]any{"input": "https://u:***@example.com", "password": "***"})
+		if strings.Contains(s, a) {
+			t.Fatal("JSON 分解结果泄漏密码", s)
+		}
 		_, e := run(t, []string{"-q", "-vv", u}, nil, 0)
 		if e != "" {
 			t.Fatal("quiet未抑制进度", e)

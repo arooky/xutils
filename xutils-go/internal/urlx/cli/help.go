@@ -7,6 +7,8 @@ const helpHeader = `urlx — 拆分网址、编解码和修改查询参数
 示例：查看主机、端口、路径和查询参数
   urlx "https://user@example.com:8443/api?a=1#result"
   只在本机解析，不发起网络请求。缺省分量可能为空，请避免输入真实密码。
+  分解时用 *** 遮蔽非空密码，文本字段内的换行和控制字符转义显示。
+  -q 输出完整地址。编解码、join、set 和 --set 也可能保留密码，路径与查询值仍可见。
 
 分解用户给出的一条 URL/URI（scheme/host/port/path/query/fragment），
 对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。
@@ -27,7 +29,7 @@ parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆
 const helpExamples = `示例：
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.11.0","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.12.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"

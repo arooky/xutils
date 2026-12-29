@@ -20,7 +20,9 @@ $ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /resu
 "example.org"
 ```
 
-查询参数可能带有令牌，复制到终端或分享结果前先移除敏感信息。
+**从 0.12.0 起，分解网址时会用 `***` 代替非空密码。** JSON 和批量 JSONL 的 `input`、`normalized`、`password` 也会同步遮蔽。空密码和没有密码时，`password` 都是空字符串。
+
+`-q` 单独使用会输出可复用的完整地址，可能包含密码。`--json` 和 `-q` 同用时仍是遮蔽后的分解报告。`join`、`set`、`--set` 和编解码会保留转换所需的数据。用户名、路径、查询参数及片段也可能含有令牌。分享前先检查这些字段，避免把真实密码放入命令历史。
 
 ## 核对带转义的地址
 
@@ -28,7 +30,7 @@ $ urlx --json 'https://example.org/docs?q=hello&lang=zh' | jsoncheck --get /resu
 urlx --json 'https://example.org/a%20b?q=1'
 ```
 
-用机器输出核对路径与查询数据的边界。
+用机器输出核对路径与查询数据的边界。分解文本把字段内的换行、制表符和 ESC 分别显示成 `\n`、`\t` 和 `\x1b`，一个字段保持一行。JSON 解码后仍能取到原字符。重复参数保留原顺序，字面加号仍是加号。
 
 ## 保留解码后的原始字节
 

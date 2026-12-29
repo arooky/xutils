@@ -131,7 +131,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.11.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.12.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -217,7 +217,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.11.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.12.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -250,7 +250,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.11.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.12.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -304,7 +304,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.11.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.12.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -472,7 +472,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.11.0" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.12.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)
@@ -750,13 +750,13 @@ func TestParseSetFlagKeepsCommaInValue(t *testing.T) {
 	}
 }
 
-func TestVerboseRedactsPasswordButResultKeepsIt(t *testing.T) {
+func TestVerboseAndResultRedactPassword(t *testing.T) {
 	out, errb, exit := runCLI("-v", "https://user:s3cret@example.com/x")
 	if exit != core.ExitOK {
 		t.Fatalf("exit=%d", exit)
 	}
-	if !strings.Contains(out, "password: s3cret") {
-		t.Fatalf("成功结果应含密码：%q", out)
+	if !strings.Contains(out, "password: ***") || strings.Contains(out, "s3cret") {
+		t.Fatalf("分解结果应遮蔽密码：%q", out)
 	}
 	if strings.Contains(errb, "s3cret") || !strings.Contains(errb, "user:***@example.com/x") {
 		t.Fatalf("stderr=%q", errb)
@@ -767,8 +767,8 @@ func TestVerboseRedactsPasswordButResultKeepsIt(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	r := parseResult(t, decodeEnvelope(t, jout))
-	if r.Password != "s3cret" || r.User != "user" {
-		t.Fatalf("JSON 结果应保留密码：%+v", r)
+	if r.Password != "***" || r.User != "user" || strings.Contains(jout, "s3cret") {
+		t.Fatalf("JSON 结果应遮蔽密码：%+v", r)
 	}
 
 	bad, _, exit := runCLI("--json", "https://user:s3cret@ex ample.com")
@@ -794,8 +794,8 @@ func TestReproducedDiagnosticsOmitSampleSecret(t *testing.T) {
 	if !strings.Contains(errb, "input=//u:***@h/?x=https://x") {
 		t.Fatalf("摘要=%q", errb)
 	}
-	if !strings.Contains(out, "password: "+secret) {
-		t.Fatalf("成功结果应保留密码：%q", out)
+	if !strings.Contains(out, "password: ***") || strings.Contains(out, secret) {
+		t.Fatalf("成功结果应遮蔽密码：%q", out)
 	}
 
 	jout, errb, exit := runCLI("--json", "//u:"+secret+"@h/?x=https://x")
@@ -803,8 +803,8 @@ func TestReproducedDiagnosticsOmitSampleSecret(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	r := parseResult(t, decodeEnvelope(t, jout))
-	if r.Password != secret || !strings.Contains(r.Input, secret) {
-		t.Fatalf("JSON 结果应保留原文：%+v", r)
+	if r.Password != "***" || strings.Contains(jout, secret) {
+		t.Fatalf("JSON 结果应遮蔽密码：%+v", r)
 	}
 
 	jout, errb, exit = runCLI("--json", "https://u:"+secret+" value@h/")
@@ -866,8 +866,8 @@ func TestReproducedDiagnosticsOmitSampleSecret(t *testing.T) {
 	if len(envs) != 2 || !envs[0].OK || envs[1].OK || envs[1].Error == nil {
 		t.Fatalf("jsonl=%+v %+v", envs, jout)
 	}
-	if parseResult(t, envs[0]).Password != secret {
-		t.Fatalf("成功行应保留密码：%s", jout)
+	if parseResult(t, envs[0]).Password != "***" || strings.Contains(jout, secret) {
+		t.Fatalf("成功行应遮蔽密码：%s", jout)
 	}
 	if strings.Contains(envs[1].Error.Message, secret) {
 		t.Fatalf("失败行 error.message 泄漏：%q", envs[1].Error.Message)

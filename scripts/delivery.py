@@ -221,23 +221,32 @@ def sync_apt_docs(*, write=False):
         file.write_text(updated, encoding="utf-8")
 
 
-def schema_strings(value, *, properties=False):
+# 只有这一处已核对的掩码声明可以携带枚举和说明，也不能退回任意字符串。
+URLX_PASSWORD_PATH = ("urlx-output.schema.json", "$defs", "result", "properties", "password")
+URLX_MASKED_PASSWORD = {
+    "enum": ["", "***"],
+    "description": "非空密码显示为 ***，未提供或为空时显示空字符串。",
+}
+
+
+def schema_strings(value, *, path=()):
     if isinstance(value, dict):
         if "$ref" in value and not value["$ref"].startswith("#"):
             raise ValueError("公开 Schema 不允许依赖外部文件")
         for key, item in value.items():
-            # 属性名可用于描述敏感字段的类型，不能附带示例或默认值。
-            if (key.lower() in verify.portable.SECRET_KEYS
-                    and not (properties and item == {"type": "string"})):
-                raise ValueError("公开 Schema 含敏感字段")
+            child = (*path, key)
+            if key.lower() in verify.portable.SECRET_KEYS:
+                expected = URLX_MASKED_PASSWORD if child == URLX_PASSWORD_PATH else {"type": "string"}
+                if path[-1:] != ("properties",) or item != expected:
+                    raise ValueError("公开 Schema 含敏感字段")
             yield key
             if key == "pattern" and isinstance(item, str):
                 # 时间格式里的 \d\d:\d\d 是正则数字占位，不能把 d:\ 误判为盘符。
                 item = re.sub(r"\\d(?=:\\d)", "[0-9]", item)
-            yield from schema_strings(item, properties=key == "properties")
+            yield from schema_strings(item, path=child)
     elif isinstance(value, list):
-        for item in value:
-            yield from schema_strings(item)
+        for index, item in enumerate(value):
+            yield from schema_strings(item, path=(*path, index))
     elif isinstance(value, str):
         yield value
 
@@ -248,7 +257,8 @@ def check_public_sources():
         verify.portable.public_text(path.name, path.read_bytes())
     for path in (ROOT / "docs/schemas").glob("*.json"):
         doc = p.loads(path.read_bytes())
-        verify.portable.public_text("schema.txt", "\n".join(schema_strings(doc)).encode())
+        strings = schema_strings(doc, path=(path.name,))
+        verify.portable.public_text("schema.txt", "\n".join(strings).encode())
 
 
 def markdown_prose(page):

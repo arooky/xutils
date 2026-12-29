@@ -123,7 +123,7 @@ func TestParsePassword(t *testing.T) {
 	if out.ExitCode != ExitOK {
 		t.Fatalf("exit=%d", out.ExitCode)
 	}
-	if out.Report.User != "user" || out.Report.Password != "secret" {
+	if out.Report.User != "user" || out.Report.Password != "***" || out.Report.QuietURL() != "https://user:secret@example.com/" {
 		t.Errorf("userinfo: %+v", out.Report)
 	}
 }
@@ -232,8 +232,8 @@ func TestParseFragmentDecodedAndInvalidPercentFails(t *testing.T) {
 	if out.ExitCode != ExitOK || out.Report.Fragment != "a/b" {
 		t.Fatalf("fragment=%q err=%v", out.Report.Fragment, out.Err)
 	}
-	if out.Report.Password != "s3cret" {
-		t.Fatalf("成功结果应保留密码：%q", out.Report.Password)
+	if out.Report.Password != "***" {
+		t.Fatalf("分解报告应遮蔽密码：%q", out.Report.Password)
 	}
 	bad := Parse("https://user:s3cret@example.com/#a%zz")
 	if bad.ExitCode != ExitInvalidInput || bad.Err == nil {
@@ -247,14 +247,14 @@ func TestParseFragmentDecodedAndInvalidPercentFails(t *testing.T) {
 	}
 }
 
-func TestDiagnosticShapesKeepResultAndHideSecret(t *testing.T) {
+func TestDiagnosticAndParseReportHideSecret(t *testing.T) {
 	const secret = "sample-secret"
 	ok := Parse("//u:" + secret + "@h/?x=https://x")
 	if ok.ExitCode != ExitOK || ok.Report == nil {
 		t.Fatalf("协议相对应解析成功：%+v", ok)
 	}
-	if ok.Report.Password != secret || !strings.Contains(ok.Report.Input, secret) {
-		t.Fatalf("成功结果应保留原文密码：%+v", ok.Report)
+	if ok.Report.Password != "***" || strings.Contains(ok.Report.Input, secret) || strings.Contains(ok.Report.Normalized, secret) {
+		t.Fatal("分解报告泄漏原文密码")
 	}
 	bad := Parse("https://u:" + secret + " value@h/")
 	if bad.ExitCode != ExitInvalidInput || bad.Err == nil {

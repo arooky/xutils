@@ -37,11 +37,15 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Proctree](../schemas/proctree-output.schema.json) | 默认精简进程树与显式完整视图 | `--full` 返回旧版完整字段。`target_truncated` 表示祖先视图中的目标超出深度。诊断区分未请求、不可读、空值与正常值 |
 | [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 以 `ok` 判断策略是否成功。策略失败时即使 `final_exit_code` 为 0，外层也返回非零 |
 | [Timex](../schemas/timex-output.schema.json) | 计时报告 | stdout 仅一份 JSON。`child_output` 标明子进程输出去向，默认 stderr，可丢弃或分文件保存 |
-| [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 查询项数组保留同名参数和顺序。解码结果的 `output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
+| [Urlx](../schemas/urlx-output.schema.json) | 地址解析、编码、解码 | 分解时非空密码遮蔽为 `***`，输入和规范化地址同步处理。查询项保留同名参数和顺序。`output_utf8` 为 false 时，`output_hex` 保存完整解码字节。 |
 | [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | `file` 默认检查存在，`non_empty: true` 表示要求非空普通文件。稳定时间仅用于非单次、非反转的文件观察 |
 | [Watchfile](../schemas/watchfile-output.schema.json) | 每批事件一行 | 检查每批都有布尔字段 `result.overflowed`。合并为 `mixed` 也要保留收到的溢出通知 |
 
 测试逐项验证工具名、实物版本、业务退出码与输出结构，另外构造错误类型、遗漏字段、错用场景和矛盾状态。仅解析 stdout，stderr 保留诊断。每个 Schema 使用自身的定义，验证前拒绝外部引用。字段之间的计数关系、排序、文件变化、流转发和保密要求继续由行为测试验证。Whichx 的独立用例见 [JSON 契约检查](whichx-json-contract.md)。
+
+## 公开前核对敏感字段
+
+运行 `python -B scripts/tests/delivery.Tests.py Delivery.test_public_urlx_password_schema Delivery.test_public_preview_and_source_agree` 核对公开材料。一般敏感属性只能声明字符串类型，不能附带示例或默认值。[Urlx 的结果密码字段](../schemas/urlx-output.schema.json)只能取空字符串或 `***`。改写这条掩码说明时，需同时复核 [公开校验器](../../scripts/delivery.py) 中允许的声明。不要把枚举改成任意字符串，也不要跳过整份 Schema 的检查。
 
 ## 升级前后
 

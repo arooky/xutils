@@ -3,7 +3,10 @@ package output
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/xutils/xutils-go/internal/urlx/core"
 )
@@ -43,7 +46,34 @@ func Colorize(s string, kind Kind, color bool) string {
 
 // WriteProgress 写一行 urlx: 信息到 stderr。
 func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
-	fmt.Fprintln(w, Colorize(line, kind, color))
+	fmt.Fprintln(w, Colorize(DisplayField(line), kind, color))
+}
+
+// DisplayField 只为人类轨转义控制字符，保留中文等可读文本。JSON 交给编码器处理。
+func DisplayField(s string) string {
+	var b strings.Builder
+	start := 0
+	for i, r := range s {
+		if r == utf8.RuneError {
+			if _, size := utf8.DecodeRuneInString(s[i:]); size == 1 {
+				b.WriteString(s[start:i])
+				fmt.Fprintf(&b, "\\x%02x", s[i])
+				start = i + 1
+				continue
+			}
+		}
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || unicode.Is(unicode.Bidi_Control, r) {
+			b.WriteString(s[start:i])
+			quoted := strconv.QuoteRune(r)
+			b.WriteString(quoted[1 : len(quoted)-1])
+			start = i + utf8.RuneLen(r)
+		}
+	}
+	if start == 0 {
+		return s
+	}
+	b.WriteString(s[start:])
+	return b.String()
 }
 
 // FormatResult 人类轨结果块（stdout，同源 ParseReport）。
@@ -52,7 +82,7 @@ func FormatResult(report *core.ParseReport, quiet bool) string {
 		return ""
 	}
 	if quiet {
-		return report.Normalized
+		return report.QuietURL()
 	}
 
 	var b strings.Builder
@@ -70,9 +100,9 @@ func FormatResult(report *core.ParseReport, quiet bool) string {
 		b.WriteString("query:")
 		for _, q := range report.Query {
 			b.WriteString("\n  ")
-			b.WriteString(q.Key)
+			b.WriteString(DisplayField(q.Key))
 			b.WriteString(" = ")
-			b.WriteString(q.Value)
+			b.WriteString(DisplayField(q.Value))
 		}
 	}
 	writeField(&b, "fragment", report.Fragment, false)
@@ -96,12 +126,12 @@ func writeField(b *strings.Builder, name, value string, always bool) {
 	}
 	b.WriteString(name)
 	b.WriteString(": ")
-	b.WriteString(value)
+	b.WriteString(DisplayField(value))
 }
 
 // FormatError 带 urlx: 前缀的错误行。
 func FormatError(msg string) string {
-	return "urlx: " + msg
+	return "urlx: " + DisplayField(msg)
 }
 
 // FormatSummary 详细解析摘要。
