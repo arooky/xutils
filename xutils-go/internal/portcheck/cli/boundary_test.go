@@ -16,8 +16,8 @@ func TestQuietClosedPortExactBytes(t *testing.T) {
 	if exit != 1 {
 		t.Fatalf("exit=%d", exit)
 	}
-	if out != "closed\n" {
-		t.Fatalf("stdout 字节=%q，期望 closed\\n", out)
+	if out != "refused\n" {
+		t.Fatalf("stdout 字节=%q，期望 refused\\n", out)
 	}
 	if errb != "" {
 		t.Fatalf("stderr 字节=%q，期望空", errb)
@@ -67,13 +67,13 @@ func TestJSONRefusedFieldsAndNoProfileLeak(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.OK || env.Tool != "portcheck" || env.Version != "0.4.3" || env.Command != "portcheck" {
+	if env.OK || env.Tool != "portcheck" || env.Version != "0.5.0" || env.Command != "portcheck" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Error == nil || env.Error.Code != "unreachable" {
 		t.Fatalf("error=%+v", env.Error)
 	}
-	if env.Result == nil || env.Result.Reachable || env.Result.Target != "127.0.0.1:1" || env.Result.Port != 1 {
+	if env.Result == nil || env.Result.Reachable || env.Result.Status != "refused" || env.Result.Target != "127.0.0.1:1" || env.Result.Port != 1 {
 		t.Fatalf("result=%+v", env.Result)
 	}
 	want := "connection refused"
@@ -115,7 +115,7 @@ func TestUDPSilenceCLIExit1(t *testing.T) {
 	}
 	line := strings.TrimSuffix(out, "\n")
 	parts := strings.Split(line, "  ")
-	if len(parts) != 4 || parts[0] != pc.LocalAddr().String() || parts[1] != "closed" || parts[3] != "timeout" {
+	if len(parts) != 4 || parts[0] != pc.LocalAddr().String() || parts[1] != "no_reply" || parts[3] != "timeout" {
 		t.Fatalf("stdout=%q", out)
 	}
 	if strings.Contains(out, "open") {

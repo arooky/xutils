@@ -7,10 +7,13 @@ const helpHeader = `portcheck — 检查一次 TCP 或 UDP 端口是否可达
 示例：连接本机服务
   # 先确认自己的 TCP 服务正在监听，把 8080 换成实际端口。
   portcheck 127.0.0.1:8080
-  open 表示本次连接成功，返回 0。没有监听时通常为 closed，返回 1。
+  open 表示 TCP 连接成功，refused 表示收到拒绝。
   端口可达不能证明业务请求成功。
 
 默认建立一次 TCP 连接后立即关闭。加 --udp 会发出一个空数据报。
+UDP 收到应答为 reply，已发送但等到超时为 no_reply，无法据此断定端口关闭。
+resolve_failed 表示解析失败，timeout 表示连接或发送超时，其余失败为 unreachable。
+单目标和清单的状态词一致。脚本用 --json 读 result.status 和 result.reachable。
 等到端口可连请用 waitx tcp。
 IPv6 与端口合写时要加方括号，分开写时用裸地址。端口只接受 1 到 65535 的十进制数字。
 
@@ -26,17 +29,17 @@ IPv6 与端口合写时要加方括号，分开写时用裸地址。端口只接
 `
 
 const helpExamples = `示例：
-  # 以下负例假定本机端口 1 没有监听，请先核实端口状态
+  # 以下负例假定本机端口 1 拒绝 TCP 连接，请先核实端口状态
   portcheck 127.0.0.1:1
-  #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
+  #   127.0.0.1:1  refused  <elapsed>  <reason>                    退出码 1
 
   # 主机与端口分开写
   portcheck 127.0.0.1 1
-  #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
+  #   127.0.0.1:1  refused  <elapsed>  <reason>                    退出码 1
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1
@@ -44,25 +47,25 @@ const helpExamples = `示例：
 
   # 强制 IPv4
   portcheck --ipv4 127.0.0.1:1
-  #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
+  #   127.0.0.1:1  refused  <elapsed>  <reason>                    退出码 1
 
   # 强制 IPv6
   portcheck --ipv6 [::1]:1
-  #   [::1]:1  closed  <elapsed>  <reason>                        退出码 1
+  #   [::1]:1  refused  <elapsed>  <reason>                        退出码 1
 
-  # 一次性 UDP 探测（关闭/无应答端口）
+  # 一次性 UDP 探测，以下假定对方没有回复
   portcheck --udp 127.0.0.1:1
-  #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
+  #   127.0.0.1:1  no_reply  <elapsed>  timeout                    退出码 1
 
   # 从 stdin 批量检查（每行一个目标；-q 每个目标一行；--json 为 JSONL）
   printf '127.0.0.1:1\n[::1]:1\n' | portcheck -q -
-  #   closed
-  #   closed                                                      退出码 1
+  #   refused
+  #   refused                                                      退出码 1
 
   # 混合批量（8080 在监听、1 未监听；两行都写出）
   printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
-  #   127.0.0.1:8080  open    <elapsed>
-  #   127.0.0.1:1     closed  <elapsed>  <reason>                  退出码 1
+  #   127.0.0.1:8080  open            <elapsed>
+  #   127.0.0.1:1     refused         <elapsed>  <reason>                  退出码 1
 
 退出码：
   0 TCP 可连接，或 UDP 收到应答；批量时全部目标都通；输出必须成功写出

@@ -6,7 +6,7 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.5.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
@@ -16,12 +16,12 @@ if ($needPortcheck) {
     Invoke-Case -Name '关闭端口 host:port' -Exe $Portcheck -Expect 1 `
         -CliArgs @('127.0.0.1:1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match 'closed' }
+        -Validate { param($r) $r.StdOut -match 'refused' }
 
     Invoke-Case -Name '关闭端口 host port' -Exe $Portcheck -Expect 1 `
         -CliArgs @('127.0.0.1', '1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match 'closed' }
+        -Validate { param($r) $r.StdOut -match 'refused' }
 
     Invoke-Case -Name '--json 关闭端口' -Exe $Portcheck -Expect 1 `
         -CliArgs @('--json', '127.0.0.1:1') `
@@ -29,19 +29,19 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.4.3' -and
-                $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
+                $o.version -eq '0.5.0' -and
+                $o.result.status -eq 'refused' -and $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 
     Invoke-Case -Name '--ipv4 本机回环关闭端口' -Exe $Portcheck -Expect 1 `
         -CliArgs @('--ipv4', '127.0.0.1:1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match 'closed' }
+        -Validate { param($r) $r.StdOut -match 'refused' }
 
     Invoke-Case -Name '--udp 关闭端口' -Exe $Portcheck -Expect 1 `
         -CliArgs @('--udp', '127.0.0.1:1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match 'closed' }
+        -Validate { param($r) $r.StdOut -match '  (refused|no_reply)  ' }
 
     # v0.4 stdin 批处理：本机监听器（通）+ 先监听再关闭的端口（不通），只用 localhost。
     $pcOpen = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -61,7 +61,7 @@ if ($needPortcheck) {
         Invoke-Case -Name 'stdin 批处理 -q 监听器 + 关闭端口' -Exe $Portcheck -Expect 1 `
             -CliArgs @('-q', '-') -StdIn @($pcOpenAddr, $pcClosedAddr, $pcOpenAddr) `
             -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-            -Validate { param($r) $r.StdOut -ceq "open`nclosed`nopen" }
+            -Validate { param($r) $r.StdOut -ceq "open`nrefused`nopen" }
 
         Invoke-Case -Name 'stdin 批处理 --json JSONL' -Exe $Portcheck -Expect 1 `
             -CliArgs @('--json', '-') -StdIn @($pcOpenAddr, $pcClosedAddr) `
@@ -69,7 +69,8 @@ if ($needPortcheck) {
             -Validate { param($r)
                 $lines = @($r.StdOut -split "`n" | Where-Object { $_ })
                 $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
-                $lines.Count -eq 2 -and $o[0].version -eq '0.4.3' -and $o[0].ok -eq $true -and
+                $lines.Count -eq 2 -and $o[0].version -eq '0.5.0' -and $o[0].ok -eq $true -and
+                    $o[0].result.status -eq 'open' -and $o[1].result.status -eq 'refused' -and
                     $o[1].ok -eq $false -and $o[1].error.code -eq 'unreachable' -and
                     $o[1].result.target -eq $pcClosedAddr
             }
@@ -164,7 +165,7 @@ if ($needPortcheck) {
                     -CliArgs @('--udp', $addr) `
                     -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
                     -Note "桩 $addr" `
-                    -Validate { param($r) $r.StdOut -match 'open' }
+                    -Validate { param($r) $r.StdOut -match '  reply  ' }
             }
         }
         finally {

@@ -3,8 +3,11 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -82,13 +85,13 @@ func TestCheckInjectedDialRefused(t *testing.T) {
 		Target:  Target{Host: "127.0.0.1", Port: 1},
 		Timeout: time.Second,
 		Dial: func(context.Context, string, string) (net.Conn, error) {
-			return nil, errors.New("dial tcp 127.0.0.1:1: connect: connection refused")
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 		},
 	})
 	if out.ExitCode != ExitUnreachable || out.Err == nil || out.Err.Code != CodeUnreachable {
 		t.Fatalf("应不通：%+v", out)
 	}
-	if out.Report.Reachable || out.Report.LastMessage != "connection refused" {
+	if out.Report.Reachable || out.Report.Status != StatusRefused || out.Report.LastMessage != "connection refused" {
 		t.Fatalf("report=%+v", out.Report)
 	}
 }
@@ -154,7 +157,7 @@ func TestShortenNetErr(t *testing.T) {
 	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: wsarecvfrom: An existing connection was forcibly closed by the remote host.")); got != "port unreachable" {
 		t.Fatalf("windows udp reset → %q", got)
 	}
-	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")); got != "connection refused" {
+	if got := shortenNetErr(&net.OpError{Op: "read", Net: "udp", Err: syscall.ECONNREFUSED}); got != "connection refused" {
 		t.Fatalf("unix udp refused → %q", got)
 	}
 }
@@ -217,7 +220,7 @@ func TestCheckUDPInjectedICMP(t *testing.T) {
 			_ = address
 			return udpStubConn{
 				readFn: func([]byte) (int, error) {
-					return 0, errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")
+					return 0, &net.OpError{Op: "read", Net: "udp", Err: syscall.ECONNREFUSED}
 				},
 			}, nil
 		},
@@ -225,7 +228,7 @@ func TestCheckUDPInjectedICMP(t *testing.T) {
 	if out.ExitCode != ExitUnreachable || out.Report.Reachable {
 		t.Fatalf("ICMP 拒绝应 1：%+v", out)
 	}
-	if out.Report.LastMessage != "connection refused" {
+	if out.Report.Status != StatusRefused || out.Report.LastMessage != "connection refused" {
 		t.Fatalf("last_message=%q", out.Report.LastMessage)
 	}
 }
@@ -295,5 +298,45 @@ func TestCheckUDPLocalEcho(t *testing.T) {
 	out = Check(ctx, Options{Target: closed, Timeout: 300 * time.Millisecond, Network: "udp4"})
 	if out.ExitCode != ExitUnreachable || out.Report.Reachable {
 		t.Fatalf("关闭 UDP 端口不应成功：%+v", out)
+	}
+}
+
+func TestProbeStatusByStage(t *testing.T) {
+	wrapped := func(err error) error {
+		return fmt.Errorf("外层错误：%w", &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", err)})
+	}
+	for _, tc := range []struct {
+		name, network              string
+		dialErr, writeErr, readErr error
+		want                       string
+	}{
+		{"TCP接通", "tcp", nil, nil, nil, "open"},
+		{"TCP明确拒绝", "tcp4", wrapped(nativeRefused), nil, nil, "refused"},
+		{"TCP超时", "tcp6", wrapped(nativeTimeout), nil, nil, "timeout"},
+		{"解析服务器拒绝", "tcp", fmt.Errorf("解析：%w", &net.DNSError{Err: "拒绝", UnwrapErr: nativeRefused}), nil, nil, "resolve_failed"},
+		{"解析器超时", "udp", &net.DNSError{Err: "超时", IsTimeout: true}, nil, nil, "resolve_failed"},
+		{"其它失败", "tcp", wrapped(syscall.ENETUNREACH), nil, nil, "unreachable"},
+		{"不能依据消息分类", "tcp", errors.New("connection refused: timeout"), nil, nil, "unreachable"},
+		{"UDP拨号超时", "udp", context.DeadlineExceeded, nil, nil, "timeout"},
+		{"UDP发送超时", "udp4", nil, os.ErrDeadlineExceeded, nil, "timeout"},
+		{"UDP读超时", "udp6", nil, nil, fmt.Errorf("读：%w", timeoutNetErr{}), "no_reply"},
+		{"UDP明确拒绝", "udp4", nil, nil, nativeRefused, "refused"},
+		{"UDP零字节回应", "udp", nil, nil, nil, "reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := Check(context.Background(), Options{Target: Target{Host: "service.test", Port: 80}, Network: tc.network, Dial: func(context.Context, string, string) (net.Conn, error) {
+				if tc.dialErr != nil {
+					return nil, tc.dialErr
+				}
+				return udpStubConn{writeErr: tc.writeErr, readFn: func([]byte) (int, error) { return 0, tc.readErr }}, nil
+			}})
+			ok := tc.want == "open" || tc.want == "reply"
+			if out.Report == nil || out.Report.Status != tc.want || out.Report.Reachable != ok || (out.ExitCode == ExitOK) != ok || (out.Err == nil) != ok {
+				t.Fatalf("期望 %s，得到 %+v，退出码 %d，错误 %v", tc.want, out.Report, out.ExitCode, out.Err)
+			}
+			if !ok && (out.ExitCode != ExitUnreachable || out.Err.Code != CodeUnreachable) {
+				t.Fatalf("错误分类变化：%+v", out)
+			}
+		})
 	}
 }

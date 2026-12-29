@@ -277,7 +277,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "3s", "单次探测墙钟（必须 > 0）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（open 或 closed）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "每个目标只输出一个状态词")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVar(&opts.IPv4, "ipv4", false, "仅使用 IPv4（tcp4 / udp4）拨号")

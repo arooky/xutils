@@ -105,14 +105,14 @@ func TestReleaseRepresentativeTasks(t *testing.T) {
 		for _, c := range []struct {
 			addr, state string
 			want        int
-		}{{s.address, "open", 0}, {closed, "closed", 1}} {
+		}{{s.address, "open", 0}, {closed, "refused", 1}} {
 			out, diag := releaseRun(t, bin, append(append([]string{}, mode...), c.addr), nil, c.want)
 			if diag != "" {
 				t.Fatal(diag)
 			}
 			if containsArg(mode, "--json") {
 				e := releaseEnvelope(t, out)
-				if e.Result == nil || e.Result.Target != c.addr || e.OK != (c.want == 0) || e.Result.Reachable != e.OK {
+				if e.Result == nil || e.Result.Status != c.state || e.Result.Target != c.addr || e.OK != (c.want == 0) || e.Result.Reachable != e.OK {
 					t.Fatal(out)
 				}
 			} else if len(mode) != 0 {
@@ -128,10 +128,10 @@ func TestReleaseRepresentativeTasks(t *testing.T) {
 		if len(lines) != 3 {
 			t.Fatal(out)
 		}
-		for i, state := range []string{"open", "closed", "open"} {
+		for i, state := range []string{"open", "refused", "open"} {
 			if containsArg(mode, "--json") {
 				e := releaseEnvelope(t, lines[i])
-				if e.Result == nil || e.Result.Reachable != (state == "open") {
+				if e.Result == nil || e.Result.Status != state || e.Result.Reachable != (state == "open") {
 					t.Fatal(out)
 				}
 			} else if len(mode) != 0 {
@@ -215,7 +215,7 @@ func TestReleaseSuccessHelpExamples(t *testing.T) {
 	input = strings.NewReplacer("127.0.0.1:8080", s.address, "127.0.0.1:1", closed, "\\n", "\n").Replace(input)
 	out, diag = releaseRun(t, bin, strings.Fields(parts[1])[1:], []byte(input), 1)
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if diag != "" || len(lines) != 2 || !strings.HasPrefix(lines[0], s.address) || !strings.Contains(lines[0], "  open ") || !strings.HasPrefix(lines[1], closed) || !strings.Contains(lines[1], "  closed ") {
+	if diag != "" || len(lines) != 2 || !strings.HasPrefix(lines[0], s.address) || !strings.Contains(lines[0], "  open ") || !strings.HasPrefix(lines[1], closed) || !strings.Contains(lines[1], "  refused ") {
 		t.Fatal(out, diag)
 	}
 	s.expect(t, 2)

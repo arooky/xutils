@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,7 +31,7 @@ func (fakeConn) SetDeadline(time.Time) error      { return nil }
 func (fakeConn) SetReadDeadline(time.Time) error  { return nil }
 func (fakeConn) SetWriteDeadline(time.Time) error { return nil }
 
-var errRefused = &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}
+var errRefused = &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
 
 // dialRecorder 记录每次拨号；open 集合内的地址返回连接，其余拒绝。
 type dialRecorder struct {
@@ -108,10 +109,10 @@ func TestBatchGoldenHuman(t *testing.T) {
 	rec, d := goldenDeps()
 	out, errb, exit := runWith(strings.NewReader(goldenInput), d, "--no-color", "-")
 	want := "" +
-		"127.0.0.1:8080   open    1.2ms\n" +
-		"[::1]:1          closed  1.2ms  connection refused\n" +
-		"localhost:65535  closed  1.2ms  connection refused\n" +
-		"127.0.0.1:8080   open    1.2ms\n"
+		"127.0.0.1:8080   open            1.2ms\n" +
+		"[::1]:1          refused         1.2ms  connection refused\n" +
+		"localhost:65535  refused         1.2ms  connection refused\n" +
+		"127.0.0.1:8080   open            1.2ms\n"
 	if out != want {
 		t.Fatalf("人类轨字节不符：\n得到 %q\n期望 %q", out, want)
 	}
@@ -126,7 +127,7 @@ func TestBatchGoldenHuman(t *testing.T) {
 func TestBatchGoldenQuiet(t *testing.T) {
 	_, d := goldenDeps()
 	out, errb, exit := runWith(strings.NewReader(goldenInput), d, "-q", "-")
-	if out != "open\nclosed\nclosed\nopen\n" || errb != "" || exit != core.ExitUnreachable {
+	if out != "open\nrefused\nrefused\nopen\n" || errb != "" || exit != core.ExitUnreachable {
 		t.Fatalf("out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -134,10 +135,10 @@ func TestBatchGoldenQuiet(t *testing.T) {
 func TestBatchGoldenJSONL(t *testing.T) {
 	_, d := goldenDeps()
 	out, errb, exit := runWith(strings.NewReader(goldenInput), d, "--json", "-q", "-")
-	open := `{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
+	open := `{"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"status":"open","elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
 	want := open +
-		`{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 closed (connection refused)"}}` + "\n" +
-		`{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 closed (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"status":"refused","elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 refused (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"status":"refused","elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 refused (connection refused)"}}` + "\n" +
 		open
 	if out != want {
 		t.Fatalf("JSONL 字节不符：\n得到 %s\n期望 %s", out, want)
@@ -300,7 +301,7 @@ func TestBatchTimeoutPerTarget(t *testing.T) {
 		return fakeConn{}, nil, true
 	}
 	out, _, exit := runWith(strings.NewReader("slow.test:1\nfast.test:2\n"), deps{dial: rec.dial}, "--timeout", "300ms", "-q", "-")
-	if exit != core.ExitUnreachable || out != "closed\nopen\n" {
+	if exit != core.ExitUnreachable || out != "timeout\nopen\n" {
 		t.Fatalf("exit=%d out=%q", exit, out)
 	}
 	if len(remaining) != 2 || remaining[1] < timeout/2 {
@@ -317,7 +318,7 @@ func TestSingleTargetCancelRefusalKeepsStderrOrder(t *testing.T) {
 		return nil, errRefused, true
 	}
 	out, stderr, exit := runWith(nil, deps{dial: rec.dial, now: stepClock(), signals: signals}, "--udp", "-vv", "--no-color", "a.test:1")
-	if exit != core.ExitUnreachable || out != "a.test:1  closed  1.2ms  connection refused\n" {
+	if exit != core.ExitUnreachable || out != "a.test:1  refused  1.2ms  connection refused\n" {
 		t.Fatalf("exit=%d stdout=%q", exit, out)
 	}
 	want := "portcheck: dial udp a.test:1\nportcheck: interrupted\nportcheck: connection refused elapsed_ms=1.200\n"
@@ -356,7 +357,7 @@ func assertBatchCancel(t *testing.T, sig os.Signal, want int, succeed bool) {
 	if rec.count() != 2 {
 		t.Fatalf("取消后不得再探测，拨号 %d 次：%v", rec.count(), rec.calls)
 	}
-	if out.String() != "a.test:1  open    1.2ms\n" {
+	if out.String() != "a.test:1  open            1.2ms\n" {
 		t.Fatalf("已写出的行应保留且只有第一行：%q", out.String())
 	}
 	if errb.String() != "portcheck: interrupted\n" {
@@ -529,7 +530,7 @@ func TestBatchLocalListenerMixed(t *testing.T) {
 	if len(closed) > width {
 		width = len(closed)
 	}
-	for i, wantState := range []string{"open", "closed", "open"} {
+	for i, wantState := range []string{"open", "refused", "open"} {
 		target := []string{open, closed, open}[i]
 		prefix := target + strings.Repeat(" ", width-len(target)) + "  " + wantState
 		if !strings.HasPrefix(lines[i], prefix) {
@@ -565,7 +566,7 @@ func TestBatchIPv6Brackets(t *testing.T) {
 func TestBatchUDPStub(t *testing.T) {
 	addr := udptest.Start(t)
 	out, _, exit := runCLIStdin(addr+"\n"+addr+"\n", "--udp", "-q", "-")
-	if exit != core.ExitOK || out != "open\nopen\n" {
+	if exit != core.ExitOK || out != "reply\nreply\n" {
 		t.Fatalf("UDP 桩应全通：exit=%d out=%q", exit, out)
 	}
 
@@ -586,7 +587,7 @@ func TestBatchUDPStub(t *testing.T) {
 	if json.Unmarshal([]byte(lines[0]), &first) != nil || json.Unmarshal([]byte(lines[1]), &second) != nil {
 		t.Fatalf("JSONL 解析失败：%q", out)
 	}
-	if !first.OK || first.Result.LastMessage != "replied" || second.OK || second.Result.LastMessage != "timeout" {
+	if !first.OK || first.Result.Status != "reply" || first.Result.LastMessage != "replied" || second.OK || second.Result.Status != "no_reply" || second.Result.LastMessage != "timeout" {
 		t.Fatalf("first=%+v second=%+v", first.Result, second.Result)
 	}
 }

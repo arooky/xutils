@@ -33,7 +33,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Linex](../schemas/linex-output.schema.json) | 行统计 | 分块统计 Unicode 标量、文本量度和长行。清单格式错误要整体拒绝 |
 | [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
 | [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按 `command` 区分，物理解析核对末段链接状态，批量另核对顺序 |
-| [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | 本机回环验证可达状态和重复项。坏行在探测前整体拒绝 |
+| [Portcheck](../schemas/portcheck-output.schema.json) | 单目标与批量探测 | `result.status` 说明本次结果，`reachable` 仅在 TCP 连通或 UDP 收到应答时为真。坏行在探测前整体拒绝 |
 | [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
 | [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 以 `ok` 判断策略是否成功。策略失败时即使 `final_exit_code` 为 0，外层也返回非零 |
 | [Timex](../schemas/timex-output.schema.json) | 计时报告 | stdout 仅一份 JSON。`child_output` 标明子进程输出去向，默认 stderr，可丢弃或分文件保存 |

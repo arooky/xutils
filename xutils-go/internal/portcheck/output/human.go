@@ -53,10 +53,7 @@ func FormatResult(report *core.CheckReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
-	state := "closed"
-	if report.Reachable {
-		state = "open"
-	}
+	state := report.Status
 	if quiet {
 		return state
 	}
@@ -78,15 +75,12 @@ func TargetWidth(targets []core.Target) int {
 	return w
 }
 
-// FormatBatchResult 批处理人类轨一行：target 列左对齐到 width，state 列宽 6；行尾无多余空白。
+// FormatBatchResult 批处理人类轨一行：target 列左对齐到 width，state 列宽取最长状态名；行尾无多余空白。
 func FormatBatchResult(report *core.CheckReport, width int, quiet bool) string {
 	if report == nil {
 		return ""
 	}
-	state := "closed"
-	if report.Reachable {
-		state = "open"
-	}
+	state := report.Status
 	if quiet {
 		return state
 	}
@@ -95,7 +89,7 @@ func FormatBatchResult(report *core.CheckReport, width int, quiet bool) string {
 		pad = 0
 	}
 	elapsed := time.Duration(report.ElapsedMs * float64(time.Millisecond)).Round(100 * time.Microsecond)
-	line := fmt.Sprintf("%s%s  %-6s  %s", report.Target, strings.Repeat(" ", pad), state, elapsed)
+	line := fmt.Sprintf("%s%s  %-*s  %s", report.Target, strings.Repeat(" ", pad), len(core.StatusResolveFailed), state, elapsed)
 	if !report.Reachable {
 		line += "  " + report.LastMessage
 	}

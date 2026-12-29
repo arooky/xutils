@@ -55,7 +55,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "portcheck 0.4.3" {
+	if got := strings.TrimSpace(out.String()); got != "portcheck 0.5.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -74,7 +74,7 @@ func TestExec_ClosedPort(t *testing.T) {
 	if !ok || ex.ExitCode() != 1 {
 		t.Fatalf("期望退出码 1，得到 %v out=%q err=%q", err, out.String(), errb.String())
 	}
-	if !strings.Contains(out.String(), "closed") {
+	if !strings.Contains(out.String(), "refused") {
 		t.Errorf("stdout=%q", out.String())
 	}
 }
@@ -103,7 +103,7 @@ func TestExec_StdinBatchLocalhost(t *testing.T) {
 	if !ok || ex.ExitCode() != 1 {
 		t.Fatalf("混合批处理应 1：%v out=%q err=%q", err, out.String(), errb.String())
 	}
-	if got := strings.ReplaceAll(out.String(), "\r\n", "\n"); got != "open\nclosed\n" {
+	if got := strings.ReplaceAll(out.String(), "\r\n", "\n"); got != "open\nrefused\n" {
 		t.Fatalf("stdout=%q", out.String())
 	}
 }
@@ -167,7 +167,7 @@ func TestExec_UDPEcho(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("本机 UDP 应答桩应 0：%v out=%q err=%q", err, out.String(), errb.String())
 	}
-	if !strings.Contains(out.String(), "open") {
+	if !strings.Contains(out.String(), "reply") {
 		t.Errorf("stdout=%q", out.String())
 	}
 }

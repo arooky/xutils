@@ -14,6 +14,7 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 | 如果你的脚本会… | 需要核对的变化 |
 | --- | --- |
 | 使用 TCP 监听者的进程号 | [ownx 0.13.0](#ownx) 的 `-q` 去重并略过未确认项。读取 `listeners[].pid` 时先检查 `null`。 |
+| 解析端口探测结果 | [portcheck 0.5.0](#portcheck) 将 `open` 和 `closed` 细分为具体状态。判断成功请读取 `result.reachable`。 |
 | 根据重试结果执行下一步 | [retryx 0.5.0](#retryx) 末次子进程返回 0，但命中 `--fail-on-exit 0` 或因 stderr 匹配耗尽重试时，retryx 返回 1。 |
 | 解析计时报告 | [timex 0.8.0](#timex) 被测命令前必须写 `--`。 |
 | 等待文件删除 | [waitx 0.12.0](#waitx) `--invert file` 只在路径不存在时满足。 |
@@ -345,10 +346,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## portcheck
 
-- **[0.4.3](docs/tools/portcheck.md#v043-输入预检和管道中断)** 批量连接前先检查目标清单。格式错误会报告首个坏行并返回 3。单行超过 1 MiB、总输入超过 16 MiB 或非空行超过 65,536 行时返回 1。以上情况均不会发起连接。等待管道输入时可以中断。
+- **[0.5.0](docs/tools/portcheck.md#v050-探测结果与脚本迁移)** TCP 连通为 `open`，UDP 收到应答为 `reply`。失败时区分拒绝、解析失败、超时、UDP 未获应答与其他不可达情况。文本、`-q` 和 `result.status` 显示同一种结果，退出码规则不变。
 
 <details>
-<summary>portcheck 的较早版本（2 条）</summary>
+<summary>portcheck 的较早版本（3 条）</summary>
+
+- **[0.4.3](docs/tools/portcheck.md#v043-输入预检和管道中断)** 批量连接前先检查目标清单。格式错误会报告首个坏行并返回 3。单行超过 1 MiB、总输入超过 16 MiB 或非空行超过 65,536 行时返回 1。以上情况均不会发起连接。等待管道输入时可以中断。
 
 - **0.4.2** 首例演示检查自己的监听服务。运行前要确认本机端口，连接失败也可能是服务未就绪。
 - **0.4.1** 单目标结果、帮助、版本或诊断首次写入失败或写入不完整时停止。原成功状态改为 1，已有非零状态、批量预检和 Unix SIGPIPE 不变。补充可连接的帮助示例。只探测指定目标，不扫描网段。UDP 无应答不算成功。

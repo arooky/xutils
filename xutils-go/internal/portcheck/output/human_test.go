@@ -9,20 +9,20 @@ import (
 
 func TestFormatResult(t *testing.T) {
 	t.Parallel()
-	open := &core.CheckReport{Target: "127.0.0.1:80", Reachable: true, ElapsedMs: 1.2, LastMessage: "connected"}
+	open := &core.CheckReport{Target: "127.0.0.1:80", Reachable: true, Status: core.StatusOpen, ElapsedMs: 1.2, LastMessage: "connected"}
 	if got := FormatResult(open, false); !strings.HasPrefix(got, "127.0.0.1:80  open  ") {
 		t.Fatalf("open=%q", got)
 	}
 	if got := FormatResult(open, true); got != "open" {
 		t.Fatalf("quiet open=%q", got)
 	}
-	closed := &core.CheckReport{Target: "127.0.0.1:1", Reachable: false, ElapsedMs: 5, LastMessage: "connection refused"}
-	got := FormatResult(closed, false)
-	if !strings.Contains(got, "closed") || !strings.Contains(got, "connection refused") {
-		t.Fatalf("closed=%q", got)
+	refused := &core.CheckReport{Target: "127.0.0.1:1", Reachable: false, Status: core.StatusRefused, ElapsedMs: 5, LastMessage: "connection refused"}
+	got := FormatResult(refused, false)
+	if !strings.Contains(got, "refused") || !strings.Contains(got, "connection refused") {
+		t.Fatalf("refused=%q", got)
 	}
-	if got := FormatResult(closed, true); got != "closed" {
-		t.Fatalf("quiet closed=%q", got)
+	if got := FormatResult(refused, true); got != "refused" {
+		t.Fatalf("quiet refused=%q", got)
 	}
 }
 
@@ -33,15 +33,15 @@ func TestFormatBatchResult(t *testing.T) {
 	if w != len("127.0.0.1:80") {
 		t.Fatalf("width=%d", w)
 	}
-	open := &core.CheckReport{Target: "[::1]:1", Reachable: true, ElapsedMs: 1.23}
-	if got := FormatBatchResult(open, w, false); got != "[::1]:1       open    1.2ms" {
+	open := &core.CheckReport{Target: "[::1]:1", Reachable: true, Status: core.StatusOpen, ElapsedMs: 1.23}
+	if got := FormatBatchResult(open, w, false); got != "[::1]:1       open            1.2ms" {
 		t.Fatalf("open=%q", got)
 	}
-	closed := &core.CheckReport{Target: "例子.测试:443", ElapsedMs: 2, LastMessage: "timeout"}
-	if got := FormatBatchResult(closed, w, false); got != "例子.测试:443     closed  2ms  timeout" {
-		t.Fatalf("closed=%q（按码点补齐）", got)
+	timedOut := &core.CheckReport{Target: "例子.测试:443", ElapsedMs: 2, Status: core.StatusTimeout, LastMessage: "timeout"}
+	if got := FormatBatchResult(timedOut, w, false); got != "例子.测试:443     timeout         2ms  timeout" {
+		t.Fatalf("timedOut=%q（按码点补齐）", got)
 	}
-	if got := FormatBatchResult(closed, w, true); got != "closed" {
+	if got := FormatBatchResult(timedOut, w, true); got != "timeout" {
 		t.Fatalf("quiet=%q", got)
 	}
 	if FormatBatchResult(nil, w, false) != "" {

@@ -201,7 +201,11 @@ func TestReleaseNetworkMatrix(t *testing.T) {
 						}
 						out, errb := releaseRun(t, bin, args, nil, 0)
 						e := releaseEnvelope(t, out)
-						if !e.OK || e.Result == nil || !e.Result.Reachable || e.Error != nil || e.Result.Target != s.address || !strings.Contains(out, "\n  ") || errb != "" {
+						wantStatus := "open"
+						if proto == "udp" {
+							wantStatus = "reply"
+						}
+						if !e.OK || e.Result == nil || e.Result.Status != wantStatus || !e.Result.Reachable || e.Error != nil || e.Result.Target != s.address || !strings.Contains(out, "\n  ") || errb != "" {
 							t.Fatalf("envelope=%+v stderr=%q", e, errb)
 						}
 						s.expect(t, 1)
@@ -221,7 +225,7 @@ func TestReleaseNetworkMatrix(t *testing.T) {
 func TestReleaseHelpExamples(t *testing.T) {
 	bin := buildPortcheck(t)
 	out, _ := releaseRun(t, bin, []string{"--version"}, nil, 0)
-	if out != "portcheck 0.4.3\n" {
+	if out != "portcheck 0.5.0\n" {
 		t.Fatal(out)
 	}
 	out, _ = releaseRun(t, bin, []string{"--help"}, nil, 0)
@@ -235,7 +239,7 @@ func TestReleaseHelpExamples(t *testing.T) {
 				input = []byte("127.0.0.1:1\n[::1]:1\n")
 			}
 			out, _ := releaseRun(t, bin, args, input, 1)
-			if i == 7 && out != "closed\nclosed\n" {
+			if i == 7 && out != "refused\nrefused\n" {
 				t.Fatal(out)
 			}
 			if i == 2 {
@@ -354,7 +358,7 @@ func TestReleaseBatchAndStreams(t *testing.T) {
 			if e.Result == nil || e.Result.TimeoutMs != 180 || e.OK != (i == 2) {
 				t.Fatal(line)
 			}
-			if i < 2 && (e.Result.LastMessage != "timeout" || e.Result.ElapsedMs < 130) {
+			if i < 2 && (e.Result.Status != "no_reply" || e.Result.LastMessage != "timeout" || e.Result.ElapsedMs < 130) {
 				t.Fatal(line)
 			}
 		}

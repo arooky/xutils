@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:portcheck:output:0.4.3",
-  "title": "portcheck 0.4.3 单目标连通性",
+  "$id": "urn:xutils:portcheck:output:0.5.0",
+  "title": "portcheck 0.5.0 单目标连通性",
   "description": "单目标和清单预检错误各输出一个对象。预检通过后每个目标输出一行 JSON，按输入顺序保留重复项。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "portcheck"},
-    "version": {"const": "0.4.3"},
+    "version": {"const": "0.5.0"},
     "command": {"enum": ["portcheck"]},
     "ok": {"type": "boolean"},
     "result": {},
@@ -19,7 +19,7 @@
     "required": ["ok", "result", "error"],
     "properties": {
       "ok": {"const": true},
-      "result": {"$ref": "#/$defs/result", "properties": {"reachable": {"const": true}}},
+      "result": {"$ref": "#/$defs/result", "properties": {"reachable": {"const": true}, "status": {"enum": ["open", "reply"]}}},
       "error": {"type": "null"}
     }
   },
@@ -31,7 +31,7 @@
       "error": {"$ref": "#/$defs/error"}
     },
     "if": {"properties": {"error": {"properties": {"code": {"const": "unreachable"}}}}},
-    "then": {"properties": {"result": {"$ref": "#/$defs/result", "properties": {"reachable": {"const": false}}}}},
+    "then": {"properties": {"result": {"$ref": "#/$defs/result", "properties": {"reachable": {"const": false}, "status": {"enum": ["refused", "resolve_failed", "timeout", "no_reply", "unreachable"]}}}}},
     "else": {"properties": {"result": {"type": "null"}}}
   },
   "$defs": {
@@ -42,12 +42,13 @@
     },
     "result": {
       "type": "object",
-      "required": ["host", "port", "target", "reachable", "elapsed_ms", "timeout_ms", "last_message"],
+      "required": ["host", "port", "target", "reachable", "status", "elapsed_ms", "timeout_ms", "last_message"],
       "properties": {
         "host": {"type": "string", "minLength": 1},
         "port": {"type": "integer", "minimum": 1, "maximum": 65535},
         "target": {"type": "string", "minLength": 1},
         "reachable": {"type": "boolean"},
+        "status": {"type": "string"},
         "elapsed_ms": {"type": "number", "minimum": 0},
         "timeout_ms": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
         "last_message": {"type": "string"}

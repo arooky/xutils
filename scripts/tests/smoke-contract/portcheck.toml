@@ -1,3 +1,58 @@
 old = '0.4.1'
-version = "0.4.3"
+version = "0.5.0"
 occurrences = 3
+
+[[edit]]
+at = 19
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'refused' }
+'''
+
+[[edit]]
+at = 24
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'refused' }
+'''
+
+[[edit]]
+at = 33
+remove = 1
+text = '''
+                $o.result.status -eq 'refused' -and $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
+'''
+
+[[edit]]
+at = 39
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'refused' }
+'''
+
+[[edit]]
+at = 44
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match '  (refused|no_reply)  ' }
+'''
+
+[[edit]]
+at = 64
+remove = 1
+text = '''
+            -Validate { param($r) $r.StdOut -ceq "open`nrefused`nopen" }
+'''
+
+[[edit]]
+at = 73
+text = '''
+                    $o[0].result.status -eq 'open' -and $o[1].result.status -eq 'refused' -and
+'''
+
+[[edit]]
+at = 167
+remove = 1
+text = '''
+                    -Validate { param($r) $r.StdOut -match '  reply  ' }
+'''

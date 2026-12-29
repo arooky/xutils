@@ -1083,12 +1083,25 @@ def contract(tool, executable, schemas, cwd):
             malformed(run("--json", address), "port", 65536)
             batch = run("--json", "-", text=f"{address}\r\n{address}\n", lines=2)
             check(batch["result"]["target"] == address and batch["result"]["reachable"], "同一目标保留重复记录")
+            check(batch["result"]["status"] == "open", "TCP 连通应为 open")
+            malformed(batch, "status", "timeout")
+            missing = deepcopy(batch)
+            del missing["result"]["status"]
+            reject(missing)
             malformed(batch, "reachable", 1)
             for args, data in [(("bad host:80",), ""), (("bad host", "80"), ""),
                                (("-",), f"{address}\nbad host:80\n")]:
                 invalid = run("--json", *args, text=data, code=3)
                 check(invalid["error"]["code"] == "invalid_input" and invalid["result"] is None,
                       "坏行只能给出预检失败，不能包含已探测结果")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:
+            silent.bind(("127.0.0.1", 0))
+            address = "127.0.0.1:" + str(silent.getsockname()[1])
+            failure = run("--json", "--udp", "--timeout", "250ms", address, code=1)
+            check(failure["result"]["status"] == "no_reply" and not failure["result"]["reachable"],
+                  "空报文发送后未收到应答")
+            malformed(failure, "status", "reply")
+            malformed(failure, "status", "closed")
     elif tool == "proctree":
         args = ("--pid", str(os.getpid()), "--json")
         malformed(run(*args), "process_count", -1)

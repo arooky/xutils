@@ -1,16 +1,18 @@
 # portcheck — 一次性 TCP/UDP 可连接性检查
 
-> 状态：v0.4.3 输入预检和管道中断 · 技术栈：Go · 版本目标：0.4.3
+> 状态：v0.5.0 分辨探测结果 · 技术栈：Go · 版本目标：0.5.0
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.5.0 探测结果与脚本迁移
+
+普通文本第二列、`-q` 和 JSON / JSONL 的 `result.status` 描述同一结果。旧脚本若用 `open` 判断全部成功或用 `closed` 判断全部失败，请改读 `result.reachable`。TCP 连通仍为 `open`，UDP 收到应答改为 `reply`。失败细分见 §2.3。保留退出码、`error.code` 和 `last_message` 字段，错误说明随平台和探测结果变化。
 
 <details>
 <summary>早期方案和版本沿革</summary>
 
 > 分期依据：v0.3.1 已发布（TCP / `--udp` / `--ipv4` / `--ipv6`）。v0.4 只做 **stdin 批处理**：唯一位置参数 `-` 时逐行读取用户显式写出的 `host:port`，串行探测。不传 `-` 时输出字节与 v0.3.1 相同（只升版本号）。禁止做端口范围、CIDR、默认端口表、banner、`--watch`、占用查询（ownx）、并发。不是扫描器。不改 dnsx / waitx。
 > v0.4.1 是兼容补丁：只收束 stdout / stderr 写失败的处理（§2.6），并补两条有成功结果的帮助示例；不新增 flag、result 字段或命令面。
-
-</details>
 
 ## v0.4.3 输入预检和管道中断
 
@@ -19,6 +21,8 @@
 ## v0.4.2 日常使用
 
 根帮助首例为 `portcheck 127.0.0.1:8080`。先确认自己的 TCP 服务已在本机监听，把 8080 换成实际端口。连接成功仅说明该端口此刻可达。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
+
+</details>
 
 ## 1. 一句话定位
 
@@ -44,6 +48,8 @@ portcheck 对用户**明确指定**的主机与端口做**一次性**可连接�
 脚本里「现在通不通」用 portcheck；「等到通了再继续」用 `waitx tcp host:port`。
 
 ### 1.2 对标与取舍
+
+按 CLI 规范 §10.1 对照 Go 1.27.5 标准库源码。排查本机服务时，`portcheck 127.0.0.1:8080` 默认输出目标、状态和耗时，失败追加简短说明。[DialContext](https://github.com/golang/go/blob/go1.27.5/src/net/dial.go#L511) 对 TCP 可以确认连接已建立，对 UDP 仅建立本地套接字关联。故 UDP 需另做一次写和一次读。按 [OpError 与 DNSError](https://github.com/golang/go/blob/go1.27.5/src/net/net.go#L539) 解包后分类，保留解析阶段和超时信息。只观察这一次操作，不推断端口是否一直关闭。
 
 | 工具 | 核心能力 | portcheck 采纳 | portcheck 不采纳 |
 |------|----------|----------------|------------------|
@@ -89,7 +95,7 @@ portcheck [选项] -
 | v0.3（已发布） | `--udp`：发一次空 UDP 数据报；可与 `--ipv4` / `--ipv6` 组合；缺省仍 TCP | 已实现、合入 master 并以 `portcheck-v0.3.0` 打标签发布；不传 `--udp` 时与 v0.2 拨号行为兼容（当时 envelope `version` 为 `0.3.0`，不新增 result 字段） |
 | v0.3.1（已发布） | 无新 flag、无新 result 字段。取消时关闭 UDP 连接并按信号区分退出码；与取消交错的明确 UDP 拒绝仍为退出码 1 | 补丁；已合入 master 并以 `portcheck-v0.3.1` 打标签发布 |
 | v0.4.0（已发布） | stdin 批处理：唯一位置参数 `-`，逐行读取显式 `host:port` / `[ipv6]:port`，串行探测；人类轨每目标一行列对齐、`-q` 每目标一行、`--json` 为 JSONL；新增 `error.code=io_error`（退出码 1） | 不新增 flag、不新增 result 字段；当时 envelope `version` 为 `0.4.0`；已合入 master 并以 `portcheck-v0.4.0` 打标签发布 |
-| **v0.4.1（本版）** | 无新 flag、无新 result 字段。单目标、`--help`、`-V`、用法 / 输入错误与 `-v` 诊断的输出写失败不再被忽略（§2.6）；批处理补上「短写且无错误」；`--help` 增加两条有成功结果的示例 | 补丁；输出流健康时 stdout / stderr 字节与退出码同 v0.4.0（只升版本号、帮助多两条示例）；envelope `version` 为 `0.4.1` |
+| v0.4.1 | 无新 flag、无新 result 字段。单目标、`--help`、`-V`、用法 / 输入错误与 `-v` 诊断的输出写失败不再被忽略（§2.6）；批处理补上「短写且无错误」；`--help` 增加两条有成功结果的示例 | 补丁；输出流健康时 stdout / stderr 字节与退出码同 v0.4.0（只升版本号、帮助多两条示例）；envelope `version` 为 `0.4.1` |
 | 之后 | 无既定计划 | 扫描器类能力（端口范围、CIDR、默认端口表、banner）、`--watch`、占用查询、并发批处理均为 §6 非目标，不是待办 |
 
 v0.3 兼容说明：不传 `--udp` 时仍走 TCP（缺省 DualStack `tcp`；`--ipv4`/`--ipv6` 同 v0.2）。人类轨与 JSON `result` 字段集合与 v0.2 相同。后续扩展**不得**把本工具做成扫描器或占用查询器。
@@ -105,14 +111,14 @@ v0.4.1 兼容说明：输出流健康时，命令面、校验顺序、探测结�
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `CheckReport`；批处理时为 JSONL（§2.5） |
-| `-q, --quiet` | 只输出结果本身：stdout 仅 `open` 或 `closed`（批处理时每个目标一行）；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
+| `-q, --quiet` | 只输出结果本身：stdout 仅输出 §2.3 的状态词（批处理时每个目标一行）；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出拨号摘要（含 `tcp` / `tcp4` / `tcp6` / `udp` / `udp4` / `udp6`）；`-vv` 追加错误原文 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--ipv4` | 仅 IPv4 拨号（§2.2.1） |
 | `--ipv6` | 仅 IPv6 拨号（§2.2.1） |
 | `--udp` | 一次性 UDP 探测（§2.2.2）。无短 flag（不实现 `-u`）。不提供 `--tcp`：TCP 是缺省 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `portcheck 0.4.3` |
+| `-V, --version` | 版本，输出 `portcheck 0.5.0` |
 
 **不提供 `--dry-run`**：portcheck 默认不修改系统状态，探测是只读 connect / 一次 UDP 数据报；`--dry-run` 无意义、不实现。
 
@@ -145,14 +151,26 @@ Duration 格式与 waitx / retryx 相同：Go `time.ParseDuration`（`500ms`、`
 对规范化目标发**一次** UDP 数据报，再读一次应答。只发一次，不重试，不解析应答内容（不是 banner）。
 
 - **载荷（契约写死）**：长度为 **0** 的空数据报（无应用数据）。Windows 本机已核实 `Write([]byte{})` 与 0 长度应答均可。不得改发应用协议探测包。
-- **通**：收到任意 UDP 应答（含 0 长度）→ `reachable=true`，`last_message=replied`，退出码 **0**（人类轨 `open`）。
-- **明确拒绝**：ICMP 不可达 / 端口拒绝（Unix 常见 `connection refused`；Windows 常见 reset / forcibly closed）→ `reachable=false`，退出码 **1**（人类轨 `closed`）。
-- **超时**：读截止到期且无应答 → `reachable=false`，**`last_message=timeout`**，退出码 **1**。nmap 式 `open|filtered` 一律为「否」，**不得把超时当成功**。
+- **通**：收到任意 UDP 应答（含 0 长度）→ `reachable=true`，`last_message=replied`，退出码 **0**（状态 `reply`）。
+- **明确拒绝**：收到端口拒绝（Unix 常见 `connection refused`；Windows 常见 reset / forcibly closed）→ `reachable=false`，退出码 **1**（状态 `refused`）。
+- **超时**：读截止到期且无应答 → `status=no_reply`，`reachable=false`，**`last_message=timeout`**，退出码 **1**。nmap 式 `open|filtered` 一律为「否」，**不得把超时当成功**。
 - **取消**：探测尚未结束时 context 被取消（SIGINT/SIGTERM）必须立刻关闭套接字并返回，不得继续阻塞到原先的读截止。取消不是单次探测超时：退出码按信号为 **130 / 143**，不是 1，也不是 124。本端 Close / `SetDeadline` 造成的错误才按取消或超时归因；Read/Write 已经返回的明确拒绝（如 `connection refused`）仍是退出码 **1**，不得改写成 `interrupted` 或 `timeout`。
 - 可与 `--ipv4` / `--ipv6` 组合：`udp` / `udp4` / `udp6`。
 - `--udp` 是布尔 flag；不接受取值。不提供 `--tcp`。`--udp` 与 TCP **不是**两个位置参数。
 
 ### 2.3 探测规则
+
+| status | 观察结果 | reachable |
+|---|---|---|
+| `open` | TCP 连接成功 | true |
+| `reply` | UDP 收到应答，允许零字节 | true |
+| `resolve_failed` | 解析器返回 `net.DNSError`，包括明确的解析超时或解析服务拒绝 | false |
+| `refused` | 套接字明确报告连接拒绝，含 Windows UDP 发出后的读重置 | false |
+| `timeout` | 拨号或 UDP 发送超时 | false |
+| `no_reply` | UDP 发送成功，随后读超时 | false |
+| `unreachable` | 其他失败，例如无路由或地址族不匹配 | false |
+
+先检查取消，再区分解析错误、系统错误码和超时。Go 错误链中的 `ECONNREFUSED` 或 Windows `WSAECONNREFUSED` 表示拒绝。`WSAECONNRESET` 仅在 UDP 读阶段按端口拒绝处理。普通重置、无法识别的错误都不据消息文本判断原因。`last_message` 仅用于显示。
 
 TCP（缺省，不传 `--udp`）：
 
@@ -169,13 +187,13 @@ UDP（`--udp`）：见 §2.2.2。DNS 失败、无路由、强制族下无合适�
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-以下示例真实可运行。契约是命令行、输出结构与退出码。端口 **1**（TCPMUX）在本机通常未监听，示例 1–8 用它演示「不通」的输出形状；它不是确定性夹具，v0.4.1 起新增的行为断言一律用测试自己起的监听器（通）与「先监听再关闭」的端口（不通）。示例 9、10 写的是用户自己的监听端口 `8080`：测试取帮助里的原命令行，把 `8080` 换成本机受控监听端口、把 `127.0.0.1:1` 换成刚关闭的端口后实跑并断言结果。UDP「通」路径由自建应答桩覆盖，不把公网当门禁。
+以下示例假定本机 TCP 端口 1 明确拒绝连接，UDP 端口 1 未应答。契约是命令行、输出结构与退出码。端口 **1**（TCPMUX）在本机通常未监听，示例 1–8 用它演示「不通」的输出形状；它不是确定性夹具，v0.4.1 起新增的行为断言一律用测试自己起的监听器（通）与「先监听再关闭」的端口（不通）。示例 9、10 写的是用户自己的监听端口 `8080`：测试取帮助里的原命令行，把 `8080` 换成本机受控监听端口、把 `127.0.0.1:1` 换成刚关闭的端口后实跑并断言结果。UDP「通」路径由自建应答桩覆盖，不把公网当门禁。
 
 示例 1 — 一次检查关闭端口（`host:port`）：
 
 ```bash
 portcheck 127.0.0.1:1
-# → stdout: 127.0.0.1:1  closed  <elapsed>  <reason>
+# → stdout: 127.0.0.1:1  refused  <elapsed>  <reason>
 # → 退出码: 1
 ```
 
@@ -183,7 +201,7 @@ portcheck 127.0.0.1:1
 
 ```bash
 portcheck 127.0.0.1 1
-# → stdout: 127.0.0.1:1  closed  <elapsed>  <reason>
+# → stdout: 127.0.0.1:1  refused  <elapsed>  <reason>
 # → 退出码: 1
 ```
 
@@ -206,7 +224,7 @@ portcheck --timeout 500ms 127.0.0.1:1
 
 ```bash
 portcheck --ipv4 127.0.0.1:1
-# → stdout: 127.0.0.1:1  closed  <elapsed>  <reason>
+# → stdout: 127.0.0.1:1  refused  <elapsed>  <reason>
 # → 退出码: 1
 ```
 
@@ -214,7 +232,7 @@ portcheck --ipv4 127.0.0.1:1
 
 ```bash
 portcheck --ipv6 [::1]:1
-# → stdout: [::1]:1  closed  <elapsed>  <reason>
+# → stdout: [::1]:1  refused  <elapsed>  <reason>
 # → 退出码: 1（本机无 IPv6 仍为不通=1；不把公网当门禁）
 ```
 
@@ -222,7 +240,7 @@ portcheck --ipv6 [::1]:1
 
 ```bash
 portcheck --udp 127.0.0.1:1
-# → stdout: 127.0.0.1:1  closed  <elapsed>  <reason>
+# → stdout: 127.0.0.1:1  no_reply  <elapsed>  timeout
 # → 退出码: 1（ICMP 拒绝或 timeout 都是不通；不得把超时当成功）
 ```
 
@@ -230,8 +248,8 @@ portcheck --udp 127.0.0.1:1
 
 ```bash
 printf '127.0.0.1:1\n[::1]:1\n' | portcheck -q -
-# → stdout: closed
-#           closed
+# → stdout: refused
+#           refused
 # → 退出码: 1（任一不通即 1；本机无 IPv6 时 [::1]:1 仍为不通）
 ```
 
@@ -240,15 +258,15 @@ printf '127.0.0.1:1\n[::1]:1\n' | portcheck -q -
 ```bash
 portcheck 127.0.0.1:8080
 # → stdout: 127.0.0.1:8080  open  <elapsed>
-# → 退出码: 0（把 8080 换成你的服务端口；没有监听时为 closed / 1）
+# → 退出码: 0（把 8080 换成你的服务端口；没有监听时通常为 refused / 1）
 ```
 
 示例 10 — 混合批量（v0.4.1；一个在监听、一个没人监听）：
 
 ```bash
 printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
-# → stdout: 127.0.0.1:8080  open    <elapsed>
-#           127.0.0.1:1     closed  <elapsed>  <reason>
+# → stdout: 127.0.0.1:8080  open            <elapsed>
+#           127.0.0.1:1     refused         <elapsed>  <reason>
 # → 退出码: 1（任一不通即 1；两行都写出）
 ```
 
@@ -288,7 +306,7 @@ printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
 
 全空（无任何非空行）或任一坏行 → 退出码 **3**，`error.code=invalid_input`，`result=null`；错误信息带**首个**坏行的物理行号（如 `stdin 第 3 行：...`）。合法前缀不得提前探测。
 
-探测：每个目标复用单目标的 `core.Check` 与同一个 `CheckReport` 模型。`--timeout`、`--udp`、`--ipv4` / `--ipv6` 对每个目标都生效，`--timeout` 按目标独立计时。不通（拒绝、超时、DNS 失败等）后继续探测后面的目标。聚合：全部 open → **0**；任一不通 → **1**。不并发，不去重，不重试。
+探测：每个目标复用单目标的 `core.Check` 与同一个 `CheckReport` 模型。`--timeout`、`--udp`、`--ipv4` / `--ipv6` 对每个目标都生效，`--timeout` 按目标独立计时。不通（拒绝、超时、DNS 失败等）后继续探测后面的目标。聚合：全部探测成功 → **0**；任一不通 → **1**。不并发，不去重，不重试。
 
 在读取 stdin 之前开始监听中断。预检期间收到 SIGINT 或 SIGTERM 时，直接返回 **130 / 143**，Windows 仅支持 Ctrl+C，返回 **130**。不拨号、不输出部分结果或 JSON，普通文本模式在 stderr 写 `portcheck: interrupted`。Unix 对继承的阻塞描述符使用 `poll`，每次最多等 50 ms 再检查取消状态。Windows 通过关闭管道唤醒未完成的读取。读取同步执行，正常读完就撤销取消回调。
 
@@ -300,8 +318,8 @@ stdout 写失败（含启动前就已断开的管道；v0.4.1 起也含「短写
 
 | 模式 | stdout |
 |------|--------|
-| 人类默认 | 每个目标一行：`<target>  <state>  <elapsed>[  <last_message>]`。`target` 列左对齐到本批最长规范化目标的宽度（按 Unicode 码点计，不计终端显示宽度），`state` 列左对齐宽 6（`open` / `closed`）；`last_message` 只在 closed 时出现；行尾无多余空白 |
-| `-q` | 每个目标一行，只有 `open` 或 `closed`，与非空输入行一一对应 |
+| 人类默认 | 每个目标一行：`<target>  <state>  <elapsed>[  <last_message>]`。`target` 列左对齐到本批最长规范化目标的宽度（按 Unicode 码点计，不计终端显示宽度），`state` 列左对齐宽 14（最长状态为 `resolve_failed`），`last_message` 只在探测失败时出现；行尾无多余空白 |
+| `-q` | 每个目标一行，只有 §2.3 的状态词，与非空输入行一一对应 |
 | `--json` | 每个目标一行紧凑完整 envelope（JSONL），字段与单目标相同。无数组包装，无末尾汇总。`--json` 优先于 `-q` |
 | 尚未开始探测就出错 | 只输出**一个**错误 envelope（`--json` 时），与单目标错误相同的缩进格式，`result=null`；人类轨只写 stderr |
 
@@ -310,9 +328,9 @@ stdout 写失败（含启动前就已断开的管道；v0.4.1 起也含「短写
 人类轨示例（本机监听 + 关闭端口）：
 
 ```
-127.0.0.1:50123  open    1.1ms
-127.0.0.1:1      closed  1.3ms  connection refused
-[::1]:1          closed  0.9ms  connection refused
+127.0.0.1:50123  open            1.1ms
+127.0.0.1:1      refused         1.3ms  connection refused
+[::1]:1          refused         0.9ms  connection refused
 ```
 
 ### 2.6 输出写失败（v0.4.1）
@@ -365,7 +383,7 @@ v0.4.0 只有批处理检查 stdout 写入结果。单目标的人类轨 / `-q` 
 
 信号处理：收到 SIGINT/SIGTERM 时停止探测并立刻关闭连接，退出 130 / 143（shell 惯例）。必须保留具体信号，不得把 SIGTERM 记成 SIGINT。批处理时不再探测后面的目标，已写出的行保留。`--help` / `-V` 优先于 `--ipv4`/`--ipv6` 互斥检测与批处理校验。Unix 单目标向已断开的管道写入时被 SIGPIPE 结束（§2.6），那不是本表里的退出码。
 
-批处理各退出码：全部 open → 0；任一不通 → 1；读 stdin 失败或 stdout 写失败 → 1（`io_error`）；`-` 与其它位置参数同用、`--timeout` ≤ 0、`--ipv4` 与 `--ipv6` 同现 → 2（不读 stdin）；非法 duration → 3（不读 stdin）；stdin 全空或含坏行 → 3（零探测）；SIGINT / SIGTERM → 130 / 143。
+批处理各退出码：全部探测成功 → 0；任一不通 → 1；读 stdin 失败或 stdout 写失败 → 1（`io_error`）；`-` 与其它位置参数同用、`--timeout` ≤ 0、`--ipv4` 与 `--ipv6` 同现 → 2（不读 stdin）；非法 duration → 3（不读 stdin）；stdin 全空或含坏行 → 3（零探测）；SIGINT / SIGTERM → 130 / 143。
 
 输出写失败各退出码见 §2.6 的表。
 
@@ -382,7 +400,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "portcheck",
   "ok": false,
   "result": {
@@ -390,13 +408,14 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
     "port": 1,
     "target": "127.0.0.1:1",
     "reachable": false,
+    "status": "refused",
     "elapsed_ms": 15.4,
     "timeout_ms": 3000,
     "last_message": "connection refused"
   },
   "error": {
     "code": "unreachable",
-    "message": "127.0.0.1:1 closed (connection refused)"
+    "message": "127.0.0.1:1 refused (connection refused)"
   }
 }
 ```
@@ -406,7 +425,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "portcheck",
   "ok": true,
   "result": {
@@ -414,6 +433,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
     "port": 54321,
     "target": "127.0.0.1:54321",
     "reachable": true,
+    "status": "open",
     "elapsed_ms": 1.2,
     "timeout_ms": 3000,
     "last_message": "connected"
@@ -422,15 +442,15 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 }
 ```
 
-UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形状相同。UDP 超时：`reachable=false`，`last_message` 为 `"timeout"`，退出码 1。
+UDP 收到应答时 `status=reply`，`last_message=replied`。成功发送后读超时为 `status=no_reply`，`reachable=false`，`last_message=timeout`，退出码 1。
 
 用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input`。批处理读取 stdin 失败：`result` 为 `null`，`error.code` 为 `io_error`。
 
 批处理 `--json`（JSONL，每个目标一行紧凑 envelope，字段同上）：
 
 ```
-{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
-{"tool":"portcheck","version":"0.4.3","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 closed (connection refused)"}}
+{"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"status":"open","elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
+{"tool":"portcheck","version":"0.5.0","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"status":"refused","elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 refused (connection refused)"}}
 ```
 
 ### 4.2 result schema
@@ -442,6 +462,7 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 | `host` | string | 非空 | 解析后的主机（IPv6 不含方括号） |
 | `port` | integer | 非空 | 1–65535 |
 | `target` | string | 非空 | 规范化 `host:port`（IPv6 为 `[addr]:port`） |
+| `status` | string | 非空 | 探测结果，七种取值见 §2.3 |
 | `reachable` | bool | 非空 | 是否探测通（TCP 可连或 UDP 收到应答） |
 | `elapsed_ms` | float | 非空 | 本次探测墙钟（毫秒） |
 | `timeout_ms` | float | 非空 | 配置的探测超时 |
@@ -464,7 +485,7 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
-| 人类轨 | 一行：`<target>  open\|closed  <elapsed>  [<last_message>]`；`-q` 时仅 `open` 或 `closed`；批处理每个目标一行（§2.5，列对齐） | `-v`/`-vv` 拨号摘要；用法/输入/读取错误 |
+| 人类轨 | 一行：`<target>  <status>  <elapsed>  [<last_message>]`；`-q` 时仅输出状态词；批处理每个目标一行（§2.5，列对齐） | `-v`/`-vv` 拨号摘要；用法/输入/读取错误 |
 | `--json` | 单个缩进 envelope；批处理为 JSONL | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内；stdout 写失败时写 stderr |
 | 任一模式下 stdout 写失败 | 不再写（§2.6） | 一次 `portcheck: 输出错误（io_error）：...` |
 
@@ -547,8 +568,8 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/portcheck     ./cmd/por
 | `win-x64` | `portcheck.exe` |
 | `linux-x64` | `portcheck` |
 
-- 源码版本 `0.4.3`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
-- `-V/--version` 输出 `portcheck 0.4.3`。
+- 源码版本 `0.5.0`。保留附注标签 `portcheck-v0.4.1` 等已有 `portcheck-v0.*` 标签。
+- `-V/--version` 输出 `portcheck 0.5.0`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -559,7 +580,7 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/portcheck     ./cmd/por
 - 命令级：`os/exec` 构建产物 + 进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
 - `--help` 十条示例均有对应测试；示例 9、10 用受控监听器断言有结果的成功路径与混合批量（§2.4）。
 - 输出写失败（v0.4.1，§2.6）：进程内用受控 writer 覆盖立即失败、部分写入后报错、短写且无错误、两条流同时失败、已有业务退出码；断言底层流在首错后不再被调用。优化产物另用真实 OS 管道与本机监听器验证，矩阵见 §9.2。
-- 批处理（v0.4）：CLI 内部入口可注入 stdin、拨号、时钟与信号源；坏行 / 全空 / 读取错误用注入拨号计数器证明零探测；BOM、CRLF、空行、重复行、IPv6 方括号；本机监听器 open + 「先监听再关闭」端口 closed 混合聚合为 1；UDP 用 udptest 桩；取消后不再探测剩余目标（进程内注入信号源，Unix 另实发 SIGINT/SIGTERM 区分 130/143）；stdout 断管 → io_error/1；人类轨、`-q`、JSONL 三种输出用注入拨号与时钟做字节级 golden；不传 `-` 的既有字节断言保持不变。
+- 批处理（v0.4）：CLI 内部入口可注入 stdin、拨号、时钟与信号源；坏行 / 全空 / 读取错误用注入拨号计数器证明零探测；BOM、CRLF、空行、重复行、IPv6 方括号；本机监听器 open + 「先监听再关闭」端口 refused 混合聚合为 1；UDP 用 udptest 桩；取消后不再探测剩余目标（进程内注入信号源，Unix 另实发 SIGINT/SIGTERM 区分 130/143）；stdout 断管 → io_error/1；人类轨、`-q`、JSONL 三种输出用注入拨号与时钟做字节级 golden。
 - `--ipv4` 与 `--ipv6` 同现：退出码 2，不得探测。
 - UDP 超时注入测试断言 `last_message=timeout` 且退出码 1。本机关闭 UDP 端口只断言退出 1（ICMP 与 timeout 都是「否」）。
 - context 取消必须打断 UDP Read/Write（关闭连接），不能只依赖最初的 `SetDeadline`。

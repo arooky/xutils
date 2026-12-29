@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "portcheck"
-	Version     = "0.4.3"
+	Version     = "0.5.0"
 	CommandName = "portcheck"
 )
 
@@ -30,6 +30,17 @@ const (
 	CodeIOError      = "io_error"
 )
 
+// Status 用于文本第二列、静默输出和 JSON，独立于平台的错误描述。
+const (
+	StatusOpen          = "open"
+	StatusReply         = "reply"
+	StatusRefused       = "refused"
+	StatusResolveFailed = "resolve_failed"
+	StatusTimeout       = "timeout"
+	StatusNoReply       = "no_reply"
+	StatusUnreachable   = "unreachable"
+)
+
 const DefaultTimeout = 3 * time.Second
 
 // CheckReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
@@ -38,6 +49,7 @@ type CheckReport struct {
 	Port        int     `json:"port"`
 	Target      string  `json:"target"`
 	Reachable   bool    `json:"reachable"`
+	Status      string  `json:"status"`
 	ElapsedMs   float64 `json:"elapsed_ms"`
 	TimeoutMs   float64 `json:"timeout_ms"`
 	LastMessage string  `json:"last_message"`

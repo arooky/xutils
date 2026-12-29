@@ -14,13 +14,13 @@ import (
 // TestExampleContract 覆盖 --help 八条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
-	t.Run("example1_closed_hostport", func(t *testing.T) {
+	t.Run("example1_refused_hostport", func(t *testing.T) {
 		out, _, exit := runCLI("127.0.0.1:1")
 		if exit != core.ExitUnreachable {
 			t.Fatalf("关闭端口应 1，得到 %d out=%q", exit, out)
 		}
 		line := strings.TrimRight(out, "\r\n")
-		if !strings.HasPrefix(line, "127.0.0.1:1  closed  ") {
+		if !strings.HasPrefix(line, "127.0.0.1:1  refused  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -30,7 +30,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("关闭端口应 1，得到 %d out=%q", exit, out)
 		}
-		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  closed  ") {
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  refused  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -44,7 +44,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.4.3" || env.OK {
+		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.5.0" || env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error == nil || env.Result == nil || env.Result.Reachable {
@@ -60,7 +60,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("退出码 = %d out=%q", exit, out)
 		}
-		if !strings.Contains(out, "closed") {
+		if !strings.Contains(out, "  refused  ") && !strings.Contains(out, "  timeout  ") {
 			t.Errorf("stdout=%q", out)
 		}
 	})
@@ -70,7 +70,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("退出码 = %d out=%q", exit, out)
 		}
-		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  closed  ") {
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  refused  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -80,7 +80,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("退出码 = %d out=%q", exit, out)
 		}
-		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "[::1]:1  closed  ") {
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "[::1]:1  refused  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -90,7 +90,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("批处理任一不通应 1，得到 %d out=%q", exit, out)
 		}
-		if out != "closed\nclosed\n" {
+		if out != "refused\nrefused\n" {
 			t.Errorf("stdout=%q", out)
 		}
 	})
@@ -100,7 +100,7 @@ func TestExampleContract(t *testing.T) {
 		if exit != core.ExitUnreachable {
 			t.Fatalf("UDP 关闭/无应答应 1，得到 %d out=%q", exit, out)
 		}
-		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  closed  ") {
+		if !strings.HasPrefix(out, "127.0.0.1:1  refused  ") && !strings.HasPrefix(out, "127.0.0.1:1  no_reply  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -173,7 +173,7 @@ func TestIPv4AgainstIPv6Literal(t *testing.T) {
 	if exit != core.ExitUnreachable {
 		t.Fatalf("族不匹配应 1，得到 %d out=%q", exit, out)
 	}
-	if !strings.Contains(out, "closed") {
+	if !strings.Contains(out, "unreachable") {
 		t.Errorf("stdout=%q", out)
 	}
 }
@@ -190,7 +190,7 @@ func TestJSONResultHasNoFamilyField(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.3" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
+	if env.Version != "0.5.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result 形状应与 v0.1 兼容：%+v", env)
 	}
 }
@@ -201,7 +201,7 @@ func TestUDPLocalEcho(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("本机 UDP 应答桩应 0，得到 %d out=%q", exit, out)
 	}
-	if !strings.Contains(out, "open") {
+	if !strings.Contains(out, "reply") {
 		t.Errorf("stdout=%q", out)
 	}
 	out, _, exit = runCLI("--json", "--udp", "--ipv4", addr)
@@ -212,7 +212,7 @@ func TestUDPLocalEcho(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Result == nil || !env.Result.Reachable || env.Result.LastMessage != "replied" || env.Error != nil {
+	if !env.OK || env.Result == nil || !env.Result.Reachable || env.Result.Status != "reply" || env.Result.LastMessage != "replied" || env.Error != nil {
 		t.Fatalf("envelope=%+v", env)
 	}
 }
@@ -223,7 +223,7 @@ func TestUDPIPv6LoopbackIfAvailable(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("--udp --ipv6 环回应 0，得到 %d out=%q", exit, out)
 	}
-	if !strings.Contains(out, "open") {
+	if !strings.Contains(out, "reply") {
 		t.Errorf("stdout=%q", out)
 	}
 }

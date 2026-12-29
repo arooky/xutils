@@ -38,7 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.4.3" {
+	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -86,7 +86,7 @@ func TestQuietResultOnly(t *testing.T) {
 	if exit != core.ExitUnreachable {
 		t.Fatalf("exit=%d", exit)
 	}
-	if strings.TrimSpace(out) != "closed" {
+	if strings.TrimSpace(out) != "refused" {
 		t.Errorf("quiet stdout=%q", out)
 	}
 	if strings.Contains(errb, "portcheck: dial") {
@@ -109,7 +109,7 @@ func TestJSONUnreachableClosedPort(t *testing.T) {
 	if env.Result == nil || env.Result.Reachable || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result=%+v", env.Result)
 	}
-	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.4.3" {
+	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.5.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }

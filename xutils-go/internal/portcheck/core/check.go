@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -48,43 +49,54 @@ func stampElapsed(report *CheckReport, start time.Time, now func() time.Time) {
 	report.ElapsedMs = DurationMs(elapsed)
 }
 
-func unreachable(report *CheckReport, msg string) Outcome {
-	report.Reachable = false
-	report.LastMessage = msg
+type probeStage uint8
+
+const (
+	stageDial probeStage = iota
+	stageUDPWrite
+	stageUDPRead
+)
+
+// 先判定解析器错误，避免把 DNS 服务器的拒绝归给待测端口。
+// 只有 UDP 空报文发送成功后的读超时，才说明在期限内没收到应答。
+func failureStatus(err error, stage probeStage) string {
+	var dns *net.DNSError
+	switch {
+	case errors.As(err, &dns):
+		return StatusResolveFailed
+	case errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, nativeRefused) || (stage == stageUDPRead && udpPortReset(err)):
+		return StatusRefused
+	case isTimeout(err):
+		if stage == stageUDPRead {
+			return StatusNoReply
+		}
+		return StatusTimeout
+	default:
+		return StatusUnreachable
+	}
+}
+
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, nativeTimeout) || (errors.As(err, &ne) && ne.Timeout())
+}
+
+func failNet(report *CheckReport, err error, stage probeStage) Outcome {
+	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		report.LastMessage = "interrupted"
+		return Outcome{Report: report, ExitCode: ExitInterrupted}
+	}
+	report.Status = failureStatus(err, stage)
+	report.LastMessage = shortenNetErr(err)
 	return Outcome{
 		Report: report,
 		Err: &Error{
 			Code:    CodeUnreachable,
-			Message: fmt.Sprintf("%s closed (%s)", report.Target, msg),
+			Message: fmt.Sprintf("%s %s (%s)", report.Target, report.Status, report.LastMessage),
 		},
 		ExitCode: ExitUnreachable,
 	}
-}
-
-func interrupted(report *CheckReport) Outcome {
-	report.LastMessage = "interrupted"
-	return Outcome{Report: report, ExitCode: ExitInterrupted}
-}
-
-func classifyNetErr(err error) OutcomeKind {
-	if errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		return OutcomeKindInterrupted
-	}
-	return OutcomeKindUnreachable
-}
-
-type OutcomeKind int
-
-const (
-	OutcomeKindUnreachable OutcomeKind = iota
-	OutcomeKindInterrupted
-)
-
-func failNet(report *CheckReport, err error) Outcome {
-	if classifyNetErr(err) == OutcomeKindInterrupted {
-		return interrupted(report)
-	}
-	return unreachable(report, shortenNetErr(err))
 }
 
 // Check 执行一次性 TCP 或 UDP 探测（设计文档 §2.3 / §2.2.2）。
@@ -120,7 +132,7 @@ func Check(ctx context.Context, opts Options) Outcome {
 	conn, err := dial(dialCtx, network, report.Target)
 	if err != nil {
 		stampElapsed(report, start, now)
-		return failNet(report, err)
+		return failNet(report, err, stageDial)
 	}
 
 	if isUDP(network) {
@@ -132,6 +144,7 @@ func Check(ctx context.Context, opts Options) Outcome {
 	_ = conn.Close()
 	stampElapsed(report, start, now)
 	report.Reachable = true
+	report.Status = StatusOpen
 	report.LastMessage = "connected"
 	return Outcome{Report: report, ExitCode: ExitOK}
 }
@@ -162,16 +175,17 @@ func probeUDP(ctx context.Context, conn net.Conn, report *CheckReport) Outcome {
 	}()
 
 	if _, err := conn.Write(UDPPayload); err != nil {
-		return failNet(report, errFromAbort(ctx, aborted, err))
+		return failNet(report, errFromAbort(ctx, aborted, err), stageUDPWrite)
 	}
 
 	buf := make([]byte, 512)
 	n, err := conn.Read(buf)
 	if err != nil {
-		return failNet(report, errFromAbort(ctx, aborted, err))
+		return failNet(report, errFromAbort(ctx, aborted, err), stageUDPRead)
 	}
 	_ = n // 应答内容不是 banner；0 字节应答也是成功
 	report.Reachable = true
+	report.Status = StatusReply
 	report.LastMessage = "replied"
 	return Outcome{Report: report, ExitCode: ExitOK}
 }
@@ -195,26 +209,13 @@ func errFromAbort(ctx context.Context, aborted <-chan struct{}, err error) error
 
 // definitePeerErr 为真表示对端或解析器已经给出明确失败，而不是本端 Close / SetDeadline 的后果。
 func definitePeerErr(err error) bool {
-	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-		return false
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "use of closed network connection") {
-		return false
-	}
-	return true
+	return err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) && !isTimeout(err)
 }
 
+// 以下文本缩写只用于显示，不能据此决定 status。
 func shortenNetErr(err error) string {
 	s := err.Error()
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
-		return "timeout"
-	}
-	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+	if isTimeout(err) {
 		return "timeout"
 	}
 	needles := []string{
