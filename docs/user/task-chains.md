@@ -41,7 +41,9 @@ staged=$(mktemp) &&
   jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/msg --json - < "$staged"
 ```
 
-`linex` 应报告一行，`jsoncheck` 应报告一条有效记录。若文件尚未加入索引，`gitrecent` 返回 4。若暂存的是 UTF-16 文件，`encx` 返回 1。两种情况下后续命令都不会继续。
+`linex` 应报告一行，`jsoncheck` 应报告一条有效记录。如果把暂存路径清单传给 `linex --files0-from -`，它会打开工作树里的文件，报告三行。查询文件的提交历史时用 `gitrecent -- README.md`，首个位置参数留给仓库目录。
+
+判断空文件要先看 `gitrecent` 的退出码。已暂存的空文件返回 0，读到零字节。仅用 `git add -N` 登记意向或文件尚未加入索引时返回 4，无法识别 Git 的索引记录时返回 1。遇到这些失败时不要使用重定向产生的空文件。若暂存的是 UTF-16 文件，`encx` 返回 1，后续命令同样不会继续。
 
 ## 检查构建产物
 
@@ -75,9 +77,13 @@ runx output record --stream stdout --raw
 
 `whichx` 只能说明查询时会找到哪个程序。要回看当时的环境，按 [runx 的离线对照示例](tools/runx.md#用离线报告解释差异)保存两次运行的 PATH 快照和查找结果。项目已有环境要求文件时，还可先用 `driftx verify --json requirements.json` 检查所需程序和搜索路径。
 
-比较报告时，`drift.path_reordered` 表示 PATH 顺序变化，`resolution.selected_changed` 表示查找结果变化。请再核对程序实际输出的版本信息。不同路径可能指向相同的版本。
+假设两个目录都有同名程序，交换搜索顺序后，先看 `drift.path_reordered` 判断 PATH 是否重排，再看 `resolution.selected_changed` 判断首选程序是否改变。最后对照运行记录中的程序路径、退出码和版本输出。不同路径可能指向相同的版本。缺少当时的记录时，把对应结论留为未知。
+
+`driftx` 的 PATH 快照保存目录数组。`whichx --env` 需要环境变量的原始字符串，不能直接使用这份数组。给 `runx compare` 的 `--which-before` 和 `--which-after` 分别传入两个终端当时保存的 `whichx --json` 报告，用 `--drift-report` 传入差异报告。
 
 ### 确认日志质量后再统计
+
+日志来自运行记录时，先[导出并校验标准输出原文](tasks.md#查看这次运行里哪个服务最常出现)。`logx` 跳过空行，命中数无法证明每一行都通过了校验。
 
 按 [logx 的四行请求示例](tools/logx.md#按服务和状态一起统计) 准备四行 `requests.jsonl`，检查期间保持文件不变。即使只按服务和状态码分组，Logx 也需要字符串消息。例如 `{"service":"api","status":503}` 有两个分组字段，却缺少 `msg`。将下面的规则保存为 UTF-8 文件 `rules.json`。
 

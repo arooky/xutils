@@ -82,6 +82,8 @@
 
 第一条管道按最近修改顺序统计最多五个文件的大小。第二条只取零字节文件，演示如何规范化 UTF-8 路径并保留 NUL 分隔。Linux 文件名中有字面反斜杠时给 `normalize` 加 `--as unix`。如果路径里有符号链接和 `..`，重新打开文件时要保留原始路径，避免指向另一个文件。不要把原始 NUL 清单存入 Shell 字符串。文件名含换行时，逐行读取会破坏记录边界。
 
+要据此决定是否继续操作，先单独保存上游的原始输出并检查退出码。上游失败时即使有结果也要停。上游成功但清单为零字节，表示没有路径，`hashx` 会拒绝这种输入。非空时先排除空项，并确认末尾有 NUL。`pathx` 可能为截断的末项补上 NUL，无法用它判断原文是否完整。见[六种读取方式和先检查再使用的示例](../development/path-pipes.md#字节和错误边界)。
+
 确定至少有一个匹配文件时，可将路径交给 [hashx](tools/hashx.md)。
 
 ```bash
@@ -120,10 +122,22 @@ pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
 先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求标准输出每行是一个 JSON 对象，`msg` 和 `service` 都是字符串。记录和导出的日志可能包含敏感内容。下面用 Bash 将原始字节保存到新文件，每一步成功才运行下一步。
 
 ```sh
-runx output record --stream stdout --raw > run.jsonl &&
+(set -C; runx output record --stream stdout --raw > run.jsonl) &&
   jsoncheck --input-format jsonl --quality --duplicate-keys --assert string:/service --assert string:/msg run.jsonl &&
   logx --input-format jsonl --stats --group-by service --top 5 --json run.jsonl
 ```
+
+`set -C` 防止覆盖已有的普通文件。导出成功后保持文件不变，统计时仍读取 `run.jsonl`，不要把校验报告传给 `logx`。
+
+例如下面两条事件之间有一行空白。
+
+```text
+{"msg":"one","service":"api"}
+
+{"msg":"two","service":"api"}
+```
+
+直接统计会跳过空行，仍报两条命中。上面的整批检查会返回 1，统计不会启动。用 `jsoncheck --input-format jsonl --json run.jsonl` 逐行排查，第二份结果的 `result.record_line` 是 2，错误码为 `invalid_json`。修正日志来源后重新导出并检查，两行通过后才能看到 `api` 的计数为 2。
 
 在 `result.stats.by_field` 中按出现次数查看 `groups`，`omitted` 是未展示的命中条数。字段检查通过后，Logx 仍可能因时间格式或级别类型错误返回 3。若日志还含数字 `status`，可以[按服务和状态码统计次数](task-chains.md#确认日志质量后再统计)，或[比较各服务的 503 占比](task-chains.md#各服务的请求中有多少返回-503)。
 

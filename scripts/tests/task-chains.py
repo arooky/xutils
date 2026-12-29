@@ -143,6 +143,20 @@ class Chain:
         require([s['tool'] for s in self.steps[start:]] == ['gitrecent', 'encx'], '编码错误后仍继续检查')
         self.phase = '暂存内容检查'
         self.staged_content('app source.txt', staged)
+        self.write('empty.txt', b'')
+        self.invoke('git', 'add', '--', 'empty.txt')
+        self.write('intent.txt', '仍未暂存\n')
+        self.invoke('git', 'add', '-N', '--', 'intent.txt')
+        raw = self.invoke('gitrecent', '--staged-content', 'empty.txt')
+        require(raw == b'' and self.machine('linex', '-', data=raw)['lines'] == 0, '已暂存的空文件应为零行')
+        self.phase = '暂存内容阻断'
+        start = len(self.steps)
+        self.staged_content('intent.txt', b'', code=4)
+        require(len(self.steps) == start + 1, '只有添加意向时不可按空文件启动下游')
+        misuse = self.invoke('gitrecent', 'app source.txt', '--json', code=3)
+        error = json.loads(misuse)['error']
+        require(error['code'] == 'not_a_directory' and 'gitrecent -- README.md' in error['message'],
+                '文件被误作仓库时应给出 -- 路径筛选示例')
 
     def staged_content(self, path, expected, code=0, encoding_code=0):
         raw = self.invoke('gitrecent', '--staged-content', path, code=code)
@@ -212,10 +226,7 @@ class Chain:
         require(Path(selected).samefile(sys.executable) and Path(context['executable_path']).samefile(selected),
                 '当前解析命令与受控执行记录不符')
         raw = self.invoke('runx', 'output', 'record', '--stream', 'stdout', '--raw')
-        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--duplicate-keys',
-                     '--assert', 'string:/service', '--assert', 'string:/msg', '-', data=raw)
-        report = self.machine('logx', '--input-format', 'jsonl', '--stats', '--group-by', 'service',
-                              '--top', '1', '-', data=raw)
+        report = self.checked_stats(raw)
         field = report['stats']['by_field']
         require(field['groups'] == [dict(type='string', value='api', count=2)]
                 and field['omitted'] == 1 and report['matched'] == 3, '日志分组或匹配计数错误')
@@ -238,7 +249,44 @@ class Chain:
         require(not detail['drift']['identical'] and not detail['resolution']['selected_changed'],
                 '环境差异和相同解析结果未分开报告')
         self.shadowing()
+        self.blank_record()
         self.quality()
+
+    def checked_stats(self, raw, code=0):
+        quality = self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--duplicate-keys',
+                               '--assert', 'string:/service', '--assert', 'string:/msg', '-', data=raw, code=code)
+        if self.steps[-1]['exitCode']:
+            return quality
+        return self.machine('logx', '--input-format', 'jsonl', '--stats', '--group-by', 'service',
+                            '--top', '1', '-', data=raw)
+
+    def blank_record(self):
+        self.phase = '检查原始 JSONL 的空行'
+        events = (b'{"msg":"one","service":"api"}', b'{"msg":"two","service":"api"}')
+        for name, sep in [('blank', b'\n\n'), ('clean', b'\n')]:
+            source = sep.join(events) + b'\n'
+            program = f'import sys;sys.stdout.buffer.write({source!r})'
+            self.invoke('runx', '--out', name, '--', sys.executable, '-I', '-c', program)
+            raw = self.invoke('runx', 'output', name, '--stream', 'stdout', '--raw')
+            require(raw == source, '导出的日志改变了原始行边界')
+            if name == 'blank':
+                output = self.invoke('jsoncheck', '--input-format', 'jsonl', '--json', '-', data=raw, code=1)
+                rows = [json.loads(line) for line in output.splitlines()]
+                require([r['result']['record_line'] for r in rows] == [1, 2, 3]
+                        and [r['ok'] for r in rows] == [True, False, True]
+                        and rows[1]['error']['code'] == 'invalid_json', '逐行检查没有指出第二行错误')
+                # 独立对照，证明直接统计会漏掉空行。随后走严格检查路径。
+                direct = self.machine('logx', '--input-format', 'jsonl', '--stats', '-', data=raw)
+                require(direct['matched'] == 2, '跳过空行后应只读到两条事件')
+                start = len(self.steps)
+                quality = self.checked_stats(raw, code=1)
+                require([s['tool'] for s in self.steps[start:]] == ['jsoncheck']
+                        and quality['invalid'] == 1 and quality['samples'][0]['record_line'] == 2,
+                        '整批校验失败时必须停止统计并指出空行')
+            else:
+                stats = self.checked_stats(raw)
+                require(stats['matched'] == 2 and stats['stats']['by_field']['groups'] ==
+                        [dict(type='string', value='api', count=2)], '统计输入应为通过检查的两条原始事件')
 
     def shadowing(self):
         self.phase = '同名程序遮蔽'
@@ -251,6 +299,13 @@ class Chain:
             require(source.is_file() and not source.is_symlink() and source.resolve().parent == self.bin,
                     '同名程序来源无效')
             shutil.copy(source, folder / name)
+        # 尚无旧快照时，可验证当前要求，但不能据此推断曾经的选择。
+        self.env['PATH'] = os.pathsep.join(map(str, dirs))
+        spec = dict(schema='driftx.requirements.v1', tools=[dict(name=name)],
+                    path=[dict(entry=str(dirs[0]), state='present')])
+        self.write('project.json', json.dumps(spec))
+        require(self.machine('driftx', 'verify', 'project.json')['satisfied'], '无基线时未能只读检查项目要求')
+        self.write('lookup.json', json.dumps(dict(path=self.env['PATH'])))
         for side, order, tool in [('left', dirs, 'whichx'), ('right', dirs[::-1], 'jsoncheck')]:
             self.env['PATH'] = os.pathsep.join(map(str, order))
             self.invoke('driftx', 'snapshot', '--scope', 'path', side + '-path.json')
@@ -278,8 +333,24 @@ class Chain:
                 and not result['stderr']['content_changed'] and result['stderr']['byte_diff']['first_changed_offset'] is None
                 and all(lookup[k]['candidate_count'] == 2 and lookup[k]['path_index'] == 1
                         for k in ('before', 'after')), '未识别遮蔽导致的选中路径变化')
+        # 当前已切换到第二个 PATH，只有原始字符串可作为 whichx 的查询输入。
+        rejected = json.loads(self.invoke('whichx', '--env', 'left-path.json', name, '--json', code=3))
+        require(rejected['error']['code'] == 'invalid_env_file' and 'PATH 原始字符串' in rejected['error']['message']
+                and '甲 目录' not in rejected['error']['message'] and rejected['result'] is None,
+                '误传目录数组时应说明输入格式，不能回显目录内容')
+        previous = self.machine('whichx', '--env', 'lookup.json', name)
+        require(Path(previous['selected']).samefile(dirs[0] / name), 'PATH 原文未选中第一份副本')
+        self.invoke('runx', '--out', 'blind', '--', name, '--version')
+        blind = self.machine('runx', 'compare', 'left', 'blind', '--drift-report', 'path-delta.json',
+                             '--which-before', 'left-choice.json', '--which-after', 'right-choice.json', code=1)
+        require(blind['context']['after_source'] is None and blind['context']['executable_path_changed'] is None
+                and blind['diagnostics']['resolution']['after']['matches_recorded_path'] is None
+                and blind['diagnostics']['drift']['tool_changes'] is None
+                and blind['diagnostics']['drift']['env_changes'] is None,
+                '未采集的路径或环境不能从离线报告补齐')
 
     def quality(self):
+        self.phase = '检查请求规则和分组统计'
         raw = (Path(__file__).resolve().parents[2] / 'xutils-go/internal/logx/cli/testdata/requests.jsonl').read_bytes()
         require(raw.endswith(b'\n'), '日志样本缺少末尾换行')
         assertions = ['string:/service', 'number:/status', 'string:/msg']
