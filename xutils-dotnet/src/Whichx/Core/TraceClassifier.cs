@@ -244,20 +244,28 @@ public static class TraceClassifier
     }
 
     /// <summary>
-    /// 启发式解析 .cmd/.bat 转发脚本：取首个含 %* 的行的第一个 token（引号包裹优先），
-    /// %~dp0（脚本所在目录，含尾分隔符）按 scriptDirectory 展开；无转发行 → null。
+    /// 只提取含 %* 的直接调用或 call 目标。跳过注释、标签和回显，
+    /// %~dp0 按脚本目录展开，不执行命令或展开其他变量。
     /// </summary>
     internal static string? ParseCmdForward(string text, string scriptDirectory)
     {
         foreach (string rawLine in text.Split('\n'))
         {
             string line = rawLine.TrimEnd('\r').Trim().TrimStart('@').Trim();
-            if (!line.Contains("%*"))
+            if (!line.Contains("%*") || line.StartsWith(':'))
             {
                 continue;
             }
+            if (StartsWithWord(line, "rem") || StartsWithWord(line, "echo"))
+            {
+                continue;
+            }
+            if (StartsWithWord(line, "call"))
+            {
+                line = line[4..].TrimStart();
+            }
             string? token = FirstToken(line);
-            if (token is null)
+            if (token is null || token.StartsWith(':') || token.Contains("%*"))
             {
                 return null;
             }
@@ -269,35 +277,42 @@ public static class TraceClassifier
         return null;
     }
 
-    /// <summary>启发式解析 shebang 脚本的 exec 转发行：取 "exec " 后的第一个 token；无 exec 行 → null。</summary>
+    private static bool StartsWithWord(string line, string word)
+        => line.StartsWith(word, StringComparison.OrdinalIgnoreCase)
+            && (line.Length == word.Length || line[word.Length] is ' ' or '\t');
+
+    /// <summary>只提取 exec 后的简单命令名，不解释 Shell 语法或执行脚本。</summary>
     internal static string? ParseShebangForward(string text)
     {
         foreach (string rawLine in text.Split('\n'))
         {
             string line = rawLine.Trim();
-            if (line.StartsWith("exec ", StringComparison.Ordinal))
+            if (line.StartsWith("exec ", StringComparison.Ordinal) || line.StartsWith("exec\t", StringComparison.Ordinal))
             {
-                return FirstToken(line["exec ".Length..].Trim());
+                string? token = FirstToken(line[5..].TrimStart(), allowSingleQuote: true);
+                return token is null || token.StartsWith('-') ? null : token;
             }
         }
         return null;
     }
 
-    /// <summary>行首 token：双引号包裹时取引号内内容，否则取到首个空白；空行 → null。</summary>
-    private static string? FirstToken(string line)
+    /// <summary>只认完整引号词或无空白的简单词，拼接引号时不报告部分路径。</summary>
+    private static string? FirstToken(string line, bool allowSingleQuote = false)
     {
         if (line.Length == 0)
         {
             return null;
         }
-        if (line[0] == '"')
+        if (line[0] == '"' || (allowSingleQuote && line[0] == '\''))
         {
-            int close = line.IndexOf('"', 1);
-            return close > 1 ? line[1..close] : null;
+            int close = line.IndexOf(line[0], 1);
+            return close > 1 && (close == line.Length - 1 || line[close + 1] is ' ' or '\t')
+                ? line[1..close] : null;
         }
         int space = line.IndexOfAny([' ', '\t']);
         string token = space < 0 ? line : line[..space];
-        return token.Length == 0 ? null : token;
+        return token.Length == 0 || token.Contains('"') || (allowSingleQuote && token.Contains('\''))
+            ? null : token;
     }
 
     /// <summary>可执行魔数判定：Windows 为 PE 的 MZ；Unix 为 ELF 与 Mach-O（含 fat binary）。</summary>

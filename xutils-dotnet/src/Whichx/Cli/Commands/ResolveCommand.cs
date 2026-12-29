@@ -3,7 +3,7 @@ using System.CommandLine;
 namespace Whichx;
 
 /// <summary>
-/// resolve 子命令：命令解析（设计文档 §2.2）——执行与操作系统一致的 PATH 搜索，
+/// resolve 子命令：按平台规则搜索 PATH 中的候选文件（设计文档 §2.2），
 /// 含 stdin 批处理、--trace / --probe-version（v0.2）与 --all（v0.3）。
 /// </summary>
 internal static class ResolveCommand
@@ -35,7 +35,7 @@ internal static class ResolveCommand
         var envOption = CommandRuntime.BuildEnvOption();
         var traceOption = new Option<bool>("--trace")
         {
-            Description = "显示候选文件类型与符号链接、shim、脚本的转发链",
+            Description = "显示候选文件类型与符号链接、shim、脚本的转发链，脚本目标仅作线索",
         };
         var probeVersionOption = new Option<bool>("--probe-version")
         {
@@ -60,7 +60,7 @@ internal static class ResolveCommand
         };
         var whyOption = new Option<bool>("--why")
         {
-            Description = "解释选中原因与同名候选的优先次序；仅查询本进程 PATH",
+            Description = "解释进程或快照 PATH 的优先次序，不解析调用终端的别名和函数",
         };
         var command = new Command("resolve", "查看命令的选中路径、其他候选与 PATH 优先次序");
         var read0Option = new Option<bool>("--read0") { Description = "从 stdin 按 NUL 分隔读取名称（配合 -）" };

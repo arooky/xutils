@@ -239,6 +239,13 @@ public class TraceClassifierTests
     [Theory]
     [InlineData("C:\\tools\\run.exe %*", "C:\\shims", "C:\\tools\\run.exe")]
     [InlineData("@\"%~dp0..\\node.exe\" %*", "C:\\shims", "C:\\shims\\..\\node.exe")]
+    [InlineData("@rem %*\n:: %*\n@echo %*\n@CaLL\t\"%~dp0old release\\git.cmd\" %*", "C:\\shims", "C:\\shims\\old release\\git.cmd")]
+    [InlineData("REM old %*\r\necho %*", "C:\\shims", null)]
+    [InlineData("call :launch %*", "C:\\shims", null)]
+    [InlineData("call %*", "C:\\shims", null)]
+    [InlineData("caller.exe %*", "C:\\shims", "caller.exe")]
+    [InlineData("echo-tool.cmd %*", "C:\\shims", "echo-tool.cmd")]
+    [InlineData("call \"incomplete %*", "C:\\shims", null)]
     [InlineData("@echo off", "C:\\shims", null)]
     public void ParseCmdForward_Heuristics(string text, string dir, string? expected)
         => Assert.Equal(expected, TraceClassifier.ParseCmdForward(text, dir));
@@ -246,6 +253,11 @@ public class TraceClassifierTests
     [Theory]
     [InlineData("#!/bin/sh\nexec /bin/real \"$@\"", "/bin/real")]
     [InlineData("#!/bin/sh\nexec \"/opt/my tool/bin/real\" \"$@\"", "/opt/my tool/bin/real")]
+    [InlineData("#!/bin/sh\nexec\t'/opt/old tool/bin/real' \"$@\"", "/opt/old tool/bin/real")]
+    [InlineData("#!/bin/sh\nexec '/opt/old tool/bin/real", null)]
+    [InlineData("#!/bin/sh\nexec '/opt/old tool'/bin/real \"$@\"", null)]
+    [InlineData("#!/bin/sh\nexec /opt/'old tool'/bin/real \"$@\"", null)]
+    [InlineData("#!/bin/sh\nexec -a alias /bin/real", null)]
     [InlineData("#!/bin/sh\necho hi", null)]
     public void ParseShebangForward_ExecLine(string text, string? expected)
         => Assert.Equal(expected, TraceClassifier.ParseShebangForward(text));

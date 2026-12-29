@@ -1,3 +1,10 @@
 old = '0.7.0'
-version = "0.7.5"
+version = "0.7.6"
 occurrences = 1
+
+[[edit]]
+at = 117
+remove = 1
+text = '''
+        -Validate { param($r) $r.StdOut -match 'why:' -and $r.StdOut -match 'note: env snapshot PATH query' -and $r.StdOut -notmatch 'this-process PATH' }
+'''

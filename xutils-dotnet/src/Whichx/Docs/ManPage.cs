@@ -114,6 +114,7 @@ public static class ManPage
         .TP
         .B \-\-trace
         对每个候选做只读类型判定（binary / symlink / shim / script / unknown）并展示转发链。
+        脚本的 call 或 exec 目标仅作线索，不验证目标是否存在，也不执行脚本。
         .TP
         .B \-\-probe\-version
         只读探测每个候选的文件版本（Windows 读 PE VERSIONINFO 资源；无法获取 → null）。
@@ -132,7 +133,8 @@ public static class ManPage
         追加候选相对于当前工作目录的路径；跨根无有效相对路径时输出 null。
         .TP
         .B \-\-why
-        Explain selection, shadowing, and lookup scope (this-process PATH, not caller shell).
+        解释进程或快照 PATH 的首选与遮蔽原因。别名和函数可能优先。
+        在原终端用 PowerShell 的 Get\-Command \-Name git \-All 或 Bash 的 type \-t \-\- git 核对。
         .SS path 专属选项
         .TP
         .B \-\-missing
@@ -182,6 +184,7 @@ public static class ManPage
         whichx resolve dotnet \-\-hash                   # 每个候选附内容指纹 SHA-256/64（只读计算）
         whichx resolve dotnet \-\-relative               # 每个候选附相对于 cwd 的路径
         whichx resolve python \-\-why                    # selection / shadow / lookup
+        whichx \-a \-\-why \-\-trace git                  # 查看优先次序和转发线索
         whichx path \-\-missing                        # 仅缺失目录；发现任意缺失 → 退出码 1
         whichx completion bash >> ~/.bashrc           # 写入 Bash profile
         whichx man | man \-l \-                        # Linux 下直接预览（man\-db 的 \-l 读 stdin）

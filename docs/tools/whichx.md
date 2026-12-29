@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.5 快照读取 · 技术栈：C#/.NET · 版本目标：0.7.5 · 修订：2026-12-23
+> 状态：v0.7.6 解释升级后的命令选择 · 技术栈：C#/.NET · 版本目标：0.7.6 · 修订：2026-12-29
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 支持查找追踪、指定环境和只读文件版本探测。
@@ -10,6 +10,14 @@
 查一个名称用 `whichx git`，解释选择顺序用 `whichx resolve --why git`，排查搜索目录用 `whichx path`。从[命令面](#2-命令面)按任务查找选项，批量名称按[标准输入规则](#24-stdin-批处理v01-起支持)处理。
 
 未命中和目录诊断发现问题均可返回 1，见[退出码表](#3-退出码表)。候选资格依[当前平台规则](#5-平台与编码规则)判定。§2.0 和 §10 追溯引入版本及交付记录。
+
+## v0.7.6 解释升级后的命令选择
+
+`whichx git` 给出 PATH 首选路径。升级后仍看到旧程序时，用 `whichx -a --why git` 区分优先目录、同目录 PATHEXT 顺序和重复项。目录与预期一致时再加 `--trace`。只请求 `--why` 不读取脚本内容，静默路径与 JSON 字段不变。找不到 PATH 候选时退出 1，Shell 仍可能识别该名称。
+
+在 PATH 的两个目录放同名文件，并在当前 Shell 定义同名函数。以 PowerShell 7.7 的 `Get-Command -Name 名称 -All` 和 Bash 5.3 的 `type -t -- 名称`、`type -a -p -- 名称` 为对照，前者列出函数和两份程序，后两条分别给出命令类型和 PATH 中的文件。Whichx 只列文件。`--why` 提示用户回原终端核对，不启动 Shell，不把用户输入拼成可复制的命令。`--env` 只替换查找列表，说明和 `lookup.scope` 都使用快照范围。
+
+`--trace` 的脚本目标仅是文件头里的线索。Windows 批处理脚本略过 `rem`、标签和 `echo` 行，识别简单的直接调用与 `call`，不把子例程标签当作文件。Unix 的 `exec` 支持用单引号或双引号包住完整目标。遇到未闭合或拼接的引号不报告截断路径。验证时将转发目标放进带空格的目录，并检查候选的执行标记从未出现。静态读取不推演控制流，不推断最终版本。
 
 ## v0.7.5 快照读取
 
@@ -86,7 +94,7 @@ whichx 是纯只读查询工具，无修改系统状态的操作，故不提供 
 
 #### `resolve <command>` — 命令解析
 
-对命令名执行与操作系统一致的 PATH 搜索，输出 Selected（首个命中，即实际会被执行的文件）、Candidates（全部命中及次序）与 PATH precedence（命中目录在 PATH 中的序号）。只探测文件存在性与可执行性，不执行任何候选。
+按[平台规则](#5-平台与编码规则)搜索 PATH，输出 Selected（首个文件命中）、Candidates（全部命中及次序）与 PATH precedence（命中目录在 PATH 中的序号）。默认只探测文件存在性与可执行性，不执行任何候选。Shell 的实际选择需在原终端核对。
 
 ```bash
 whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告
@@ -112,7 +120,7 @@ PATH precedence:
 ```
 
 规则：
-- Selected 恒等于 Candidates 首项；候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序（§5），与 CreateProcess / shell 的实际选择一致
+- Selected 恒等于 Candidates 首项。优先按 PATH 目录序，同目录内 Windows 按 PATHEXT 声明序（§5）。调用者的 Shell 可能优先选择同名别名、函数或内建命令。
 - PATH precedence 段由 candidates 的 `directory` / `path_index` 去重派生（人类轨与机器轨同一数据模型，conventions §3.1）；序号为 1-based
 - 输出为命中目录与文件名拼接的绝对路径。只在 Unix 遇到 `..` 时按[搜索目录解析](#v074-搜索目录解析)处理前缀。文件名本身保持原样，链接追踪见 `--trace`。
 - 相对目录依据捕获的 `ToolEnvironment.Cwd` 定位。没有工作目录时保留相对拼接。Unix 只认 `/` 为分隔符，反斜杠是文件名字符。Windows 保留原有盘符、UNC、`/` 和 `\` 规则。
@@ -227,7 +235,7 @@ whichx resolve python --all           # → Candidates 每行标注 selected / s
 whichx resolve python --all -q        # → 全部命中每行一个（GNU which -a 形态）
 ```
 
-- 三段报告（非 `-q`）：`--all` 时 Candidates 段每个候选行尾部追加对齐标注——首项 `selected`，其余 `shadowed by 1`（引用 Candidates 段首项序号，即实际会被执行的候选）；标注列按最长候选路径 +2 空格对齐（与 `path` 报告同款对齐规则）。**不带 `--all` 时输出与 v0.2 逐字节一致**
+- 三段报告（非 `-q`）加 `--all` 后，Candidates 段的首项标注 `selected`，其余标注 `shadowed by 1`。这里的 `1` 指候选序号，PATH 目录序号见 PATH precedence。标注列按最长候选路径加两个空格对齐。
 - `-q --all`：输出全部命中，每行一个绝对路径，PATH 序（`which -a` 传统形态）；不带 `--all` 的 `-q` 仍仅输出 Selected 单行
 - stdin 批处理：非 `-q` 人类轨每个命中输出一行 `<command> -> <path>`（PATH 序，首行即 selected；§2.4 的紧凑单行形态为不带 `--all` 时的默认）；`-q` 时全部命中每行一个路径；未命中/非法行行为不变
 - `--json` / JSONL：schema 与输出**完全不变**（`candidates` 本就完整）——`--all` 与 `--json` 组合合法但对机器轨无影响（字节级一致）
@@ -532,9 +540,10 @@ Lookup:
   scope: this-process PATH
   not searched: cwd, App Paths, aliases, functions, builtins, shell hash, empty PATH entries
   note: this-process PATH query; not caller-shell resolution
+  shell: 在原终端核对，PowerShell 用 Get-Command -Name 名称 -All，Bash 用 type -t -- 名称。
 ```
 
-`--env` 时 `scope:` 为 `env snapshot PATH`。Unix 的 `why:` 行仅 `PATH[nn]`（无 PATHEXT 段）。
+`--env` 时 `scope:` 和 `note:` 都使用 `env snapshot PATH`。Unix 的 `why:` 行仅 `PATH[nn]`（无 PATHEXT 段）。
 
 `--all --why`：候选行尾标注由 `shadowed by 1` 变为 `shadowed by 1 (later PATH directory)` 等；**单独 `--all` 与 v0.3/v0.5 逐字节一致**。`--why` 不带 `--all` 时 Candidates 行本身不加尾注，遮蔽原因走缩进 `why:` 行（与 `trace:` 同款）。
 
@@ -593,7 +602,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -613,7 +622,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -628,7 +637,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -678,8 +687,8 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 
 **Windows（win-x64）**
 - PATH 分隔符为 `;`；目录项可被双引号包裹（按 Windows PATH 语义剥离）
-- **PATHEXT**：同目录内的匹配顺序严格按 PATHEXT 环境变量的声明序（典型如 `.COM;.EXE;.BAT;.CMD;…`）；PATHEXT 未设置时回退该 Windows 默认序。初版示例的固定序（`.exe`/`.cmd`/`.bat`/`.com`）定稿为按 PATHEXT 实际值，以对齐真实的 shell 解析行为
-- 命令名匹配规则：① 不含 `.` → 逐 PATHEXT 扩展尝试 `<name><ext>`，**不**命中无扩展名同名文件（shell 不会执行它，初版示例的空扩展项不予采纳）；② 已含 PATHEXT 内扩展名 → 仅精确匹配；③ 含 `.` 但尾段不在 PATHEXT → 先精确匹配、再按 PATHEXT 序追加
+- 同目录内按 `PATHEXT` 的声明顺序匹配（典型如 `.COM;.EXE;.BAT;.CMD;…`），未设置时使用默认顺序。
+- 命令名不含 `.` 时逐项尝试 `<name><ext>`，跳过无扩展名的同名文件。已有 PATHEXT 中的扩展名时仅精确匹配。名称含 `.` 但末尾扩展名不在 PATHEXT 中时，先精确匹配，再依序追加扩展名。
 - 文件名与 PATHEXT 匹配均**大小写不敏感**（OrdinalIgnoreCase）
 - Scoop shim 与 App Execution Alias（`%LOCALAPPDATA%\Microsoft\WindowsApps` 下的 0 字节重解析点）客观存在于典型 PATH 中：v0.1 仅作为普通文件命中，不判定类型——判定是 v0.2 `--trace` 的职责
 - 不模拟 cmd.exe 的隐式当前目录搜索（历史行为；PowerShell 与现代 `NoDefaultCurrentDirectoryInExePath` 语义均不搜索 cwd）

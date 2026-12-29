@@ -182,6 +182,7 @@ public class StabilizationTests
               scope: this-process PATH
               not searched: cwd, App Paths, aliases, functions, builtins, shell hash, empty PATH entries
               note: this-process PATH query; not caller-shell resolution
+              shell: 在原终端核对，PowerShell 用 Get-Command -Name 名称 -All，Bash 用 type -t -- 名称。
             """.ReplaceLineEndings("\n"),
             block);
     }

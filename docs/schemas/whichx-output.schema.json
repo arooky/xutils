@@ -28,7 +28,7 @@
           "required": ["type", "target", "chain"],
           "properties": {
             "type": { "enum": ["binary", "symlink", "shim", "script", "unknown"] },
-            "target": { "type": ["string", "null"] },
+            "target": { "type": ["string", "null"], "description": "直接链接目标或只读识别的转发线索。无法判定时为 null，不保证实际执行。" },
             "chain": { "type": "array", "items": { "type": "string" } }
           }
         },

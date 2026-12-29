@@ -114,9 +114,11 @@ public sealed record ExtendedResolveResult(
         {
             // 与 Selected / Candidates / PATH precedence 相同：上一行已带换行，这里再补一个换行即一段空白
             sb.Append("\nLookup:\n");
-            sb.Append($"  scope: {ShadowClassifier.HumanScope(lookup.Scope)}\n");
+            string scope = ShadowClassifier.HumanScope(lookup.Scope);
+            sb.Append($"  scope: {scope}\n");
             sb.Append($"  not searched: {ShadowClassifier.HumanSkipped(lookup.Skipped)}\n");
-            sb.Append("  note: this-process PATH query; not caller-shell resolution");
+            sb.Append($"  note: {scope} query; not caller-shell resolution\n");
+            sb.Append($"  shell: {HelpText.ShellCheck}");
         }
         return sb.ToString().TrimEnd('\n');
     }
@@ -168,7 +170,7 @@ public sealed record ResolveResult(string Command, string? Selected, ResolveCand
     /// <summary>--all -q 形态：全部命中每行一个绝对路径，PATH 序（GNU which -a 形态，设计文档 §2.5）。</summary>
     public string ToQuietAllLines() => string.Join('\n', Candidates.Select(c => c.Path));
 
-    /// <summary>--all 的候选行尾标注：首项即实际会被执行的候选，其余被它遮蔽（设计文档 §2.5）。
+    /// <summary>--all 的候选行尾标注：首项是 PATH 首选，其余被它遮蔽（设计文档 §2.5）。
     /// --why 时附加遮蔽分类短语（§2.8.4）；shadow 为 null 时与 v0.3 逐字一致。</summary>
     internal static string AllAnnotation(int index, ShadowDto? shadow = null)
         => index == 0

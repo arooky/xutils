@@ -17,12 +17,17 @@ public static class HelpText
           4   资源不存在（--env 快照文件不存在）
         """;
 
+    // 不把未经转义的查询名称拼进可复制的 Shell 命令。
+    public const string ShellCheck = "在原终端核对，PowerShell 用 Get-Command -Name 名称 -All，Bash 用 type -t -- 名称。";
+
     /// <summary>root 命令的示例段。</summary>
     public const string RootExamples = """
         示例:
           需要 Git 在 PATH 中，也可将 git 换成已安装的命令。这里只查 PATH，不启动程序。
           whichx git
           whichx -a git                # 查看全部 git 路径
+          whichx -a --why git          # 查明哪份安装排在前面
+          whichx -a --why --trace git  # 再看链接与脚本的转发线索
           whichx -- path               # 查询名为 path 的命令
         """;
 
@@ -39,7 +44,8 @@ public static class HelpText
         常用选项:
           -a, --all       列出全部命中，默认只给选中路径
           --json          输出 JSON；多名称或 stdin 时每条一行
-          --why           解释选中原因；更多详情见 resolve --help
+          --why           解释 PATH 首选与遮蔽原因
+          --trace         查看转发线索，不执行候选
           --env <file>    在指定环境快照中查询（普通文件，含 BOM 最多 8 MiB）
           -0, --zero      输出路径以 NUL 结尾
           --read0         与 - 配合，按 NUL 读取 stdin 名称
@@ -57,6 +63,7 @@ public static class HelpText
 
         名称与上述操作同名时，在名称前加 --。用 - 从标准输入逐行读取名称。
         只查 PATH，不运行命令。Unix 上跳过当前用户无权执行的文件。
+        别名、函数和内建命令可能优先。{ShellCheck}
         """;
 
     public const string CompletionHelp = """

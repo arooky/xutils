@@ -34,6 +34,33 @@ public class DirectQueryTests
     }
 
     [Fact]
+    public void Upgrade_WhyExplainsTheChosenListWithoutChangingTheFirstMatch()
+    {
+        using var temp = new TempPath();
+        string oldBin = temp.Dir("old"), newBin = temp.Dir("new");
+        string first = TempPath.Exe(oldBin, ExeName("git"));
+        string second = TempPath.Exe(newBin, ExeName("git"));
+        string path = JoinPath(oldBin, newBin);
+        string snapshot = Path.Combine(temp.Root, "reversed.json");
+        File.WriteAllText(snapshot, JsonSerializer.Serialize(new { path = JoinPath(newBin, oldBin), pathext = TestPathExt }));
+        CliResult normal = Run(null, path, TestPathExt, "-a", "--why", "git");
+        Assert.Equal(0, normal.Exit);
+        Assert.Empty(normal.StdErr);
+        Assert.Contains($"Selected:\n  {first}\n     why: PATH[01]", normal.StdOut);
+        Assert.Contains("shadowed by 1 (later PATH directory)", normal.StdOut);
+        Assert.Contains("Get-Command -Name", normal.StdOut);
+        Assert.Contains("type -t --", normal.StdOut);
+        CliResult reversed = Run(null, path, TestPathExt, "-a", "--why", "--trace", "git", "--env", snapshot);
+        Assert.Equal(0, reversed.Exit);
+        Assert.Empty(reversed.StdErr);
+        Assert.Contains($"Selected:\n  {second}\n     why: PATH[01]", reversed.StdOut);
+        Assert.Contains("trace:", reversed.StdOut);
+        Assert.Contains("note: env snapshot PATH query", reversed.StdOut);
+        Assert.DoesNotContain("this-process PATH", reversed.StdOut);
+        Assert.Equal(first + "\n" + second + "\n", Run(null, path, TestPathExt, "-q", "-a", "--why", "--trace", "git").StdOut);
+    }
+
+    [Fact]
     public void ReservedNames_AreQueryableAfterTerminator()
     {
         using var temp=new TempPath(); string bin=temp.Dir("bin");
@@ -109,6 +136,10 @@ public class DirectQueryTests
         Assert.Equal(0,result.Exit); Assert.Empty(result.StdErr);
         Assert.Contains("whichx [选项] <名称>...",result.StdOut);
         Assert.Contains("whichx git",result.StdOut);
+        Assert.Contains("whichx -a --why git", result.StdOut);
+        Assert.Contains("whichx -a --why --trace git", result.StdOut);
+        Assert.Contains("Get-Command -Name", result.StdOut);
+        Assert.Contains("type -t --", result.StdOut);
         Assert.DoesNotContain("Usage:\n  whichx resolve",result.StdOut);
     }
 

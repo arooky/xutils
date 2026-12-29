@@ -41,7 +41,7 @@
 
 | 想做什么 | 从这里开始 | 怎么选 |
 | --- | --- | --- |
-| [刚升级却仍在运行旧程序](tools/whichx.md) | `whichx -a git` | 按查找顺序核对所有候选路径 |
+| [刚升级却仍在运行旧程序](tools/whichx.md) | `whichx -a --why git` | 查 PATH 顺序，另用 `--trace` 看转发线索。回到原终端用 PowerShell 的 `Get-Command git -All` 或 Bash 的 `type -t git` 核对实际选择 |
 | [检查进程是否继承了变量](tools/envx.md) | `envx --check PATH` | 只看是否设置或为空，避免输出变量原值 |
 | [核对两个环境的差异](tools/driftx.md) | `driftx check --scope path paths.json` | 先按手册保存一份 PATH 快照，稍后与当前环境对照 |
 | [保留一次运行的输出](tools/runx.md) | `runx --out run-demo -- git --version` | 将报告和两路输出写入新目录。使用不含敏感参数的命令 |

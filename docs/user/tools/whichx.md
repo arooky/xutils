@@ -1,19 +1,35 @@
 # 用 whichx 排查命令版本不符
 
-在出现问题的终端里查询命令名。下面用 `whichx` 自己举例，可以把最后一个参数换成 `git`。
+升级后仍在使用旧版，先在出现问题的终端中查路径。以下以 `git` 为例，换成要查的名称即可。整个过程无需运行候选程序。
 
 ```sh
-whichx whichx
-whichx -a whichx
+whichx git
+whichx -a --why git
 ```
 
-第一条给出按 PATH 选中的程序。第二条按查找顺序列出所有候选。如果两份安装都在，先核对排在前面的那一份。
+第一条给出 PATH 首选路径。第二条的 `Selected` 显示同一路径，`Candidates` 列出所有候选。单用 `whichx -a git` 可以只看路径。
 
-1. 加上 `--why` 查看选择依据。
-2. 核实新程序的来源后，用它的绝对路径运行 `--version`。
-3. 版本正确后再调整 PATH。打开新终端，重新查询。PowerShell 用户还可以用 `Get-Command whichx -All` 检查别名和函数。
+- **旧目录排在前面**　假设旧安装在 PATH 第 2 项，新安装在第 5 项。首选行的 `PATH[02]` 给出目录序号，新安装的 `shadowed by 1 (later PATH directory)` 表示它排在候选 1 后面。这里的 `1` 是候选序号。Windows 同一目录内还要看 `PATHEXT` 扩展名顺序。
+- **首选路径正确，却像是旧版**　用 `whichx -a --why --trace git` 查看符号链接、shim 或脚本的转发线索。若 `trace: script -> ...` 仍指向旧目录，检查该脚本。没有箭头也可能是脚本写法无法识别。`--probe-version` 只尝试读取文件版本，不能证明最终启动的版本。
 
-需要核对当前进程实际继承的路径时，见 [envx](envx.md)。
+## 核对当前 Shell 实际选了什么
+
+在原终端检查同名函数、别名和内建命令。即使 `whichx` 退出 1，当前 Shell 也可能认识这个名称。
+
+PowerShell 查看首项的 `CommandType`。若是 `Function` 或 `Alias`，先查它的来源。后面的 `Application` 才对应磁盘上的程序。
+
+```powershell
+Get-Command -Name git -All | Select-Object CommandType, Name, Path
+```
+
+Bash 第一条查询命令类型，第二条列出 PATH 中的程序。若显示 `function`，只调整 PATH 无法改变函数优先的情况。还可用 `hash -t git` 查看有无缓存路径。
+
+```bash
+type -t -- git
+type -a -p -- git
+```
+
+若确实是目录顺序问题，确认安装来源后再调整 PATH，并在新终端复查。核对当前进程继承的路径可用 [envx](envx.md)。
 
 ## 排查相对搜索目录
 

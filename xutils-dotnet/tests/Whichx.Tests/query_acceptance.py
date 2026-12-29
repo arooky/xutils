@@ -29,6 +29,42 @@ for file in ['-snapshot.json','--snapshot.json']:
  run('连字符快照值-'+file,['git','--env',file],check=lambda o,e:o==files['git']+'\n' and not e)
 run('默认纯路径',['git'],check=lambda o,e:o==files['git']+'\n' and not e)
 run('全部路径',['-a','git'],check=lambda o,e:o==files['git']+'\n'+other+'\n' and not e)
+# 只控制测试辅助命令的管道字节，不修改宿主控制台代码页，也不重编码 whichx 的输出。
+def pwsh_utf8(expression):
+ return f'$data = [Text.Encoding]::UTF8.GetBytes(({expression})); [Console]::OpenStandardOutput().Write($data, 0, $data.Length)'
+
+# 两份安装，旧目录中的脚本还会转发到第三处。Shell 内另有同名函数。
+def upgrade():
+ name='xxShadowE01'
+ filename=name+('.CMD' if win else '')
+ first,second=(x/filename for x in bins)
+ target=root/'previous release'/filename
+ target.parent.mkdir()
+ marker='@echo invoked>EXECUTED\n' if win else '#!/bin/sh\n: > EXECUTED\n'
+ wrapper=(f'@rem older release %*\n@call "{target}" %*\n' if win else f"exec '{target}' \"$@\"\n")
+ for file in (first,second,target):
+  file.write_text(marker+(wrapper if file==first else ''),encoding='utf-8')
+  if not win:file.chmod(0o755)
+ env['PATHEXT']='.CMD;.EXE'
+ try:
+  run('升级后选中旧目录',['-a','--why',name],check=lambda o,e:'Selected:\n  '+str(first) in o and 'later PATH directory' in o and 'Get-Command' in o and 'type -t' in o and not e)
+  def traced(o,e):
+   r=json.loads(o)['result']
+   a,b=r['candidates']
+   return (not e and r['selected']==str(first) and a['trace']==dict(type='script',target=str(target),chain=[str(first),str(target)])
+           and b['path']==str(second) and b['shadow']==dict(kind='later_path_directory',by=1) and 'shell_functions' in r['lookup']['skipped'])
+  run('升级后核对转发线索',['-a','--why','--trace',name,'--json'],check=traced)
+  if win:
+   code='function xxShadowE01 { throw "must not call" }; $items = Get-Command -Name xxShadowE01 -All | ForEach-Object { if ($_.CommandType -eq "Function") { "function" } else { $_.Path } }; '
+   code+=pwsh_utf8('$items -join [Environment]::NewLine')
+   cmd=[a.pwsh,'-NoProfile','-NonInteractive','-Command',code]
+  else:
+   code='function xxShadowE01 { echo bad > EXECUTED; }; type -t -- xxShadowE01; type -a -p -- xxShadowE01'
+   cmd=['/bin/bash','--noprofile','--norc','-c',code]
+  run('原终端函数优先于两处安装',[],command=cmd,check=lambda o,e:o.splitlines()==['function',str(first),str(second)] and not e and not (root/'EXECUTED').exists())
+ finally:
+  env['PATHEXT']='.EXE'
+upgrade()
 run('全部路径NUL',['--all','git','-0'],check=lambda o,e:o==files['git']+'\0'+other+'\0' and not e)
 run('显式兼容',['resolve','git'],check=lambda o,e:'Selected:\n  '+files['git'] in o and 'Candidates:' in o and not e)
 for name in ['path','resolve','completion','man','--why']:
@@ -82,8 +118,7 @@ if(-not @($matches | Where-Object { $_ -like 'path*' }).Count){throw "--后未�
 $text='whichx --env snap'
 $matches=[System.Management.Automation.CommandCompletion]::CompleteInput($text,$text.Length,$null).CompletionMatches.CompletionText
 if(-not @($matches | Where-Object { $_ -like '*snapshot.json*' }).Count){throw "--env未补全快照文件：$matches"}
-Write-Output 'PowerShell补全通过'
-''',encoding='utf-8')
+'''+pwsh_utf8("'PowerShell补全通过'"),encoding='utf-8')
 run('PowerShell真实补全',[],command=[a.pwsh,'-NoProfile','-File',str(ps)],check=lambda o,e:'补全通过' in o and not e)
 if not win:
  bash=root/'completion.bash';bash.write_bytes(subprocess.check_output([str(exe),'completion','bash']))

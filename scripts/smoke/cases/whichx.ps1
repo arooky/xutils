@@ -16,7 +16,7 @@ if ($needWhichx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.7.5' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.7.6' }
 
     Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('resolve', 'pwsh') `
@@ -114,7 +114,7 @@ if ($needWhichx) {
 
     Invoke-Case -Name 'resolve --why 选中原因' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('resolve', 'hellox', '--why', '--env', $Snapshot) `
-        -Validate { param($r) $r.StdOut -match 'Lookup:' -and $r.StdOut -match 'why:' }
+        -Validate { param($r) $r.StdOut -match 'why:' -and $r.StdOut -match 'note: env snapshot PATH query' -and $r.StdOut -notmatch 'this-process PATH' }
 
     Invoke-Case -Name '-0 与 --json 互斥（用法错误）' -Exe $Whichx -Environment $whichxEnvironment -Expect 2 `
         -CliArgs @('resolve', 'pwsh', '-0', '--json')
