@@ -118,9 +118,13 @@ else:
 
 格式或条数不对时抛出 `ValueError`，任一进程返回非零时抛出 `subprocess.CalledProcessError`。三个进程分别限时 30 秒，超时抛出 `subprocess.TimeoutExpired`。
 
-转换前就已丢失的整条记录无法靠分隔符或前后计数发现。Pathx 按路径写法转换，不查询实际挂载表，也无法证明文件在扫描后没有被替换。需要核对文件数量和内容时，另与可信的预期清单和摘要比较。
+转换前就已丢失的整条记录无法靠分隔符或前后计数发现。检查函数也不会判断[两个不同的输入是否转成同一路径](../user/tools/pathx.md#在-windows-和-wsl-之间转换路径)。Pathx 按路径写法转换，不查询实际挂载表，也无法证明文件在扫描后没有被替换。需要核对文件数量和内容时，另与可信的预期清单和摘要比较。
 
 ## 本地回归
+
+只检查文件名能否复用时，准备 Recentx、Emptyx、Sizex、Encx 和 Pathx，运行 `python -B scripts/tests/path-reuse.py --bin ./bin`。两端都测试合法 U+FFFD 和转换后的同名路径。Linux 另建含单字节 FF 的文件，逐项对照 NUL 清单、JSON 名称和文件大小。Windows 检查 Sizex 拒绝含坏编码的清单。
+
+完整管道回归另行运行。
 
 ```sh
 python -B scripts/tests/path-pipes.py --bin ./bin

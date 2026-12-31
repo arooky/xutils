@@ -36,7 +36,17 @@ printf './a\n\n./c\n' | pathx normalize -
 
 **在规范化之前检查原始清单。** 如果最后一项本是 `a.csv.bak`，却只收到 `a.csv` 而没有结尾 NUL，`pathx normalize --read0 -0 -` 仍会输出带 NUL 的 `a.csv`。下游无法判断原来发生过截断。必须整批成功时，先把原始字节保存在扫描目录外，核对[上游退出码和清单格式](../../development/path-pipes.md)，再决定是否需要规范化。
 
-在 Windows 和 WSL 之间传递绝对路径时，`convert` 也会补齐末项。请先确认两边的挂载位置，再按[跨系统交接示例](../../development/path-pipes.md#在-windows-和-wsl-之间传递清单)检查原始清单，转换成功后才读取文件。
+## 在 Windows 和 WSL 之间转换路径
+
+Linux 文件名可以含反斜杠，`convert` 会把它当作分隔符。用 Bash 试一组只涉及路径写法的转换。
+
+```bash
+printf '%s\0' 'work/a\b' 'work/a/b' | pathx convert --to windows --read0 -0 - | tr '\0' '\n'
+```
+
+输入中的 `a\b` 可以是一个文件名，`a/b` 表示目录 `a` 下的 `b`。输出仍有两条记录，却都是 `work\a\b`。`tr` 只为显示这两条结果把 NUL 换成换行。这个例子没有访问共享盘，无法证明两种名称能在共享盘上共存。
+
+跨系统读写前，先确认两端挂载的是同一目录，名称在两端都有效。按[跨系统交接示例](../../development/path-pipes.md#在-windows-和-wsl-之间传递清单)检查原始清单，因为 `convert` 也会补齐末项的 NUL。即使转换成功且条数相同，遇到不同来源对应同一目标时也要停下来核实。
 
 ## 查看各部分
 

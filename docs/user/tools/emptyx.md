@@ -27,6 +27,8 @@ Unix 下，`link/../data` 可能经过目录链接。重新打开清单中的文
 
 使用 `-0` 或 `--zero` 时，每条路径后跟一个 NUL 字节，最后一条也一样。不会输出类型、标题或额外的换行。
 
+不要从 JSON 复制路径批量删除。在 Linux 上，若两个空文件的名字只在一处不同，[一个含字符 U+FFFD，另一个含字节 FF](recentx.md#给脚本传递路径)，`emptyx --kind file --json src` 会报告 `empty_files=2`，两条路径却都显示为 `src/x�.txt`。`emptyx --kind file -0 src` 能保留区别。先确认下游接受原始字节，操作前再核实目标仍为空。
+
 下面的 Bash 示例假设已安装 hashx，且 demo 中至少有一个零字节文件。两个工具在同一个工作目录运行。
 
 ```bash
