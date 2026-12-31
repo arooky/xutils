@@ -37,7 +37,9 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  before.txt
 hashx compare before.txt copy.txt
 ```
 
-两份内容相同时显示 `equal`。哪怕只改变换行形式或字节顺序标记，摘要也会变化。要看具体哪一行变了，用 [diffline](diffline.md)。
+原样复制时显示 `equal`，返回 0。若只在副本的 `abc` 后加一个 LF 或一组 CRLF，就会显示 `not equal`，返回 1。`hashx compare` 默认按原始字节计算 SHA-256，换行符和字节顺序标记（BOM）都计入摘要。即使内容含有非法 UTF-8 字节，也能核对摘要。
+
+要看哪一行变了，用 [diffline](diffline.md#末尾换行和额外空行)。上述三种写法都只有一行 `abc`，再多一个空行才会报告新增块。
 
 ## 只计算文件摘要
 

@@ -108,6 +108,7 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 | --- | --- | --- |
 | [退出状态与参数边界](execution-boundaries.md#代表用例) | exitx、retryx、runx、timex | `python -B scripts/tests/process-results.py --bin ./bin` |
 | [路径在交接后能否复用](path-pipes.md) | recentx、emptyx、sizex、encx、pathx | `python -B scripts/tests/path-reuse.py --bin ./bin` |
+| [行比较和字节摘要](../user/tools/diffline.md#末尾换行和额外空行) | diffline、hashx | `python -B scripts/tests/line-byte-comparison.py --bin ./bin` |
 
 ### 核实 smoke 报告
 

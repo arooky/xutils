@@ -27,7 +27,26 @@ diffline --json before.txt after.txt
 
 两份文本相同时返回 0。发现差异时返回 1，`error.code` 为 `different`。仅凭退出码 1 无法判断比较是否完成，脚本还要读取错误码。字段定义见 [JSON Schema](../../schemas/diffline-output.schema.json)。
 
-只关心原始字节是否相同时，用 [hashx](hashx.md)。
+## 末尾换行和额外空行
+
+让 `before.txt` 只含三个字节 `abc`，末尾没有换行。依次把下表中的内容写入 `copy.txt`，每次运行这两条命令。
+
+```sh
+diffline --json before.txt copy.txt
+hashx compare before.txt copy.txt
+```
+
+表中 `\n` 表示换行符 LF，`\r\n` 表示回车换行 CRLF，`\xFF` 表示单个十六进制字节 FF。括号内是退出码。
+
+| `copy.txt` 内容 | `diffline` 按行比较 | [hashx](hashx.md) 核对原始字节的摘要 |
+|---|---|---|
+| `abc` | 相同（0） | `equal`（0） |
+| `abc\n` | 相同（0） | `not equal`（1） |
+| `abc\r\n` | 相同（0） | `not equal`（1） |
+| `abc\n\n` | 第 2 行新增一个空行（1） | `not equal`（1） |
+| `abc\xFF` | UTF-8 解码失败，`error.code` 为 `invalid_encoding`，`result` 为 `null`（3） | `not equal`（1） |
+
+`diffline` 用换行符分行，比较时只看行内的文字。第一个换行符结束 `abc` 这一行，第二个才结束一个空行。因此 `abc\n\n` 只多一个新增块，`added` 为 1。
 
 ## 看懂重复行和移动段落
 
