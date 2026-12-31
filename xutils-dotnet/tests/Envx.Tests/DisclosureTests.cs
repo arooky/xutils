@@ -4,6 +4,77 @@ namespace Envx.Tests;
 
 public partial class CliTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FileNames_LiteralDashAndPrefixedNames_RoundTripWithoutRevealingOtherValues(bool stdin)
+    {
+        using var dir = new TempDir();
+        const string body = " - =\"sample\0one\"\r\n--demo=second\n-Name=\n";
+        string path = stdin ? "-" : dir.WriteFile(".env", body);
+        CliResult Read(params string[] args) => stdin
+            ? RunPipe(Utf8NoBom.GetBytes(body), ["--file", path, .. args])
+            : Run(["--file", path, .. args]);
+
+        Assert.Equal("-\n--demo\n-Name\n", Read().StdOut);
+        var list = Read("--json");
+        Assert.Equal(0, list.Exit);
+        Assert.Empty(list.StdErr);
+        var variables = Envelope(list.StdOut).GetProperty("result").GetProperty("variables");
+        Assert.Equal(new[] { "-", "--demo", "-Name" }, variables.EnumerateArray().Select(v => v.GetProperty("name").GetString()));
+        Assert.All(variables.EnumerateArray(), v => Assert.False(v.TryGetProperty("value", out _)));
+
+        var dash = Read("--json", "--", "-");
+        Assert.Equal(0, dash.Exit);
+        Assert.Empty(dash.StdErr);
+        var found = Envelope(dash.StdOut).GetProperty("result");
+        Assert.Equal("-", found.GetProperty("name").GetString());
+        Assert.Equal("\"sample\0one\"", found.GetProperty("value").GetString());
+        Assert.Equal("second\n", Read("-q", "--", "--demo").StdOut);
+        var checks = Read("--check", "--", "-", "--demo", "-Name", "-");
+        Assert.Equal(0, checks.Exit);
+        Assert.Empty(checks.StdErr);
+        Assert.Equal("non_empty\t-\nnon_empty\t--demo\nempty\t-Name\nnon_empty\t-\n", checks.StdOut);
+    }
+
+    [Theory]
+    [InlineData("ENTRY\0ONE", "NUL")]
+    [InlineData("\0ENTRY", "NUL")]
+    [InlineData("ENTRY\0", "NUL")]
+    [InlineData("", "empty key")]
+    [InlineData(" \t", "empty key")]
+    public void FileNames_InvalidKeyRejectsWholeSourceWithoutEcho(string key, string reason)
+    {
+        using var dir = new TempDir();
+        string body = $"ENTRY=synthetic-first\r\n{key}=synthetic-invalid\r\n-=synthetic-last\n";
+        string file = dir.WriteFile(".env", body);
+        foreach (string path in new[] { file, "-" })
+        {
+            CliResult Read(params string[] args) => path == "-"
+                ? RunPipe(Utf8NoBom.GetBytes(body), ["--file", path, .. args])
+                : Run(["--file", path, .. args]);
+            var human = Read();
+            Assert.Equal(3, human.Exit);
+            Assert.Empty(human.StdOut);
+            Assert.Contains("line 2", human.StdErr);
+            Assert.Contains(reason, human.StdErr);
+            Assert.DoesNotContain("ENTRY", human.StdErr);
+            Assert.DoesNotContain("synthetic", human.StdErr);
+            foreach (string[] args in new string[][] { [], ["ENTRY"], ["--check", "ENTRY", "--", "-"] })
+            {
+                var r = Read(["--json", .. args]);
+                Assert.Equal(3, r.Exit);
+                Assert.Empty(r.StdErr);
+                Assert.DoesNotContain("ENTRY", r.StdOut);
+                Assert.DoesNotContain("synthetic", r.StdOut);
+                var envelope = Envelope(r.StdOut);
+                Assert.Equal(JsonValueKind.Null, envelope.GetProperty("result").ValueKind);
+                Assert.Equal("invalid_line", envelope.GetProperty("error").GetProperty("code").GetString());
+                Assert.Contains(reason, envelope.GetProperty("error").GetProperty("message").GetString());
+            }
+        }
+    }
+
     [Fact]
     public void List_Process_RevealIsExplicitAndNotImpliedByVerbosity()
     {

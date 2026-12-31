@@ -3,7 +3,7 @@ namespace Envx;
 /// <summary>完整离线手册，与工具版本同源，文本由标准UTF8输出路径写出。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH ENVX 1 \"2026-12-23\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
+    internal static string Text => ($".TH ENVX 1 \"2026-12-31\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         envx \- 查询变量、读取配置和检查PATH
@@ -55,7 +55,7 @@ internal static class ManPage
         .br
         不得附带位置名称、\-\-file、\-\-target 或 \-\-split。整份有效才查询。
         .br
-        严格 UTF-8，可带 BOM，分行用 LF 或 CRLF。不裁剪空白，不接受空清单、空白行或赋值。
+        严格 UTF-8，可带 BOM，分行用 LF 或 CRLF。不裁剪空白，不接受空清单、空白行、赋值、NUL 或单独的 \-。
         .br
         最多 1 MiB、65536 项。每项最多 32767 个 UTF-16 代码单元。
         .br
@@ -103,6 +103,10 @@ internal static class ManPage
         空行和以#开头的注释忽略，每条非空配置必须为KEY=VALUE。
         .br
         名称按Ordinal区分大小写；重复键以后出现者覆盖。
+        .br
+        配置键去掉两端空白后不能为空，不能含 NUL。坏行会使整份配置无效。
+        .br
+        减号开头的名称放在 \-\- 后。单独的 \- 仅可作配置键，用 \-\-file .env \-\- \- 查询，检查时也这样写。
         .br
         不接受export前缀；引号按原文保留，不插值、不递归包含其他文件。
         .br

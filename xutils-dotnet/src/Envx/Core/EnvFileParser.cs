@@ -75,9 +75,9 @@ internal static class EnvFileParser
         }
 
         string key = rest[..eq].ToString().Trim();
-        if (key.Length == 0)
+        if (EnvName.InvalidReason(key) is string reason)
         {
-            throw EnvxException.InvalidLine(lineNo, "empty key");
+            throw EnvxException.InvalidLine(lineNo, key.Length == 0 ? "empty key" : reason);
         }
 
         string value = rest[(eq + 1)..].ToString();

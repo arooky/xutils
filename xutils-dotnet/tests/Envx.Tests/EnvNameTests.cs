@@ -6,8 +6,7 @@ public class EnvNameTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    [InlineData("-")]
-    public void EmptyOrDash_IsInvalid(string? name)
+    public void Empty_IsInvalid(string? name)
         => Assert.Equal("name is empty", EnvName.InvalidReason(name));
 
     [Fact]
@@ -18,7 +17,10 @@ public class EnvNameTests
     public void Nul_IsInvalid()
         => Assert.Equal("name contains NUL", EnvName.InvalidReason("FOO\0BAR"));
 
-    [Fact]
-    public void OrdinaryName_IsValid()
-        => Assert.Null(EnvName.InvalidReason("PATH"));
+    [Theory]
+    [InlineData("PATH")]
+    [InlineData("-")]
+    [InlineData("--demo")]
+    public void ValidName(string name)
+        => Assert.Null(EnvName.InvalidReason(name));
 }

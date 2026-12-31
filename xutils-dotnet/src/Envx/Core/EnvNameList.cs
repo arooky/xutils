@@ -21,8 +21,11 @@ internal static class EnvNameList
             if (line.Length > MaxNameLength)
                 throw EnvxException.InvalidInput($"第 {names.Count + 1} 行名称超过 {MaxNameLength} 个 UTF-16 代码单元");
             string name = line.ToString();
-            if (line.Contains('\r') || EnvName.InvalidReason(name) is not null)
-                throw EnvxException.InvalidName($"名称清单第 {names.Count + 1} 行无效");
+            string? reason = name == "-" ? "清单不接受单独的 -"
+                : line.Contains('\r') ? "含孤立 CR"
+                : EnvName.InvalidReason(name);
+            if (reason is not null)
+                throw EnvxException.InvalidName($"名称清单第 {names.Count + 1} 行无效，{reason}");
             names.Add(name);
             if (lf < 0) break;
             text = text[(lf + 1)..];

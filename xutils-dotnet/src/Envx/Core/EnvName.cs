@@ -6,11 +6,11 @@ namespace Envx;
 internal static class EnvName
 {
     /// <summary>
-    /// 合法则返回 null；否则返回人类可读原因（空名称 / 单独 '-' / 含 '=' 或 NUL）。
+    /// 校验名称本身。单独的 '-' 可以是配置键，由位置参数和名称清单分别处理歧义。
     /// </summary>
     internal static string? InvalidReason(string? name)
     {
-        if (string.IsNullOrWhiteSpace(name) || name == "-")
+        if (string.IsNullOrWhiteSpace(name))
         {
             return "name is empty";
         }

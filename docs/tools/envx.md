@@ -1,6 +1,6 @@
 # envx — 环境变量只读查询
 
-> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-29。
+> 版本：v0.9.1 · 技术栈：C#/.NET · 修订：2026-12-31。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 既有范围：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。已发布的v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
@@ -10,6 +10,12 @@
 名字来自文件或管道时用[名称清单](#v080-从名称清单检查进程环境)。直接传入名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询会输出值，省略名称时只列出变量名。需要全部值时须[显式请求](#v090-显式列出全部变量值)。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
 
 检查未全部通过时仍报告全部状态，见[退出码表](#3-退出码表)与[机器结果](#4-json-输出)。§2.0 及文末各版记录用于核对旧调用与兼容修复。
+
+## v0.9.1 配置键的校验与查询
+
+`envx --file .env` 默认只列键名。查询名为 `-` 的键用 `envx --file .env -- -`，检查多个键用 `envx --check --file .env -- - --demo`。两者都接受来自标准输入的配置。只在解析器识别的 `--` 后按字面处理这些名称，避免把选项误当成名称。裸位置名 `-` 仍返回 3，使用 `--file -` 时也无需等管道关闭。进程、用户和计算机环境的查询及进程名称清单保留原限制。
+
+同类接口取舍（规范 §10.1）。在 Windows 上用 PowerShell 7.7.0（.NET 11.0.0）启动隔离进程，以 `[Environment]::SetEnvironmentVariable` 设置名为 `-` 和 `XU_SYNTHETIC_J04` 的合成变量。`[Environment]::GetEnvironmentVariable` 可以读取前者，给后者的名称追加 NUL 和 `ONE` 仍会读到原变量。为避免把不同键误认为同名，配置键和查询名称都拒绝 NUL。单独的 `-` 是可区分的配置键，沿用已有的 `--` 写法。配置值中的 NUL 和引号按原文保留。
 
 ## v0.9.0 显式列出全部变量值
 
@@ -103,7 +109,8 @@ envx [options] --check [--non-empty] --names-from <path|->
 |----------|------|
 | `[name]` | 普通查询可选一个。检查时使用位置名称或名称清单，二者互斥 |
 | 省略 | 普通查询默认列出指定目标的全部变量名。检查时未提供 `--names-from` 则返回 2 |
-| 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 / 不列出 |
+| 单独 `-` | 仅在指定 `--file` 且名称位于 `--` 之后时允许，其他情况返回 3 |
+| 空字符串 / 仅空白 | 输入无效（退出码 **3**），不发起查询 / 不列出 |
 | 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
 
 ### 2.0 版本分期
@@ -124,6 +131,7 @@ envx [options] --check [--non-empty] --names-from <path|->
 | **v0.6.0（已发布）** | 真实Windows终端Unicode输入输出、任务帮助、`--completion`及`--man`；修复`--`后的减号名称查询 | 严格UTF8重定向、既有JSON字段及业务0/1保留；详细范围见文末 |
 | v0.8.0 | `--check --names-from` | 读取清单并汇总各项状态 |
 | v0.9.0 | `--reveal` | 只在显式请求时列出所有值 |
+| v0.9.1 | 配置键 | 拒绝名称中的 NUL，允许通过 `-- -` 查询单减号键 |
 | v0.7.0 | `--check`、`--non-empty` | 多变量状态检查，见文首 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
@@ -195,7 +203,7 @@ envx --split --file .env PATH
 - 跳过空行（trim 后长度为 0）
 - 跳过整行注释：trim 后以 `#` 开头
 - 其余行必须是 `KEY=VALUE`：按**第一个** `=` 切开。缺 `=` → `error.code="invalid_line"`，退出码 **3**（首条非法行即失败，不部分输出）
-- 键：`=` 左侧 trim 空白；空键 → `invalid_line`，退出码 **3**
+- 键取第一个 `=` 左侧去掉两端空白后的内容。若为空或含 NUL，返回 `invalid_line` 和退出码 **3**。只报告行号和原因，不回显原行
 - 值：`=` 右侧原样保留（含前导/尾随空白、嵌入 `#`、引号字符）；不剥引号、不插值、不把 `#` 当行内注释
 - **`export` 前缀是非法行**：trim 后若以 `export` + 空白（空格或 TAB）开头 → `invalid_line`，退出码 **3**。不剥离关键字。`export=1`（键名为 `export`、无空白）仍合法
 - 重复键：**后写覆盖**（last wins）；列出按名字 **Ordinal** 排序（与环境块列出同一取舍）
@@ -226,7 +234,7 @@ envx --split --file - PATH_LIKE
 - 空流（0 字节）等价空 map：列出退出码 **0**（`variables` 为 `[]`）；查询缺失键退出码 **1**（`not_set`，result 仍是报告）
 - 坏字节 → `invalid_encoding`，退出码 **3**；坏行 → `invalid_line`，退出码 **3**。`result` 为 null，不输出部分键值，诊断不回显正文
 - 读取 stdin 本身失败（流抛出 I/O 错误）→ `error.code="io_error"`，退出码 **1**，`result` 为 null。不解析已读到的部分字节，诊断不含正文，也不把该失败改判成 `permission_denied` 或 `not_found`
-- 下列错误在读取 stdin **之前**拒绝。stdin 保持打开、对端不关闭时，这些调用也必须退出，不能卡在读 EOF：`--file` 与显式 `--target` 同现（退出码 **2**）、无名称却 `--split`（退出码 **2**）、非法名称（退出码 **3**，含空、仅空白、单独 `-`、含 `=` 或 NUL）、以 `-` 开头且不是单独 `-` 的未知选项（退出码 **2**）
+- 下列错误在读取 stdin **之前**拒绝。stdin 保持打开、对端不关闭时，这些调用也必须退出，不能卡在读 EOF：`--file` 与显式 `--target` 同现（退出码 **2**）、无名称却 `--split`（退出码 **2**）、非法名称（退出码 **3**，含空、仅空白、未放在 `--` 后的单独 `-`、含 `=` 或 NUL）、以 `-` 开头且不是单独 `-` 的未知选项（退出码 **2**）
 - 普通文件的错误优先级不变：仍先探测并读取，再校验名称与 `--split`。缺文件再加上非法名称，或无名称的 `--split`，仍是 `not_found`（退出码 **4**），不会提前变成 2 或 3
 
 #### `--target process|user|machine`（v0.3）
@@ -289,9 +297,9 @@ envx --file .env FOO
 - 名称按调用方原样用于查询与输出
 - 环境块：Windows 上查找大小写不敏感（操作系统语义），Unix 大小写敏感
 - `--file`：查找 **Ordinal** 精确匹配，Windows 上 `FOO` 与 `foo` 也是两名
-- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实名称以 `-` 开头时请写 `-- -Name`（不额外提供 `--name`）
-- 单独 `-`、空串、仅空白 → 退出码 **3**
-- 多余位置参数 → 退出码 **2**
+- 减号开头的名称放在 `--` 后，如 `-- -Name`。单独的 `-` 只允许用于 `--file` 的字面查询和检查。
+- 空串、仅空白或不符合上述限制的单独 `-` 返回 **3**。
+- 单名查询多传位置参数返回 **2**。
 
 存在性规则（v0.1 定稿，v0.4 沿用；`--file` 查的是解析表而不是 `GetEnvironmentVariable`）：
 
@@ -355,11 +363,11 @@ duplicates  1
 失败场景：
 
 - 多余位置参数 / 未知 flag / `--split` 无名称 / `--file` 与 `--target` 同现 / `--file` 缺路径 → 退出码 **2**（解析期或进入动作后的 usage；人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
-- 空名称 / `-` / 含 `=` 或 NUL → `error.code="invalid_name"`，退出码 **3**
+- 空名称 / 未按配置键规则使用的 `-` / 含 `=` 或 NUL → `error.code="invalid_name"`，退出码 **3**
 - 未知 `--target` → `error.code="invalid_target"`，退出码 **3**
 - 当前 OS 不支持该 `--target` → `error.code="unsupported_target"`，退出码 **3**
 - `--file` 路径为空或含非法字符 → `error.code="invalid_path"`，退出码 **3**
-- `--file` 非法行（缺 `=`、空键、`export` 前缀）→ `error.code="invalid_line"`，退出码 **3**
+- `--file` 非法行（缺 `=`、空键、键含 NUL、`export` 前缀）→ `error.code="invalid_line"`，退出码 **3**
 - `--file` 含非法或截断 UTF-8（含 stdin）→ `error.code="invalid_encoding"`，退出码 **3**（`result` 为 `null`，不输出部分键值，也不把坏字节换成 U+FFFD）
 - `--file` 文件不存在（含目录及其他非普通文件）→ `error.code="not_found"`，退出码 **4**。不适用于精确的 `--file -`
 - `--file` 无权读取，或文件已存在但读取失败 → `error.code="permission_denied"`，退出码 **5**。stdin 读失败不是 5
@@ -372,7 +380,7 @@ duplicates  1
 
 `--check --names-from -` 从标准输入读取[逐行名称清单](#v080-从名称清单检查进程环境)，只查进程环境。
 
-`--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。位置参数里的单独 `-` 仍是非法名称（退出码 **3**）。
+`--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。`envx --file - -- -` 从管道中查询名为 `-` 的配置键，省略中间的 `--` 则返回 **3**。
 
 ### 2.4 常用任务示例（帮助选取其中常用项，每条都有对应测试）
 
@@ -453,7 +461,7 @@ envx --file - FOO
 | 0 | 成功 / 结果为是 | 全部检查通过；变量已设置（值可为空）；无参数时列出完成 |
 | 1 | 一般性失败 / 结果为否 | 检查未全部通过（`check_failed`，保留全部状态）；变量未设置（`not_set`，result 仍在）；`--file -` 或 `--names-from -` 读取 stdin 失败（`io_error`，result 为 null） |
 | 2 | 用法错误 | `--reveal` 用于列表以外的操作、`--names-from` 缺路径或与其他来源混用、未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
-| 3 | 输入无效 | 空或超限清单、空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
+| 3 | 输入无效 | 空或超限清单、空名称、未按配置键规则使用的 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / 键含 NUL / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
 | 4 | 资源不存在 | `--file` 或 `--names-from` 指定的文件不存在（含目录及其他非普通文件） |
 | 5 | 权限不足 | `--file` 或 `--names-from` 无权读取，或普通文件已存在但读取失败。拆分条目无权限仍按 missing。stdin 读失败走退出码 1 的 `io_error` |
 | 10-63 | 暂无占用 | 预留 |
@@ -470,7 +478,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -495,7 +503,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -520,7 +528,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "envx",
   "ok": false,
   "result": {
@@ -548,7 +556,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -577,7 +585,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "envx",
   "ok": true,
   "result": {

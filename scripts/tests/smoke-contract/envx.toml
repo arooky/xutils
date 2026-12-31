@@ -1,5 +1,5 @@
 old = '0.6.0'
-version = "0.9.0"
+version = "0.9.1"
 occurrences = 2
 
 [[edit]]
@@ -48,6 +48,22 @@ text = '''
 [[edit]]
 at = 178
 text = '''
+    Invoke-EnvxIsolated -Name '标准输入中按字面查询单减号键' -Exe $Envx -Expect 0 `
+        -CliArgs @('--file', '-', '--json', '--', '-') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("-=sample`n--demo=other`n")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.name -eq '-' -and $o.result.value -eq 'sample' -and !$r.StdErr
+        }
+    Invoke-EnvxIsolated -Name '配置键含 NUL 时拒绝整份输入' -Exe $Envx -Expect 3 `
+        -CliArgs @('--file', '-', '--json', '--check', 'ENTRY') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENTRY=ok`nENTRY`0ONE=do-not-print`n")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_line' -and $o.error.message -match 'NUL' -and
+                ($r.StdOut + $r.StdErr) -notmatch 'do-not-print|ENTRY'
+        }
+
     Invoke-EnvxIsolated -Name '名称清单汇总重复项与缺失项' -Exe $Envx -Expect 1 `
         -CliArgs @('--check', '--names-from', '-', '--json') `
         -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENVX_SMOKE_PRESENT`r`nENVX_SMOKE_MISSING`nENVX_SMOKE_PRESENT")) `

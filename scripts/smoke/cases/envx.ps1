@@ -111,7 +111,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.9.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.9.1' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
         param($r)
@@ -143,7 +143,7 @@ if ($needEnvx) {
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.9.0' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.9.1' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and
@@ -191,6 +191,22 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--file 与 --target 同现退出 2' -Exe $Envx -Expect 2 `
         -CliArgs @('--file', $envxDotenv, '--target', 'process', 'FOO')
+
+    Invoke-EnvxIsolated -Name '标准输入中按字面查询单减号键' -Exe $Envx -Expect 0 `
+        -CliArgs @('--file', '-', '--json', '--', '-') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("-=sample`n--demo=other`n")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.name -eq '-' -and $o.result.value -eq 'sample' -and !$r.StdErr
+        }
+    Invoke-EnvxIsolated -Name '配置键含 NUL 时拒绝整份输入' -Exe $Envx -Expect 3 `
+        -CliArgs @('--file', '-', '--json', '--check', 'ENTRY') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("ENTRY=ok`nENTRY`0ONE=do-not-print`n")) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_line' -and $o.error.message -match 'NUL' -and
+                ($r.StdOut + $r.StdErr) -notmatch 'do-not-print|ENTRY'
+        }
 
     Invoke-EnvxIsolated -Name '名称清单汇总重复项与缺失项' -Exe $Envx -Expect 1 `
         -CliArgs @('--check', '--names-from', '-', '--json') `

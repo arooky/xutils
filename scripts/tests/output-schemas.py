@@ -528,6 +528,25 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "envx":
         (cwd / "test.env").write_bytes(b"A=secret\nB=\n")
         args = ("--json", "--file", "test.env")
+        from_stdin = ("--json", "--file", "-")
+        sample = "-=synthetic\n--demo=other\n"
+        literal = run(*from_stdin, "--", "-", text=sample)
+        check(literal["result"]["name"] == "-" and literal["result"]["value"] == "synthetic",
+              "单横杠可以作为配置键查询")
+        batch = run(*from_stdin, "--check", "--", "-", "--demo", text=sample)
+        check([v["name"] for v in batch["result"]["checks"]] == ["-", "--demo"]
+              and "synthetic" not in json.dumps(batch), "批查须保留名称并隐藏值")
+        listing = run(*from_stdin, text=sample)
+        check("synthetic" not in json.dumps(listing), "枚举配置键时不披露值")
+        for name in ("", "A\0B"):
+            malformed(literal, "name", name)
+            for result, field in ((batch, "checks"), (listing, "variables")):
+                broken = deepcopy(result)
+                broken["result"][field][0]["name"] = name
+                reject(broken)
+        bad = run(*from_stdin, text="A=one\nA\0B=synthetic\n", code=3)
+        check(bad["result"] is None and bad["error"]["code"] == "invalid_line"
+              and "synthetic" not in json.dumps(bad), "配置键非法时不能输出部分结果或原文")
         names = run(*args)
         rows = names["result"]["variables"]
         check(len(rows) == 2 and all("value" not in r for r in rows) and "secret" not in json.dumps(names),

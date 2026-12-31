@@ -26,7 +26,7 @@ p = argparse.ArgumentParser()
 p.add_argument('executable')
 p.add_argument('--fixtures', required=True)
 p.add_argument('--report', required=True)
-p.add_argument('--version', default='0.9.0')
+p.add_argument('--version', default='0.9.1')
 a = p.parse_args()
 exe = pathlib.Path(a.executable).resolve()
 root = pathlib.Path(a.fixtures).resolve()
@@ -178,7 +178,18 @@ for i, body in enumerate([b'FOO=secret\nBAD=\xff',b'FOO=\xe4\xb8',b'\xef\xbb\xbf
     filename=write('bad.env',body)
     for source,args in [('file',['--file',filename]),('stdin',['--file','-'])]:
         case(source+'-坏编码-'+str(i),['--json',*args],3,body=body,check=lambda o,e:error('invalid_encoding')(o,e) and 'secret' not in o+e)
-for body in [b'FOO=ENVX_SYNTHETIC_SECRET\nINVALID_ENVX_SYNTHETIC_SECRET\n',b'export FOO=ENVX_SYNTHETIC_SECRET\n',b'=ENVX_SYNTHETIC_SECRET\n']:
+body = b'-="sample\0one"\n--demo=second\n-Name=\n'
+filename = write('dash.env', body)
+for source, args in [('file', ['--file', filename]), ('stdin', ['--file', '-'])]:
+    case(source+'-列出减号键', ['--json', *args], body=body,
+         check=lambda o,e: not e and json.loads(o)['result']['variables'] == [
+             {'name': '-'}, {'name': '--demo'}, {'name': '-Name'}])
+    case(source+'-单减号键值保真', ['--json', *args, '--', '-'], body=body, check=jvalue('"sample\0one"'))
+    case(source+'-减号前缀', [*args, '-q', '--', '--demo'], body=body, check=lambda o,e: o == 'second\n' and not e)
+    case(source+'-减号键批查', [*args, '--check', '--', '-', '--demo', '-Name'], body=body,
+         check=lambda o,e: not e and o == 'non_empty\t-\nnon_empty\t--demo\nempty\t-Name\n')
+for body in [b'FOO=ENVX_SYNTHETIC_SECRET\nINVALID_ENVX_SYNTHETIC_SECRET\n',b'export FOO=ENVX_SYNTHETIC_SECRET\n',b'=ENVX_SYNTHETIC_SECRET\n',
+             b'ENTRY=ok\r\nENTRY\0ONE=ENVX_SYNTHETIC_SECRET\n']:
     filename=write('bad-line.env',body)
     for source,args in [('file',['--file',filename]),('stdin',['--file','-'])]:
         case(source+'-坏行不泄漏-'+str(len(cases)),['--json',*args],3,body=body,check=lambda o,e:error('invalid_line')(o,e) and 'ENVX_SYNTHETIC_SECRET' not in o+e)

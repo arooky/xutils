@@ -72,6 +72,19 @@ public partial class CliTests
     }
 
     [Theory]
+    [InlineData("-", "单独的 -")]
+    [InlineData("bad\0name", "NUL")]
+    [InlineData(" ", "empty")]
+    public void NamesFrom_ReportsBadLineAndReason(string name, string reason)
+    {
+        var failure = Assert.Throws<EnvxException>(() => EnvNameList.Parse($"GOOD\n{name}\n"));
+        Assert.Equal("invalid_name", failure.Code);
+        Assert.Contains("第 2 行", failure.Message);
+        Assert.Contains(reason, failure.Message);
+        Assert.DoesNotContain("bad", failure.Message);
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("\ufeff")]
     [InlineData("\n")]

@@ -23,7 +23,8 @@ internal static partial class CommandRuntime
         Argument<string[]> nameArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
-        bool literalName = parseResult.Tokens.Any(token => token.Type == TokenType.DoubleDash);
+        // 仅解析器识别的 -- 之后才是字面名称。末尾的 -- 不能改变前面名称的含义。
+        int literalCount = parseResult.Tokens.SkipWhile(token => token.Type != TokenType.DoubleDash).Skip(1).Count();
         try
         {
             if (ctx.FilePath is not null && ctx.TargetSpecified)
@@ -54,10 +55,6 @@ internal static partial class CommandRuntime
             {
                 if (parseResult.GetResult(globals.Split) is { Implicit: false } || names.Length == 0)
                     throw EnvxException.Usage("--check 至少需要一个名字，且不能与 --split 同用");
-                // -- 之后的每个令牌都是名称，不能将它之前的未知选项也解释成字面名。
-                int literalCount = literalName
-                    ? parseResult.Tokens.Reverse().TakeWhile(token => token.Type != TokenType.DoubleDash).Count()
-                    : 0;
                 for (int i = 0; i < names.Length; i++)
                     ValidateQuery(ctx, names[i], i >= names.Length - literalCount);
             }
@@ -67,7 +64,7 @@ internal static partial class CommandRuntime
             bool stdin = string.Equals(ctx.FilePath, "-", StringComparison.Ordinal);
             if (stdin && !check)
             {
-                ValidateQuery(ctx, name, literalName);
+                ValidateQuery(ctx, name, literalCount > 0);
             }
 
             Dictionary<string, string>? fileMap = null;
@@ -125,7 +122,7 @@ internal static partial class CommandRuntime
 
             if (!stdin)
             {
-                ValidateQuery(ctx, name, literalName);
+                ValidateQuery(ctx, name, literalCount > 0);
             }
 
             if (name is null)
@@ -173,7 +170,12 @@ internal static partial class CommandRuntime
             return;
         }
 
-        if (!literalName && name != "-" && name.StartsWith('-'))
+        if (name == "-" && (!literalName || ctx.FilePath is null))
+        {
+            throw EnvxException.InvalidName("单独的 - 仅可作为配置键查询，请在 --file 的路径后写 -- -");
+        }
+
+        if (!literalName && name.StartsWith('-'))
         {
             throw EnvxException.Usage(name.Contains('=') ? "unknown option" : $"unknown option '{name}'");
         }
