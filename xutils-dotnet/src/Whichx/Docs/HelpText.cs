@@ -48,6 +48,7 @@ public static class HelpText
           --trace         查看转发线索，不执行候选
           --env <file>    JSON 中 path 必须是 PATH 原始字符串，不能使用 driftx 目录数组
                           普通文件，含 BOM 最多 8 MiB。可另给 pathext 字符串
+                          path 和 pathext 不区分大小写，各自不能重复
           -0, --zero      输出路径以 NUL 结尾
           --read0         与 - 配合，按 NUL 读取 stdin 名称
           -q, --quiet     只给路径，抑制说明

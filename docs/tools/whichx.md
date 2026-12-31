@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.7 区分搜索路径和环境快照 · 技术栈：C#/.NET · 版本目标：0.7.7 · 修订：2026-12-29
+> 状态：v0.7.8 拒绝重复的快照搜索字段 · 技术栈：C#/.NET · 版本目标：0.7.8 · 修订：2026-12-31
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 支持查找追踪、指定环境和只读文件版本探测。
@@ -10,6 +10,10 @@
 查一个名称用 `whichx git`，解释选择顺序用 `whichx resolve --why git`，排查搜索目录用 `whichx path`。从[命令面](#2-命令面)按任务查找选项，批量名称按[标准输入规则](#24-stdin-批处理v01-起支持)处理。
 
 未命中和目录诊断发现问题均可返回 1，见[退出码表](#3-退出码表)。候选资格依[当前平台规则](#5-平台与编码规则)判定。§2.0 和 §10 追溯引入版本及交付记录。
+
+## v0.7.8 快照搜索字段
+
+将同名程序放在两个目录中，运行 `whichx --env lookup.json git` 应只按快照中的一份 PATH 返回首选路径。若快照同时含 `PATH` 和 `path`，采用后写值会让 JSON 字段顺序决定命中哪份程序。对照 .NET 10 的 `System.Text.Json`，在快照专用的源生成上下文中关闭 `AllowDuplicateProperties`，保留大小写不敏感的属性绑定。这样只对已识别的顶层字段查重，仍可跳过额外字段及其嵌套内容。
 
 ## v0.7.7 区分搜索路径和环境快照
 
@@ -193,7 +197,8 @@ whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成�
 ```
 
 - 快照文件不存在或路径是目录 → `error.code="env_file_not_found"`，退出码 **4**
-- 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**；文件存在但不可读同按格式非法处理（v0.2 实现时定稿）
+- 快照格式非法（包括非 JSON、缺少 `path` 或重复搜索字段）及文件存在但不可读时，返回 `error.code="invalid_env_file"`，退出码 **3**
+- 顶层 `path` 必须出现一次，`pathext` 最多一次。字段名在 JSON 转义解码后不分大小写，`path`、`PATH` 和 `p\u0061th` 都算同一字段。即使值相同也拒绝重复，不查询候选，不回显字段值。JSON 输出的 `result` 为 `null`
 - 文件类型与大小（v0.7.5）：只读取普通文件，含 BOM 最多 8 MiB。超限返回 `invalid_env_file`、退出码 **3**。跟随符号链接检查最终目标。FIFO、设备、socket 及指向它们的链接在读取前返回 `invalid_env_file`、退出码 **3**，不得等待写端或读取设备；普通文件链接仍可读
 - 空路径与平台非法路径（v0.6.4）：`--env` 为空字符串、被运行时判定为空路径的空白，或被平台拒绝的路径（路径中的 NUL、Windows 非法文件名、超长路径、Unix 上超过名称长度上限的分量）统一归为 `env_file_not_found`、退出码 **4**。不得把 `ArgumentException` 或 `PathTooLongException` 泄漏到 stderr；JSON 模式 stdout 仍是完整 envelope，不得为空或混入异常文本。这与 v0.6.3 之前 `File.Exists` 对这类路径返回 false 的结果一致。不得退回“只做存在性判断后直接读取”，文件类型探测保持上一条
 - 编码（v0.6.2）：先按 BOM 识别与 `File.ReadAllText` 相同的既有兼容编码，再对去掉 BOM 后的正文使用严格解码器。无 BOM 视为 UTF-8。BOM 对照：`EF BB BF` → UTF-8；`FF FE` 且其后不是 `00 00` → UTF-16 LE；`FE FF` → UTF-16 BE；`FF FE 00 00` → UTF-32 LE；`00 00 FE FF` → UTF-32 BE。BOM 本身不进入 JSON 正文
@@ -608,7 +613,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -628,7 +633,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -643,7 +648,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "command": "resolve",
   "ok": false,
   "result": null,

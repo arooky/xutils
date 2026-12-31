@@ -39,6 +39,8 @@ type -a -p -- git
 
 运行 `whichx --env lookup.json git` 前，把 PATH 原始字符串写入 JSON 对象的 `path` 字段。例如 Linux 用 `{"path":"/opt/bin:/usr/bin"}`，Windows 可用两个相对目录 `{"path":"bin;tools","pathext":".EXE;.CMD"}`。后者会先查当前工作目录下的 `bin`，再查 `tools`。`pathext` 可省略。请替换为实际环境的原文，妥善保存个人路径。
 
+顶层的 `path` 和 `pathext` 各自只能写一次。字段名忽略大小写，JSON 转义也会先解码。例如 `{"PATH":"bin","p\u0061th":"tools"}` 写了两次 `path`。Whichx 会退出 3，返回 `invalid_env_file`，不选择程序。请把要查的目录按优先顺序写入同一条 PATH 字符串。
+
 `driftx snapshot` 里的 `path` 是目录数组，直接传给 `--env` 会返回 3。要追溯过去的选择，请在当时保存 `whichx --json -a git` 的结果，再按 [runx 的离线对照](runx.md#用离线报告解释差异) 区分路径顺序、查找结果和实际运行。
 
 ## 使用提示

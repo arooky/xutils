@@ -32,6 +32,38 @@ public class EnvSnapshotTests
         Assert.Equal(".EXE", dto.Pathext);
     }
 
+    [Fact]
+    public void Parse_IgnoresRepeatedAndNestedExtensionFields()
+    {
+        var dto = EnvSnapshot.Parse("""
+            {
+              "extra": { "PATH": "nested", "path": "other", "PATHEXT": ".COM" },
+              "P\u0041TH": "bin",
+              "extra": [{ "pathext": ".CMD" }],
+              "PATHEXT": ".EXE"
+            }
+            """, "a.json");
+        Assert.Equal(new EnvSnapshotDto("bin", ".EXE"), dto);
+    }
+
+    [Theory]
+    [InlineData("""{"path":"private","path":"private"}""", "path")]
+    [InlineData("""{"PATH":null,"path":"private"}""", "path")]
+    [InlineData("""{"path":"private","p\u0061Th":"other"}""", "path")]
+    [InlineData("""{"path":"bin","pathext":".private","pathext":".other"}""", "pathext")]
+    [InlineData("""{"path":"bin","PATHEXT":null,"PathExt":".private"}""", "pathext")]
+    [InlineData("""{"path":"bin","pathext":".private","pAth\u0045xt":".other"}""", "pathext")]
+    public void Parse_RejectsDuplicateKnownKeysWithoutEchoingValues(string text, string field)
+    {
+        var e = Assert.Throws<WhichxException>(() => EnvSnapshot.Parse(text, "a.json"));
+        Assert.Equal("invalid_env_file", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+        Assert.Contains(field, e.Message);
+        Assert.Contains("一次", e.Message);
+        Assert.DoesNotContain("private", e.Message);
+        Assert.DoesNotContain("other", e.Message);
+    }
+
     [Theory]
     [InlineData("not json at all")]          // 非 JSON
     [InlineData("[1, 2]")]                   // JSON 但非对象

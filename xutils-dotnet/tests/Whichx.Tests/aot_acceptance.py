@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.7')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.8')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。
@@ -122,6 +122,33 @@ snapshot('relative.json','bin one'+sep+'目录 العربية 😀')
 case('捕获cwd相对PATH',['resolve','probe','--env','relative.json','--relative','--json'],check=lambda o,e:result(o)['selected']==str(selected) and result(o)['candidates'][0]['relative']==os.path.relpath(selected,root) and not e)
 case('path相对项保留',['path','--env','relative.json','-q'],check=lambda o,e:o=='bin one\n目录 العربية 😀\n' and not e)
 # env解码与类型，resolve/path同错误映射。
+# 两处同名候选都能单独选中。直接写键名，避免字典先合并重复字段。
+for i, target in enumerate([selected, second]):
+    lookup = write(root/f'single-{i}.json', json.dumps(
+        {'PATH': target.parent.name, 'extra': {'path': 'ignored'}, **({'PATHEXT': '.EXE'} if i else {})}))
+    case(f'快照单一搜索目录-{i}', ['--json', '--env', lookup.name, 'probe'],
+         check=lambda o,e,t=target: not e and result(o)['selected'] == str(t))
+
+def duplicate_error(o, e):
+    return (errcode('invalid_env_file')(o, e) and
+            all(value not in json.loads(o)['error']['message'] for value in [b1.name, b2.name, '.private']))
+
+left, right = json.dumps(b1.name), json.dumps(b2.name)
+for i, fields in enumerate([
+    f'"path":{left},"path":{right}',
+    f'"PATH":{left},"path":{right}',
+    f'"path":{right},"PATH":{left}',
+    rf'"path":{left},"p\u0061th":{right}',
+]):
+    lookup = write(root/f'duplicate-{i}.json', '{' + fields + '}')
+    case(f'快照重复字段-{i}', ['--json', '--env', lookup.name, 'probe'], 3, check=duplicate_error)
+
+duplicate_ext = write(root/'duplicate-ext.json', rf'{{"path":{left},"PATHEXT":".private","path\u0065xt":".EXE"}}')
+case('快照重复扩展名字段', ['--json', '--env', duplicate_ext.name, 'probe'], 3, check=duplicate_error)
+case('重复字段先于stdin失败', ['resolve', '-', '--json', '--env', duplicate_ext.name], 3,
+     check=duplicate_error, held=True)
+case('重复扩展名字段诊断', ['path', '--env', duplicate_ext.name], 3,
+     check=lambda o,e: not o and 'pathext' in e and '.private' not in e and b1.name not in e)
 # 合法快照末尾加空格。超出边界的唯一差别是一个字节，BOM 一同计入。
 limit=write(root/'limit.json',(b'\xef\xbb\xbf'+snap.read_bytes()).ljust(8*1024*1024,b' '))
 case('快照含BOM恰好8MiB',['resolve','probe','--env',limit.name,'--json'],check=lambda o,e:result(o)['selected']==str(selected) and not e)

@@ -14,7 +14,7 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Logx](../schemas/logx-output.schema.json) | 静态输出校验整个对象，跟随模式每行用 `#/$defs/line` | 计算占比时 `ratio_key_filtered` 表明是否按同一键筛选过分母，`omitted` 计未展示的命中次数。终端转义不改变 JSON 解码值。统计对象不能当作跟随事件。输入为 JSONL 时另设输入选项 |
 | [Diffline](../schemas/diffline-output.schema.json) | 每次一个对象 | 相同、不同和输入错误分开判断。不同仍有结果，每个差异块的种类与左右行数必须对应 |
 | [Jsoncheck](../schemas/jsoncheck-output.schema.json) | 按命令面选择相应结果 | 实际类型中的字符串 `"null"` 表示找到空值，缺失节点没有实际类型。结构比较按下标输出路径。基准模式每份输入或每条记录输出一个 JSON 对象 |
-| [Whichx](../schemas/whichx-output.schema.json) | 查命令或列路径 | 路径编号从 1 开始，首选是给定查找范围内的首个候选。转发目标只作线索，不能据此判断当前 Shell 会调用什么 |
+| [Whichx](../schemas/whichx-output.schema.json) | 查命令或列路径 | 路径编号从 1 开始，首选是给定查找范围内的首个候选。快照的搜索字段重复时返回 `invalid_env_file` 和空结果。转发目标只作线索，不能据此判断当前 Shell 会调用什么 |
 | [Envx](../schemas/envx-output.schema.json) | 单查、列出、拆分、检查 | 枚举默认仅列名称，`--reveal` 才带 `value`。检查只返回名称、状态与通过标志，名称清单另附计数汇总 |
 | [Kvx](../schemas/kvx-output.schema.json) | 查看、查询、比较、模板检查 | `inspect` 和普通 `diff` 默认省略值。`--reveal` 显示全部条目的值，`get` 直接返回指定值。模板检查未通过时仍返回问题清单 |
 | [Driftx](../schemas/driftx-output.schema.json) | 快照、比较和核对的命令输出 | 包含环境变量的快照默认只保存状态，`--env-values` 显式采集原值。仅 `snapshot` 可报告 `snapshot_conflict`，此时 `result` 为 null。磁盘快照另有格式 |

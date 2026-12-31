@@ -720,10 +720,18 @@ def contract(tool, executable, schemas, cwd):
     elif tool == "whichx":
         row = run("--json", "git")
         check(row["result"]["selected"] == row["result"]["candidates"][0]["path"], "首条路径")
-        row["result"]["candidates"][0]["path_index"] = 0
-        reject(row)
+        invalid_index = deepcopy(row)
+        invalid_index["result"]["candidates"][0]["path_index"] = 0
+        reject(invalid_index)
         run("--json", "xr-does-not-exist-8137", code=1)
         snapshot = cwd / "env.json"
+        for content in (r'{"PATH":"one","p\u0061th":"synthetic"}',
+                        r'{"path":".","pathext":".EXE","PATH\u0045XT":"synthetic"}'):
+            snapshot.write_text(content, encoding="utf-8")
+            duplicate = run("--env", snapshot.name, "--json", "git", code=3)
+            check(duplicate["error"]["code"] == "invalid_env_file" and duplicate["result"] is None
+                  and "synthetic" not in json.dumps(duplicate), "重复字段必须在选择程序前拒绝")
+            reject({**duplicate, "result": row["result"]})
         # 使用有效 JSON 和合法尾空白，只让字节上限决定失败。
         payload = b'{"path":"."}'
         with snapshot.open("wb") as stream:

@@ -154,7 +154,7 @@ internal static partial class EnvSnapshot
         return encoding.GetString(bytes[bomLength..]);
     }
 
-    /// <summary>纯函数解析（供单测）：非 JSON / 非对象 / 缺 path 字段 → invalid_env_file。</summary>
+    /// <summary>非 JSON、非对象、缺 path 或重复已识别字段 → invalid_env_file。</summary>
     internal static EnvSnapshotDto Parse(string text, string file)
     {
         EnvSnapshotDto? dto;
@@ -166,7 +166,12 @@ internal static partial class EnvSnapshot
         {
             // 不回显输入正文，也不拼接目录数组。原始分隔符、空项等信息可能已经丢失。
             throw WhichxException.InvalidEnvFile(
-                "无法读取 --env 的 path。请提供 PATH 原始字符串，不能直接使用 driftx 快照的目录数组。");
+                "--env 的 path 只能出现一次。请提供 PATH 原始字符串，不能直接使用 driftx 快照的目录数组。");
+        }
+        catch (JsonException error) when (string.Equals(error.Path, "$.pathext", StringComparison.OrdinalIgnoreCase))
+        {
+            throw WhichxException.InvalidEnvFile(
+                "--env 的 pathext 最多出现一次。请提供 PATHEXT 原始字符串，或省略该字段。");
         }
         catch (JsonException)
         {

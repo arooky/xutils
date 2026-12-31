@@ -36,6 +36,8 @@ public sealed partial class WhichxJsonContext : JsonSerializerContext;
 
 /// <summary>快照解析专用源生成上下文（AOT 下禁用反射式序列化，conventions §9.1）。</summary>
 [JsonSourceGenerationOptions(
+    // 按绑定的 DTO 属性查重，未知字段及其嵌套内容仍跳过。
+    AllowDuplicateProperties = false,
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(EnvSnapshotDto))]

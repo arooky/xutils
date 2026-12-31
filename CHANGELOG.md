@@ -53,11 +53,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## whichx
 
-- **[0.7.7](docs/tools/whichx.md#v077-区分搜索路径和环境快照)** 误用 driftx 的路径数组时，提示 `--env` 所需的原始字符串格式。
+- **[0.7.8](docs/tools/whichx.md#v078-快照搜索字段)** `--env` 中重复的 `path` 或 `pathext` 会返回 3。按解码后的字段名忽略大小写查重，避免调换字段顺序就选中另一份程序。
 
 <details>
-<summary>whichx 的较早版本（7 条）</summary>
+<summary>whichx 的较早版本（8 条）</summary>
 
+- **[0.7.7](docs/tools/whichx.md#v077-区分搜索路径和环境快照)** 误用 driftx 的路径数组时，提示 `--env` 所需的原始字符串格式。
 - **[0.7.6](docs/tools/whichx.md#v076-解释升级后的命令选择)** `-a --why` 区分路径首选与当前 Shell 的实际选择，环境快照不再标成当前进程。`--trace` 跳过批处理注释，识别 `call` 与单引号包裹的简单转发路径。
 - **[0.7.5](docs/tools/whichx.md#v075-快照读取)** `--env` 读取环境快照时会检查并读取同一份文件，避免路径随后被替换。**快照连同 BOM 最多 8 MiB**，超限返回 3。过大的文件可只保留 `path` 和可选的 `pathext`。
 - **[0.7.4](docs/tools/whichx.md#v074-搜索目录解析)** 在 Unix 上按相对 PATH 目录的实际顺序处理符号链接与 `..`，避免把同名的另一个程序当作命中。
