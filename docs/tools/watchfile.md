@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.9.1 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.9.1 · 日期：2026-12-30
+> 状态：v0.9.2 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.9.2 · 日期：2026-12-31
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
@@ -11,11 +11,17 @@
 
 </details>
 
+## v0.9.2 每批事件摘要占一行
+
+用 `watchfile demo` 观察目录时，默认显示时间、事件类型和路径，配对的改名事件同时显示旧名和新名。Linux 后端从 `inotify_event.name` 取文件名，按 NUL 识别结束，名称内的换行和制表仍属路径。直接拼接会让一个事件占多行，ESC 还可能改变终端显示。普通摘要、差异标题和工具自身的诊断将反斜杠、换行、回车和制表显示为 `\\`、`\n`、`\r`、`\t`。其他 C0、DEL 和无效 UTF-8 字节显示为 `\xHH`，C1、行段分隔符和双向控制符显示为 `\uHHHH`，保留普通中文。颜色只用于事件类型。
+
+`--diff` 的人读标题在 4096 字节上限内转义路径，Windows 标题先将分隔符转为 `/`。不转义差异正文或子进程输出。`-q` 保留路径原文和末尾换行，路径本身可能跨行。脚本要区分路径边界时读取 `--json` 的 `path` 和 `old_path`。JSON 差异标题、过滤、防抖、命令参数及编码失败处理沿用原规则。
+
 ## v0.9.1 执行命令前检查 JSON 路径
 
 任务是收到一次变化后执行命令，并让脚本从同一条 JSON 读取文件名和执行状态。`watchfile demo` 默认只显示事件。加 `--json --once --then -- 命令` 后，事件要能标识原文件。按 Linux 后端源码和 `then_acceptance.py` 的真实目录用例，inotify 可以报告含单字节 `FF` 的文件名，严格 JSON 序列化无法将这类字节写成 UTF-8。若用替代字符修补，结果可能指向另一个确实带有 `U+FFFD` 的文件。
 
-`--json` 在打开监视和 `--initial` 前检查监视路径。过滤与防抖后，先刷新已有的溢出警告，再检查本批将写出的 `path` 及非空 `old_path`，通过后才生成差异标题、执行 `--then`。路径无效时输出一行 `ok=false`、`result=null`、`error.code=invalid_input` 的 JSON，退出 3，不执行本批命令。已经执行的初始命令和早先批次不受影响。检查只针对报告保留的路径，逐条判断可用 `--debounce 0`。合法换行按 JSON 转义，合法的 `U+FFFD` 原样保留。普通文本与 `-q` 的路径输出保持原有行为。
+`--json` 在打开监视和 `--initial` 前检查监视路径。过滤与防抖后，先刷新已有的溢出警告，再检查本批将写出的 `path` 及非空 `old_path`，通过后才生成差异标题、执行 `--then`。路径无效时输出一行 `ok=false`、`result=null`、`error.code=invalid_input` 的 JSON，退出 3，不执行本批命令。已经执行的初始命令和早先批次不受影响。检查只针对报告保留的路径，逐条判断可用 `--debounce 0`。合法换行按 JSON 转义，合法的 `U+FFFD` 原样保留。普通摘要与 `-q` 的显示差异见上节。
 
 序列化先生成完整字符串再写出。其他字段若触发 JSON 编码异常，返回 `serialization_failed` 和退出码 1。错误诊断自身含非法字节时保留原错误码并省略原文。编码检查不能预防管道中途关闭，也无法撤销已经启动的命令。
 
@@ -146,10 +152,10 @@ v0.8.1 兼容：仅 Windows `--diff` / `--hash` 文件打开改用允许 `FILE_S
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `EventBatch`。每批一个完整 envelope；多批为 JSONL（不包数组） |
 | `-q, --quiet` | 只输出结果本身：人类轨每批只打印 `path`（无时间、无 kind）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。不传 `--poll` 时该行与 v0.7.1 相同。stdout 结果轨结构不受 `-vv` 影响 |
+| `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。监视根按人读字段转义。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.9.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.9.2` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -282,11 +288,11 @@ Duration 格式（waitx 子集，非法 → **3** / `invalid_input`）：非负�
 14:21:14.921  renamed   config.json -> config.old.json
 ```
 
-时间为本地 `HH:mm:ss.fff`。`renamed` 用 `old -> new`；其它 kind 只打 `path`。传 `--hash` 且该批有 hex 时，在 path 后追加 `hash=<hex>`（与 JSON 同源）；`hash` 为 null 时不加该段。传 `--diff` 且该批有 `diff` 字段时：若 `diff` 非空，事件行之后紧跟同一段 unified 文本；若 `truncated=true` 再打一行 `truncated=true`。`diff` 为空字符串时不追加块。
+时间为本地 `HH:mm:ss.fff`。`renamed` 用 `old -> new`；其它 kind 只打 `path`。传 `--hash` 且该批有 hex 时，在 path 后追加 `hash=<hex>`（与 JSON 同源）；`hash` 为 null 时不加该段。传 `--diff` 且该批有 `diff` 字段时：若 `diff` 非空，事件行之后紧跟 unified 文本，人读标题转义路径；若 `truncated=true` 再打一行 `truncated=true`。`diff` 为空字符串时不追加块。
 
 规则：
 
-- `-q`：只打印该批 `path`，一行一个（即使传了 `--hash` / `--diff`）。
+- `-q` 只打印该批原始 `path` 并追加换行，即使传了 `--hash` 或 `--diff` 也不附加信息。
 - `-v`：行尾追加 `backend=read_directory_changes count=3`（Linux 为 `backend=inotify`；`--poll` 时为 `backend=poll`）。`--hash` 的 hex 在 verbose 段之前；`--diff` 正文在整行之后。
 - 失败且尚未进入监视环（退出码 2/3/4/5，以及 `--once --timeout` 的 124）：人类轨不写 stdout；错误写 stderr。`--json` 仍输出 envelope。`--once` 下 `--initial` 的 `--then` 非 0（退出码 1）同样：人类轨不写 stdout。
 - `--once` 成功：stdout 恰好一批（可能 JSONL 一行；人类轨可能多行，因 diff 块）。
@@ -422,7 +428,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -444,7 +450,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -664,7 +670,7 @@ xutils-cpp/
 - §2.5 示例 8：隔离临时目录，`--diff --once --timeout 200ms` → **124**。
 - §2.5 示例 9：隔离临时目录，`--ext txt --once --timeout 200ms` → **124**。
 - §2.5 示例 10：隔离临时目录，`--poll 100ms --once --timeout 200ms` → **124**，stdout 空。
-- `-V` → `watchfile 0.9.1`。
+- `-V` → `watchfile 0.9.2`。
 - Linux 原生监视创建、改名前后两端，含非法字节 `FF` 的路径应退出 3，错误可解析且目录外无执行标记。中文、换行、合法 `U+FFFD` 应原样读回。有无 `--then` 各测一次，命令只为可交付的事件执行一次。另测无效监视路径下的 `--initial`。
 - 双平台固定事件源覆盖合并溢出后末条路径非法、仅旧名非法、非法路径被排除。单测验证其他字段序列化异常与诊断含坏字节时仍只写一条失败记录。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2；`--ext` 缺值 → 2；`--initial` 无 `--then` → 2。
@@ -675,7 +681,7 @@ xutils-cpp/
 - `--ext ""`、`--ext .`、`--ext txt,md`、`--ext "*.txt"` → **3**；`--json` 时 `invalid_input`、`result=null`。`--ext txt` 与 `--ext .txt` 配缺失路径仍为 **4**（值已被接受，监视未因后缀校验打开失败）。
 - `--ext txt <缺失路径> --json`、`--ext=txt <缺失路径> --json`、路径在 `--ext` 前或后、重复 `--ext txt --ext md`：退出 **4**，`not_found`，`result=null`。路径不被当成第二个后缀。`--ext txt --json`（无 path）仍为 **2** / `usage_error`。`--ext "*.txt" <缺失路径> --json` 与 `--ext=txt,md <缺失路径> --json` 仍为 **3** / `invalid_input`。
 - `--exclude *.tmp <缺失路径> --json` 与 `--exclude=*.log <缺失路径> --json` 同样为 **4** / `not_found`。glob 语义不变。
-- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`），`overflowed=false`。`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.9.1`。
+- 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`），`overflowed=false`。`result` **无** `hash` / `diff` / `truncated` 字段。envelope `version` 为 `0.9.2`。
 - `--poll 0`、`--poll 0ms`、`--poll 49ms` → **3**，`--json` 时 `invalid_input`。`--poll` 缺值 → **2**。`--poll 50ms` 配缺失路径 → **4**（值已被接受）。
 - 临时目录 `--poll 100ms --once --timeout 8s --debounce 0`：创建、修改、删除各一次。人类轨含对应 kind 与 `probe.txt`；`--json` 时 `kind` 精确为 `created` / `modified` / `deleted`，`backend=poll`，`path` 为 `probe.txt`，`old_path` 为 null，无 `hash` / `diff` / `truncated`。`-v` 人类轨含 `backend=poll`。
 - `--poll 100ms --recursive`：写入 `nested/probe.txt` 后 `path` 为 `nested/probe.txt`（含 `/`，不含 `\`）。Windows 与 Linux 都如此。
@@ -714,14 +720,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.9.1`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.9.2`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--ext txt` 空闲 124、`--ext txt` 过滤 `noise.log` 后写 `keep.txt` 可结束、无后缀目录创建 / 移入 / 改名后其中 `keep.txt` 可结束、`--once --timeout 200ms --initial --then --` 后接平台空闲命令（Windows `cmd.exe /c exit 0`，POSIX `sh -c "exit 0"`）→ 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**、`--poll 100ms --once --timeout 200ms` 空闲 124、`--poll 100ms` 在临时目录写入后可结束且 `backend` 为 `poll`。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.9.1`。
+- `-V/--version` 输出 `watchfile 0.9.2`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

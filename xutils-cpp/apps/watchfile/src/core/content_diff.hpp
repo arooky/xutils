@@ -26,7 +26,9 @@ struct DiffText {
 std::optional<std::string> read_utf8_text(const std::filesystem::path& native);
 
 // 有限 unified（不是 git diff 全家桶）。相同文本返回空字符串。输出按 4096 字节截断。纯函数。
-DiffText unified_diff(std::string_view old_text, std::string_view new_text, std::string_view path);
+enum class DiffHeader { Machine, Human };
+DiffText unified_diff(std::string_view old_text, std::string_view new_text, std::string_view path,
+                      DiffHeader header = DiffHeader::Machine);
 
 class DiffStore {
 public:

@@ -5,7 +5,7 @@
 
 namespace proctree::cli {
 inline std::string manual() {
-    return std::string(".TH PROCTREE 1 \"2026-12-29\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
+    return std::string(".TH PROCTREE 1 \"2026-12-31\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
 .SH NAME
 proctree \- 查看进程之间的父子关系
 .SH SYNOPSIS
@@ -69,6 +69,9 @@ Windows 忽略 ASCII 大小写及末尾 .exe；Linux 区分大小写，按内核
 采集返回后也会检查超时，
 不能强制打断正在执行的系统快照调用。
 .SH OUTPUT
+文本树每个节点一行。名称、路径、账户和诊断中的换行、制表和反斜杠分别显示为
+\en、\et 和 \e\e。其他控制字符也会转义，如 \ex1b 和 \eu202e。
+名称匹配和 JSON 保留原值，DOT 使用自己的引号串规则。
 .TP
 .B \-\-json
 输出结构化 JSON；监控时改为 JSONL。包含 tool、version、command、ok、result、error。

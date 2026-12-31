@@ -1,10 +1,16 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.8.0 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-29
+> 状态：v0.8.1 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-31
 
 v0.6.1 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `proctree --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约。平台为 Windows x64 / Linux x64；不覆盖历史产品标签。
+
+## v0.8.1 每个进程节点占一行
+
+用 `proctree --pid 1234 --depth 0` 核对一个进程时，默认显示一行 `名称 [PID]`。Linux 的 `comm` 允许名称内含换行。原生测试用 `prctl(PR_SET_NAME)` 设置测试进程名，再按名称和 PID 分别查询。若把名称内的换行当成节点边界，就会多出一行，若删除换行则无法区分原名。沿用 `pidofx -v` 文本字段的控制字符写法，并把字面反斜杠显示成 `\\`，让换行 `\n` 与两个字符 `\\n` 可以区分。
+
+树节点名称、路径、账户及人读诊断保留中文，把回车和制表显示成 `\r`、`\t`，其他 C0、DEL 和无效 UTF-8 字节显示为 `\xHH`，C1、行段分隔符和双向控制符显示为 `\uHHHH`。高亮只包围转义后的名称。匹配仍使用原名，按名称无匹配返回 1，指定 PID 不存在返回 4。JSON 和 JSONL 的有效 UTF-8 字段解码后保留原值，DOT 沿用自身的引号串规则，`-q` 仍只列 PID。
 
 ## v0.8.0 默认按需采集
 
@@ -123,7 +129,7 @@ v0.5.1 兼容：命令面、退出码表与 JSON 字段形状与 v0.5.0 相同�
 | `-q, --quiet` | 只输出结果本身：人类轨打印展示树内每个 PID，一行一个（深度优先）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨在树行右侧追加本平台路径字段（Windows `exe_path` / Linux `exe`；无路径则省略该后缀）。可叠加 `-vv`：stderr 追加 `process_count=<n> platform=<...>`。stdout 结果轨的树结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀过滤目标的 `name`，无色时仍打印 `name [pid]`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.8.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.8.1` |
 
 **不提供 `--dry-run`**：proctree 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -190,7 +196,7 @@ explorer.exe [1234]
 `-v` 示例（有路径时）：
 
 ```
-explorer.exe [1234]  C:\Windows\explorer.exe
+explorer.exe [1234]  C:\\Windows\\explorer.exe
 ```
 
 规则：
@@ -343,7 +349,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "proctree",
   "ok": true,
   "result": {
@@ -370,7 +376,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -383,7 +389,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -558,7 +564,7 @@ xutils-cpp/
 - §2.5 十条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。示例 6 断言 stdout 含 `digraph`。示例 7 `--watch --once` 能结束。示例 8 `--json --watch --once` 为一行 JSON 且非数组。示例 9 逐行校验 PID。
 - `--help` 文本含这十条示例字符串。
 - `--help` 含 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `proctree 0.8.0`。
+- `-V` → `proctree 0.8.1`。
 - 未知 flag → 2；`--pid`+`--name` → 2；单独 `--ancestors` → 2；非法 `--depth` → 2；非法 `--show` 列名 → 2；未知 `--format` → 2；`--once` 或 `--interval` 无 `--watch` → 2；`--timeout` 无 `--once` → 2。
 - `--name` 空 → 3；非法 `--interval` / 非正 interval → 3。超出 `chrono::milliseconds` 的 `--interval` / `--timeout`（`ms` / `s` / `m`）→ 3，`--json` envelope 为 `invalid_input` 且 `result` 为 null。`--timeout 0` / `0ms` 仍为 124。
 - `--pid` 极大且不存在（如 `4294967294`）→ 4。
@@ -571,14 +577,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.8.0`，保留全部既有用例。本轮不改发行配置。smoke 禁止因非 TTY 挂死。
+`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版版本期望为 `0.8.1`，保留全部既有用例。本轮不改发行配置。smoke 禁止因非 TTY 挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`proctree.exe` / `proctree`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `proctree 0.8.0`。计划独立附注标签 `proctree-v0.8.0`。不覆盖既有产品标签。
+- `-V/--version` 输出 `proctree 0.8.1`。计划独立附注标签 `proctree-v0.8.1`。不覆盖既有产品标签。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -590,13 +596,13 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/proctree/**` | 版本 0.8.0、按需采集、枚举错误与帮助手册 |
+| `xutils-cpp/apps/proctree/**` | 版本 0.8.1、按需采集、枚举错误与帮助手册 |
 | `xutils-cpp/tests/proctree/**` | 保留 RSS/duration/comm/环/孤儿/排序/depth 回归；新增中断和按需采集用例 |
 | `xutils-cpp/CMakeLists.txt` | **不改**（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | **不改** |
-| `scripts/smoke/cases/proctree.ps1` | 精简结果、字段状态与本工具版本串 `0.8.0` |
+| `scripts/smoke/cases/proctree.ps1` | 精简结果、字段状态与本工具版本串 `0.8.1` |
 | `scripts/tests/proctree-*` | 输出边界、两项任务、三 shell 实际消费者 |
-| `README.md` | proctree 行 0.8.0 实施状态与能力，不宣称远端发布 |
+| `README.md` | proctree 行 0.8.1 实施状态与能力，不宣称远端发布 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | 其它 C++ 工具源码 | 不碰 |

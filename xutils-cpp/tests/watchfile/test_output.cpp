@@ -23,6 +23,47 @@ private:
 };
 }
 
+TEST_CASE("改名摘要分开转义两端，JSON 和静默路径保留原值") {
+    watchfile::output::EventResult event;
+    event.kind = watchfile::core::EventKind::Renamed;
+    event.path = "新\n\\n\t\x1b[31m\u202e.txt";
+    event.old_path = "旧\\n\n\\t\r\u061c\u200e\u2069.txt";
+    watchfile::output::RenderOptions render;
+    render.no_color = true;
+    std::ostringstream out, err;
+    SUBCASE("摘要") {
+        REQUIRE(watchfile::output::write_event(out, err, event, render));
+        CHECK(out.str().substr(12) == "  renamed  旧\\\\n\\n\\\\t\\r\\u061c\\u200e\\u2069.txt -> "
+                                     "新\\n\\\\n\\t\\x1b[31m\\u202e.txt\n");
+    }
+    SUBCASE("普通事件和坏字节") {
+        event.kind = watchfile::core::EventKind::Created;
+        event.old_path.reset();
+        event.path = "文件\xff\ufffd\U0001f600\xe4\xb8\n";
+        REQUIRE(watchfile::output::write_event(out, err, event, render));
+        CHECK(out.str().substr(12) == "  created  文件\\xff\ufffd\U0001f600\\xe4\\xb8\\n\n");
+    }
+    SUBCASE("JSON") {
+        render.json = true;
+        REQUIRE(watchfile::output::write_event(out, err, event, render));
+        const auto result = nlohmann::json::parse(out.str()).at("result");
+        CHECK(result.at("path") == event.path);
+        CHECK(result.at("old_path") == *event.old_path);
+    }
+    SUBCASE("静默路径") {
+        render.quiet = true;
+        REQUIRE(watchfile::output::write_event(out, err, event, render));
+        CHECK(out.str() == event.path + "\n");
+    }
+    CHECK(err.str().empty());
+}
+
+TEST_CASE("人读诊断区分控制符与反斜杠写法") {
+    std::ostringstream err;
+    watchfile::output::write_human_error(err, "目录/\t\\t\n\\n\x1b[31m\u202e");
+    CHECK(err.str() == "watchfile: 目录/\\t\\\\t\\n\\\\n\\x1b[31m\\u202e\n");
+}
+
 TEST_CASE("事件输出首写、短写和仅刷新失败均传给调用者") {
     watchfile::output::EventResult event;
     event.path = "中文 probe.txt";

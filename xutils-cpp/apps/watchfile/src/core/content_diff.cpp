@@ -1,4 +1,5 @@
 #include "content_diff.hpp"
+#include "../../../../libs/display_field.hpp"
 
 #include "content_hash.hpp"
 #include "fsx.hpp"
@@ -26,14 +27,18 @@ std::string utf8_prefix(std::string_view s, std::size_t max_bytes) {
     return std::string(s.substr(0, i));
 }
 
-std::string slash_path(std::string_view path) {
+std::string header_path(std::string_view path, DiffHeader header) {
+#ifndef _WIN32
+    // Linux 文件名里的反斜杠是字面字符。机器输出沿用原有的标题分隔符规则。
+    if (header == DiffHeader::Human) return xutils::display_field(path);
+#endif
     std::string out(path);
     for (char& c : out) {
         if (c == '\\') {
             c = '/';
         }
     }
-    return out;
+    return header == DiffHeader::Human ? xutils::display_field(out) : out;
 }
 
 std::vector<std::string_view> split_lines(std::string_view s) {
@@ -138,7 +143,7 @@ void append_line(std::string& out, char prefix, std::string_view line) {
     out.push_back('\n');
 }
 
-std::string format_unified(const std::vector<LineOp>& ops, std::string_view path) {
+std::string format_unified(const std::vector<LineOp>& ops, std::string_view path, DiffHeader header) {
     if (ops.empty()) {
         return {};
     }
@@ -153,7 +158,7 @@ std::string format_unified(const std::vector<LineOp>& ops, std::string_view path
         return {};
     }
 
-    const auto rel = slash_path(path);
+    const auto rel = header_path(path, header);
     std::string out;
     out += "--- a/";
     out += rel;
@@ -302,7 +307,7 @@ std::optional<std::string> read_utf8_text(const std::filesystem::path& native) {
     return buf;
 }
 
-DiffText unified_diff(std::string_view old_text, std::string_view new_text, std::string_view path) {
+DiffText unified_diff(std::string_view old_text, std::string_view new_text, std::string_view path, DiffHeader header) {
     DiffText out;
     if (old_text == new_text) {
         return out;
@@ -310,7 +315,7 @@ DiffText unified_diff(std::string_view old_text, std::string_view new_text, std:
     const auto a = split_lines(old_text);
     const auto b = split_lines(new_text);
     const auto ops = line_edits(a, b);
-    auto text = format_unified(ops, path);
+    auto text = format_unified(ops, path, header);
     if (text.size() > kDiffOutputLimit) {
         out.text = utf8_prefix(text, kDiffOutputLimit);
         out.truncated = true;

@@ -1,4 +1,5 @@
 #include "execute.hpp"
+#include "../../../../libs/display_field.hpp"
 
 #include "core/content_diff.hpp"
 #include "core/content_hash.hpp"
@@ -107,7 +108,7 @@ int invoke_then(const GlobalOptions& opts, const output::RenderOptions& render, 
     }
     if (opts.dry_run) {
         if (!opts.quiet) {
-            std::cerr << "watchfile: would run: " << core::format_command(opts.then_cmd) << '\n';
+            output::write_human_error(std::cerr, "would run: " + core::format_command(opts.then_cmd));
         }
         return -1;
     }
@@ -161,7 +162,8 @@ int flush_group(core::PendingBatch& pending, const GlobalOptions& opts, const ou
     ev.include_diff = opts.diff;
     ev.diff_cache_limited = batch.diff.cache_limited;
     if (batch.diff.before && batch.diff.after && (render.json || !render.quiet)) {
-        auto diff = core::unified_diff(*batch.diff.before, *batch.diff.after, ev.path);
+        auto diff = core::unified_diff(*batch.diff.before, *batch.diff.after, ev.path,
+                                       render.json ? core::DiffHeader::Machine : core::DiffHeader::Human);
         ev.has_diff = true;
         ev.diff = std::move(diff.text);
         ev.diff_truncated = diff.truncated;
@@ -254,7 +256,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     const StopRegistration stop(opened.watcher.get());
 
     if (opts.verbose > 1 && !opts.quiet) {
-        std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
+        std::cerr << "watchfile: root=" << xutils::display_field(core::path_to_utf8(cfg.watch_dir))
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
                   << " exclude=" << opts.exclude.size() << " ext=" << opts.ext.size()
                   << " hash=" << (opts.hash ? "1" : "0")

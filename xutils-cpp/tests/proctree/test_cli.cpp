@@ -1,4 +1,5 @@
 #include "cli/help.hpp"
+#include "output/envelope.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -8,9 +9,11 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -546,7 +549,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(canonical_json(strip_cr(r.out), j, true));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.8.1");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -647,7 +650,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.8.1");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -702,7 +705,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.8.0");
+        CHECK(ij["version"] == "0.8.1");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -719,7 +722,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.8.0");
+        CHECK(tj["version"] == "0.8.1");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -759,7 +762,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.8.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.8.1") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
@@ -994,8 +997,56 @@ TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) 
     // 禁止把退出 5 写成 Windows 必过用例。
 }
 
+TEST_CASE("节点名称、路径与账户单行显示，JSON 保留原值") {
+    using proctree::core::ShowColumn;
+    proctree::output::QueryResult report;
+    report.platform = "windows";
+    auto& proc = report.roots.emplace_back().proc;
+    proc.pid = 42;
+    proc.name = "中文\n\\n\x1b[31m\u202e";
+    proc.exe_path = "C:\\临时\\程序\t.exe";
+    proc.user = "用户\r\u2066名";
+    proctree::output::RenderOptions opts;
+    opts.no_color = true;
+    opts.show = {ShowColumn::Path, ShowColumn::User};
+    std::ostringstream out, err;
+    SUBCASE("选择路径列") {
+        proctree::output::write_query(out, err, report, opts);
+        CHECK(out.str() == "中文\\n\\\\n\\x1b[31m\\u202e [42]  C:\\\\临时\\\\程序\\t.exe  用户\\r\\u2066名\n");
+    }
+    SUBCASE("详细模式自动附带路径") {
+        report.platform = "linux";
+        proc.exe = "目录/\u2028\u2029\x7f\xc2\x9b";
+        opts.show.clear();
+        opts.verbose = 1;
+        proctree::output::write_query(out, err, report, opts);
+        CHECK(out.str() == "中文\\n\\\\n\\x1b[31m\\u202e [42]  目录/\\u2028\\u2029\\x7f\\u009b\n");
+    }
+    SUBCASE("JSON") {
+        opts.json = true;
+        proctree::output::write_query(out, err, report, opts);
+        const auto node = nlohmann::json::parse(out.str()).at("result").at("roots").at(0);
+        CHECK(node.at("name") == proc.name);
+        CHECK(node.at("exe_path") == *proc.exe_path);
+        CHECK(node.at("user") == *proc.user);
+    }
+    CHECK(err.str().empty());
+}
+
+TEST_CASE("非法列名的人读诊断转义，JSON 提供原名") {
+    const std::string column = "列\t名\n\\n\x1b[31m\u202e";
+    const auto text = run_proctree({"--show", column});
+    CHECK(text.exit_code == 2);
+    CHECK(text.out.empty());
+    CHECK(strip_cr(text.err) == "proctree: 非法 --show 列名：列\\t名\\n\\\\n\\x1b[31m\\u202e\n");
+    const auto json = run_proctree({"--json", "--show", column});
+    CHECK(json.exit_code == 2);
+    CHECK(json.err.empty());
+    CHECK(nlohmann::json::parse(json.out)["error"]["message"] == "非法 --show 列名：" + column);
+}
+
 #if defined(__linux__)
-TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
+TEST_CASE("Linux 真实 comm 按原名匹配，树节点区分控制字符与字面转义") {
     // 只设置本测试进程，作用域结束恢复；查询拉起真正CLI并读取真实/proc。
     struct CommGuard {
         char original[16]{};
@@ -1012,9 +1063,12 @@ TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
     unicode.resize(15, 'x');
     REQUIRE(boundary.size() + 1 == 15);
     REQUIRE(unicode.size() == 15);
-    for (const auto& name : {prefix + "c\r", prefix + "l\n",
-                             prefix + "r\n\n", prefix + "m\r\n",
-                             boundary + "\r", boundary + "\n", unicode}) {
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {prefix + "c\r", prefix + "c\\r"}, {prefix + "l\n", prefix + "l\\n"},
+        {prefix + "l\\n", prefix + "l\\\\n"}, {prefix + "r\n\n", prefix + "r\\n\\n"},
+        {prefix + "m\r\n", prefix + "m\\r\\n"}, {prefix + "\t\x1b\u202e", prefix + "\\t\\x1b\\u202e"},
+        {boundary + "\r", boundary + "\\r"}, {boundary + "\n", boundary + "\\n"}, {unicode, unicode}};
+    for (const auto& [name, shown] : cases) {
         CAPTURE(name);
         REQUIRE(name.size() <= 15);
         REQUIRE(prctl(PR_SET_NAME, name.c_str()) == 0);
@@ -1034,7 +1088,7 @@ TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
         CHECK(nlohmann::json::parse(by_pid.out)["result"]["roots"][0]["name"] == name);
         const auto human = run_proctree({"--name", name, "--depth", "0", "--no-color"});
         CHECK(human.exit_code == 0);
-        CHECK(human.out == name + " [" + std::to_string(self) + "]\n");
+        CHECK(human.out == shown + " [" + std::to_string(self) + "]\n");
         CHECK(human.err.empty());
         const auto quiet = run_proctree({"--name", name, "--depth", "0", "-q", "-vv"});
         CHECK(quiet.exit_code == 0);

@@ -1,4 +1,5 @@
 #include "envelope.hpp"
+#include "../../../../libs/display_field.hpp"
 
 #include "version.hpp"
 
@@ -264,7 +265,7 @@ void write_pids(std::ostream& out, const core::TreeNode& n) {
 
 void append_col(std::ostream& out, std::string_view value) {
     if (!value.empty()) {
-        out << "  " << value;
+        out << "  " << xutils::display_field(value);
     }
 }
 
@@ -345,11 +346,9 @@ void write_tree_line(std::ostream& out, const core::TreeNode& root, const std::s
                 highlight = core::name_matches(n.proc.name, *query.name, windows);
             }
         }
-        if (highlight) {
-            out << "\x1b[32m" << n.proc.name << "\x1b[0m";
-        } else {
-            out << n.proc.name;
-        }
+        if (highlight) out << "\x1b[32m";
+        out << xutils::display_field(n.proc.name);
+        if (highlight) out << "\x1b[0m";
         out << " [" << n.proc.pid << "]";
         append_show_columns(out, n, windows, show, verbose);
         out << '\n';
@@ -377,7 +376,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
 
     if (report.exit_code != 0) {
         if (report.error) {
-            err << "proctree: " << report.error->message << '\n';
+            err << "proctree: " << xutils::display_field(report.error->message) << '\n';
         }
         return;
     }
@@ -388,7 +387,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         }
         if (report.diagnostics) write_status(err, report);
         for (const auto& w : report.warnings) {
-            err << "proctree: " << w << '\n';
+            err << "proctree: " << xutils::display_field(w) << '\n';
         }
     }
     if (opts.verbose > 1) {

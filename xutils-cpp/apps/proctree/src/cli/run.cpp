@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/display_field.hpp"
 #include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
@@ -90,7 +91,7 @@ void fail_usage(bool json, bool compact, std::string_view message) {
     if (json) {
         output::write_error_envelope(std::cout, "usage_error", message, compact);
     } else {
-        std::cerr << "proctree: " << message << '\n';
+        std::cerr << "proctree: " << xutils::display_field(message) << '\n';
     }
 }
 
@@ -98,7 +99,7 @@ void fail_invalid(bool json, bool compact, std::string_view message) {
     if (json) {
         output::write_error_envelope(std::cout, "invalid_input", message, compact);
     } else {
-        std::cerr << "proctree: " << message << '\n';
+        std::cerr << "proctree: " << xutils::display_field(message) << '\n';
     }
 }
 
@@ -240,7 +241,8 @@ static int run_impl(int argc, char** argv) {
         if (opts.json) {
             output::write_error_envelope(std::cout, "usage_error", e.what());
         } else {
-            std::cerr << "proctree: 参数错误（" << xutils::argument_error(app, e) << "）。请用 proctree --help 查看用法。\n";
+            std::cerr << "proctree: 参数错误（" << xutils::display_field(xutils::argument_error(app, e))
+                      << "）。请用 proctree --help 查看用法。\n";
         }
         return core::kExitUsage;
     }
@@ -257,11 +259,7 @@ static int run_impl(int argc, char** argv) {
     if (show_opt->count() > 0) {
         const auto parsed = core::parse_show(show_spec);
         if (!parsed.ok) {
-            if (opts.json) {
-                output::write_error_envelope(std::cout, "usage_error", parsed.error);
-            } else {
-                std::cerr << "proctree: " << parsed.error << '\n';
-            }
+            fail_usage(opts.json, false, parsed.error);
             return core::kExitUsage;
         }
         opts.show = parsed.columns;
@@ -269,11 +267,7 @@ static int run_impl(int argc, char** argv) {
     if (format_opt->count() > 0) {
         const auto parsed = core::parse_format(format_spec);
         if (!parsed.ok) {
-            if (opts.json) {
-                output::write_error_envelope(std::cout, "usage_error", parsed.error);
-            } else {
-                std::cerr << "proctree: " << parsed.error << '\n';
-            }
+            fail_usage(opts.json, false, parsed.error);
             return core::kExitUsage;
         }
         opts.format = parsed.format;

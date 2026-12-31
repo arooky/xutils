@@ -1,4 +1,5 @@
 #include "watch.hpp"
+#include "../../../../libs/display_field.hpp"
 #include "diagnostics.hpp"
 
 #include "duration.hpp"
@@ -51,7 +52,7 @@ void diagnose(const WatchConfig& cfg, std::string_view path, std::string_view wh
     if (cfg.verbose <= 0) {
         return;
     }
-    std::cerr << "watchfile: skip " << path << ": " << why << '\n';
+    std::cerr << "watchfile: skip " << xutils::display_field(path) << ": " << xutils::display_field(why) << '\n';
 }
 
 FileId read_file_id(const std::filesystem::path& path) {

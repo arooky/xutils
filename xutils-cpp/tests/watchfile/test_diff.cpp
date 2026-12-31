@@ -133,6 +133,20 @@ TEST_CASE("SHA-256 reading crosses the 64 KiB buffer boundary") {
     CHECK(*hash == "008ffc88d3c96a9f307524eb361e47c5222a887fc45fa0c1fb8d429c5c23b430");
 }
 
+TEST_CASE("人读差异只转义标题路径，保留正文与机器输出") {
+    const std::string path = "文\n\t\x1b[31m\u202e";
+    const std::string body = "@@ -1,1 +1,1 @@\n-旧\t\\n\n+新\x1b[31m\n";
+    const auto machine = unified_diff("旧\t\\n\n", "新\x1b[31m\n", path);
+    CHECK(machine.text == "--- a/" + path + "\n+++ b/" + path + "\n" + body);
+    const auto human = unified_diff("旧\t\\n\n", "新\x1b[31m\n", path, watchfile::core::DiffHeader::Human);
+    CHECK(human.text == "--- a/文\\n\\t\\x1b[31m\\u202e\n+++ b/文\\n\\t\\x1b[31m\\u202e\n" + body);
+    CHECK_FALSE(human.truncated);
+#ifndef _WIN32
+    const auto literal = unified_diff("a", "b", "文\\n", watchfile::core::DiffHeader::Human);
+    CHECK(literal.text.starts_with("--- a/文\\\\n\n+++ b/文\\\\n\n"));
+#endif
+}
+
 TEST_CASE("unified_diff 单行替换含 --- +++ @@") {
     const auto d = unified_diff("line1\nold\nline3\n", "line1\nCHANGED_LINE\nline3\n", "keep.txt");
     CHECK_FALSE(d.truncated);

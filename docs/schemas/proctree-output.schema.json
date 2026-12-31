@@ -104,7 +104,7 @@
       "properties": {
         "pid": {"$ref": "#/$defs/pid"},
         "ppid": {"$ref": "#/$defs/pid"},
-        "name": {"type": "string"},
+        "name": {"type": "string", "description": "进程名。合法 UTF-8 中的换行、制表和反斜杠解码后保留原值，不使用文本树的显示转义。"},
         "exe_path": {"type": ["string", "null"]},
         "exe": {"type": ["string", "null"]},
         "memory": {"type": ["integer", "null"], "minimum": 0, "maximum": 18446744073709551615},

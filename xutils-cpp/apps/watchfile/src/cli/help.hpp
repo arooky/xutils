@@ -14,6 +14,8 @@ inline constexpr std::string_view kHelpDescription = R"(监视文件或目录变
 去掉 --once 和 --timeout 8s 可持续观察，按 Ctrl+C 停止。
 
 默认合并连续变化，路径取本批最后一条。--debounce 0 可逐条查看。
+事件摘要、差异标题及诊断中的换行显示为 \n，反斜杠显示为 \\。
+-q 输出原路径，--diff 正文保留原文。文件名可能含换行时，用 --json 读取路径。
 监视事件可能遗漏时，先向 stderr 警告再执行 --then。请重新扫描目录。
 --json 的 result.overflowed 表示本批是否收到溢出通知。
 --json 要求监视路径和报告的新旧路径均为有效 UTF-8，否则退出 3，本批不执行 --then。)";

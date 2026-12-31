@@ -37,7 +37,7 @@ void fail_usage(bool json, std::string_view message) {
     if (json) {
         output::write_error_envelope(std::cout, "usage_error", message);
     } else {
-        std::cerr << "watchfile: " << message << '\n';
+        output::write_human_error(std::cerr, message);
     }
 }
 
@@ -45,7 +45,7 @@ void fail_invalid(bool json, std::string_view message) {
     if (json) {
         output::write_error_envelope(std::cout, "invalid_input", message);
     } else {
-        std::cerr << "watchfile: " << message << '\n';
+        output::write_human_error(std::cerr, message);
     }
 }
 
@@ -101,7 +101,7 @@ int run_impl(int argc, char** argv) {
     app.set_help_flag("-h,--help", "帮助");
     app.set_version_flag("-V,--version", std::string("watchfile ") + watchfile::kToolVersion, "显示版本");
     app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");
-    app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
+    app.add_flag("-q,--quiet", opts.quiet, "文本只输出原路径，不转义控制字符");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
     app.add_flag("--dry-run", opts.dry_run, "不执行 --then 命令");

@@ -188,11 +188,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## watchfile
 
-- **[0.9.1](docs/tools/watchfile.md#v091-执行命令前检查-json-路径)** 使用 `--json` 时，监视路径或本批报告的新旧路径含无效 UTF-8 会返回 3，本批不会启动 `--then`。
+- **[0.9.2](docs/tools/watchfile.md)** 人读事件中的新旧路径和差异标题转义控制字符。JSON 和安静模式的原路径继续保留。
 
 <details>
-<summary>watchfile 的较早版本（9 条）</summary>
+<summary>watchfile 的较早版本（10 条）</summary>
 
+- **[0.9.1](docs/tools/watchfile.md#v091-执行命令前检查-json-路径)** 使用 `--json` 时，监视路径或本批报告的新旧路径含无效 UTF-8 会返回 3，本批不会启动 `--then`。
 - **[0.9.0](docs/tools/watchfile.md#v090-合并后仍能判断本批是否收到溢出通知)** 事件合并后仍能看到溢出通知。每批 JSON 新增 `result.overflowed`，收到溢出通知时，在启动 `--then` 之前向标准错误发出警告。旧记录缺少该字段，不能据此排除事件遗漏。
 - Linux 上的重命名通知分两次读取时，watchfile 会尝试配对新旧路径，避免将被 `--exclude` 排除的改名误报为删除并触发后续命令。
 - **[0.8.7](docs/tools/watchfile.md#v087-连续变化和递归正文缓存)** 连续保存文件时，每批只保留最后一条事件和累计次数。递归监视用最多 32 MiB 保存差异快照。若 `diff_cache_limited` 为真且缺少旧内容，请缩小监视范围后再比较。
@@ -338,11 +339,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## proctree
 
-- **[0.8.0](docs/tools/proctree.md#v080-默认按需采集)** 默认 JSON 精简，按 `--show` 请求额外字段。祖先视图被深度截断时，`target_truncated` 表明目标是否还在更深层。
+- **[0.8.1](docs/tools/proctree.md)** 进程名、附加列和诊断转义控制字符，换行和制表不再打断树节点。JSON 中的原始字段不变。
 
 <details>
-<summary>proctree 的较早版本（6 条）</summary>
+<summary>proctree 的较早版本（7 条）</summary>
 
+- **[0.8.0](docs/tools/proctree.md#v080-默认按需采集)** 默认 JSON 精简，按 `--show` 请求额外字段。祖先视图被深度截断时，`target_truncated` 表明目标是否还在更深层。
 - **[0.7.1](docs/tools/proctree.md#v071-按展示范围构树和读取详情)** 按名称或 PID 查看浅层进程树时，只构建所需层级，并只为显示的进程读取详情，减少查询开销。
 - **0.7.0** `--json --minimal` 输出精简关系树，`--diagnostics` 说明字段是否可见。修复特殊父子环重复展开的问题，改进深树检查。Linux 可区分空命令行和无法读取。
 - **0.6.3** 枚举中断时丢弃整次快照，权限不足返回 5，其他中断返回 1 和 `io_error`。连续监控报告错误后在下一轮重试。文本和 DOT 视图按需读取详情。JSON 和 JSONL 仍尝试采集完整字段，`-q` 不精简机器结果。
