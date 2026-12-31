@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using XUtils.Cli;
 
 namespace Gitrecent;
 
@@ -64,7 +65,8 @@ internal static class JsonOut
         => JsonSerializer.Serialize(new NetEnvelopeDto(ToolName, ToolVersion, ToolName, true, result, null),
             NetContext.NetEnvelopeDto);
 
-    internal static string Quote(string path) => JsonSerializer.Serialize(path, NetContext.String);
+    internal static string Quote(string path)
+        => DisplayText.EscapeJsonControls(JsonSerializer.Serialize(path, NetContext.String));
 
     /// <summary>I/O / 用法失败：ok=false、result=null。</summary>
     internal static string FailEnvelope(GitrecentException error)

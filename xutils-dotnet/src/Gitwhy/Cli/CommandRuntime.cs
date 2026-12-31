@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using XUtils.Cli;
 
 namespace Gitwhy;
 
@@ -559,7 +560,7 @@ internal static class CommandRuntime
         }
         else
         {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {DisplayText.Escape(e.Message)}");
         }
 
         return e.ExitCode;

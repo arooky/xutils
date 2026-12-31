@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using XUtils.Cli;
 
 namespace Gitrecent;
 
@@ -304,7 +305,7 @@ internal static class CommandRuntime
         }
 
         string text = ctx.Quiet
-            ? summary.ToQuietText()
+            ? summary.ToQuietText(terminal: !Console.IsOutputRedirected)
             : summary.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1);
         Console.Write(text);
     }
@@ -317,7 +318,7 @@ internal static class CommandRuntime
         }
         else
         {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {DisplayText.Escape(e.Message)}");
             if (e.HasGuidance) return e.ExitCode;
             Console.Error.WriteLine(e.ExitCode switch
             {

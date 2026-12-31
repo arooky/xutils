@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Serialization;
+using XUtils.Cli;
 
 namespace Gitwhy;
 
@@ -72,14 +73,15 @@ internal sealed record WhyReport(
 
         foreach (WhyCommit commit in items)
         {
-            string sha = verbose ? commit.Sha : commit.ShortSha;
+            string sha = DisplayText.Escape(verbose ? commit.Sha : commit.ShortSha);
             sb.Append(color ? $"\e[36m{sha}\e[0m" : sha);
             sb.Append("  ");
-            sb.Append(verbose ? commit.CommittedAt : GitLogParser.CalendarDate(commit.CommittedAt));
+            sb.Append(DisplayText.Escape(verbose ? commit.CommittedAt : GitLogParser.CalendarDate(commit.CommittedAt)));
             sb.Append("  ");
-            sb.Append(verbose ? $"{commit.AuthorName} <{commit.AuthorEmail}>" : commit.AuthorName);
+            sb.Append(DisplayText.Escape(commit.AuthorName));
+            if (verbose) sb.Append(" <").Append(DisplayText.Escape(commit.AuthorEmail)).Append('>');
             sb.Append("  ");
-            sb.Append(commit.Subject);
+            sb.Append(DisplayText.Escape(commit.Subject));
             if (verbose || showStat)
             {
                 sb.Append("  +");
@@ -98,7 +100,7 @@ internal sealed record WhyReport(
     internal string ToHumanBlock(bool color, bool verbose, bool showStat)
     {
         var sb = new StringBuilder();
-        sb.Append($"{Label("path", color)} {(Files is null ? Path : DisplayPath(Path))}\n");
+        sb.Append($"{Label("path", color)} {(Files is null ? DisplayText.Escape(Path) : DisplayPath(Path))}\n");
         if (Line is int line)
         {
             sb.Append($"{Label("line", color)} {line}\n");
@@ -115,18 +117,18 @@ internal sealed record WhyReport(
 
         if (verbose)
         {
-            sb.Append($"{Label("commit", color)} {Sha}\n");
-            sb.Append($"{Label("author", color)} {AuthorName} <{AuthorEmail}>\n");
-            sb.Append($"{Label("date", color)} {CommittedAt}\n");
+            sb.Append($"{Label("commit", color)} {DisplayText.Escape(Sha)}\n");
+            sb.Append($"{Label("author", color)} {DisplayText.Escape(AuthorName)} <{DisplayText.Escape(AuthorEmail)}>\n");
+            sb.Append($"{Label("date", color)} {DisplayText.Escape(CommittedAt)}\n");
         }
         else
         {
-            sb.Append($"{Label("commit", color)} {ShortSha}\n");
-            sb.Append($"{Label("author", color)} {AuthorName}\n");
-            sb.Append($"{Label("date", color)} {GitLogParser.CalendarDate(CommittedAt)}\n");
+            sb.Append($"{Label("commit", color)} {DisplayText.Escape(ShortSha)}\n");
+            sb.Append($"{Label("author", color)} {DisplayText.Escape(AuthorName)}\n");
+            sb.Append($"{Label("date", color)} {DisplayText.Escape(GitLogParser.CalendarDate(CommittedAt))}\n");
         }
 
-        sb.Append($"{Label("message", color)} {Subject}\n");
+        sb.Append($"{Label("message", color)} {DisplayText.Escape(Subject)}\n");
         if (verbose || showStat)
         {
             sb.Append($"{Label("insertions", color)} {FormatCount(Insertions)}\n");
@@ -144,7 +146,7 @@ internal sealed record WhyReport(
     }
 
     private static string DisplayPath(string value)
-        => value.Any(c => char.IsControl(c) || c is '"' or '\\' or '\u2028' or '\u2029')
+        => value.Any(c => DisplayText.NeedsEscape(c) || c == '"')
             || char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])
             ? JsonOut.Quote(value) : value;
 
@@ -200,23 +202,24 @@ internal sealed record LineRangeReport(
     internal string ToHumanText(bool color, bool verbose)
     {
         var sb = new StringBuilder();
-        sb.Append($"{Label("path", color)} {Path}\n");
+        sb.Append($"{Label("path", color)} {DisplayText.Escape(Path)}\n");
         sb.Append($"{Label("revision", color)} {Revision}\n");
         sb.Append($"{Label("lines", color)} {StartLine.ToString(CultureInfo.InvariantCulture)}:{EndLine.ToString(CultureInfo.InvariantCulture)}\n");
         foreach (LineAttribution line in Lines)
         {
-            string sha = verbose ? line.Sha : line.ShortSha;
+            string sha = DisplayText.Escape(verbose ? line.Sha : line.ShortSha);
             sb.Append(line.Line.ToString(CultureInfo.InvariantCulture));
             sb.Append("  ");
             sb.Append(color ? $"\e[36m{sha}\e[0m" : sha);
             sb.Append("  ");
-            sb.Append(verbose ? line.CommittedAt : GitLogParser.CalendarDate(line.CommittedAt));
+            sb.Append(DisplayText.Escape(verbose ? line.CommittedAt : GitLogParser.CalendarDate(line.CommittedAt)));
             sb.Append("  ");
-            sb.Append(verbose ? $"{line.AuthorName} <{line.AuthorEmail}>" : line.AuthorName);
+            sb.Append(DisplayText.Escape(line.AuthorName));
+            if (verbose) sb.Append(" <").Append(DisplayText.Escape(line.AuthorEmail)).Append('>');
             sb.Append("  ");
-            sb.Append(line.Subject);
+            sb.Append(DisplayText.Escape(line.Subject));
             sb.Append("  ");
-            sb.Append(line.OriginalPath);
+            sb.Append(DisplayText.Escape(line.OriginalPath));
             sb.Append('\n');
         }
 

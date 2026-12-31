@@ -58,7 +58,7 @@ try {
     $cases = @(
         @{name='json'; argv=@('--json',(Join-Path $Path '中文.md')); exit=0; needle='中文主题'},
         @{name='verbose'; argv=@('-v','--no-color',(Join-Path $Path '中文.md')); exit=0; needle='中文主题'},
-        @{name='missing'; argv=@('--no-color',(Join-Path $Path '缺失.md')); exit=4; needle=(Join-Path $Path '缺失.md')},
+        @{name='missing'; argv=@('--no-color',(Join-Path $Path '缺失.md')); exit=4; needle=(Join-Path $Path '缺失.md').Replace('\','\\')},
         @{name='invalid-json'; argv=@('--json',(Join-Path $Path '缺失.md')); exit=4; needle=(Join-Path $Path '缺失.md')},
         @{name='help'; argv=@('--help'); exit=0; needle='示例'}
     )

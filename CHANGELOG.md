@@ -527,11 +527,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## gitrecent
 
-- **[0.13.0](docs/tools/gitrecent.md#v0130-短帮助和暂存内容边界)** 增加短帮助和路径分隔提示。无法识别暂存记录时报告失败，避免将其当作空文件。
+- **[0.13.1](docs/tools/gitrecent.md)** 提交标题、作者和文件名等字段转义控制字符。可继续使用 `--files-only -0` 传递原始文件名。
 
 <details>
-<summary>gitrecent 的较早版本（9 条）</summary>
+<summary>gitrecent 的较早版本（10 条）</summary>
 
+- **[0.13.0](docs/tools/gitrecent.md#v0130-短帮助和暂存内容边界)** 增加短帮助和路径分隔提示。无法识别暂存记录时报告失败，避免将其当作空文件。
 - **[0.12.1](docs/tools/gitrecent.md#v0121-响应文件路径与展开限制)** Unix 会按真实目录解析 `@参数文件` 路径中的 `..`。一次调用累计最多读取 8 MiB、展开 65,536 个参数片段、引用 4,096 次。**重复引用也计入，超限返回 2**。请减少重复引用或拆批执行。
 - **[0.12.0](docs/tools/gitrecent.md#v0120-读取一个暂存文件)** `gitrecent --staged-content 路径` 把索引中一个普通文件的原始字节写到管道或文件，路径相对仓库根目录。文件暂存后再改也能检查准备提交的内容。原来的路径清单仍让下游读磁盘文件。空文件成功，冲突返回 1，索引缺项返回 4。请先检查退出码再处理输出。清单只收集筛选后的路径，减少排序和去重的内存分配。
 - **[0.11.0](docs/tools/gitrecent.md#v0110-提交前的变更)** 分别用 `--staged`、`--unstaged`、`--untracked` 查看提交前的变更。默认仍查历史。`--files-only --existing -0` 只传路径，后续工具读取磁盘内容，文件暂存后再修改也一样。
@@ -546,11 +547,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## gitwhy
 
-- **[0.9.0](docs/tools/gitwhy.md#v090-区分工作树与提交行号)** 明确单行和区间查询的行号来源，未提交行可按提示改查 HEAD。
+- **[0.9.1](docs/tools/gitwhy.md)** 提交标题、作者、路径和行归属中的控制字符转义显示。JSON 解码值保留原文。
 
 <details>
-<summary>gitwhy 的较早版本（7 条）</summary>
+<summary>gitwhy 的较早版本（8 条）</summary>
 
+- **[0.9.0](docs/tools/gitwhy.md#v090-区分工作树与提交行号)** 明确单行和区间查询的行号来源，未提交行可按提示改查 HEAD。
 - **[0.8.2](docs/tools/gitwhy.md#v082-响应文件路径与展开限制)** Unix 会按真实目录解析 `@参数文件` 路径中的 `..`。一次调用累计最多读取 8 MiB、展开 65,536 个参数片段、引用 4,096 次。**重复引用也计入，超限返回 2**。请减少重复引用或拆批执行。
 - **[0.8.1](docs/tools/gitwhy.md#v081-按字面路径查找提交)** 普通历史查询按字面文件名查找。方括号、星号和 Unix 文件名中的反斜杠会保留原意。
 - **0.8.0** `--compare` 配合 `--lines` 按相同行号比较两个版本的归属，不推断内容移动。

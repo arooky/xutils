@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using XUtils.Cli;
 
 namespace Gitwhy;
 
@@ -90,7 +91,7 @@ internal static class JsonOut
             ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
 
     internal static string Quote(string path)
-        => JsonSerializer.Serialize(path, (JsonTypeInfo<string>)Options.GetTypeInfo(typeof(string)));
+        => DisplayText.EscapeJsonControls(JsonSerializer.Serialize(path, (JsonTypeInfo<string>)Options.GetTypeInfo(typeof(string))));
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));

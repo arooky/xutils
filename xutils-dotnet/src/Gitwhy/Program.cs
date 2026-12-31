@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
 using System.Text;
+using XUtils.Cli;
 
 namespace Gitwhy;
 
@@ -66,7 +67,7 @@ public static class Program
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (string error in parseResult.Errors.Select(error => error.Message).Concat(policy.Errors).Concat(inputErrors).Distinct())
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {DisplayText.Escape(error)}");
             }
             Console.Error.WriteLine("用 gitwhy --help 查看路径和行历史查询用法。");
             return ExitCodes.Usage;

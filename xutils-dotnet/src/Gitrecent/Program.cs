@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
 using System.Text;
+using XUtils.Cli;
 
 namespace Gitrecent;
 
@@ -86,7 +87,7 @@ public static class Program
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {DisplayText.Escape(error.Message)}");
             }
             Console.Error.WriteLine(parseResult.GetResult(query.StagedContent) is not null
                 ? "请用 gitrecent --staged-content <路径>，--repo 只能指定一次。"

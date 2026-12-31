@@ -172,7 +172,8 @@ for name,args,code,exitcode in [
     query('error-'+name,'--json',*args,expected=exitcode,error=code)
 missing=fixture/'不存在-🚀'
 query('missing-json','--json',str(missing),expected=4,error='not_found')
-out,err=call('missing-human',['--no-color',str(missing)],expected=4);assert out=='' and str(missing) in err
+out,err=call('missing-human',['--no-color',str(missing)],expected=4)
+assert out=='' and str(missing).replace('\\', '\\\\') in err
 # 允许将验收报告放在工作树内。非仓库夹具不能向上发现宿主仓库。
 query('not-repo','--json',str(home),expected=4,error='not_a_repo',
       extra={'GIT_CEILING_DIRECTORIES':str(fixture)})

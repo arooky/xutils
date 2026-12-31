@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Serialization;
+using XUtils.Cli;
 
 namespace Gitrecent;
 
@@ -84,8 +85,8 @@ internal sealed record RecentSummary(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     RangeInfo? Range = null)
 {
-    /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
-    internal string ToQuietText()
+    /// <summary>-q 文件排行：直接显示时转义，管道保留原路径。</summary>
+    internal string ToQuietText(bool terminal = false)
     {
         if (Files.Length == 0)
         {
@@ -96,7 +97,7 @@ internal sealed record RecentSummary(
         {
             sb.Append(file.Commits);
             sb.Append('\t');
-            sb.Append(file.Path);
+            sb.Append(terminal ? DisplayText.Escape(file.Path) : file.Path);
             sb.Append('\n');
         }
         return sb.ToString();
@@ -106,12 +107,12 @@ internal sealed record RecentSummary(
     internal string ToHumanBlock(bool color, bool verbose)
     {
         var sb = new StringBuilder();
-        sb.Append($"{Label("repo", color)} {Repo}\n");
-        sb.Append($"{Label("branch", color)} {Branch}\n");
-        sb.Append($"{Label("head", color)} {HeadDisplay()}\n");
+        sb.Append($"{Label("repo", color)} {DisplayText.Escape(Repo)}\n");
+        sb.Append($"{Label("branch", color)} {DisplayText.Escape(Branch)}\n");
+        sb.Append($"{Label("head", color)} {DisplayText.Escape(HeadDisplay())}\n");
         if (Range is not null)
         {
-            sb.Append($"{Label("range", color)} {Range.Expression}\n");
+            sb.Append($"{Label("range", color)} {DisplayText.Escape(Range.Expression)}\n");
             sb.Append($"{Label("status", color)} {(Range.Truncated ? "truncated" : "complete")}\n");
         }
         sb.Append($"{Label("commits", color)} {CommitCount}\n");
@@ -124,32 +125,32 @@ internal sealed record RecentSummary(
         {
             if (verbose)
             {
-                sb.Append(commit.Sha);
+                sb.Append(DisplayText.Escape(commit.Sha));
                 sb.Append("  ");
-                sb.Append(commit.CommittedAt);
+                sb.Append(DisplayText.Escape(commit.CommittedAt));
                 sb.Append("  ");
-                sb.Append(commit.AuthorName);
+                sb.Append(DisplayText.Escape(commit.AuthorName));
                 sb.Append(" <");
-                sb.Append(commit.AuthorEmail);
+                sb.Append(DisplayText.Escape(commit.AuthorEmail));
                 sb.Append(">  ");
-                sb.Append(commit.Subject);
+                sb.Append(DisplayText.Escape(commit.Subject));
                 sb.Append('\n');
                 foreach (string path in commit.Files)
                 {
                     sb.Append("  ");
-                    sb.Append(path);
+                    sb.Append(DisplayText.Escape(path));
                     sb.Append('\n');
                 }
             }
             else
             {
-                sb.Append(commit.ShortSha);
+                sb.Append(DisplayText.Escape(commit.ShortSha));
                 sb.Append("  ");
-                sb.Append(GitLogParser.CalendarDate(commit.CommittedAt));
+                sb.Append(DisplayText.Escape(GitLogParser.CalendarDate(commit.CommittedAt)));
                 sb.Append("  ");
-                sb.Append(commit.AuthorName);
+                sb.Append(DisplayText.Escape(commit.AuthorName));
                 sb.Append("  ");
-                sb.Append(commit.Subject);
+                sb.Append(DisplayText.Escape(commit.Subject));
                 sb.Append('\n');
             }
         }
@@ -161,9 +162,9 @@ internal sealed record RecentSummary(
         {
             sb.Append(author.Commits.ToString().PadLeft(authorWidth));
             sb.Append("  ");
-            sb.Append(author.Name);
+            sb.Append(DisplayText.Escape(author.Name));
             sb.Append(" <");
-            sb.Append(author.Email);
+            sb.Append(DisplayText.Escape(author.Email));
             sb.Append('>');
             sb.Append('\n');
         }
@@ -175,7 +176,7 @@ internal sealed record RecentSummary(
         {
             sb.Append(file.Commits.ToString().PadLeft(fileWidth));
             sb.Append("  ");
-            sb.Append(file.Path);
+            sb.Append(DisplayText.Escape(file.Path));
             sb.Append('\n');
         }
 
@@ -191,7 +192,7 @@ internal sealed record RecentSummary(
                 sb.Append("  ");
                 sb.Append(group.Files.ToString().PadLeft(groupFileWidth));
                 sb.Append("  ");
-                sb.Append(group.Name);
+                sb.Append(DisplayText.Escape(group.Name));
                 sb.Append('\n');
             }
         }
@@ -203,7 +204,7 @@ internal sealed record RecentSummary(
             int dayWidth = CountWidth(Heatmap.Select(d => d.Commits));
             foreach (HeatmapDay day in Heatmap)
             {
-                sb.Append(day.Date);
+                sb.Append(DisplayText.Escape(day.Date));
                 sb.Append("  ");
                 sb.Append(day.Commits.ToString().PadLeft(dayWidth));
                 sb.Append('\n');

@@ -22,5 +22,5 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => Examples;
+    internal static string Extra => Examples + "\n\n摘要、历史、行归属和诊断会转义控制字符与反斜杠。读取原字段用 --json。";
 }

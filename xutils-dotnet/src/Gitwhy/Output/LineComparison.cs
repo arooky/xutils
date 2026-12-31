@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using XUtils.Cli;
 
 namespace Gitwhy;
 
@@ -47,7 +48,7 @@ internal sealed record LineComparison(
         var text = new StringBuilder();
         if (!quiet)
         {
-            text.Append("文件  ").Append(Path).Append('\n');
+            text.Append("文件  ").Append(DisplayText.Escape(Path)).Append('\n');
             text.Append("基准  ").Append(FromRevision).Append(BeforeExists ? "" : "（文件不存在）").Append('\n');
             text.Append("目标  ").Append(ToRevision).Append(AfterExists ? "" : "（文件不存在）").Append('\n');
             text.Append("按行号比较归属，插入或删除可使后续行错位。\n");
@@ -87,10 +88,10 @@ internal sealed record LineComparison(
             text.Append('-');
             return;
         }
-        text.Append(verbose ? side.Sha : side.ShortSha).Append(' ').Append(side.AuthorName);
+        text.Append(verbose ? side.Sha : side.ShortSha).Append(' ').Append(DisplayText.Escape(side.AuthorName));
         if (verbose)
-            text.Append(" <").Append(side.AuthorEmail).Append("> ").Append(side.CommittedAt);
-        text.Append("  ").Append(side.OriginalPath).Append('#')
+            text.Append(" <").Append(DisplayText.Escape(side.AuthorEmail)).Append("> ").Append(DisplayText.Escape(side.CommittedAt));
+        text.Append("  ").Append(DisplayText.Escape(side.OriginalPath)).Append('#')
             .Append(side.OriginalLine.ToString(CultureInfo.InvariantCulture));
     }
 }

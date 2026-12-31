@@ -57,7 +57,7 @@ try {
     $cases = @(
         @{name='json'; argv=@('--json',$Path); exit=0; needle=$Path},
         @{name='verbose'; argv=@('-v','--no-color',$Path); exit=0; needle='中文主题'},
-        @{name='missing'; argv=@('--no-color',($Path+'.missing')); exit=4; needle=$Path+'.missing'},
+        @{name='missing'; argv=@('--no-color',($Path+'.missing')); exit=4; needle=($Path+'.missing').Replace('\','\\')},
         @{name='invalid-json'; argv=@('--json',($Path+'.missing')); exit=4; needle=$Path+'.missing'},
         @{name='help'; argv=@('--help'); exit=0; needle='示例'}
     )

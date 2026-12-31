@@ -123,9 +123,10 @@ for line in help_out.split('示例:',1)[1].split('退出码:',1)[0].split('\n'):
     if m:examples.append(m.group(1).split())
 assert examples == [
     ['README.md'], ['--json', 'README.md'], ['--follow', 'README.md'],
-    ['--line', '1', 'README.md'], ['--line', '1', 'README.md', '--show-files'],
+    ['--line', '1', 'README.md'], ['--lines', '1:1', 'README.md'],
+    ['--revision', 'HEAD', '--line', '1', 'README.md'], ['--line', '1', 'README.md', '--show-files'],
     ['README.md', '--show-files'], ['--history', '2', 'README.md'],
-    ['--lines', '1:2', 'README.md'], ['--revision', 'HEAD', '--line', '1', 'README.md'],
+    ['--lines', '1:2', 'README.md'],
     ['--compare', 'HEAD~1', '--lines', '1:2', 'README.md'],
     ['--completion', 'bash', '>', 'gitwhy-completion.bash'], ['--man', '>', 'gitwhy.1'],
 ], examples

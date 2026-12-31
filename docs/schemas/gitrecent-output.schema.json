@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:gitrecent:output:0.13.0",
-  "title": "gitrecent 0.13.0 历史摘要、两端净变化和提交前变更",
+  "$id": "urn:xutils:gitrecent:output:0.13.1",
+  "title": "gitrecent 0.13.1 历史摘要、两端净变化和提交前变更",
   "description": "单个输出对象。顺序、数量与路径语义由行为测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": {"const": "gitrecent"},
-    "version": {"const": "0.13.0"},
+    "version": {"const": "0.13.1"},
     "command": {"enum": ["gitrecent"]},
     "ok": {"type": "boolean"},
     "result": {},

@@ -40,7 +40,7 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.13.0' and v['result']['commit_count']==n
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.13.1' and v['result']['commit_count']==n
 help=run('完整帮助',['--help'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' in v and 'envelope' not in v and '查看版本' in v)
 run('根短帮助',['-h'],check=lambda v,e:len(v.splitlines())<=24 and '  gitrecent' in v.splitlines() and '  gitrecent --limit 5 -- README.md' in v.splitlines() and 'gitrecent --help' in v and '磁盘内容' in v)
 run('短帮助按文件筛选',['--limit','5','--','README.md'],check=lambda v,e:'commits    1' in v and '说明初始化' in v)
@@ -154,5 +154,27 @@ run('暂存清单读当前内容',['--staged','--renames','--status','AMR','--fi
 if os.name!='nt':
  run('未跟踪清单换行拒绝',['--untracked','--files-only'],3,cwd=repo,channel='stderr',check=lambda v,e:'-0' in e)
 assert snapshot()==before and git('show',':'+app.name)=='one'
+
+# 对照 Git 返回的原字段和终端文字，不能让输入改色或把字面反斜杠误认成转义。
+author='作者\u202e甲'
+subject='中文\x1b[31m红\x1b[0m\t\\n'
+display=r'中文\x1b[31m红\x1b[0m\t\\n'
+filename='名\u202e字' if os.name=='nt' else '名\u202e字\n\t\x1b\\n'
+path_display=r'名\u202e字' if os.name=='nt' else r'名\u202e字\n\t\x1b\\n'
+git('-c','user.name=合成作者','-c','user.email=probe@example.invalid','commit','-qm','基线')
+(repo/filename).write_bytes(subject.encode())
+git('add','--',filename)
+git('-c','user.name='+author,'-c','user.email=probe@example.invalid','-c','commit.gpgsign=false','commit','-qm',subject)
+assert git('log','-1','--format=%an%x00%s')==author+'\0'+subject
+for opts in ([],['-v']):
+ run('摘要转义'+''.join(opts),[*opts,'--limit','1'],cwd=repo,
+     check=lambda v,e:display in v and path_display in v and r'作者\u202e甲' in v and not any(c in v for c in '\x1b\t\u202e'))
+run('原字段JSON',['--json','--limit','1'],cwd=repo,check=lambda v,e:
+    v['result']['commits'][0]['subject']==subject and v['result']['commits'][0]['author_name']==author and v['result']['commits'][0]['files']==[filename])
+run('排行管道保留路径',['-q','--limit','1'],cwd=repo,check=lambda v,e:v=='1\t'+filename+'\n')
+run('NUL清单保留路径',['--files-only','-0','--limit','1'],cwd=repo,check=lambda v,e:v==filename+'\0')
+run('暂存原始正文',['--staged-content',filename],cwd=repo,check=lambda v,e:v==subject)
+run('错误原字段',['--json','--group',subject],3,cwd=repo,check=lambda v,e:subject in v['error']['message'])
+run('错误转义',['--group',subject],3,cwd=repo,channel='stderr',check=lambda v,e:display in e and '\x1b' not in e)
 completed=True;save();print(f'{sum(x["passed"] for x in rows)}通过，{sum(not x["passed"] for x in rows)}失败')
 raise SystemExit(int(any(not x['passed'] for x in rows)))

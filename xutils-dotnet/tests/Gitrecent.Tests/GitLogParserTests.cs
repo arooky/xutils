@@ -136,7 +136,7 @@ public class GitLogParserTests
             @"I:\repo", "master", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", new LogQuery(10, null, null, null, false, []),
             [new("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Rooky", "r@x", "2026-09-16T01:02:03+08:00", "hello", ["a.txt"])]);
         string text = s.ToHumanBlock(color: false, verbose: false);
-        Assert.Contains("repo       I:\\repo", text);
+        Assert.Contains(@"repo       I:\\repo", text);
         Assert.Contains("branch     master", text);
         Assert.Contains("head       aaaaaaa", text);
         Assert.Contains("commits\n", text);
@@ -493,7 +493,7 @@ public class GitLogParserTests
         string absent = JsonOut.Envelope(GitLogParser.ToSummary(
             "r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed));
         using JsonDocument without = JsonDocument.Parse(absent);
-        Assert.Equal("0.13.0", without.RootElement.GetProperty("version").GetString());
+        Assert.Equal("0.13.1", without.RootElement.GetProperty("version").GetString());
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("extensions", out _));
