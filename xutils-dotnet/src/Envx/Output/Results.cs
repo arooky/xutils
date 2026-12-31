@@ -1,4 +1,5 @@
 using System.Text;
+using XUtils.Cli;
 
 namespace Envx;
 
@@ -27,7 +28,7 @@ internal sealed record EnvReport(
 
     internal int DuplicateCount => Entries is null ? 0 : Entries.Count(e => e.DuplicateOf is not null);
 
-    /// <summary>-q 人类轨：已设置时一行值或每行一个条目；未设置时为空。</summary>
+    /// <summary>单名 -q 供管道使用，值或拆分条目按原文输出；未设置时为空。</summary>
     internal string ToQuietText()
     {
         if (!Exists)
@@ -59,7 +60,7 @@ internal sealed record EnvReport(
     internal string ToHumanBlock(bool color, bool verbose)
     {
         var sb = new StringBuilder();
-        sb.Append($"{Label("name", color)} {Name}\n");
+        sb.Append($"{Label("name", color)} {DisplayText.Escape(Name)}\n");
         sb.Append($"{Label("exists", color)} {(Exists ? "true" : "false")}\n");
         if (Exists && Split)
         {
@@ -71,7 +72,7 @@ internal sealed record EnvReport(
             {
                 foreach (EnvEntry entry in Entries)
                 {
-                    sb.Append($"[{entry.Index:00}] {entry.Raw}");
+                    sb.Append($"[{entry.Index:00}] {DisplayText.Escape(entry.Raw)}");
                     var marks = new List<string>();
                     if (entry.Missing)
                     {
@@ -95,7 +96,7 @@ internal sealed record EnvReport(
         }
         else if (Exists)
         {
-            sb.Append($"{Label("value", color)} {Value}\n");
+            sb.Append($"{Label("value", color)} {DisplayText.Escape(Value ?? "")}\n");
         }
 
         if (verbose)
@@ -132,8 +133,8 @@ internal sealed record EnvListReport(string Target, string? File, IReadOnlyList<
         var sb = new StringBuilder();
         foreach (EnvVariable variable in Variables)
         {
-            sb.Append(variable.Name);
-            if (!quiet && variable.Value is not null) sb.Append('=').Append(variable.Value);
+            sb.Append(DisplayText.Escape(variable.Name));
+            if (!quiet && variable.Value is not null) sb.Append('=').Append(DisplayText.Escape(variable.Value));
             sb.Append('\n');
         }
 
@@ -183,8 +184,7 @@ internal sealed record EnvCheckReport(string Target, string? File, bool NonEmpty
         {
             if (quiet && item.Passed) continue;
             if (!quiet) text.Append(item.State).Append('\t');
-            text.Append(item.Name.Replace("\\", "\\\\").Replace("\t", "\\t")
-                .Replace("\r", "\\r").Replace("\n", "\\n")).Append('\n');
+            text.Append(DisplayText.Escape(item.Name)).Append('\n');
         }
         if (!quiet && Summary is { } summary)
             text.Append($"汇总\t总数 {summary.Total}，缺失 {summary.Missing}，空值 {summary.Empty}，通过 {summary.Passed}\n");

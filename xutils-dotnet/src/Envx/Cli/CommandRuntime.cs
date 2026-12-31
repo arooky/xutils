@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using XUtils.Cli;
 
 namespace Envx;
 
@@ -505,7 +506,7 @@ internal static partial class CommandRuntime
         }
         else
         {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {DisplayText.Escape(e.Message)}");
             Console.Error.WriteLine(e.Code switch
             {
                 "usage" => "用 envx --help 检查变量名和各选项的组合。",

@@ -111,7 +111,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.9.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.9.2' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
         param($r)
@@ -128,22 +128,22 @@ if ($needEnvx) {
 
     Invoke-EnvxIsolated -Name '显式列出全部值' -Exe $Envx -Expect 0 -CliArgs @('--reveal') -Validate {
         param($r)
-        $expected = "ENVX_SMOKE_PRESENT=synthetic-present`nPATH=$($r.StubPath)`n"
-        if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT=$($r.RuntimeRoot)`n" + $expected }
+        $expected = "ENVX_SMOKE_PRESENT=synthetic-present`nPATH=$($r.StubPath.Replace('\','\\'))`n"
+        if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT=$($r.RuntimeRoot.Replace('\','\\'))`n" + $expected }
         $r.StdOut -eq $expected
     }
 
     Invoke-EnvxIsolated -Name 'PATH 已设置' -Exe $Envx -Expect 0 -CliArgs @('PATH') -Validate {
         param($r)
         $r.StdOut -match 'exists\s+true' -and
-            $r.StdOut -match ('(?m)^value\s+' + [regex]::Escape($r.StubPath) + '\s*$') -and
+            $r.StdOut -match ('(?m)^value\s+' + [regex]::Escape($r.StubPath.Replace('\','\\')) + '\s*$') -and
             $r.StdOut -notmatch 'synthetic-present'
     }
 
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.9.1' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.9.2' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and
@@ -164,7 +164,7 @@ if ($needEnvx) {
         -CliArgs @('--target', 'process', 'PATH') -Validate {
         param($r)
         $r.StdOut -match 'exists\s+true' -and
-            $r.StdOut -match ('(?m)^value\s+' + [regex]::Escape($r.StubPath) + '\s*$')
+            $r.StdOut -match ('(?m)^value\s+' + [regex]::Escape($r.StubPath.Replace('\','\\')) + '\s*$')
     }
 
     Invoke-Case -Name '未知 target 退出 3' -Exe $Envx -Expect 3 `
@@ -191,6 +191,15 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--file 与 --target 同现退出 2' -Exe $Envx -Expect 2 `
         -CliArgs @('--file', $envxDotenv, '--target', 'process', 'FOO')
+
+    Invoke-EnvxIsolated -Name '列出时转义名称且隐藏值' -Exe $Envx -Expect 0 `
+        -CliArgs @('--file', '-', '--no-color') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("中文`e[31m`u{202e}=secret`n中文\x1b[31m\u202e=second`n")) `
+        -Validate { param($r) $r.StdOut -ceq "中文\x1b[31m\u202e`n中文\\x1b[31m\\u202e`n" -and !$r.StdErr }
+    Invoke-EnvxIsolated -Name '安静检查转义缺失名' -Exe $Envx -Expect 1 `
+        -CliArgs @('--check', '--names-from', '-', '-q') `
+        -StdinBytes ([Text.Encoding]::UTF8.GetBytes("缺失`e[31m`tX`n")) `
+        -Validate { param($r) $r.StdOut -ceq "缺失\x1b[31m\tX`n" -and !$r.StdErr }
 
     Invoke-EnvxIsolated -Name '标准输入中按字面查询单减号键' -Exe $Envx -Expect 0 `
         -CliArgs @('--file', '-', '--json', '--', '-') `

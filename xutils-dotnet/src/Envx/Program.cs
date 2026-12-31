@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
 using System.Text;
+using XUtils.Cli;
 
 namespace Envx;
 
@@ -68,13 +69,13 @@ public static class Program
                 var error = EnvxException.Usage("请用 envx --check --names-from 文件或 -，只指定一份名称清单。");
                 if (parseResult.GetResult(globals.Json) is { Implicit: false })
                     Console.WriteLine(JsonOut.FailEnvelope(error));
-                else Console.Error.WriteLine($"envx: {error.Message}");
+                else Console.Error.WriteLine($"envx: {DisplayText.Escape(error.Message)}");
                 return error.ExitCode;
             }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {DisplayText.Escape(error.Message)}");
             }
             Console.Error.WriteLine("用 envx --help 查看查询、配置输入和PATH拆分用法。");
             return ExitCodes.Usage;

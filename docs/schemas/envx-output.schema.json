@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:envx:output:0.9.1",
-  "title": "envx 0.9.1 的 JSON 输出",
-  "description": "清单检查额外提供 summary。数量与逐项结果的对应关系、重复顺序和原始退出码用实物验证。",
+  "$id": "urn:xutils:envx:output:0.9.2",
+  "title": "envx 0.9.2 的 JSON 输出",
+  "description": "名称和请求的值保留原始字符，默认列表只含名称。清单检查额外提供 summary。数量与逐项结果的对应关系、重复顺序和原始退出码用实物验证。",
   "type": "object",
   "required": [
     "tool",

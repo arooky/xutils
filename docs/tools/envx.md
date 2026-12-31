@@ -1,6 +1,6 @@
 # envx — 环境变量只读查询
 
-> 版本：v0.9.1 · 技术栈：C#/.NET · 修订：2026-12-31。
+> 版本：v0.9.2 · 技术栈：C#/.NET · 修订：2026-12-31。
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 既有范围：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。已发布的v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
@@ -10,6 +10,12 @@
 名字来自文件或管道时用[名称清单](#v080-从名称清单检查进程环境)。直接传入名称时用[多变量检查](#v070-多变量检查)，需要排除空字符串再加 `--non-empty`。单名查询会输出值，省略名称时只列出变量名。需要全部值时须[显式请求](#v090-显式列出全部变量值)。来源、名称和拆分规则见[参数与行为](#22-参数与行为)，管道输入用[标准输入规则](#23-stdin)。
 
 检查未全部通过时仍报告全部状态，见[退出码表](#3-退出码表)与[机器结果](#4-json-输出)。§2.0 及文末各版记录用于核对旧调用与兼容修复。
+
+## v0.9.2 名称与值的显示
+
+`envx --file -` 逐行列名，`envx --check --names-from -` 逐行检查，任一缺失仍返回 1。两种模式的 `-q` 也转义名称。普通单名摘要、`--reveal` 的值、`--split` 的条目和错误诊断遵循同一显示规则。反斜杠、换行、回车、制表、ESC 分别显示为 `\\`、`\n`、`\r`、`\t`、`\x1b`。其他控制字符、Unicode 行段分隔符和双向控制符按码位显示，例如 `\u202e`。排序、匹配、长度统计和目录检查使用原文。
+
+同类接口取舍（规范 §10.1）。Windows 上的 PowerShell 7.7.0 隔离进程用 `[Environment]::SetEnvironmentVariable` 在进程内设置含 ESC 和 U+202E 的合成名称及含制表的值。`Get-ChildItem Env: -Name` 返回原名，`[Environment]::GetEnvironmentVariable` 按原名读到原值。脚本要保留这些字符可读 `--json` 的 `name`、`value` 和 `entries[].raw`，列表须加 `--reveal` 才有值。单名 `-q` 和 `-q --split` 继续输出原值和拆分条目，供管道使用。默认列表与状态检查不显示值。
 
 ## v0.9.1 配置键的校验与查询
 
@@ -132,6 +138,7 @@ envx [options] --check [--non-empty] --names-from <path|->
 | v0.8.0 | `--check --names-from` | 读取清单并汇总各项状态 |
 | v0.9.0 | `--reveal` | 只在显式请求时列出所有值 |
 | v0.9.1 | 配置键 | 拒绝名称中的 NUL，允许通过 `-- -` 查询单减号键 |
+| v0.9.2 | 终端显示 | 名称与值可见转义，单名安静查询保留原值 |
 | v0.7.0 | `--check`、`--non-empty` | 多变量状态检查，见文首 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
@@ -315,7 +322,7 @@ envx --file .env FOO
 ```
 name     PATH
 exists   true
-value    C:\Windows\system32;C:\Windows
+value    C:\\Windows\\system32;C:\\Windows
 ```
 
 未设置时人类轨仍输出摘要（`exists false`，无 `value` 行），退出码 **1**；JSON `ok=false` 且 `error.code="not_set"`，`result` 仍给出报告。
@@ -353,9 +360,9 @@ separator   ;
 count       3
 missing     1
 duplicates  1
-[01] C:\Windows\system32
-[02] D:\OldTools              missing
-[03] C:\Windows\system32      duplicate of [01]
+[01] C:\\Windows\\system32
+[02] D:\\OldTools              missing
+[03] C:\\Windows\\system32      duplicate of [01]
 ```
 
 `-q --split`：每行一个条目原文（无 missing/duplicate 标注）。统计写入 JSON / 默认人类轨。
@@ -478,7 +485,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "envx",
   "ok": true,
   "result": {
@@ -503,7 +510,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "envx",
   "ok": true,
   "result": {
@@ -528,7 +535,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "envx",
   "ok": false,
   "result": {
@@ -556,7 +563,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "envx",
   "ok": true,
   "result": {
@@ -585,7 +592,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "envx",
   "ok": true,
   "result": {

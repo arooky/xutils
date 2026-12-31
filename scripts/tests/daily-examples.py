@@ -186,7 +186,8 @@ def check(tool, work, env, pid, out, err):
         ensure('Encoding: UTF-8' in words and 'Newline: LF' in words and 'Binary: false' in words,
                '应为 UTF-8 和 LF 的文本')
     elif tool == 'envx':
-        ensure('name PATH exists true' in words and text.endswith(env['PATH']), '应读取本次练习的 PATH')
+        displayed = env['PATH'].replace('\\', '\\\\')
+        ensure('name PATH exists true' in words and text.endswith(displayed), '应显示本次练习的 PATH，反斜杠按人读规则转义')
     elif tool == 'exitx':
         ensure('127' in words and 'command_not_found' in words, '应解释 127 对应的命令未找到')
     elif tool in ('gitrecent', 'gitwhy'):
