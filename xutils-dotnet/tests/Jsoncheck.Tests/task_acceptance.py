@@ -157,7 +157,7 @@ call('无法比较', ['diff', 'bad.json', 'before.json', '--structure', '--json'
      validate=lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.15.0' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.15.1' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

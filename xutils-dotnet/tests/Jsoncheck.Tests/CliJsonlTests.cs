@@ -162,12 +162,15 @@ public partial class CliTests
         Assert.Equal(path, rows[1].GetProperty("result").GetProperty("source").GetString());
     }
 
-    [Fact]
-    public void Jsonl_FileErrors_Continue_AndMissingDoesNotBecomeJson()
+    [Theory]
+    [InlineData("missing.jsonl")]
+    [InlineData("缺失\u202e.jsonl")]
+    public void Jsonl_FileErrors_Continue_AndMissingDoesNotBecomeJson(string name)
     {
         using var tmp = new TempDir();
         string good = tmp.Write("good.jsonl", "1\n");
-        string missing = Path.Combine(tmp.Root, "missing.jsonl");
+        string missing = Path.Combine(tmp.Root, name);
+        string display = missing.Replace("\\", "\\\\").Replace("\u202e", @"\u202e");
         CliResult r = Run("--json", "--input-format", "jsonl", good, missing, good);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         JsonElement[] rows = Jsonl(r.StdOut);
@@ -178,10 +181,15 @@ public partial class CliTests
         Assert.Contains(missing, rows[1].GetProperty("error").GetProperty("message").GetString());
         Assert.True(rows[2].GetProperty("ok").GetBoolean());
 
-        CliResult single = Run("--input-format", "jsonl", missing);
+        CliResult multiple = Run("--no-color", "--input-format", "jsonl", good, missing, good);
+        Assert.Equal(ExitCodes.NotFound, multiple.Exit);
+        Assert.Empty(multiple.StdErr);
+        Assert.Contains($"\nerror  {display}  not_found\nvalid  ", multiple.StdOut);
+
+        CliResult single = Run("--no-color", "--input-format", "jsonl", missing);
         Assert.Equal(ExitCodes.NotFound, single.Exit);
         Assert.Equal("", single.StdOut);
-        Assert.Contains(missing, single.StdErr);
+        Assert.Contains($"path does not exist: '{display}'", single.StdErr);
     }
 
     [Fact]
@@ -279,7 +287,7 @@ public partial class CliTests
 
         CliResult explicitJson = RunWithStdin("{\"a\":1}", "--json", "--input-format", "json", "-");
         Assert.Equal(ExitCodes.Ok, explicitJson.Exit);
-        Assert.Equal("0.15.0", Envelope(explicitJson.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.15.1", Envelope(explicitJson.StdOut).GetProperty("version").GetString());
         Assert.False(Envelope(explicitJson.StdOut).GetProperty("result").TryGetProperty("record_line", out _));
     }
 

@@ -1,8 +1,14 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 版本：v0.15.0 · 技术栈：C#/.NET · 修订：2026-12-29
+> 版本：v0.15.1 · 技术栈：C#/.NET · 修订：2026-12-31
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.15.1 重复键和指针的显示
+
+`jsoncheck --duplicate-keys -` 发现重复键返回 1。Windows 上的 PowerShell 7.7.0 调用 .NET 11.0.0 的 `JsonDocument.Parse` 处理 `{"x\u001b[31m":1,"x\u001b[31m":2}`，`EnumerateObject()` 返回两个相同的 `Name`，都含实际 ESC。按 RFC 8259 §8.3 比较解码后的键，按 RFC 6901 构造指针，行列仍从原始输入定位。仅在显示时将 ESC 写成 `\x1b`，将字面反斜杠写成 `\\`。控制字符、双向控制符及 Unicode 行段分隔符均可见，中文保留。
+
+单份报告、多文件与 JSONL 摘要、错误诊断和 `-v` 摘录使用同一规则。断言、质量汇总和结构比较中带双引号的字段仍为 JSON 字符串，例如 ESC 写作 `\u001B`。`--json` 的键、指针与消息保留解码值。`--get` 取值和 `--pretty` 正文沿用 JSON 序列化。
 
 ## v0.15.0 一屏查看校验入口
 
@@ -373,7 +379,7 @@ error  missing.json  not_found
 
 颜色只涂状态词（`valid` / `invalid` / `error`）；无色时信息不丢失。
 
-人类轨每文件恰好一行。`message` 以及重复键块里的 `key` / `pointer` 若含 CR/LF，人类轨折成空格，以免把一行摘要拆开；`--json` 保留原始字符。
+多文件摘要每文件一行。`message` 和重复键块里的 `key`、`pointer` 将回车、换行和制表分别显示为 `\r`、`\n`、`\t`。`--json` 保留原始字符。
 
 #### `--pretty` — 只读美化打印
 
@@ -415,7 +421,7 @@ error  missing.json  not_found
 | 字段 | 说明 |
 |------|------|
 | `pointer` | RFC 6901 JSON Pointer（`~` → `~0`，`/` → `~1`）；根对象键 `a` 为 `/a`，数组元素为 `/0/a` |
-| `key` | 键名原文 |
+| `key` | 解码后的键名 |
 | `line` / `column` | 该次多余出现的键 token（开引号）位置；1-based，列是 UTF-8 字节列 |
 | `occurrence` | 该对象内该键的出现序号（2 起） |
 

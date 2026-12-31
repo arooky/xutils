@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using XUtils.Cli;
 
 namespace Jsoncheck;
 
@@ -233,7 +234,7 @@ internal sealed record CheckResult(
         var sb = new StringBuilder();
         sb.Append(Valid ? Status("valid", color, ok: true) : Status("invalid", color, ok: false));
         sb.Append("  ");
-        sb.Append(Source);
+        sb.Append(DisplayText.Escape(Source));
         if (Valid)
         {
             sb.Append("  ");
@@ -269,7 +270,7 @@ internal sealed record CheckResult(
             }
 
             sb.Append("  ");
-            sb.Append(OneLine(Message));
+            sb.Append(DisplayText.Escape(Message ?? ""));
         }
         AppendAssertions(sb, inline: true);
         sb.Append('\n');
@@ -285,7 +286,7 @@ internal sealed record CheckResult(
         var sb = new StringBuilder();
         sb.Append(Valid ? Status("valid", color, ok: true) : Status("invalid", color, ok: false));
         sb.Append("  ");
-        sb.Append(Source);
+        sb.Append(DisplayText.Escape(Source));
         sb.Append("  record_line=");
         sb.Append(RecordLine);
         if (!Valid)
@@ -303,7 +304,7 @@ internal sealed record CheckResult(
             }
 
             sb.Append("  ");
-            sb.Append(OneLine(Message));
+            sb.Append(DisplayText.Escape(Message ?? ""));
         }
 
         AppendAssertions(sb, inline: true);
@@ -315,7 +316,7 @@ internal sealed record CheckResult(
     internal static string ToIoErrorLine(string source, string code, bool color)
     {
         string status = color ? "\e[31merror\e[0m" : "error";
-        return $"{status}  {source}  {code}\n";
+        return $"{status}  {DisplayText.Escape(source)}  {code}\n";
     }
 
     /// <summary>默认人类轨摘要块（设计文档 §2.2）。</summary>
@@ -324,7 +325,7 @@ internal sealed record CheckResult(
         var sb = new StringBuilder();
         sb.Append(Valid ? Status("valid", color, ok: true) : Status("invalid", color, ok: false));
         sb.Append('\n');
-        sb.Append($"{Label("source", color)} {Source}\n");
+        sb.Append($"{Label("source", color)} {DisplayText.Escape(Source)}\n");
         if (Valid)
         {
             sb.Append($"{Label("root_kind", color)} {RootKind}\n");
@@ -349,14 +350,14 @@ internal sealed record CheckResult(
             {
                 sb.Append($"{Label("column", color)} {column}\n");
             }
-            sb.Append($"{Label("message", color)} {OneLine(Message)}\n");
+            sb.Append($"{Label("message", color)} {DisplayText.Escape(Message ?? "")}\n");
             if (Duplicates is { Length: > 0 } hits)
             {
                 sb.Append($"{Label("duplicates", color)} {hits.Length}\n");
                 foreach (DuplicateHit hit in hits)
                 {
-                    sb.Append($"{Label("pointer", color)} {OneLine(hit.Pointer)}\n");
-                    sb.Append($"{Label("key", color)} {OneLine(hit.Key)}\n");
+                    sb.Append($"{Label("pointer", color)} {DisplayText.Escape(hit.Pointer)}\n");
+                    sb.Append($"{Label("key", color)} {DisplayText.Escape(hit.Key)}\n");
                     sb.Append($"{Label("line", color)} {hit.Line}\n");
                     sb.Append($"{Label("column", color)} {hit.Column}\n");
                     sb.Append($"{Label("occurrence", color)} {hit.Occurrence}\n");
@@ -373,27 +374,19 @@ internal sealed record CheckResult(
         for (int i = 0; i < Assertions.Length; i++)
         {
             AssertionResult item = Assertions[i];
-            JsonEncodedText pointer = JsonEncodedText.Encode(item.Pointer, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
+            string pointer = Quote(item.Pointer);
             if (inline) sb.Append("  ");
-            sb.Append($"assert[{i + 1}] pointer=\"{pointer}\" expected={item.ExpectedType ?? "exists"}");
+            sb.Append($"assert[{i + 1}] pointer={pointer} expected={item.ExpectedType ?? "exists"}");
             sb.Append($" actual={item.ActualType ?? "-"} status={item.ErrorCode ?? "passed"}");
             if (!inline) sb.Append('\n');
         }
     }
 
-    /// <summary>
-    /// 人类轨按行对齐。诊断文案里的 CR/LF 折成空格；机器轨仍保留原始字符。
-    /// </summary>
-    private static string OneLine(string? text)
+    // 断言、质量和结构比较里的带引号字段仍是合法 JSON 字符串。
+    internal static string Quote(string value)
     {
-        if (string.IsNullOrEmpty(text))
-        {
-            return "";
-        }
-
-        return text.Replace("\r\n", " ", StringComparison.Ordinal)
-            .Replace('\r', ' ')
-            .Replace('\n', ' ');
+        var encoded = JsonEncodedText.Encode(value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
+        return DisplayText.EscapeJsonControls($"\"{encoded}\"");
     }
 
     private static string Label(string name, bool color)

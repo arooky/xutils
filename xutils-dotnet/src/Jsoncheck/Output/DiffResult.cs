@@ -1,6 +1,4 @@
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 
 namespace Jsoncheck;
 
@@ -16,8 +14,7 @@ internal sealed record DiffResult(string Pointer, bool Equal, StructureChange[] 
         foreach (StructureChange item in Changes)
         {
             string label = item.Kind switch { "added" => "新增", "missing" => "缺失", _ => "类型变化" };
-            var path = JsonEncodedText.Encode(item.Pointer, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
-            text.Append($"{label} \"{path}\"  {item.BeforeType ?? "-"} -> {item.AfterType ?? "-"}\n");
+            text.Append($"{label} {CheckResult.Quote(item.Pointer)}  {item.BeforeType ?? "-"} -> {item.AfterType ?? "-"}\n");
         }
         return text.ToString();
     }

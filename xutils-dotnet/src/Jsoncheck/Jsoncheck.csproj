@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>jsoncheck</AssemblyName>
     <RootNamespace>Jsoncheck</RootNamespace>
-    <Version>0.15.0</Version>
+    <Version>0.15.1</Version>
     <XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>
     <!-- LibraryImport 源生成需要 unsafe（与 pathx 相同）；只用于非阻塞文件类型探测。 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -22,6 +22,7 @@
   <ItemGroup>
     <PackageReference Include="System.CommandLine" Version="2.0.10" />
     <Compile Include="../../shared/XUtils.Cli/ResponseExpansion.cs" Link="Cli/ResponseExpansion.cs" />
+    <Compile Include="../../shared/DisplayText.cs" Link="Cli/DisplayText.cs" />
     <ProjectReference Include="../../shared/XUtils.Cli/XUtils.Cli.csproj" />
   </ItemGroup>
 

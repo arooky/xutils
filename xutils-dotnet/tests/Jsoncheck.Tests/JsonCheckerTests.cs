@@ -544,7 +544,7 @@ public class JsonCheckerTests
     }
 
     [Fact]
-    public void HumanLine_FoldsNewlinesSoEachFileStaysOneLine()
+    public void HumanLine_EscapesNewlinesSoEachFileStaysOneLine()
     {
         CheckResult r = JsonChecker.Check(
             Encoding.UTF8.GetBytes("{\"a\\nb\":1,\"a\\nb\":2}"),
@@ -554,7 +554,7 @@ public class JsonCheckerTests
         Assert.False(line.Contains('\n') && line.TrimEnd('\n').Contains('\n'));
         Assert.StartsWith("invalid  dup.json  line=", line);
         Assert.EndsWith("\n", line);
-        Assert.Contains("duplicate object key 'a b'", line);
+        Assert.Contains("duplicate object key 'a\\nb'", line);
         Assert.Contains("\n", r.Message);
     }
 }

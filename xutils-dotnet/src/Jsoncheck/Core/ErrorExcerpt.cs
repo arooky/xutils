@@ -1,4 +1,5 @@
 using System.Text.Unicode;
+using XUtils.Cli;
 
 namespace Jsoncheck;
 
@@ -75,7 +76,16 @@ internal sealed class ErrorExcerpt
             return $"  …{Environment.NewLine}  ^ 第 {line} 行第 {column} 字节（已省略原行）";
         }
         string prefix = skipped > 0 ? "..." : "";
-        string caret = new(' ', prefix.Length + (int)(column - skipped - 1));
-        return $"  {prefix}{JsonChecker.Utf8Strict.GetString(bytes)}{(_more ? "..." : "")}{Environment.NewLine}  {caret}^";
+        int offset = (int)(column - skipped - 1);
+        string raw = JsonChecker.Utf8Strict.GetString(bytes);
+        string display = DisplayText.Escape(raw);
+        // 列号仍按原行字节计量。插入的转义字符只影响摘录中 ^ 的缩进。
+        if (display != raw && offset <= bytes.Length && Utf8.IsValid(bytes[..offset]))
+        {
+            string before = JsonChecker.Utf8Strict.GetString(bytes[..offset]);
+            offset = JsonChecker.Utf8Strict.GetByteCount(DisplayText.Escape(before));
+        }
+        string caret = new(' ', prefix.Length + offset);
+        return $"  {prefix}{display}{(_more ? "..." : "")}{Environment.NewLine}  {caret}^";
     }
 }

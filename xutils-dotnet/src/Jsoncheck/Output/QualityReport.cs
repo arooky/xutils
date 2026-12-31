@@ -1,6 +1,4 @@
 using System.Text;
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Jsoncheck;
@@ -116,8 +114,6 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
     internal string Format(bool quiet)
     {
         if (quiet) return ExitCode == 0 ? "valid\n" : "invalid\n";
-        static string Quote(string pointer)
-            => "\"" + JsonEncodedText.Encode(pointer, JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"";
         var text = new StringBuilder();
         text.Append($"记录 {Records}，通过 {Valid}，失败 {Invalid}，输入错误 {InputErrors}\n");
         if (MinRecordsMet is bool met) text.Append(met ? "最低记录数已达标\n" : "最低记录数未达标\n");
@@ -125,7 +121,7 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
         if (OversizedRecords > 0) text.Append($"超长记录 {OversizedRecords}\n");
         foreach (PointerQuality p in Pointers)
         {
-            text.Append($"指针 {Quote(p.Pointer)}，预期 {p.ExpectedType ?? "存在"}，通过 {p.Passed}，缺失 {p.Missing}，歧义 {p.Ambiguous}，类型不符 {p.TypeMismatches}");
+            text.Append($"指针 {CheckResult.Quote(p.Pointer)}，预期 {p.ExpectedType ?? "存在"}，通过 {p.Passed}，缺失 {p.Missing}，歧义 {p.Ambiguous}，类型不符 {p.TypeMismatches}");
             if (p.EmptyStrings is long empty) text.Append($"，空字符串 {empty}");
             if (p.EnumMismatches is long mismatch) text.Append($"，枚举不符 {mismatch}");
             text.Append('\n');
@@ -135,7 +131,7 @@ internal sealed class QualityReport(IReadOnlyList<PointerAssertion> assertions, 
         {
             text.Append($"输入 {sample.SourceIndex}");
             if (sample.RecordLine is long line) text.Append($" 第 {line} 行");
-            if (sample.Pointer is string pointer) text.Append($" {Quote(pointer)}");
+            if (sample.Pointer is string pointer) text.Append($" {CheckResult.Quote(pointer)}");
             text.Append($"  {sample.Code}\n");
         }
         if (Omitted != 0) text.Append($"另有 {Omitted} 个问题未展示\n");

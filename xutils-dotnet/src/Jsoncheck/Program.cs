@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
 using System.Text;
+using XUtils.Cli;
 
 namespace Jsoncheck;
 
@@ -82,7 +83,7 @@ public static class Program
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {DisplayText.Escape(error.Message)}");
             }
             Console.Error.WriteLine("用 jsoncheck --help 查看文件、标准输入和JSONL检查用法。");
             return ExitCodes.Usage;

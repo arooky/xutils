@@ -1,6 +1,20 @@
 old = '0.8.0'
-version = "0.15.0"
+version = "0.15.1"
 occurrences = 5
+
+[[edit]]
+at = 33
+text = '''
+    Invoke-Case -Name '重复键的消息、指针和键名均转义' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--duplicate-keys', '--no-color', '-') `
+        -StdIn @('{"x\u001b[31m\u202e":1,"x\u001b[31m\u202e":2}') `
+        -Validate { param($r)
+            $key = 'x\x1b[31m\u202e'
+            $r.StdOut.Contains("duplicate object key '$key'") -and $r.StdOut.Contains("pointer    /$key`nkey        $key`n") -and
+                $r.StdOut -notmatch "[`e`u{202e}]" -and !$r.StdErr
+        }
+
+'''
 
 [[edit]]
 at = 39

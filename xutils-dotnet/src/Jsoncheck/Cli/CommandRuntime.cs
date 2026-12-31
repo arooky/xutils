@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
+using XUtils.Cli;
 
 namespace Jsoncheck;
 
@@ -240,7 +241,7 @@ internal static partial class CommandRuntime
             }
             else
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {DisplayText.Escape(e.Message)}");
                 if (diff || baseline) return e.ExitCode;
                 Console.Error.WriteLine(e.Code switch
                 {

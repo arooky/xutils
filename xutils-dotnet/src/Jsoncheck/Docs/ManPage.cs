@@ -3,7 +3,7 @@ namespace Jsoncheck;
 /// <summary>完整手册与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-23\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-31\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         jsoncheck \- 检查JSON配置和逐行记录
@@ -103,6 +103,9 @@ internal static class ManPage
         .TP
         .B \-\-duplicate\-keys
         显式检查全篇重复对象键，发现则校验未通过。默认允许重复键。
+        .br
+        诊断中的键名、指针、文件名和摘录会转义控制字符与反斜杠。
+        用 \-\-json 读取原始字段。行列仍按输入计算。
         .TP
         .B \-\-pretty
         美化单份JSON，不修改输入；不能与get、多文件或JSONL同用。

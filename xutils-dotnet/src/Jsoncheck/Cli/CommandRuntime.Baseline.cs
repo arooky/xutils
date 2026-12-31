@@ -1,6 +1,3 @@
-using System.Text.Encodings.Web;
-using System.Text.Json;
-
 namespace Jsoncheck;
 
 internal static partial class CommandRuntime
@@ -55,9 +52,8 @@ internal static partial class CommandRuntime
             else if (ctx.Quiet) WriteStdout(result?.Format(true) ?? "error\n");
             else
             {
-                string source = JsonEncodedText.Encode(file, JavaScriptEncoder.UnsafeRelaxedJsonEscaping).ToString();
                 string position = line is null ? "" : $" 第 {line} 行";
-                WriteStdout($"\"{source}\"{position}  " + (result?.Format(false) ?? $"无法比较（{error!.Code}）\n"));
+                WriteStdout($"{CheckResult.Quote(file)}{position}  " + (result?.Format(false) ?? $"无法比较（{error!.Code}）\n"));
             }
         }
     }
