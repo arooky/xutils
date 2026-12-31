@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>diffline</AssemblyName>
     <RootNamespace>Diffline</RootNamespace>
-    <Version>0.6.7</Version>
+    <Version>0.6.8</Version>
     <XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>
     <!-- AOT 兼容性分析在普通 build 即生效，IL2xxx/IL3xxx 警告随 TreatWarningsAsErrors 视为错误（conventions §9.1） -->
     <IsAotCompatible>true</IsAotCompatible>
@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <Compile Include="../../shared/XUtils.Cli/ResponseExpansion.cs" Link="Cli/ResponseExpansion.cs" />
+    <Compile Include="../../shared/DisplayText.cs" Link="Output/DisplayText.cs" />
     <ProjectReference Include="../../shared/XUtils.Cli/XUtils.Cli.csproj" />
     <PackageReference Include="System.CommandLine" Version="2.0.10" />
   </ItemGroup>

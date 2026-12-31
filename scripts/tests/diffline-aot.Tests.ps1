@@ -80,7 +80,7 @@ function Json-Result($r) {
     Require (-not $r.Out.Contains([char]27)) 'JSON含ANSI'
     $j = $r.Out | ConvertFrom-Json -AsHashtable
     Keys-Is $j @('tool','version','command','ok','result','error')
-    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.6.7' -and $j.command -eq 'diffline') 'envelope身份错误'
+    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.6.8' -and $j.command -eq 'diffline') 'envelope身份错误'
     if ($null -ne $j.result) {
         Keys-Is $j.result @('left','right','identical','added','deleted','changed','first_line','hunks')
         foreach ($h in $j.result.hunks) { Keys-Is $h @('kind','left_start','left_count','right_start','right_count') }
@@ -112,7 +112,7 @@ $missing = Join-Path $fixture 'missing.txt'
 $mixedBytes = $utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`r`n`rB`n末尾")
 $mixed = Put ('中文-'+[char]::ConvertFromUtf32(0x1F680)+'.txt') $mixedBytes
 $lf = Put 'lf.txt' ($utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`n`nB`n末尾`n"))
-$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.6.7`n" -and $r.Err -eq '') '版本错误' }
+$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.6.8`n" -and $r.Err -eq '') '版本错误' }
 $help = Invoke-Case help @('--help') -KeepStdinOpen -Check { param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--collapse-space') -and $r.Err -eq '') '帮助不完整' }
 $null = Invoke-Case unicode-newlines @('--json',$mixed,$lf) -Check { param($r) Report-Is $r $mixed $lf }
 $null = Invoke-Case empty-both @('--json',$empty,$empty) -Check { param($r) Report-Is $r $empty $empty }
@@ -177,8 +177,8 @@ $null = Invoke-Case quiet-verbose @('-q','-v',$old,$new) -Exit 1 -Check { param(
 $null = Invoke-Case quiet-same @('-q',$mixed,$lf) -Check { param($r) Require ($r.Out -eq "0 0 0 0`n" -and $r.Err -eq '') 'quiet相同错误' }
 $null = Invoke-Case verbose @('-v','--no-color',$old,$new) -Exit 1 -Check { param($r) Require ($r.Out.StartsWith("change left=2 right=2`n") -and $r.Out -match 'changed\s+1' -and $r.Out -match 'first\s+2' -and $r.Err -eq '' -and -not $r.Out.Contains([char]27)) 'verbose/人类轨同源错误' }
 $null = Invoke-Case json-quiet @('--json','-q','-v',$old,$new) -Exit 1 -Check { param($r) Report-Is $r $old $new 0 0 1 2 }
-$null = Invoke-Case human-stdin @('--no-color','-',$lf) -InputBytes $mixedBytes -Check { param($r) Require ($r.Out -match 'left\s+-\n' -and $r.Out.Contains($lf) -and $r.Out -match 'identical\s+true' -and $r.Err -eq '') '人类stdin路径错误' }
-$null = Invoke-Case human-unicode-error @('--no-color',($mixed+'.missing'),$lf) -Exit 4 -Check { param($r) Require ($r.Out -eq '' -and $r.Err.Contains($mixed+'.missing')) '错误流/Unicode损坏' }
+$null = Invoke-Case human-stdin @('--no-color','-',$lf) -InputBytes $mixedBytes -Check { param($r) Require ($r.Out -match 'left\s+-\n' -and $r.Out.Contains($lf.Replace('\','\\')) -and $r.Out -match 'identical\s+true' -and $r.Err -eq '') '人类stdin路径错误' }
+$null = Invoke-Case human-unicode-error @('--no-color',($mixed+'.missing'),$lf) -Exit 4 -Check { param($r) Require ($r.Out -eq '' -and $r.Err.Contains($mixed.Replace('\','\\')+'.missing')) '错误流/Unicode损坏' }
 $null = Invoke-Case empty-path @('--json','',$one) -Exit 3 -KeepStdinOpen -Check { param($r) Error-Is $r invalid_path }
 foreach ($argv in @(@('--json','--unknown'),@('--json',$one),@('--json',$one,$one,$one),@('--json','--dry-run'))) {
     $null = Invoke-Case ('parse-'+$records.Count) $argv -Exit 2 -KeepStdinOpen -Check { param($r) Error-Is $r usage }

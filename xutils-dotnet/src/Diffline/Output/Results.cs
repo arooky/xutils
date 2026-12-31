@@ -1,4 +1,5 @@
 using System.Text;
+using XUtils.Cli;
 
 namespace Diffline;
 
@@ -37,8 +38,8 @@ internal sealed record DiffReport(
         }
 
         sb.Append($"{Label("identical", color)} {(Identical ? "true" : "false")}\n");
-        sb.Append($"{Label("left", color)} {Left}\n");
-        sb.Append($"{Label("right", color)} {Right}\n");
+        sb.Append($"{Label("left", color)} {DisplayText.Escape(Left)}\n");
+        sb.Append($"{Label("right", color)} {DisplayText.Escape(Right)}\n");
         sb.Append($"{Label("added", color)} {Added}\n");
         sb.Append($"{Label("deleted", color)} {Deleted}\n");
         sb.Append($"{Label("changed", color)} {Changed}\n");

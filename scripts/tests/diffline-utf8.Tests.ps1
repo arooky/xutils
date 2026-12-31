@@ -42,8 +42,8 @@ try {
     if (-not [PrivateConsole]::SetConsoleCP(936) -or -not [PrivateConsole]::SetConsoleOutputCP(936)) { throw '私有代码页设置失败' }
     $cases = @(
         @{name='json'; argv=@('--json',$Path,$Path); exit=0; needle=$Path},
-        @{name='verbose'; argv=@('-v','--no-color',$Path,$Path); exit=0; needle=$Path},
-        @{name='missing'; argv=@('--no-color',($Path+'.missing'),$Path); exit=4; needle=$Path+'.missing'},
+        @{name='verbose'; argv=@('-v','--no-color',$Path,$Path); exit=0; needle=$Path.Replace('\','\\')},
+        @{name='missing'; argv=@('--no-color',($Path+'.missing'),$Path); exit=4; needle=$Path.Replace('\','\\')+'.missing'},
         @{name='invalid-json'; argv=@('--json',($Path+'.missing'),$Path); exit=4; needle=$Path+'.missing'},
         @{name='help'; argv=@('--help'); exit=0; needle='示例'},
         @{name='stdin'; argv=@('--json','-',$Path); exit=0; needle='-'}

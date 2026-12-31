@@ -3,6 +3,7 @@ using System.CommandLine.Parsing;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
+using XUtils.Cli;
 
 namespace Diffline;
 
@@ -258,7 +259,7 @@ internal static partial class CommandRuntime
         }
         else
         {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {DisplayText.Escape(e.Message)}");
             Console.Error.WriteLine(e.Code switch
             {
                 "usage"=>"请明确给出左右两个文本，最多一侧用 - 读取标准输入；用 diffline --help 查看用法。",

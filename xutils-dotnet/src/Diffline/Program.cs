@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
+using XUtils.Cli;
 
 namespace Diffline;
 
@@ -71,7 +72,7 @@ public static class Program
                 return ExitCodes.Usage;
             }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
-            foreach (string error in errors) Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error}");
+            foreach (string error in errors) Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {DisplayText.Escape(error)}");
             Console.Error.WriteLine(parseResult.GetResult(globals.Completion) is OptionResult { IdentifierTokenCount:>0,Tokens.Count:0 }
                 ? "--completion后需要shell名称，例如 diffline --completion bash。"
                 : "请明确给出左右两个文本；例如 diffline before.txt after.txt。用 diffline --help 查看用法。");
