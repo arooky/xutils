@@ -100,6 +100,14 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 - **发布产物 smoke**。对本平台完整产物目录和独立夹具运行 `pwsh scripts/smoke.ps1 -Tool all -BinariesRoot <产物根> -FixturesRoot <夹具目录> -Generate -Json -ReportPath <新报告文件>`。报告父目录须已存在，每轮使用新文件。仅调整 smoke 结构时，差分回归另跑 `python scripts/tests/smoke-contract.Tests.py --run <新目录>`，需要 Git 历史、PowerShell 7 与 .NET 10 SDK。[smoke 参数与产物布局](../../scripts/README.md)
 - **产品专项与真实终端**。例如 `python scripts/tests/encx-acceptance.py --repo <仓库> --exe <本平台Encx> --logs <新日志目录>`；Linux 故障注入另传 `--fault-library <本次夹具库>`。Windows 经典控制台使用 `python scripts/tests/dotnet-terminal-contract.py --config <用例JSON> --pwsh <pwsh.exe> --out <新目录>`，配置需含 artifacts、实物 path/tool 与各 case 的 args/channel/contains/exit_code。使用普通用户本地控制台会话；诊断选项另作故障取证。各产品的 AOT、PTY、补全与资源验收按产品设计及清单选入口。[专项脚本清单](../../scripts/README.md)
 
+### 跨工具手册示例
+
+将对应的本机程序放入同一目录。各行可以单独运行，只需准备该行列出的工具。
+
+| 要核对的结论 | 程序 | 在仓库根运行 |
+| --- | --- | --- |
+| [退出状态与参数边界](execution-boundaries.md#代表用例) | exitx、retryx、runx、timex | `python -B scripts/tests/process-results.py --bin ./bin` |
+
 ### 核实 smoke 报告
 
 只传 `-Json` 时仍会写入固定的 `scripts/smoke-report.json`。运行前另存要留的旧文件，结束后立即保存新报告。提前退出可能没有新报告，先核对生成时间、工具、实物和夹具路径，避免误用上一轮结果。

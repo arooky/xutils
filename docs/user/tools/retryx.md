@@ -37,6 +37,19 @@ Git 正常时只执行一次，版本信息写到标准错误。标准输出的 
 
 `--retry-on-exit` 只筛选非零退出码。仅指定 `0` 不会让成功的命令再执行一次，也不会按非零码重试。`--retry-on-stderr` 可独立触发重试。
 
+## 子进程被信号终止时还会重试吗
+
+**不要靠 `--fail-on-exit 143` 防止重复写入。** 在 Unix 上，子进程可能已经写完文件才收到 SIGTERM。下面用只给自己发信号的子 Shell 演示。
+
+```sh
+retryx --json --max-attempts 2 --delay 0 --fail-on-exit 143 -- sh -c 'exit 143'
+retryx --json --max-attempts 2 --delay 0 --fail-on-exit 143 -- sh -c 'kill -TERM "$$"'
+```
+
+第一条命中停止规则，只执行一次，`error.code` 为 `fail_on_triggered`，Retryx 退出 143。第二条两次都因信号终止，`result.history[].exit_code` 都是 `-1`，没有命中 143。`error.code` 为 `retries_exhausted`，`result.final_exit_code` 为 `-1`，Shell 收到 255。历史中的 `-1` 无法指出具体信号，见[四个工具的退出状态对照](exitx.md#四个工具怎样记录退出状态)。
+
+`--fail-on-exit` 和 `--retry-on-exit` 只接受 0 到 255。填入 `-1` 或 `259` 会返回 2，子命令不会启动。Windows 子进程仍然可以返回 259。即使指定 `--fail-on-exit 3`，也不会按低 8 位匹配。若两次都返回 259，历史和外层退出码都保留 259。
+
 ## 限制每次尝试和总时长
 
 ```sh
@@ -51,9 +64,17 @@ retryx --timeout 5s --timeout-total 15s -- git --version
 
 ## 判断重试是否被取消
 
-按 Ctrl+C 取消后，Retryx 退出 130。在 Unix 上收到 SIGTERM 时退出 143。子命令也可能自行返回相同数字，脚本请用 `--json` 检查 `error.code`。从 0.4.3 起，Retryx 取消时会返回 `interrupted` 和中文说明。总超时仍返回 `timeout`，退出 124。
+继续以最多两次、只对 143 设置停止规则为例。用 `--json` 查看 `result.attempts_used` 和每次的 `result.history`，再根据 `error.code` 判断停止原因。
 
-取消后可查看 `result.history`。命令尚未启动时历史为空，执行中取消会记录本次中断，等待下次重试时取消只保留已完成的尝试。此时 `result.final_exit_code` 仍是上次尝试的退出码。
+| 发生的事 | 每次的 `exit_code` | 每次的 `timed_out` | `error.code` | Retryx 退出码 |
+| --- | --- | --- | --- | --- |
+| 首次执行中按 Ctrl+C 取消 Retryx | 130 | false | `interrupted` | 130 |
+| 首次执行中 Retryx 收到 SIGTERM（Unix） | 143 | false | `interrupted` | 143 |
+| 首次执行中总时限 `--timeout-total` 到期 | 124 | true | `timeout` | 124 |
+| 两次都达到单次时限 `--timeout` | 124、124 | true | `retries_exhausted` | 124 |
+| 子命令两次都主动退出 124 | 124、124 | false | `retries_exhausted` | 124 |
+
+首次启动前取消，历史为空。等待重试时取消，只保留已完成的尝试，`result.final_exit_code` 仍是上次尝试的退出码。
 
 ## 使用提示
 

@@ -36,7 +36,22 @@ exitx --json run -- sh -c 'exit 143'
 exitx --json run -- sh -c 'kill -TERM "$$"'
 ```
 
-第二条结果给出 `result.signal.name` 和 `result.signal.number`，省略 `code`、`input` 和 `value`。两种情况解释成功时 exitx 都返回 0，`-q` 都可能输出 `SIGTERM`。脚本请检查 `result.signal`。默认文字不复述命令参数，`--json` 中仍含 `argv`，分享前请核对。
+第二条结果给出 `result.signal.name` 和 `result.signal.number`，省略 `code`、`input` 和 `value`。`-q` 在这两例中都可能输出 `SIGTERM`，脚本请检查 `result.signal`。只能判断直接子进程怎样结束。如果中间的 Shell 把信号转成数字再退出，exitx 只能看到这个数字。默认文字不复述命令参数，`--json` 中仍含 `argv`，分享前请核对。
+
+## 四个工具怎样记录退出状态
+
+在 Linux 上把上面的两条 `sh` 命令分别交给各工具，使用 `--json` 查看 `result`。前三个工具各执行一次，retryx 加了 `--max-attempts 2 --delay 0 --fail-on-exit 143`。外层退出码是调用脚本收到的工具退出码。
+
+| 工具 | 子进程主动退出 143 | 子进程被 SIGTERM 终止 | 外层退出码（前者 / 后者） |
+| --- | --- | --- | --- |
+| `exitx run` | `code=143` | `signal.name=SIGTERM`，`signal.number=15` | 0 / 0 |
+| `timex` | `timings[0].exit_code=143` | `timings[0].exit_code=143` | 0 / 0 |
+| `runx` | `exit_code=143` | `exit_code=143` | 1 / 1 |
+| `retryx` | 1 次，`history` 记 143 | 2 次，`history` 依次记 -1、-1 | 143 / 255 |
+
+timex、runx 和 retryx 自身处理取消或超时时，请检查 `error.code`。特别注意 [retryx 的中断和超时](retryx.md#判断重试是否被取消)，外层返回 143 也可能是重试被取消。`exitx run` 没有超时选项，会实际执行命令。不要为查明旧的退出码而重复执行有副作用的操作。
+
+在 Windows x64 上，四个工具都能记录子进程返回的 259。若子进程主动返回 `0xC0000005`，exitx 和 retryx 记录 `3221225477`，timex 和 runx 记录 `-1073741819`。这两个十进制数表示相同的 32 位状态。单凭这个数值不能断定子进程发生了异常。
 
 ## 已把退出码传给另一个进程时
 

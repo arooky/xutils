@@ -27,6 +27,8 @@
 - Watchfile 的 `then-cancel-int` 和 Linux 的 `then-cancel-term` 在命令运行时停止监视，检查已启动的命令能否完成。
 - Runx 的 `cancel-int` 先确认忽略信号的父子两层都在运行，再检查取消后两者均已退出、组外哨兵仍然存活。Timex、Retryx 和 Waitx 另按适用场景检查取消、超时与正常保留后台进程的差异。
 
+单独核对[退出状态对照](../user/tools/exitx.md#四个工具怎样记录退出状态)和[参数边界](../user/tools/runx.md#核对参数边界)时，准备四款本机程序，运行 `python -B scripts/tests/process-results.py --bin ./bin`。脚本用临时文件计数实际执行次数，并借用本专项的隔离进程测试取消和超时。Unix 检查子进程信号和外部 `printf` 示例，Windows 检查高位状态码。完整的六工具验收仍按下文执行。
+
 ## 构建来源与显式入口
 
 按[.NET](dotnet-toolchain.md)、[Go](go-quality.md) 和 [C++](cpp-quality.md) 的构建说明准备原生程序。Timex 和 Runx 使用 Release Native AOT，其他四项使用普通优化 Release。保留源提交、工具链来源和版本、构建配置、实际命令、双流、退出码与产物 SHA-256。

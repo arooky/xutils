@@ -27,6 +27,12 @@ runx output run-demo --stream stdout --raw
 
 如果要[比较两次运行](#比较两次运行)，请为每次运行使用不同目录。想查清为什么命中了不同的 Git，请先读[用离线报告解释差异](#用离线报告解释差异)，在运行前采集 PATH 和查找报告。
 
+## 判断命令如何结束
+
+执行时，子进程非零退出会让 Runx 返回 1。用 `--json` 查看 `result.exit_code` 和 `error.code`。在 Linux 上，143 可能来自[主动退出或信号终止](exitx.md#四个工具怎样记录退出状态)，两者都报 `nonzero_exit`。
+
+如果 Runx 自己超时或处理了取消请求，`result.exit_code` 为 `null`。超时报 `timeout`、`result.timed_out=true`，返回 124。取消报 `cancelled`、`result.cancelled=true`，返回 1。
+
 ## 查看上次运行的报告
 
 ```sh
@@ -71,6 +77,31 @@ runx compare run-demo run-next --text-diff --json
 脚本分别读取 `result.stdout.byte_diff.first_changed_offset` 和 `result.stderr.byte_diff.first_changed_offset`。相同为 null，数字 0 表示第一个字节就不同。旧脚本可继续传 `--byte-diff`。`--text-diff` 只在每路前 65536 字节内找首个不同的行，行号从 1 开始。前缀相同或含 NUL、无效 UTF-8 时，仍可用字节偏移定位。
 
 比较结果总有 `result.context`。看 `before_source` 和 `after_source` 判断两次是否采集过上下文。null 表示当时未采集，不能推出两次运行位置相同。只想知道输出有无变化时，到这里就够了。要解释程序选择变化，再按需加载[已有离线报告](#用离线报告解释差异)。比较不会自动重跑命令或补采环境。
+
+## 核对参数边界
+
+`result.command` 是方便阅读的摘要，不能直接当作 Shell 命令重跑。要核对程序名和每个参数，查看运行时或 `runx show` 的 JSON 中的 `result.argv`。它按顺序保留 `--` 后的各项。
+
+在有外部 `printf` 程序的 Unix 系统上，选两个新目录。第一条只传一个值，第二条传两个值，各带一个双引号。
+
+```sh
+runx --json --out one -- printf '%s\n' 'a b'
+runx --json --out two -- printf '%s\n' '"a' 'b"'
+runx compare one two --json
+```
+
+两次摘要都以 `"a b"` 结尾，`printf` 却分别输出一行和两行。比较返回 1，`result.command_changed=false`、`result.argv_changed=true`、`result.equal=false`。即使输出碰巧相同，参数不同也会判为有差异。
+
+下表只列出格式串之后的参数。左列用 JSON 表示，右列是解码后的摘要末尾。
+
+| `argv` 末尾各项 | `command` 末尾 |
+| --- | --- |
+| `["a b"]` | `"a b"` |
+| `["\"a","b\""]` | `"a b"` |
+| `[" "]` | `" "`，引号内有一个空格 |
+| `[""]` | `""`，保留一个空参数 |
+| `["a\"b"]` | `a"b`，原有引号仍在 |
+| `["a\nb"]` | `a` 和 `b` 之间有实际换行，仍是一个参数 |
 
 ## 核对命令的运行位置
 
@@ -147,7 +178,7 @@ Runx 不会自行采集或重跑命令，环境和查找结果不影响执行记
 
 ## 使用提示
 
-先用 `--dry-run` 核对命令和参数。即使没有启动子命令，`--env --json` 也会在这次的标准输出中包含环境变量原值。`-v --env` 的人类输出只给出变量数量。`run.json` 和 `show` 不包含这份环境快照。分享前也要检查命令参数和保存的两路输出。
+先用 `--dry-run --json` 核对 `result.argv`。即使没有启动子命令，`--env --json` 也会在这次的标准输出中包含环境变量原值。`-v --env` 的人类输出只给出变量数量。`run.json` 和 `show` 不包含这份环境快照。分享前也要检查命令参数和保存的两路输出。
 
 如果 `--out` 提示最终记录超过 1 MiB，命令已经执行。先核对输出和实际副作用，再决定是否重试。
 
