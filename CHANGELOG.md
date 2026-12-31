@@ -467,11 +467,12 @@ Windows x64 和 Linux x64 的便携包随 [Release](https://github.com/arooky/xu
 
 ## waitx
 
-- **[0.12.0](docs/tools/waitx.md)** `--invert file` 只在路径不存在时满足。要等待普通文件被清空或删除，请加 `--non-empty`。
+- **[0.12.1](docs/tools/waitx.md#v0121-pid-范围与进程退出判定)** Windows 上即使进程以 259 退出，仍可确认进程结束。无法取得等待权限时正反条件都不放行。Unix 上大于 2147483647 的 PID 返回 3，不探测进程组，也不启动后续命令。
 
 <details>
-<summary>waitx 的较早版本（7 条）</summary>
+<summary>waitx 的较早版本（8 条）</summary>
 
+- **[0.12.0](docs/tools/waitx.md)** `--invert file` 只在路径不存在时满足。要等待普通文件被清空或删除，请加 `--non-empty`。
 - **[0.11.3](docs/tools/waitx.md#v0113-http-响应完整性与正文窗口)** HTTP 状态码符合预期后，若正文截断、读取超时或解压失败，反向等待不会再误触发后续命令。仅判断状态码时不再缓存正文，匹配正文时只保留末尾 1 MiB。
 
 - **[0.11.2](docs/tools/waitx.md#v0112-linux-进程名与反向判断)** 在 Linux 按完整的进程名匹配，保留末尾空格和换行。进程信息读取不全且没有确认命中时，`--invert` 不再把目标视为不存在并触发后续命令。

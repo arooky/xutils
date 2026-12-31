@@ -159,23 +159,16 @@ func ParseHTTPTarget(target string) (*url.URL, *Error) {
 	return u, nil
 }
 
-// ParsePID 解析 pid 目标：无符号正十进制整数，范围 1–4294967295。
-func ParsePID(target string) (int, *Error) {
-	s := strings.TrimSpace(target)
-	invalid := func() (int, *Error) {
+// ParsePID 要求正十进制整数，范围取决于系统调用的 PID 类型。
+func ParsePID(target string) (uint32, *Error) {
+	n, err := strconv.ParseUint(strings.TrimSpace(target), 10, 32)
+	if err != nil || n == 0 || n > maxPID {
 		return 0, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("pid 目标必须是 1–4294967295 的正十进制整数：%s", target),
+			Message: fmt.Sprintf("pid 目标必须是 1–%d 的正十进制整数：%s", uint32(maxPID), target),
 		}
 	}
-	if s == "" || strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
-		return invalid()
-	}
-	n, err := strconv.ParseUint(s, 10, 32)
-	if err != nil || n < 1 {
-		return invalid()
-	}
-	return int(n), nil
+	return uint32(n), nil
 }
 
 // ParseHTTPMethod 解析显式 --method。仅允许 GET/HEAD（大小写不敏感）。空串与未知值均为用法错误。

@@ -4,24 +4,38 @@ package core
 
 import (
 	"errors"
+	"fmt"
+	"math"
 
 	"golang.org/x/sys/windows"
 )
 
-// pidAlive 查询 Windows 进程是否仍在运行（设计文档 §2.3 pid）。
-func pidAlive(pid int) bool {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+const maxPID = math.MaxUint32
+
+func pidAlive(pid uint32) (bool, error) {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return false, nil
+	}
 	if err != nil {
-		var errno windows.Errno
-		if errors.As(err, &errno) && errno == windows.ERROR_ACCESS_DENIED {
-			return true
-		}
-		return false
+		return false, err
 	}
 	defer windows.CloseHandle(h)
-	var code uint32
-	if err := windows.GetExitCodeProcess(h, &code); err != nil {
-		return true
+	return processHandleAlive(h)
+}
+
+// 259 也是合法退出码。只检查本次打开的进程对象，避免再次按 PID 查询时换了对象。
+func processHandleAlive(h windows.Handle) (bool, error) {
+	status, err := windows.WaitForSingleObject(h, 0)
+	if err != nil {
+		return false, err
 	}
-	return code == 259 // STILL_ACTIVE
+	switch status {
+	case windows.WAIT_OBJECT_0:
+		return false, nil
+	case uint32(windows.WAIT_TIMEOUT):
+		return true, nil
+	default:
+		return false, fmt.Errorf("未知进程等待状态 %#x", status)
+	}
 }

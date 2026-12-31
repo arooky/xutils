@@ -432,6 +432,10 @@ func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
 	}
 	fmt.Fprintf(w, "waitx %s — %s\n\n用法：waitx [选项] %s <目标> [-- 命令 [参数...]]\n\n", kind, texts[kind], kind)
 	printFlagGroup(w, fs, "等待与输出", []string{"timeout", "interval", "once", "invert", "json", "quiet", "verbose", "no-color"})
+	if kind == core.KindPid {
+		fmt.Fprintln(w, "PID 只接受正十进制整数，Unix 最大 2147483647，Windows 最大 4294967295。越界返回 3。")
+		fmt.Fprintln(w, "Windows 无权查询时，--once 返回 5。无法确认状态时，即使加 --invert 也不执行后续命令。")
+	}
 	if kind == core.KindFile {
 		printFlagGroup(w, fs, "文件条件", []string{"non-empty", "contains", "stable-for"})
 		fmt.Fprintln(w, "--non-empty 可配合 --stable-for 等到文件非空且稳定。配合 --invert 时等待路径消失或文件清空。")

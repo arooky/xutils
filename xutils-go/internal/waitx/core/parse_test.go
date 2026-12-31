@@ -1,7 +1,10 @@
 package core
 
 import (
+	"context"
 	"net/http"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -135,13 +138,27 @@ func TestParsePID(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("1 → %d %v", n, err)
 	}
-	n, err = ParsePID("4294967295")
-	if err != nil || n != 4294967295 {
-		t.Fatalf("uint32 上限 → %d %v", n, err)
+	n, err = ParsePID("2147483647")
+	if err != nil || n != 2147483647 {
+		t.Fatalf("int32 上限 → %d %v", n, err)
+	}
+	for input, want := range map[string]uint32{"2147483648": 2147483648, "4294967295": 4294967295} {
+		got, e := ParsePID(input)
+		if runtime.GOOS == "windows" {
+			if e != nil || got != want {
+				t.Errorf("Windows PID %s → %d %v", input, got, e)
+			}
+		} else if e == nil || e.Code != CodeInvalidInput || !strings.Contains(e.Message, "2147483647") {
+			t.Errorf("Unix PID %s 应因越界失败，得到 %d %v", input, got, e)
+		}
 	}
 	for _, s := range []string{"", "0", "-1", "+1", "abc", "1.5", "4294967296", "0x10"} {
 		if _, e := ParsePID(s); e == nil || e.Code != CodeInvalidInput {
 			t.Errorf("ParsePID(%q) 应 invalid_input，得到 %v", s, e)
+		}
+		r := probePid(context.Background(), s)
+		if r.OK || applyInvert(Options{Invert: true}, r).OK {
+			t.Errorf("非法 PID %q 的正反向探测均不应放行，得到 %+v", s, r)
 		}
 	}
 }

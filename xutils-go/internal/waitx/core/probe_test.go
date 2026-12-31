@@ -292,10 +292,7 @@ func TestProbePidSelfAndMissing(t *testing.T) {
 	if r.OK || r.Message != "alive" {
 		t.Fatalf("自身 PID 缺省应未就绪（仍在）：%+v", r)
 	}
-	r = probePid(context.Background(), "999999")
-	if pidAlive(999999) {
-		t.Skip("999999 恰好存在，跳过不存在用例")
-	}
+	r = probePid(context.Background(), "2147483647")
 	if !r.OK || r.Message != "not found" {
 		t.Fatalf("不存在 PID 缺省应就绪：%+v", r)
 	}

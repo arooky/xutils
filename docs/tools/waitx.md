@@ -1,6 +1,12 @@
 # waitx — 等到条件成立
 
-> 状态：v0.12.0 文件存在与非空条件 · 技术栈：Go · 版本目标：0.12.0
+> 状态：v0.12.1 PID 范围与进程退出判定 · 技术栈：Go · 版本目标：0.12.1
+
+## v0.12.1 PID 范围与进程退出判定
+
+当脚本用 `waitx --once pid <PID>` 决定能否启动下一步时，必须区分已经退出、仍在运行和无法确认。Windows 用进程对象的等待状态判断，退出码 259 和退出码 23 的结果一致。Unix 先拒绝超出有符号 32 位范围的 PID，避免把进程号转成进程组查询。具体取舍见 §2.3。
+
+验收分别保留 Windows 已退出子进程的句柄、创建和结束 Linux 私有进程组。正向与反向条件都要检查退出码及后续命令是否启动。测试无权等待的句柄时，两种方向都不得判断为满足。
 
 ## v0.12.0 文件存在与非空条件
 
@@ -151,7 +157,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.12.0` |
+| `-V, --version` | 版本，输出 `waitx 0.12.1` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -220,18 +226,15 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 
 #### `pid <pid>` — 等到该 PID 不存在（v0.4）
 
-`pid` 的缺省方向与 `file`/`tcp`/`http` **相反**：等到进程**消失**，不是等到出现。这是 wait-for-exit 的本意。进程存在性是 I/O（PID 复用、僵尸、权限），禁止当纯函数。
+`waitx --once pid 1234` 检查进程是否退出。已退出或不存在时输出 `ready` 并返回 0，`last_message` 为 `not found`。仍在时返回 1，`last_message` 为 `alive`。加 `--invert` 后只在确认仍在时成功。每次探测只检查当前 PID，两次探测之间号码可能被复用，不能保证对应同一进程。
 
-- `target` 必须是**无符号**正十进制整数：`≥ 1` 且 `≤ 4294967295`（uint32 上限）。非法语法、`0`、负值、带 `+` 号、非十进制 → 输入无效（退出码 **3**），**不进入**等待循环。
-- 缺省（无 `--invert`）满足条件：该 PID **不存在**（已退出且不再占进程表）。
-- `--invert` 满足条件：该 PID **存在**。
-- `--once` 且 PID 不存在 → 退出码 **0**；`--once` 且 PID 仍在（**含自身 PID**）→ 退出码 **1**（**写死，不是 124**）。`--once` 恰好探测一次，不进入等待，故不会因墙钟走出 124。等待模式（无 `--once`）直到消失或超时 **124**。smoke 只跑 `--once` 对一个肯定不存在的 PID，**不得**对自身 PID 做无 `--once` 的等待（会挂死到超时）。
-- `--contains` / `--expect-status` / `--insecure` / `--method` / `--header` / `--user` 用于 `pid` → 用法错误（退出码 **2**）。
-- 探测只读：不打开进程做写入、不杀进程。Unix `kill(pid, 0)` 不送达信号。
-- 平台口径（必须写死）：
-  - **Windows**：`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`。成功且 `GetExitCodeProcess == STILL_ACTIVE` → 存在（`last_message=alive`）。成功但退出码不是 `STILL_ACTIVE` → 不存在（已退出仍留句柄；`last_message=not found`）。`ERROR_ACCESS_DENIED` → **视为存在**（无法证明已退出；`last_message=alive`），**不**走退出码 5。`ERROR_INVALID_PARAMETER` 等其余打开失败 → 不存在（`last_message=not found`）。
-  - **Unix**（Linux / macOS 等）：`kill(pid, 0)`。成功或 `EPERM` → 存在（`alive`）。`ESRCH` → 不存在（`not found`）。其它 errno 保守视为存在（无法证明已退出）。僵尸进程仍占 PID，视为存在。Linux **不**另用 `/proc/<pid>` 作第二口径，避免与 `kill` 两套判断。
-- 不按进程名等待（那是 `name` kind / pidofx 的领域）；不做 PID 复用消歧（不绑 start time / 句柄到报告）。
+PID 只接受无符号的正十进制整数。Windows 保留 DWORD 范围 1–4294967295，Unix 限于有符号 `pid_t` 的正值 1–2147483647。输入非法或越界时返回 3 和 `invalid_input`，不探测、不运行后续命令。`--contains`、`--expect-status`、`--insecure`、`--method`、`--header`、`--user` 用于 `pid` 返回 2。
+
+Windows 的 [GetExitCodeProcess](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getexitcodeprocess) 在进程仍在运行时返回状态值 259，应用也可能以 259 退出。Waitx 用 `OpenProcess(SYNCHRONIZE)` 打开进程，在同一句柄上调用 [WaitForSingleObject](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject)，等待时长为零。`WAIT_OBJECT_0` 表示已退出，即使其他调用方还保留句柄。`WAIT_TIMEOUT` 表示仍在运行。只有打开时的 `ERROR_INVALID_PARAMETER` 视为 PID 不存在。
+
+Unix 使用 [kill(pid, 0)](https://man7.org/linux/man-pages/man2/kill.2.html) 检查存在性，不发送信号。成功或 `EPERM` 表示存在，僵尸进程也算存在。`ESRCH` 表示不存在。负数可能指定进程组，因此在调用前拒绝会截断成负数的输入。
+
+无法判断状态时，正反向都不执行后续命令。Windows 拒绝访问时，`--once` 返回 5 和 `permission_denied`，其他查询异常返回 1 和 `not_ready`，`last_message` 为 `process status unknown`。等待模式继续重试，超时返回 124。
 
 #### `unix <path>` — 等到 AF_UNIX 流套接字可 connect（v0.6）
 
@@ -295,7 +298,7 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 | `file --contains` | 路径不存在或完整采样窗口内未命中 | 窗口内命中指定子串 |
 | `tcp` | 连不上（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | TCP 三次握手成功 |
 | `http` | 非期望状态、连接或 TLS 失败、响应头超时，或完整正文的窗口未命中 | 正向探测满足，或已收到期望状态但正文读取失败 |
-| `pid` | 该 PID **存在**（`alive`；含权限不足仍视为存在） | 该 PID 不存在（`not found`） |
+| `pid` | 确认该 PID 仍在（`alive`） | 已退出、不存在或无法确认状态 |
 | `unix` | 连不上（路径不存在、非套接字、拒绝、超时；与正向「未满足」同一集合） | AF_UNIX 流套接字 connect 成功 |
 | `name` | 可见进程的名字读取完整且 **零匹配**（`not found`） | 至少有一个匹配进程（`alive`） |
 | `udp` | 收不到应答（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | 收到任意 UDP 应答（`replied`） |
@@ -507,7 +510,7 @@ waitx --once --user waitx:secret http http://127.0.0.1:1/
 | 2 | 用法错误 | 未知 flag、缺 `kind`/`target`、非法 kind、负超时、间隔 ≤0、`--contains` 空串或用于 tcp/pid/unix/name/udp、`--expect-status` / `--insecure` / `--method` / `--header` / `--user` 用于错误 kind、未知 `--method`、有 `--` 但缺少命令、无 `--` 时多余参数 |
 | 3 | 输入无效 | duration 无法解析、`--expect-status` 非整数、tcp/udp host:port 语法/端口非法、http URL 非法或缺 scheme、pid 非正整数或越界、`--header` 缺 `:` 或名称为空、`--user` 缺 `:` 或用户名为空、unix 路径为空、name 进程名为空、Windows 不支持 AF_UNIX（`unsupported_platform`） |
 | 4 | 资源不存在 | **不占用**：目标不存在是「未就绪」而不是「参数所指资源缺失」；等待走 124，`--once` 走 1。命令未找到走 **127**（shell 惯例），不是 4 |
-| 5 | 权限不足 | `--once` 且 `file --contains` 因权限无法读取，或 `--once name` 整次进程表无法枚举、Linux 未见匹配且有进程名无权读取。等待模式不因单次权限失败立即退出，不启动后续命令 |
+| 5 | 权限不足 | `--once` 文件内容无法读取、Windows 无权检查 PID、进程表无法枚举或 Linux 未见匹配且有进程名无权读取。等待模式继续重试，不启动后续命令 |
 | 10–63 | 工具自定义 | 暂无占用 |
 | 124 | 超时 | 非 `--once` 且在 `--timeout` 内条件从未满足（`--timeout 0` 时本码不因墙钟触发）。不 spawn |
 | 126 | 找到但无法启动 | 探测成功后 `exec.Command.Start()` 失败（shell 惯例） |
@@ -529,7 +532,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -553,7 +556,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -581,7 +584,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -608,7 +611,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -635,7 +638,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -668,7 +671,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -692,7 +695,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -716,7 +719,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -745,7 +748,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -772,7 +775,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -831,7 +834,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 | `usage_error` | 2 | flag / kind / 选项组合非法、未知 `--method`、`--user` 用于非 http、缺 `--` 命令、无 `--` 多余参数 |
 | `invalid_input` | 3 | duration / URL / host:port / udp `host port` / 状态码列表 / pid / `--header` / `--user` 缺 `:` 或空用户 / unix 空路径 / name 空进程名无法解析 |
 | `unsupported_platform` | 3 | Windows 且 OS 不支持 AF_UNIX（`unix` kind，进入等待循环前） |
-| `permission_denied` | 5 | `--once` 文件内容探测权限不足，或 `--once name` 整次进程表无法枚举、Linux 未见匹配且有进程名无权读取 |
+| `permission_denied` | 5 | `--once` 文件内容探测权限不足、Windows 无权检查 PID、进程表无法枚举或 Linux 未见匹配且有进程名无权读取 |
 | `command_not_found` | 127 | 探测成功后命令未找到 |
 | `command_failed` | 透传该次命令退出码（Start 失败为 126） | 探测成功后命令非 0 或无法启动 |
 
@@ -861,7 +864,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 - HTTP/TLS：标准库 `net/http`；缺省 GET，可选 HEAD、自定义头与 `--user` Basic（`SetBasicAuth`，UTF-8）；系统证书库因平台而异，`--insecure` 是跨平台逃逸舱。HTTP 是 I/O：命令级测试用 `httptest` 校验 Authorization 头，禁止公网门禁。输出不得含明文密码。
 - 文件存在性跟随符号链接（`os.Stat`）。Windows junction / reparse 按 Go `os.Stat` 行为；不断言 Win32 独有语义。
 - 子进程：标准库 `os/exec` + `LookPath`；Windows 上无 PATH 的名字按 Go `LookPath` 补 `.exe` 规则。跨平台显式用例：`--` 参数中的 `/` 与 `\`。
-- 进程存在性：Windows `OpenProcess` + `GetExitCodeProcess`；Unix `kill(pid, 0)`。口径见 §2.3 `pid`。PID 复用、僵尸、权限均是 I/O。
+- 进程存在性见 §2.3 `pid`。Windows 用 `OpenProcess` 和 `WaitForSingleObject`，Unix 用 `kill(pid, 0)`。PID 复用、僵尸、权限均是 I/O。
 - 进程名枚举：Windows Toolhelp `szExeFile`；Linux `/proc/<pid>/comm`；macOS `sysctl kern.proc.all` 的 `p_comm`。匹配规则见 §2.3 `name`。进程枚举是 I/O：名字匹配函数可单测；命令级测试用 `--once` 对不存在名与对本进程名。
 - Unix 流套接字：Go `net.Dialer` 的 `"unix"` 网络。Linux / macOS 始终真探测。Windows 先探测 AF_UNIX 能力，不支持则退出码 3，不用 TCP 假装。套接字是 I/O：命令级测试用 `net.Listen("unix", 短临时路径)` 或缺失路径的 `--once`；OS 不支持时 skip 并注明。
 - 时钟、文件系统、网络、进程、套接字均为 I/O：单测用可注入时钟、探测接口与 `Runner`；命令级测试用临时目录、本地监听端口、本地 unix 套接字、`httptest`、本机 `hostname`、`os.Getpid()`、已退出子进程 PID、不存在的进程名、本机 UDP 应答桩与关闭 UDP 端口。交叉编译成功 ≠ 该平台运行验证通过。
@@ -925,7 +928,7 @@ CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/waitx     ./cmd/waitx
 | `linux-x64` | `waitx` |
 
 - 历史版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `waitx 0.12.0`。
+- `-V/--version` 输出 `waitx 0.12.1`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file 存在和非空条件的正反向执行次数、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 

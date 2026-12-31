@@ -1128,6 +1128,15 @@ def contract(tool, executable, schemas, cwd):
             malformed(killed, "signal", {"number": 0, "name": ""})
             reject({**killed, "result": {**detail, "code": -1}})
     elif tool == "waitx":
+        active = run("--once", "--json", "pid", str(os.getpid()), code=1)
+        check(not active["result"]["satisfied"] and active["result"]["last_message"] == "alive",
+              "当前测试进程尚未结束")
+        run("--once", "--json", "--invert", "pid", str(os.getpid()))
+        over = "4294967296" if os.name == "nt" else "2147483648"
+        for options in ([], ["--invert"]):
+            invalid = run("--once", "--json", *options, "pid", over, code=3)
+            check(invalid["result"] is None and invalid["error"]["code"] == "invalid_input",
+                  "越界 PID 不得生成探测报告")
         if sys.platform == "linux":
             with process_name() as name:
                 run("--once", "--json", "name", name)

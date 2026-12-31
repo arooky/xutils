@@ -4,18 +4,21 @@ package core
 
 import (
 	"errors"
+	"math"
 
 	"golang.org/x/sys/unix"
 )
 
-// pidAlive 用 kill(pid, 0) 查询进程是否存在（设计文档 §2.3 pid）。信号 0 不送达。
-func pidAlive(pid int) bool {
-	err := unix.Kill(pid, 0)
+// pid_t 为有符号整数，负值会将探测目标改为进程组。
+const maxPID = math.MaxInt32
+
+func pidAlive(pid uint32) (bool, error) {
+	err := unix.Kill(int(pid), 0)
 	if err == nil || errors.Is(err, unix.EPERM) {
-		return true
+		return true, nil
 	}
 	if errors.Is(err, unix.ESRCH) {
-		return false
+		return false, nil
 	}
-	return true
+	return false, err
 }
